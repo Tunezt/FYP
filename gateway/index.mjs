@@ -7,9 +7,9 @@
 import { rmSync } from 'node:fs'
 import http from 'node:http'
 import { setTimeout as sleep } from 'node:timers/promises'
-import makeWASocket, { DisconnectReason, downloadMediaMessage, useMultiFileAuthState } from '@whiskeysockets/baileys'
+import makeWASocket, { DisconnectReason, downloadMediaMessage, fetchLatestWaWebVersion, useMultiFileAuthState } from '@whiskeysockets/baileys'
 import pino from 'pino'
-import { bearerOk, describe, toJid } from './lib.mjs'
+import { bearerOk, describe, retryDelay, toJid } from './lib.mjs'
 
 const { PORT = '8080', GATEWAY_TOKEN = '', BACKEND_WEBHOOK_URL = '', WA_NUMBER = '', AUTH_DIR = '/data/auth' } = process.env
 const NUMBER = WA_NUMBER.replace(/\D/g, '')
@@ -23,18 +23,25 @@ if (GATEWAY_TOKEN.length < 24 || !BACKEND_WEBHOOK_URL.startsWith('http') || NUMB
 const logger = pino({ level: 'warn' })
 let sock
 let connected = false
+let refused = 0 // closes in a row before WhatsApp let us in (no code step, no open)
 
 async function connect () {
   const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR)
+  // WhatsApp refuses (405) a WhatsApp Web version it has retired, and the one bundled with
+  // Baileys goes stale (1 Dec 2026: every connect refused). So announce the version
+  // web.whatsapp.com serves right now; if that lookup fails, Baileys returns its bundled one.
+  const { version, isLatest } = await fetchLatestWaWebVersion({ signal: AbortSignal.timeout(10_000) })
+  if (!isLatest) console.error(`Could not read the live WhatsApp Web version; using the bundled ${version.join('.')}.`)
   // markOnlineOnConnect false: the phone keeps getting its notifications.
-  sock = makeWASocket({ auth: state, logger, markOnlineOnConnect: false, syncFullHistory: false })
+  sock = makeWASocket({ auth: state, logger, version, markOnlineOnConnect: false, syncFullHistory: false })
   const me = sock
   let codeAsked = false
 
   me.ev.on('creds.update', saveCreds)
 
   me.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
-    if (qr && !me.authState.creds.registered && !codeAsked) {
+    if (qr || connection === 'open') refused = 0
+    if (qr &&!me.authState.creds.registered && !codeAsked) {
       codeAsked = true
       try {
         const code = await me.requestPairingCode(NUMBER)
@@ -55,10 +62,11 @@ async function connect () {
         // Unlinked from the phone: the saved session is dead. Start over with a new code.
         console.error('Logged out from the phone. Clearing the saved session; a new pairing code follows.')
         rmSync(AUTH_DIR, { recursive: true, force: true })
-      } else {
-        console.log(`Connection closed (${status ?? 'no code'}), reconnecting.`)
+        refused = 0
       }
-      await sleep(3000)
+      const wait = retryDelay(refused++)
+      if (status !== DisconnectReason.loggedOut) console.log(`Connection closed (${status ?? 'no code'}), reconnecting in ${wait / 1000} s.`)
+      await sleep(wait)
       connect().catch(e => { console.error('Reconnect failed:', e); process.exit(1) })
     }
   })

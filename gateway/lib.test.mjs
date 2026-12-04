@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { bearerOk, describe, toJid } from './lib.mjs'
+import { bearerOk, describe, retryDelay, toJid } from './lib.mjs'
 
 const msg = (message, key = {}) => ({ key: { id: 'ABC', remoteJid: '6281234567890@s.whatsapp.net', ...key }, message })
 
@@ -40,6 +40,11 @@ test('bearer token check', () => {
   assert.equal(bearerOk('Bearer s3cret-token', 's3cret-token'), true)
   assert.equal(bearerOk('Bearer wrong', 's3cret-token'), false)
   assert.equal(bearerOk(undefined, 's3cret-token'), false)
+})
+
+test('reconnect wait starts at 3 s, doubles, and stops at 60 s', () => {
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 50, 5000].map(retryDelay), [3000, 6000, 12000, 24000, 48000, 60000, 60000, 60000])
+  assert.equal(retryDelay(-1), 3000)
 })
 
 test('jid for sending', () => {

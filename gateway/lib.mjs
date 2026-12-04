@@ -42,6 +42,12 @@ export function bearerOk (header, token) {
   return given.length === want.length && timingSafeEqual(given, want)
 }
 
+// Wait before reconnect number `failures` (0 = first) in a row that WhatsApp refused:
+// 3 s, doubling, at most 60 s, so a refusal that lasts days is not hammered every 3 s.
+export function retryDelay (failures) {
+  return Math.min(3000 * 2 ** Math.max(0, failures), 60_000)
+}
+
 // Digits -> a phone jid; a full jid (e.g. "…@lid") is used as given.
 export function toJid (to) {
   return to.includes('@') ? to : `${to.replace(/\D/g, '')}@s.whatsapp.net`
