@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { formatQty, formatRupiah } from "@/lib/format";
-import { ORDER_TYPE_LABEL, type OrderType } from "@/lib/types";
+import { useLang } from "@/lib/i18n";
+import { orderTypeLabel, type OrderType } from "@/lib/types";
 import { orderHeading, orderLabel, paymentLabel, serviceDateLabel, taxLineLabel, withSize } from "@/lib/pos";
 import { Wordmark } from "@/components/Wordmark";
 import { FormHint, missingText } from "@/components/FormHint";
@@ -53,6 +54,7 @@ export type Receipt = {
   business_instagram?: string | null;
   business_logo?: boolean; // till-12: the café prints its wordmark
   receipt_footer?: string | null; // till-12: the café's own closing line
+  language_preference?: string;
   parent_number?: string | null;
   order_no: string;
   service_date: string | null;
@@ -105,6 +107,7 @@ export function TransactionsView({
   onReversed: () => void;
   whatsappLive?: boolean;
 }) {
+  const { lang, isEn, t } = useLang();
   // till-5b: a customer who comes back for a receipt, on paper or as a QR.
   const [asking, setAsking] = useState<Receipt | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -126,10 +129,10 @@ export function TransactionsView({
         .then((page) => setRows(page.rows))
         .catch((e: unknown) => {
           setRows([]);
-          setError(e instanceof ApiError ? e.detail : "Tidak bisa memuat transaksi.");
+          setError(e instanceof ApiError ? e.detail : t("Tidak bisa memuat transaksi.", "Could not load transactions."));
         });
     },
-    [token]
+    [token, t]
   );
   useEffect(() => {
     const id = setTimeout(() => load(query), query ? 250 : 0);
@@ -145,7 +148,7 @@ export function TransactionsView({
       setNote("");
       setRestock(true);
     } catch (e) {
-      setError(e instanceof ApiError ? e.detail : "Tidak bisa membuka struk.");
+      setError(e instanceof ApiError ? e.detail : t("Tidak bisa membuka struk.", "Could not open receipt."));
     }
   }
 
@@ -165,14 +168,14 @@ export function TransactionsView({
       onReversed();
       load(query);
     } catch (e) {
-      setError(e instanceof ApiError ? e.detail : "Gagal memproses — coba lagi.");
+      setError(e instanceof ApiError ? e.detail : t("Gagal memproses — coba lagi.", "Could not process — please try again."));
     } finally {
       setBusy(false);
     }
   }
 
   const time = (iso: string) =>
-    new Date(iso).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
+    new Date(iso).toLocaleTimeString(isEn ? "en-GB" : "id-ID", { hour: "2-digit", minute: "2-digit", hour12: false });
 
   return (
     <div>
@@ -183,18 +186,18 @@ export function TransactionsView({
           <div className="-ml-2 flex items-center gap-2">
             <button
               onClick={() => setOpen(null)}
-              aria-label="Kembali ke daftar transaksi"
-              title="Kembali ke daftar transaksi"
+              aria-label={t("Kembali ke daftar transaksi", "Back to transactions")}
+              title={t("Kembali ke daftar transaksi", "Back to transactions")}
               className="icon-btn ink-soft h-11 w-11 shrink-0 rounded-full"
             >
               <IconChevronLeft className="h-5 w-5" />
             </button>
             <div className="min-w-0 flex-1">
-              <h1 className="truncate text-[21px] font-semibold tracking-[-0.02em]">{orderLabel(open)}</h1>
+              <h1 className="truncate text-[21px] font-semibold tracking-[-0.02em]">{orderLabel(open, lang)}</h1>
               <p className="ink-soft truncate text-[13px] tabular-nums">
                 {time(open.sold_at)}
                 {open.staff_name ? ` · ${open.staff_name}` : ""}
-                {open.customer_name ? ` · untuk ${open.customer_name}` : ""}
+                {open.customer_name ? ` · ${t("untuk", "for")} ${open.customer_name}` : ""}
                 <span className="ink-faint"> · Ref {open.number}</span>
               </p>
             </div>
@@ -202,10 +205,12 @@ export function TransactionsView({
           </div>
         ) : (
           <div>
-            <h1 className="text-[21px] font-semibold tracking-[-0.02em]">Riwayat transaksi hari ini</h1>
+            <h1 className="text-[21px] font-semibold tracking-[-0.02em]">{t("Riwayat transaksi hari ini", "Today's transactions")}</h1>
             <p className="ink-soft mt-0.5 text-sm">
-              Salah pencet setelah dibayar? Buka transaksinya, lalu batalkan atau kembalikan. Perlu PIN pemilik atau
-              manajer. Pesanan yang belum dibayar dibatalkan dari Pesanan aktif.
+              {t(
+                "Salah pencet setelah dibayar? Buka transaksinya, lalu batalkan atau kembalikan. Perlu PIN pemilik atau manajer. Pesanan yang belum dibayar dibatalkan dari Pesanan aktif.",
+                "Mistake after payment? Open the transaction to void or refund it with an owner or manager PIN. Unpaid orders are cancelled from Active orders."
+              )}
             </p>
           </div>
         )}
@@ -220,18 +225,18 @@ export function TransactionsView({
               style={{ background: "var(--good-bg)", color: "var(--good)" }}
             >
               <p className="text-lg font-bold">
-                {done.result.status === "voided" ? "Transaksi dibatalkan" : "Uang dikembalikan"}
+                {done.result.status === "voided" ? t("Transaksi dibatalkan", "Transaction voided") : t("Uang dikembalikan", "Payment refunded")}
               </p>
               <p className="text-sm">
-                {orderLabel(done.receipt)} · #{done.receipt.number} · {formatRupiah(done.receipt.total)}
+                {orderLabel(done.receipt, lang)} · #{done.receipt.number} · {formatRupiah(done.receipt.total)}
                 {done.result.reversing_lines.some((l) => l.stock_after !== null)
-                  ? " · stok sudah dikembalikan"
-                  : " · stok tidak dikembalikan"}
+                  ? t(" · stok sudah dikembalikan", " · stock returned")
+                  : t(" · stok tidak dikembalikan", " · stock not returned")}
               </p>
             </div>
             <div className="mt-4 flex gap-3">
               <button onClick={() => setPrinting(done.receipt)} className="btn-quiet flex-1 py-3">
-                <IconPrinter className="h-[18px] w-[18px]" /> Cetak struk
+                <IconPrinter className="h-[18px] w-[18px]" /> {t("Cetak struk", "Print receipt")}
               </button>
               <button
                 onClick={() => {
@@ -240,7 +245,7 @@ export function TransactionsView({
                 }}
                 className="btn-accent flex-1 py-3"
               >
-                Selesai
+                {t("Selesai", "Done")}
               </button>
             </div>
           </div>
@@ -270,14 +275,15 @@ export function TransactionsView({
                 }}
                 className="btn-quiet mt-3 w-full py-3 text-sm"
               >
-                Struk pelanggan — kertas atau QR
+                {t("Struk pelanggan — kertas atau QR", "Customer receipt — paper or QR")}
               </button>
             )}
             {notice && <p className="notice notice-good mt-3 text-sm">{notice}</p>}
             {open.status !== "completed" ? (
               <p className="surface-inset rounded-2xl mt-4 px-4 py-6 text-center text-sm">
-                Transaksi ini {open.status === "voided" ? "sudah dibatalkan" : "sudah dikembalikan"} —
-                tidak bisa dibalik lagi.
+                {isEn
+                  ? `This transaction has already been ${open.status === "voided" ? "voided" : "refunded"} and cannot be reversed again.`
+                  : `Transaksi ini ${open.status === "voided" ? "sudah dibatalkan" : "sudah dikembalikan"} — tidak bisa dibalik lagi.`}
               </p>
             ) : (
               <>
@@ -286,15 +292,19 @@ export function TransactionsView({
                     onClick={() => setMode("void")}
                     className={`rounded-2xl px-4 py-3 text-sm font-semibold ${mode === "void" ? "btn-accent" : "btn-quiet"}`}
                   >
-                    Batalkan
-                    <span className="ink-faint block text-[11px] font-normal">salah pencet, barang belum diambil</span>
+                    {t("Batalkan", "Void")}
+                    <span className="ink-faint block text-[11px] font-normal">
+                      {t("salah pencet, barang belum diambil", "wrong entry, items not handed out")}
+                    </span>
                   </button>
                   <button
                     onClick={() => setMode("refund")}
                     className={`rounded-2xl px-4 py-3 text-sm font-semibold ${mode === "refund" ? "btn-accent" : "btn-quiet"}`}
                   >
-                    Kembalikan
-                    <span className="ink-faint block text-[11px] font-normal">uang dikembalikan ke pembeli</span>
+                    {t("Kembalikan", "Refund")}
+                    <span className="ink-faint block text-[11px] font-normal">
+                      {t("uang dikembalikan ke pembeli", "money returned to customer")}
+                    </span>
                   </button>
                 </div>
 
@@ -303,9 +313,9 @@ export function TransactionsView({
                     {mode === "refund" && (
                       <label className="surface-inset rounded-2xl flex items-center justify-between gap-3 rounded-2xl px-4 py-3 text-sm">
                         <span>
-                          Barang kembali ke stok
+                          {t("Barang kembali ke stok", "Return items to stock")}
                           <span className="ink-faint block text-[11px]">
-                            matikan kalau barangnya sudah terpakai, tumpah, atau dibuang
+                            {t("matikan kalau barangnya sudah terpakai, tumpah, atau dibuang", "turn off if already consumed, spilled, or discarded")}
                           </span>
                         </span>
                         <input
@@ -317,16 +327,16 @@ export function TransactionsView({
                       </label>
                     )}
                     <label className="block">
-                      <span className="ink-soft text-[13px] font-medium">Alasan</span>
+                      <span className="ink-soft text-[13px] font-medium">{t("Alasan", "Reason")}</span>
                       <input
                         value={note}
                         onChange={(e) => setNote(e.target.value.slice(0, 200))}
                         className="field mt-1 w-full text-sm"
-                        placeholder="cth. salah pencet menu" aria-required="true"
+                        placeholder={t("cth. salah pencet menu", "e.g. wrong item tapped")} aria-required="true"
                       />
                     </label>
                     <label className="block">
-                      <span className="ink-soft text-[13px] font-medium">PIN pemilik / manajer</span>
+                      <span className="ink-soft text-[13px] font-medium">{t("PIN pemilik / manajer", "Owner / manager PIN")}</span>
                       <input
                         type="password"
                         inputMode="numeric"
@@ -342,12 +352,18 @@ export function TransactionsView({
                       className="btn-accent w-full py-3.5 text-lg"
                     >
                       {busy
-                        ? "Memproses…"
+                        ? t("Memproses…", "Processing…")
                         : mode === "void"
-                          ? `Batalkan ${orderLabel(open)}`
-                          : `Kembalikan ${formatRupiah(open.total)}`}
+                          ? `${t("Batalkan", "Void")} ${orderLabel(open, lang)}`
+                          : `${t("Kembalikan", "Refund")} ${formatRupiah(open.total)}`}
                     </button>
-                    <FormHint missing={missingText("Isi", [!note.trim() && "alasan", pin.length < 4 && "PIN pemilik atau manajer"])} />
+                    <FormHint
+                      missing={missingText(
+                        t("Isi", "Enter"),
+                        [!note.trim() && t("alasan", "reason"), pin.length < 4 && t("PIN pemilik atau manajer", "owner or manager PIN")],
+                        lang
+                      )}
+                    />
                   </div>
                 )}
               </>
@@ -360,13 +376,15 @@ export function TransactionsView({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               className="field w-full py-3 text-sm"
-              placeholder="Cari nomor pesanan (042) atau nomor struk"
+              placeholder={t("Cari nomor pesanan (042) atau nomor struk", "Search order number (042) or receipt number")}
             />
             {rows === null ? (
-              <p className="surface-inset rounded-2xl mt-4 px-4 py-6 text-center text-sm">Memuat…</p>
+              <p className="surface-inset rounded-2xl mt-4 px-4 py-6 text-center text-sm">{t("Memuat…", "Loading…")}</p>
             ) : rows.length === 0 ? (
               <p className="surface-inset rounded-2xl mt-4 px-4 py-6 text-center text-sm">
-                {query ? "Nomor struk itu tidak ada hari ini." : "Belum ada transaksi hari ini."}
+                {query
+                  ? t("Nomor struk itu tidak ada hari ini.", "No matching receipt found today.")
+                  : t("Belum ada transaksi hari ini.", "No transactions today yet.")}
               </p>
             ) : (
               <ul className="mt-4 space-y-2">
@@ -378,17 +396,17 @@ export function TransactionsView({
                     >
                       <div className="min-w-0">
                         <p className="font-bold tracking-tight">
-                          {row.order_no ? `Pesanan ${row.order_no}` : `#${row.number}`}
+                          {row.order_no ? `${t("Pesanan", "Order")} ${row.order_no}` : `#${row.number}`}
                           {row.order_no && <span className="ink-faint font-normal"> · #{row.number}</span>}
                           {row.status !== "completed" && (
                             <span className="ink-faint font-normal">
                               {" "}
-                              · {row.status === "voided" ? "dibatalkan" : "dikembalikan"}
+                              · {row.status === "voided" ? t("dibatalkan", "voided") : t("dikembalikan", "refunded")}
                             </span>
                           )}
                         </p>
                         <p className="ink-soft text-xs">
-                          {time(row.sold_at)} · {row.line_count} item
+                          {time(row.sold_at)} · {row.line_count} {isEn ? (row.line_count === 1 ? "item" : "items") : "item"}
                           {row.staff_name ? ` · ${row.staff_name}` : ""}
                         </p>
                       </div>
@@ -406,7 +424,7 @@ export function TransactionsView({
         <ReceiptChoiceSheet
           orderId={asking.order_id}
           token={token}
-          title={orderLabel(asking)}
+          title={orderLabel(asking, lang)}
           amount={asking.total}
           change={0}
           whatsappLive={whatsappLive}
@@ -423,10 +441,12 @@ export function TransactionsView({
 
 
 export function ReceiptSheet({ receipt, onClose }: { receipt: Receipt; onClose: () => void }) {
-  const when = new Date(receipt.sold_at).toLocaleString("id-ID", {
-    day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
+  const { lang, isEn, t } = useLang();
+  const when = new Date(receipt.sold_at).toLocaleString(isEn ? "en-GB" : "id-ID", {
+    day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
   });
   const contact = [receipt.business_phone, receipt.business_instagram ? `IG ${receipt.business_instagram}` : null].filter(Boolean).join(" · ");
+  const head = orderHeading(receipt, lang);
   return (
     <div className="sheet-scrim z-[60] items-center p-6 print:bg-transparent print:backdrop-blur-none" onClick={onClose}>
       <style>{`@media print { body * { visibility: hidden; } #receipt, #receipt * { visibility: visible; } #receipt { position: absolute; left: 0; top: 0; width: 80mm; box-shadow: none; border-radius: 0; } }`}</style>
@@ -444,16 +464,16 @@ export function ReceiptSheet({ receipt, onClose }: { receipt: Receipt; onClose: 
         {receipt.business_address && <p className="mt-1 text-center">{receipt.business_address}</p>}
         {contact && <p className="text-center">{contact}</p>}
         <hr className="my-2 h-[5px] border-x-0 border-y border-solid border-black" />
-        <p className="text-center text-2xl font-bold">{orderHeading(receipt).main}</p>
-        {orderHeading(receipt).sub && <p className="text-center font-bold">{orderHeading(receipt).sub}</p>}
+        <p className="text-center text-2xl font-bold">{head.main}</p>
+        {head.sub && <p className="text-center font-bold">{head.sub}</p>}
         <hr className="my-2 h-[5px] border-x-0 border-y border-solid border-black" />
-        <Kv label="Tanggal" value={when} />
-        <Kv label="Jenis" value={ORDER_TYPE_LABEL[receipt.order_type as OrderType] ?? receipt.order_type} />
-        {receipt.staff_name && <Kv label="Kasir" value={receipt.staff_name} />}
-        {receipt.customer_name && <Kv label="Pelanggan" value={receipt.customer_name} />}
+        <Kv label={t("Tanggal", "Date")} value={when} />
+        <Kv label={t("Jenis", "Type")} value={orderTypeLabel(receipt.order_type as OrderType, lang)} />
+        {receipt.staff_name && <Kv label={t("Kasir", "Cashier")} value={receipt.staff_name} />}
+        {receipt.customer_name && <Kv label={t("Pelanggan", "Customer")} value={receipt.customer_name} />}
         {receipt.delivery_address && <p>{receipt.delivery_address}</p>}
         {receipt.status !== "completed" && (
-          <p className="text-center font-bold">{receipt.status === "voided" ? "DIBATALKAN" : "DIKEMBALIKAN"}</p>
+          <p className="text-center font-bold">{receipt.status === "voided" ? t("DIBATALKAN", "VOIDED") : t("DIKEMBALIKAN", "REFUNDED")}</p>
         )}
         <hr className="my-2 border-dashed border-black" />
         {receipt.lines.map((l, i) => (
@@ -478,7 +498,7 @@ export function ReceiptSheet({ receipt, onClose }: { receipt: Receipt; onClose: 
           </div>
         ))}
         <hr className="my-2 border-dashed border-black" />
-        <Kv label="Total item" value={formatQty(receipt.lines.reduce((n, l) => n + Math.max(0, Number(l.quantity)), 0))} />
+        <Kv label={t("Total item", "Total items")} value={formatQty(receipt.lines.reduce((n, l) => n + Math.max(0, Number(l.quantity)), 0))} />
         {(Number(receipt.discount_total) > 0 ||
           Number(receipt.promo_total) > 0 ||
           Number(receipt.voucher_total) > 0 ||
@@ -493,7 +513,7 @@ export function ReceiptSheet({ receipt, onClose }: { receipt: Receipt; onClose: 
             </div>
             {Number(receipt.discount_total) > 0 && (
               <div className="flex justify-between">
-                <span>Diskon</span>
+                <span>{t("Diskon", "Discount")}</span>
                 <span>-{formatRupiah(receipt.discount_total)}</span>
               </div>
             )}
@@ -517,19 +537,19 @@ export function ReceiptSheet({ receipt, onClose }: { receipt: Receipt; onClose: 
             )}
             {Number(receipt.delivery_fee) > 0 && (
               <div className="flex justify-between">
-                <span>Ongkos kirim</span>
+                <span>{t("Ongkos kirim", "Delivery fee")}</span>
                 <span>{formatRupiah(receipt.delivery_fee)}</span>
               </div>
             )}
             {Number(receipt.tax_total) > 0 && (
               <div className="flex justify-between">
-                <span>{taxLineLabel(receipt.tax_label, receipt.tax_rate, receipt.tax_inclusive)}</span>
+                <span>{taxLineLabel(receipt.tax_label, receipt.tax_rate, receipt.tax_inclusive, lang)}</span>
                 <span>{formatRupiah(receipt.tax_total)}</span>
               </div>
             )}
             {Number(receipt.rounding) !== 0 && (
               <div className="flex justify-between">
-                <span>Pembulatan</span>
+                <span>{t("Pembulatan", "Rounding")}</span>
                 <span>
                   {Number(receipt.rounding) < 0 ? "-" : ""}
                   {formatRupiah(Math.abs(Number(receipt.rounding)))}
@@ -549,17 +569,17 @@ export function ReceiptSheet({ receipt, onClose }: { receipt: Receipt; onClose: 
           .map((p, i) => (
             <div key={i}>
               <div className="flex justify-between">
-                <span>{paymentLabel(p)}</span>
+                <span>{paymentLabel(p, lang)}</span>
                 <span>{formatRupiah(p.amount)}</span>
               </div>
               {p.method === "cash" && p.tendered && Number(p.tendered) > Number(p.amount) && (
                 <>
                   <div className="flex justify-between">
-                    <span>Diterima</span>
+                    <span>{t("Diterima", "Tendered")}</span>
                     <span>{formatRupiah(p.tendered)}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span>Kembali</span>
+                    <span>{t("Kembali", "Change")}</span>
                     <span>{formatRupiah(Number(p.tendered) - Number(p.amount))}</span>
                   </div>
                 </>
@@ -568,25 +588,27 @@ export function ReceiptSheet({ receipt, onClose }: { receipt: Receipt; onClose: 
           ))}
         {(receipt.points_earned > 0 || receipt.points_redeemed > 0) && (
           <p className="mt-2 text-center text-[11px]">
-            {receipt.points_redeemed > 0 ? `Poin dipakai: ${receipt.points_redeemed}` : ""}
+            {receipt.points_redeemed > 0 ? `${t("Poin dipakai", "Points redeemed")}: ${receipt.points_redeemed}` : ""}
             {receipt.points_redeemed > 0 && receipt.points_earned > 0 ? " · " : ""}
-            {receipt.points_earned > 0 ? `Poin didapat: +${receipt.points_earned}` : ""}
+            {receipt.points_earned > 0 ? `${t("Poin didapat", "Points earned")}: +${receipt.points_earned}` : ""}
           </p>
         )}
         <hr className="my-3 border-dashed border-black" />
-        {receipt.order_type !== "dine_in" && <p className="text-center">Sebutkan nomor pesanan saat mengambil.</p>}
+        {receipt.order_type !== "dine_in" && (
+          <p className="text-center">{t("Sebutkan nomor pesanan saat mengambil.", "Give your order number at pickup.")}</p>
+        )}
         {receipt.receipt_footer && <p className="text-center">{receipt.receipt_footer}</p>}
-        <p className="text-center font-bold">Terima kasih!</p>
+        <p className="text-center font-bold">{t("Terima kasih!", "Thank you!")}</p>
         <p className="text-center text-[11px]">
           Ref {receipt.number}
-          {receipt.service_date ? ` · ${serviceDateLabel(receipt.service_date)}` : ""}
+          {receipt.service_date ? ` · ${serviceDateLabel(receipt.service_date, lang)}` : ""}
         </p>
         <div className="mt-4 flex gap-2 print:hidden">
           <button onClick={() => window.print()} className="btn-accent flex-1 py-2 text-sm">
-            Cetak
+            {t("Cetak", "Print")}
           </button>
           <button onClick={onClose} className="btn-quiet flex-1 py-2 text-sm">
-            Tutup
+            {t("Tutup", "Close")}
           </button>
         </div>
       </div>

@@ -6,6 +6,8 @@
 // gaps (`require_explicit_choices`, `_resolve_modifiers`), so this module only
 // decides what to ask and how to explain what is still missing.
 
+import { getActiveLang, type Lang } from "@/lib/i18n";
+
 export type Variant = { id: string; name: string; sell_price: string; is_default: boolean };
 export type Modifier = { id: string; name: string; price_delta: string; is_default: boolean };
 export type ModifierGroup = {
@@ -74,21 +76,24 @@ export function selectedModifiers(p: Product, sel: Selection): Modifier[] {
 }
 
 /** Lower-case names of what still needs an answer, in the order shown. */
-export function missingChoices(p: Product, sel: Selection): string[] {
+export function missingChoices(p: Product, sel: Selection, lang: Lang = getActiveLang()): string[] {
+  const locale = lang === "en" ? "en-US" : "id-ID";
   const missing: string[] = [];
-  if (hasSizeChoice(p) && !selectedVariant(p, sel)) missing.push("ukuran");
+  if (hasSizeChoice(p) && !selectedVariant(p, sel)) missing.push(lang === "en" ? "size" : "ukuran");
   for (const g of p.modifier_groups) {
     const { min } = groupRule(g);
-    if ((sel.chosen[g.id]?.length ?? 0) < min) missing.push(g.name.toLocaleLowerCase("id-ID"));
+    if ((sel.chosen[g.id]?.length ?? 0) < min) missing.push(g.name.toLocaleLowerCase(locale));
   }
   return missing;
 }
 
-/** "Pilih ukuran dan suhu" · "Pilih ukuran, suhu, dan gula". */
-export function missingMessage(missing: string[]): string | null {
+/** "Pilih ukuran dan suhu" · "Select size and temperature". */
+export function missingMessage(missing: string[], lang: Lang = getActiveLang()): string | null {
   if (missing.length === 0) return null;
-  if (missing.length === 1) return `Pilih ${missing[0]}`;
-  return `Pilih ${missing.slice(0, -1).join(", ")}${missing.length > 2 ? "," : ""} dan ${missing[missing.length - 1]}`;
+  const verb = lang === "en" ? "Select" : "Pilih";
+  const conj = lang === "en" ? "and" : "dan";
+  if (missing.length === 1) return `${verb} ${missing[0]}`;
+  return `${verb} ${missing.slice(0, -1).join(", ")}${missing.length > 2 ? "," : ""} ${conj} ${missing[missing.length - 1]}`;
 }
 
 /** Tap a modifier. Single-select replaces; tapping the chosen one again clears

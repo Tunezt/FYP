@@ -3209,3 +3209,16 @@ Entries below follow roadmap §6. One task per commit, `[<task-id>] <description
 - Added the live per-business Language selector (`Bahasa Indonesia` / `English`) in Settings -> Business profile saving `language_preference` via `PATCH /api/business` and switching UI language immediately.
 - `BrandMark` renders a clean typographic header for non-Poernama businesses (e.g. `Sunbrew Cafe`) while keeping Poernama's SVG wordmark intact.
 **Deviation:** none. **Next:** en-mode-4 (Staff POS tablet, kitchen display, QR e-menu, and digital receipt English mode).
+
+
+### [en-mode-4] English mode for POS tablet, kitchen display, QR e-menu, and digital receipt
+**Date:** 2026-12-08
+**Status:** done
+**Changed:** frontend/lib/i18n.tsx, frontend/lib/pos.ts, frontend/lib/choices.ts, frontend/components/ProductPicker.tsx, frontend/components/pos/StaffDoor.tsx, frontend/components/pos/Till.tsx, frontend/components/pos/OrderPanel.tsx, frontend/components/pos/ActiveOrders.tsx, frontend/components/pos/PrintDocument.tsx, frontend/components/pos/PrintQueue.tsx, frontend/components/pos/ReceiptChoice.tsx, frontend/components/pos/Receipts.tsx, frontend/components/pos/SellScreen.tsx, frontend/app/kasir/page.tsx, frontend/app/pos/[businessToken]/page.tsx, frontend/app/kitchen/[businessToken]/page.tsx, frontend/app/menu/[token]/page.tsx, frontend/app/struk/[code]/page.tsx
+**Gates:** alembic up / down -1 / up ok (0053); seed ok (5 alerts); pytest 1040 passed, 0 failed, 0 skipped; frontend `npm run build` ok (18/18 pages); `impeccable detect --json` 0 findings on all 15 changed UI files.
+**Notes:**
+- Localized all POS helper labels (`printKindLabel`, `prepLabel`, `sourceLabel`, `serviceLabel`, `serviceHint`, `paymentLabel`, `orderHeading`, `orderLabel`, `taxLineLabel`, `serviceDateLabel`, `waitLabel`, `clockTime`, `lineSummary`), choice validation messages, and `ProductPicker`.
+- Localized staff door (`StaffDoor`, `Till`, `/kasir` pairing setup with `ID`/`EN` toggle, `/pos/[businessToken]`), POS counter (`SellScreen`, `OrderPanel`, `ActiveOrders`, `Receipts`, `ReceiptChoice`, `PrintQueue`, thermal `PrintDocument`), kitchen display (`/kitchen/[businessToken]`), QR self-order menu (`/menu/[token]`), and public digital receipt (`/struk/[code]`).
+- Synced `business.language_preference` automatically on POS pairing, `/pos/config`, kitchen board, QR menu, and digital receipt loads; updated `document.title` per surface and used `BrandMark` so non-Poernama cafes never display the Poernama wordmark.
+- Left `/print/agent/*` transport (`backend/app/api/printing.py`) and `bridge/` untouched per owner rule, mapping print job labels client-side in `PrintQueue`.
+**Deviation:** none. **Next:** en-mode-5 (Address all findings from blind non-maker English mode audit).

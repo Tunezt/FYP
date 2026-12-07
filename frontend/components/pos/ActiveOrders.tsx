@@ -3,14 +3,15 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { IconAlert, IconChevronRight, IconClose, IconLock, IconNote } from "@/components/icons";
 import { formatRupiah } from "@/lib/format";
+import { useLang } from "@/lib/i18n";
 import { FormHint } from "@/components/FormHint";
 import {
   isTableBill,
   needsSending,
   orderHeading,
   serviceDateLabel,
-  SERVICE_LABEL,
-  SOURCE_LABEL,
+  serviceLabel,
+  sourceLabel,
   clockTime,
   lineSummary,
   minutesSince,
@@ -21,11 +22,17 @@ import {
 
 type Filter = "all" | "send" | "tables" | "counter";
 
-const FILTERS: { id: Filter; label: string }[] = [
+const FILTERS_ID: { id: Filter; label: string }[] = [
   { id: "all", label: "Semua" },
   { id: "send", label: "Perlu dikirim" },
   { id: "tables", label: "Meja" },
   { id: "counter", label: "Bawa pulang" },
+];
+const FILTERS_EN: { id: Filter; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "send", label: "To send" },
+  { id: "tables", label: "Tables" },
+  { id: "counter", label: "Takeaway" },
 ];
 
 const matches = (o: ActiveOrder, f: Filter) =>
@@ -61,6 +68,8 @@ export function ActiveOrders({
   /** prt-4: the order's paper, with recovery. */
   printSlot?: (o: ActiveOrder) => ReactNode;
 }) {
+  const { isEn, t } = useLang();
+  const filters = isEn ? FILTERS_EN : FILTERS_ID;
   const [filter, setFilter] = useState<Filter>("all");
   const [selected, setSelected] = useState<string | null>(null);
   const [, tick] = useState(0);
@@ -72,7 +81,7 @@ export function ActiveOrders({
   const open = useMemo(() => (orders ?? []).filter((o) => o.payment === "unpaid"), [orders]);
   const counts = useMemo(() => {
     const c: Record<Filter, number> = { all: 0, send: 0, tables: 0, counter: 0 };
-    for (const o of open) for (const f of FILTERS) if (matches(o, f.id)) c[f.id] += 1;
+    for (const o of open) for (const f of FILTERS_ID) if (matches(o, f.id)) c[f.id] += 1;
     return c;
   }, [open]);
   const shown = open.filter((o) => matches(o, filter));
@@ -82,8 +91,8 @@ export function ActiveOrders({
     <div className="grid min-h-0 gap-5 lg:grid-cols-[minmax(0,1fr)_400px]">
       <div className="min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="segmented max-w-full overflow-x-auto" role="tablist" aria-label="Saring pesanan">
-            {FILTERS.map((f) => (
+          <div className="segmented max-w-full overflow-x-auto" role="tablist" aria-label={t("Saring pesanan", "Filter orders")}>
+            {filters.map((f) => (
               <button
                 key={f.id}
                 role="tab"
@@ -107,10 +116,10 @@ export function ActiveOrders({
         {orders === null ? (
           error ? (
             <div className="glass-card mt-4 px-6 py-10 text-center">
-              <p className="text-[17px] font-semibold">Pesanan belum bisa dimuat</p>
+              <p className="text-[17px] font-semibold">{t("Pesanan belum bisa dimuat", "Could not load orders")}</p>
               <p className="ink-soft mt-1 text-sm">{error}</p>
               <button onClick={onRetry} className="btn-quiet mt-4 px-5 py-2.5 text-sm">
-                Coba lagi
+                {t("Coba lagi", "Try again")}
               </button>
             </div>
           ) : (
@@ -123,10 +132,22 @@ export function ActiveOrders({
         ) : shown.length === 0 ? (
           <div className="mt-4 rounded-3xl px-6 py-12 text-center" style={{ boxShadow: "inset 0 0 0 1px var(--hairline)" }}>
             <p className="text-[17px] font-semibold">
-              {filter === "all" ? "Tidak ada pesanan yang belum dibayar" : filter === "send" ? "Semua sudah dikirim" : `Tidak ada pesanan ${FILTERS.find((f) => f.id === filter)!.label.toLowerCase()}`}
+              {filter === "all"
+                ? t("Tidak ada pesanan yang belum dibayar", "No unpaid orders")
+                : filter === "send"
+                  ? t("Semua sudah dikirim", "Everything has been sent")
+                  : t(
+                      `Tidak ada pesanan ${filters.find((f) => f.id === filter)!.label.toLowerCase()}`,
+                      `No ${filters.find((f) => f.id === filter)!.label.toLowerCase()} orders`
+                    )}
             </p>
             <p className="ink-soft mt-1 text-sm">
-              {filter === "all" ? "Tagihan meja, pesanan yang disimpan, dan pesanan QR muncul di sini sampai dibayar." : "Ganti saringan untuk melihat pesanan lain."}
+              {filter === "all"
+                ? t(
+                    "Tagihan meja, pesanan yang disimpan, dan pesanan QR muncul di sini sampai dibayar.",
+                    "Open table bills, held orders, and QR orders stay here until paid."
+                  )
+                : t("Ganti saringan untuk melihat pesanan lain.", "Switch filters to view other orders.")}
             </p>
           </div>
         ) : (
@@ -147,8 +168,8 @@ export function ActiveOrders({
             <OrderDetail order={current} busy={busyId === current.id} actions={actions} onClose={() => setSelected(null)} printSlot={printSlot} />
           ) : (
             <div className="px-6 py-16 text-center">
-              <p className="text-[15px] font-medium">Pilih pesanan</p>
-              <p className="ink-soft mt-1 text-sm">Rincian dan tindakan berikutnya muncul di sini.</p>
+              <p className="text-[15px] font-medium">{t("Pilih pesanan", "Select an order")}</p>
+              <p className="ink-soft mt-1 text-sm">{t("Rincian dan tindakan berikutnya muncul di sini.", "Details and next actions appear here.")}</p>
             </div>
           )}
         </div>
@@ -167,20 +188,21 @@ export function ActiveOrders({
 }
 
 export function SyncStatus({ stale, error, onRetry }: { stale: boolean; error: string | null; onRetry: () => void }) {
+  const { t } = useLang();
   if (!error && !stale) {
     return (
       <span className="ink-faint flex items-center gap-1.5 text-[13px]" role="status">
-        <span className="h-2 w-2 rounded-full" style={{ background: "var(--good)" }} /> Tersambung
+        <span className="h-2 w-2 rounded-full" style={{ background: "var(--good)" }} /> {t("Tersambung", "Connected")}
       </span>
     );
   }
   return (
     <span className="flex items-center gap-2 text-[13px] font-medium" role="status" style={{ color: "var(--warn)" }}>
       <span className="h-2 w-2 rounded-full" style={{ background: "var(--warn)" }} />
-      {error ? "Koneksi terputus · data mungkin tidak terbaru" : "Memperbarui…"}
+      {error ? t("Koneksi terputus · data mungkin tidak terbaru", "Connection lost · data may be outdated") : t("Memperbarui…", "Updating…")}
       {error && (
         <button onClick={onRetry} className="rounded-lg px-2 py-1 text-[13px] underline underline-offset-2">
-          Coba lagi
+          {t("Coba lagi", "Retry")}
         </button>
       )}
     </span>
@@ -188,26 +210,29 @@ export function SyncStatus({ stale, error, onRetry }: { stale: boolean; error: s
 }
 
 function StateBadges({ o }: { o: ActiveOrder }) {
+  const { isEn, t } = useLang();
   const fromGuest = o.lines.some((l) => l.from_guest && !l.sent_batch);
   const items = o.lines.filter((l) => !l.sent_batch).reduce((n, l) => n + Number(l.quantity), 0);
   return (
     <>
       {needsSending(o) ? (
         <span className="pill-warn">
-          {fromGuest ? "Pesanan QR · " : ""}Perlu dikirim · {items} item
+          {fromGuest ? t("Pesanan QR · ", "QR order · ") : ""}
+          {t("Perlu dikirim", "To send")} · {items} {isEn ? (items === 1 ? "item" : "items") : "item"}
         </span>
       ) : isTableBill(o) ? (
-        <span className="pill-quiet">Terkirim{o.sent_batches > 1 ? ` · ${o.sent_batches}×` : ""}</span>
+        <span className="pill-quiet">{t("Terkirim", "Sent")}{o.sent_batches > 1 ? ` · ${o.sent_batches}×` : ""}</span>
       ) : null}
-      <span className="pill-quiet">Belum dibayar</span>
-      {o.price_changes.length > 0 && <span className="pill-warn">Harga berubah</span>}
+      <span className="pill-quiet">{t("Belum dibayar", "Unpaid")}</span>
+      {o.price_changes.length > 0 && <span className="pill-warn">{t("Harga berubah", "Price changed")}</span>}
     </>
   );
 }
 
 function OrderRow({ order: o, active, onOpen }: { order: ActiveOrder; active: boolean; onOpen: () => void }) {
+  const { lang } = useLang();
   const waited = minutesSince(o.placed_at);
-  const head = orderHeading(o);
+  const head = orderHeading(o, lang);
   return (
     <button
       onClick={onOpen}
@@ -218,16 +243,16 @@ function OrderRow({ order: o, active, onOpen }: { order: ActiveOrder; active: bo
         <p className="whitespace-nowrap text-[17px] font-semibold leading-tight tabular-nums tracking-[-0.015em]">{head.main}</p>
         {head.sub && <p className="ink-soft text-[13px] font-medium tabular-nums">{head.sub}</p>}
         <p className="mt-0.5 flex items-center gap-1">
-          <span className="pill-quiet">{SOURCE_LABEL[o.source]}</span>
-          {o.previous_day && <span className="pill-warn">{serviceDateLabel(o.service_date)}</span>}
+          <span className="pill-quiet">{sourceLabel(o.source, lang)}</span>
+          {o.previous_day && <span className="pill-warn">{serviceDateLabel(o.service_date, lang)}</span>}
         </p>
       </div>
       <div className="min-w-0 flex-1">
         <p className="truncate text-[15px] font-medium">
-          {o.guest_name || SERVICE_LABEL[o.order_type] || o.order_type}
-          {o.guest_name ? <span className="ink-soft font-normal"> · {SERVICE_LABEL[o.order_type] ?? o.order_type}</span> : null}
+          {o.guest_name || serviceLabel(o.order_type, lang)}
+          {o.guest_name ? <span className="ink-soft font-normal"> · {serviceLabel(o.order_type, lang)}</span> : null}
         </p>
-        <p className="ink-soft truncate text-[13px]">{lineSummary(o.lines)}</p>
+        <p className="ink-soft truncate text-[13px]">{lineSummary(o.lines, 2, lang)}</p>
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
           <StateBadges o={o} />
         </div>
@@ -235,7 +260,7 @@ function OrderRow({ order: o, active, onOpen }: { order: ActiveOrder; active: bo
       <div className="shrink-0 text-right">
         <p className="text-[15px] font-semibold tabular-nums">{formatRupiah(o.total)}</p>
         <p className="ink-faint text-xs tabular-nums">
-          {clockTime(o.placed_at)} · {waitLabel(waited)}
+          {clockTime(o.placed_at, lang)} · {waitLabel(waited, lang)}
         </p>
       </div>
       <span className="ink-faint row-chevron hidden sm:block">
@@ -280,18 +305,20 @@ function OrderDetail({
   onClose: () => void;
   printSlot?: (o: ActiveOrder) => ReactNode;
 }) {
+  const { lang, isEn, t } = useLang();
   const [cancelling, setCancelling] = useState(false);
   const [reason, setReason] = useState("");
   useEffect(() => {
     setCancelling(false);
     setReason("");
   }, [o.id]);
-  const head = orderHeading(o);
+  const head = orderHeading(o, lang);
   const unsent = o.lines.filter((l) => !l.sent_batch);
   const sent = o.lines.filter((l) => l.sent_batch);
   const batches = Array.from(new Set(sent.map((l) => l.sent_batch as number))).sort((a, b) => a - b);
   const table = isTableBill(o);
   const reasonNeeded = o.sent_batches > 0;
+  const unsentTotal = unsent.reduce((n, l) => n + Number(l.quantity), 0);
 
   return (
     <div className="px-5 pb-5 pt-4">
@@ -300,15 +327,16 @@ function OrderDetail({
           <p className="text-[28px] font-semibold leading-none tabular-nums tracking-[-0.025em]">{head.main}</p>
           {head.sub && <p className="mt-1 text-[15px] font-medium tabular-nums">{head.sub}</p>}
           <p className="ink-soft mt-1.5 text-[13px]">
-            {SOURCE_LABEL[o.source]} · {SERVICE_LABEL[o.order_type] ?? o.order_type}
+            {sourceLabel(o.source, lang)} · {serviceLabel(o.order_type, lang)}
             {o.guest_name ? ` · ${o.guest_name}` : ""}
-            {o.previous_day ? ` · dari ${serviceDateLabel(o.service_date)}` : ""}
+            {o.previous_day ? ` · ${t("dari", "from")} ${serviceDateLabel(o.service_date, lang)}` : ""}
           </p>
           <p className="ink-faint text-[13px] tabular-nums">
-            Dibuka {clockTime(o.placed_at)} · {waitLabel(minutesSince(o.placed_at))} lalu
+            {t("Dibuka", "Opened")} {clockTime(o.placed_at, lang)} · {waitLabel(minutesSince(o.placed_at), lang)}
+            {minutesSince(o.placed_at) >= 1 ? t(" lalu", " ago") : ""}
           </p>
         </div>
-        <button onClick={onClose} aria-label="Tutup rincian" className="icon-btn ink-soft -mr-2 h-10 w-10 shrink-0 rounded-full">
+        <button onClick={onClose} aria-label={t("Tutup rincian", "Close details")} className="icon-btn ink-soft -mr-2 h-10 w-10 shrink-0 rounded-full">
           <IconClose className="h-5 w-5" />
         </button>
       </div>
@@ -320,23 +348,23 @@ function OrderDetail({
       {o.price_changes.length > 0 && (
         <div className="notice notice-warn mt-4 text-sm" role="alert">
           <p className="flex items-center gap-1.5 font-semibold">
-            <IconAlert className="h-4 w-4" /> Harga berubah sejak dipesan
+            <IconAlert className="h-4 w-4" /> {t("Harga berubah sejak dipesan", "Prices changed since ordering")}
           </p>
           <ul className="mt-1 space-y-0.5">
             {o.price_changes.map((ch, i) => (
               <li key={i} className="tabular-nums">
-                {ch.name}: {ch.now === null ? "sudah tidak tersedia" : `${formatRupiah(ch.was ?? 0)} → ${formatRupiah(ch.now)}`}
+                {ch.name}: {ch.now === null ? t("sudah tidak tersedia", "no longer available") : `${formatRupiah(ch.was ?? 0)} → ${formatRupiah(ch.now)}`}
               </li>
             ))}
           </ul>
-          <p className="mt-1">Konfirmasi ke pelanggan, lalu perbarui sebelum dibayar.</p>
+          <p className="mt-1">{t("Konfirmasi ke pelanggan, lalu perbarui sebelum dibayar.", "Confirm with the customer, then update before payment.")}</p>
           {o.price_changes.every((ch) => ch.now !== null) ? (
             <button onClick={() => actions.reprice(o)} disabled={busy} className="btn-quiet mt-2 px-4 py-2 text-sm">
-              Perbarui ke harga sekarang
+              {t("Perbarui ke harga sekarang", "Update to current prices")}
             </button>
           ) : (
             <button onClick={() => actions.resume(o)} disabled={busy} className="btn-quiet mt-2 px-4 py-2 text-sm">
-              Ubah pesanan
+              {t("Ubah pesanan", "Edit order")}
             </button>
           )}
         </div>
@@ -345,7 +373,7 @@ function OrderDetail({
       {unsent.length > 0 && (
         <>
           <p className="mt-4 pb-1 text-[12px] font-semibold uppercase tracking-[0.04em]" style={table ? { color: "var(--warn)" } : undefined}>
-            {table ? "Belum dikirim" : "Pesanan"}
+            {table ? t("Belum dikirim", "Not sent yet") : t("Pesanan", "Order")}
           </p>
           <ul className="hairline-t">
             {unsent.map((l, i) => (
@@ -357,7 +385,7 @@ function OrderDetail({
       {batches.map((b) => (
         <div key={b}>
           <p className="ink-faint mt-4 flex items-center gap-1 pb-1 text-[12px] font-semibold uppercase tracking-[0.04em]">
-            <IconLock className="h-3 w-3" /> {b === 1 ? "Kiriman pertama" : `Tambahan ${b - 1}`}
+            <IconLock className="h-3 w-3" /> {b === 1 ? t("Kiriman pertama", "First batch") : t(`Tambahan ${b - 1}`, `Add-on ${b - 1}`)}
           </p>
           <ul className="hairline-t">
             {sent
@@ -370,7 +398,7 @@ function OrderDetail({
       ))}
       {o.cancelled_lines.length > 0 && (
         <div className="mt-4">
-          <p className="ink-faint pb-1 text-[12px] font-semibold uppercase tracking-[0.04em]">Dibatalkan</p>
+          <p className="ink-faint pb-1 text-[12px] font-semibold uppercase tracking-[0.04em]">{t("Dibatalkan", "Cancelled")}</p>
           <ul className="space-y-1">
             {o.cancelled_lines.map((c, i) => (
               <li key={i} className="ink-soft text-[13px]">
@@ -378,26 +406,26 @@ function OrderDetail({
                   {Number(c.quantity)}× {c.name}
                   {c.size ? ` · ${c.size}` : ""}
                 </span>{" "}
-                — {c.reason} · {clockTime(c.at)}
+                — {c.reason} · {clockTime(c.at, lang)}
               </li>
             ))}
           </ul>
         </div>
       )}
-      {o.note && <p className="ink-soft mt-2 text-sm">Catatan: {o.note}</p>}
+      {o.note && <p className="ink-soft mt-2 text-sm">{t("Catatan:", "Note:")} {o.note}</p>}
       {printSlot && o.print_jobs.length > 0 && printSlot(o)}
       <div className="mt-3 flex items-baseline justify-between">
-        <span className="ink-soft text-sm">{table ? "Total tagihan sementara" : "Total sementara"}</span>
+        <span className="ink-soft text-sm">{table ? t("Total tagihan sementara", "Estimated table bill") : t("Total sementara", "Estimated total")}</span>
         <span className="text-[22px] font-semibold tabular-nums">{formatRupiah(o.total)}</span>
       </div>
       {/* till-8: say plainly why it is not final — the price is taken at payment. */}
-      <p className="ink-faint text-right text-xs">Belum dibayar · dihitung ulang saat dibayar</p>
+      <p className="ink-faint text-right text-xs">{t("Belum dibayar · dihitung ulang saat dibayar", "Unpaid · recalculated at checkout")}</p>
 
       <div className="mt-4 space-y-2">
         {cancelling ? (
           <div className="surface-inset rounded-2xl p-3">
             <label className="text-sm font-medium" htmlFor={`cancel-${o.id}`}>
-              Alasan batal{reasonNeeded ? "" : " (opsional)"}
+              {t("Alasan batal", "Cancellation reason")}{reasonNeeded ? "" : t(" (opsional)", " (optional)")}
             </label>
             <input
               id={`cancel-${o.id}`}
@@ -405,16 +433,22 @@ function OrderDetail({
               value={reason}
               onChange={(e) => setReason(e.target.value.slice(0, 200))}
               className="field mt-1.5 text-sm"
-              placeholder="mis. tamu tidak jadi" aria-required={reasonNeeded}
+              placeholder={t("mis. tamu tidak jadi", "e.g. guest changed mind")} aria-required={reasonNeeded}
             />
             <p className="ink-soft mt-1.5 text-xs">
               {reasonNeeded
-                ? "Sebagian sudah dikirim: bar/dapur mendapat slip BATAL dengan alasan ini. Belum dibayar, jadi tidak ada stok atau uang yang dikembalikan."
-                : "Belum dibayar, jadi tidak ada stok atau uang yang dikembalikan."}
+                ? t(
+                    "Sebagian sudah dikirim: bar/dapur mendapat slip BATAL dengan alasan ini. Belum dibayar, jadi tidak ada stok atau uang yang dikembalikan.",
+                    "Some items were already sent: bar/kitchen gets a VOID slip with this reason. Unpaid, so no stock or cash is refunded."
+                  )
+                : t(
+                    "Belum dibayar, jadi tidak ada stok atau uang yang dikembalikan.",
+                    "Unpaid, so no stock or cash is refunded."
+                  )}
             </p>
             <div className="mt-2 flex gap-2">
               <button onClick={() => setCancelling(false)} className="btn-quiet flex-1 py-2.5 text-sm">
-                Kembali
+                {t("Kembali", "Back")}
               </button>
               <button
                 onClick={async () => {
@@ -423,35 +457,41 @@ function OrderDetail({
                 disabled={busy || (reasonNeeded && !reason.trim())}
                 className="btn-danger flex-1 py-2.5 text-sm"
               >
-                Batalkan pesanan
+                {t("Batalkan pesanan", "Cancel order")}
               </button>
             </div>
-            <FormHint missing={reasonNeeded && !reason.trim() ? "Tulis alasannya — bar/dapur membacanya di slip BATAL" : null} />
+            <FormHint
+              missing={
+                reasonNeeded && !reason.trim()
+                  ? t("Tulis alasannya — bar/dapur membacanya di slip BATAL", "Enter a reason — bar/kitchen sees it on the VOID slip")
+                  : null
+              }
+            />
           </div>
         ) : (
           <>
             {needsSending(o) ? (
               <>
                 <button onClick={() => void actions.send(o)} disabled={busy} className="btn-accent w-full py-3.5 text-base">
-                  Kirim ke dapur/bar · {unsent.reduce((n, l) => n + Number(l.quantity), 0)} item
+                  {t("Kirim ke dapur/bar", "Send to bar/kitchen")} · {unsentTotal} {isEn ? (unsentTotal === 1 ? "item" : "items") : "item"}
                 </button>
                 <button onClick={() => actions.pay(o)} disabled={busy || o.price_changes.length > 0} className="btn-quiet w-full py-3 text-sm">
-                  Bayar {formatRupiah(o.total)}
+                  {t("Bayar", "Pay")} {formatRupiah(o.total)}
                 </button>
               </>
             ) : (
               <button onClick={() => actions.pay(o)} disabled={busy || o.price_changes.length > 0} className="btn-accent w-full py-3.5 text-base">
-                Bayar {formatRupiah(o.total)}
+                {t("Bayar", "Pay")} {formatRupiah(o.total)}
               </button>
             )}
             <div className="flex gap-2">
               <button onClick={() => actions.resume(o)} disabled={busy} className="btn-quiet min-h-[2.75rem] flex-1 py-2.5 text-sm">
                 {/* till-3: adding is the common case (a family orders more drinks), for a
                     table and for anything else not yet paid; removing is still possible. */}
-                Tambah / ubah
+                {t("Tambah / ubah", "Add / edit")}
               </button>
               <button onClick={() => setCancelling(true)} disabled={busy} className="btn-quiet min-h-[2.75rem] flex-1 py-2.5 text-sm">
-                Batalkan
+                {t("Batalkan", "Cancel")}
               </button>
             </div>
           </>

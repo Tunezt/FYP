@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { IconClose, IconPrinter } from "@/components/icons";
-import { clockTime } from "@/lib/pos";
+import { getActiveLang, useLang, type Lang } from "@/lib/i18n";
+import { clockTime, printKindLabel } from "@/lib/pos";
 import { PrintDocument, type PrintDoc } from "@/components/pos/PrintDocument";
 
 // The print queue at the till (prt-4). It says only what is known: a job is
@@ -41,6 +42,10 @@ export type PrintJob = {
 };
 
 export const PRINTER_LABEL = { front: "Printer depan", kitchen: "Printer dapur" } as const;
+export const PRINTER_LABEL_EN = { front: "Front printer", kitchen: "Kitchen printer" } as const;
+export function printerLabel(printer: "front" | "kitchen", lang: Lang = getActiveLang()): string {
+  return lang === "en" ? PRINTER_LABEL_EN[printer] : PRINTER_LABEL[printer];
+}
 
 export const PRINT_STATUS: Record<PrintStatus, { text: string; cls: string }> = {
   pending: { text: "Menunggu printer", cls: "pill-quiet" },
@@ -52,6 +57,24 @@ export const PRINT_STATUS: Record<PrintStatus, { text: string; cls: string }> = 
   failed: { text: "Gagal cetak", cls: "pill-bad" },
   cancelled: { text: "Ditarik", cls: "pill-quiet" },
 };
+export const PRINT_STATUS_EN: Record<PrintStatus, { text: string; cls: string }> = {
+  pending: { text: "Waiting for printer", cls: "pill-quiet" },
+  held: { text: "Held", cls: "pill-warn" },
+  sending: { text: "Sending", cls: "pill-quiet" },
+  uncertain: { text: "Print uncertain", cls: "pill-warn" },
+  delivered: { text: "Sent to printer", cls: "pill-quiet" },
+  printed: { text: "Printed", cls: "pill-good" },
+  failed: { text: "Print failed", cls: "pill-bad" },
+  cancelled: { text: "Withdrawn", cls: "pill-quiet" },
+};
+export function printStatusMeta(status: PrintStatus, lang: Lang = getActiveLang()): { text: string; cls: string } {
+  return lang === "en" ? PRINT_STATUS_EN[status] : PRINT_STATUS[status];
+}
+
+function localizeOrderLabel(raw: string | undefined, lang: Lang): string {
+  if (!raw || lang !== "en") return raw ?? "";
+  return raw.replace(/^Pesanan\b/i, "Order").replace(/\bTambahan\b/gi, "Add-on").replace(/\bMeja\b/gi, "Table");
+}
 
 // What a print bridge last said about its printer (prt-8).
 export type PrintDevice = {
@@ -74,6 +97,16 @@ const DEVICE_STATE: Record<PrintDevice["state"], { text: string; tone: "good" | 
   error: { text: "Error", tone: "bad" },
   unknown: { text: "Tidak diketahui", tone: "warn" },
 };
+const DEVICE_STATE_EN: Record<PrintDevice["state"], { text: string; tone: "good" | "warn" | "bad" | "quiet" }> = {
+  ready: { text: "Ready", tone: "good" },
+  reachable: { text: "Connected (status unavailable)", tone: "quiet" },
+  paper_low: { text: "Paper low", tone: "warn" },
+  paper_out: { text: "Out of paper", tone: "bad" },
+  cover_open: { text: "Printer cover open", tone: "bad" },
+  offline: { text: "Unreachable", tone: "bad" },
+  error: { text: "Error", tone: "bad" },
+  unknown: { text: "Unknown", tone: "warn" },
+};
 
 export function deviceTrouble(d: PrintDevice): boolean {
   return d.silent || DEVICE_STATE[d.state].tone === "bad";
@@ -83,12 +116,16 @@ export function deviceTrouble(d: PrintDevice): boolean {
  *  printer it cannot reach. `silent` is decided by the server from the last
  *  heartbeat it received: a bridge that has been killed, frozen or unplugged
  *  cannot tell us itself, so nothing here depends on it doing so. */
-export function bridgeAlert(d: PrintDevice): string | null {
+export function bridgeAlert(d: PrintDevice, lang: Lang = getActiveLang()): string | null {
+  const en = lang === "en";
+  const states = en ? DEVICE_STATE_EN : DEVICE_STATE;
   if (d.silent) {
-    return `${PRINTER_LABEL[d.printer]}: bridge di tablet tidak melapor sejak ${clockTime(d.last_seen_at)}. Slip tidak akan keluar sampai bridge dijalankan lagi.`;
+    return en
+      ? `${printerLabel(d.printer, lang)}: tablet bridge silent since ${clockTime(d.last_seen_at, lang)}. Slips will not print until the bridge restarts.`
+      : `${printerLabel(d.printer, lang)}: bridge di tablet tidak melapor sejak ${clockTime(d.last_seen_at, lang)}. Slip tidak akan keluar sampai bridge dijalankan lagi.`;
   }
-  if (DEVICE_STATE[d.state].tone === "bad") {
-    return `${PRINTER_LABEL[d.printer]}: ${DEVICE_STATE[d.state].text.toLowerCase()}${d.detail ? ` (${d.detail})` : ""}.`;
+  if (states[d.state].tone === "bad") {
+    return `${printerLabel(d.printer, lang)}: ${states[d.state].text.toLowerCase()}${d.detail ? ` (${d.detail})` : ""}.`;
   }
   return null;
 }
@@ -106,6 +143,7 @@ function currentDevices(devices: PrintDevice[]): PrintDevice[] {
 }
 
 export function usePrintQueue(token: string | null) {
+  const { lang, t } = useLang();
   const [open, setOpen] = useState<PrintJob[] | null>(null);
   const [devices, setDevices] = useState<PrintDevice[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -119,9 +157,9 @@ export function usePrintQueue(token: string | null) {
       if (seen) setDevices(currentDevices(seen));
       setError(null);
     } catch (e: unknown) {
-      setError(e instanceof ApiError ? e.detail : "Antrean cetak tidak bisa dimuat");
+      setError(e instanceof ApiError ? e.detail : t("Antrean cetak tidak bisa dimuat", "Could not load print queue"));
     }
-  }, [token]);
+  }, [token, t]);
   useEffect(() => {
     void load();
     const id = setInterval(() => document.visibilityState === "visible" && void load(), 6000);
@@ -131,7 +169,7 @@ export function usePrintQueue(token: string | null) {
     (open ?? []).filter((j) => j.status === "failed" || j.status === "uncertain" || j.status === "held").length +
     devices.filter(deviceTrouble).length;
   const waiting = (open ?? []).filter((j) => j.status === "pending" || j.status === "sending").length;
-  const alerts = devices.map(bridgeAlert).filter((a): a is string => a !== null);
+  const alerts = devices.map((d) => bridgeAlert(d, lang)).filter((a): a is string => a !== null);
   return { open, devices, error, load, attention, waiting, alerts };
 }
 
@@ -151,6 +189,7 @@ export function PrintJobActions({
   onPreview?: (jobId: string) => void; // till-13: see the slip as it prints
   compact?: boolean;
 }) {
+  const { t } = useLang();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function act(path: string) {
@@ -160,7 +199,7 @@ export function PrintJobActions({
       await api(`/pos/print-jobs/${job.id}/${path}`, { token, body: {} });
       onChanged();
     } catch (e: unknown) {
-      setError(e instanceof ApiError ? e.detail : "Belum tersimpan — coba lagi.");
+      setError(e instanceof ApiError ? e.detail : t("Belum tersimpan — coba lagi.", "Not saved — try again."));
       onChanged();
     } finally {
       setBusy(false);
@@ -171,17 +210,17 @@ export function PrintJobActions({
     <div className="flex flex-wrap items-center gap-1.5">
       {onPreview && (
         <button onClick={() => onPreview(job.id)} disabled={busy} className={btn}>
-          Lihat slip
+          {t("Lihat slip", "View slip")}
         </button>
       )}
       {job.status === "held" && (
-        <button onClick={() => act("release")} disabled={busy} className={btn} title="Dicetak dengan tanda TERLAMBAT">
-          Cetak sekarang (terlambat)
+        <button onClick={() => act("release")} disabled={busy} className={btn} title={t("Dicetak dengan tanda TERLAMBAT", "Prints marked LATE")}>
+          {t("Cetak sekarang (terlambat)", "Print now (late)")}
         </button>
       )}
       {job.status === "failed" && (
         <button onClick={() => act("retry")} disabled={busy} className={btn}>
-          Coba lagi
+          {t("Coba lagi", "Retry")}
         </button>
       )}
       {(job.status === "pending" || job.status === "held" || job.status === "failed") && (
@@ -189,24 +228,28 @@ export function PrintJobActions({
           onClick={() => onBrowserPrint(job.id)}
           disabled={busy}
           className={btn}
-          title={job.printer === "kitchen" ? "Cadangan manual: dicetak di printer tablet ini, lalu diantar ke dapur" : "Cadangan manual: dialog cetak browser"}
+          title={
+            job.printer === "kitchen"
+              ? t("Cadangan manual: dicetak di printer tablet ini, lalu diantar ke dapur", "Manual fallback: print on this tablet's printer and carry to kitchen")
+              : t("Cadangan manual: dialog cetak browser", "Manual fallback: browser print dialog")
+          }
         >
-          Cetak manual
+          {t("Cetak manual", "Manual print")}
         </button>
       )}
       {job.status === "uncertain" && (
         <button onClick={() => act("confirm")} disabled={busy} className={btn}>
-          Kertas sudah ada
+          {t("Kertas sudah ada", "Paper printed")}
         </button>
       )}
       {(job.status === "uncertain" || job.status === "printed" || job.status === "delivered" || job.status === "failed") && (
         <button onClick={() => act("reprint")} disabled={busy} className={btn}>
-          Cetak ulang
+          {t("Cetak ulang", "Reprint")}
         </button>
       )}
       {(job.status === "held" || job.status === "failed") && (
         <button onClick={() => act("withdraw")} disabled={busy} className={btn}>
-          Tidak perlu dicetak
+          {t("Tidak perlu dicetak", "Skip printing")}
         </button>
       )}
       {error && <span className="text-xs text-[color:var(--bad)]">{error}</span>}
@@ -227,6 +270,7 @@ export function PrintQueueSheet({
   onBrowserPrint: (jobId: string) => void;
   onPreview?: (jobId: string) => void;
 }) {
+  const { lang, t } = useLang();
   const [tab, setTab] = useState<"open" | "recent">("open");
   const [recent, setRecent] = useState<PrintJob[] | null>(null);
   useEffect(() => {
@@ -237,49 +281,62 @@ export function PrintQueueSheet({
 
   return (
     <div className="sheet-scrim z-[56]" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label="Antrean cetak" className="sheet-panel sm:max-w-xl" onClick={(e) => e.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-label={t("Antrean cetak", "Print queue")} className="sheet-panel sm:max-w-xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3 px-5 pb-2 pt-4">
           <div>
-            <h2 className="text-[19px] font-semibold tracking-[-0.015em]">Antrean cetak</h2>
+            <h2 className="text-[19px] font-semibold tracking-[-0.015em]">{t("Antrean cetak", "Print queue")}</h2>
             <p className="ink-soft text-[13px]">
-              Struk dan slip bar ke printer depan, slip dapur ke printer dapur. &ldquo;Tercetak&rdquo; hanya kalau printer melapor atau kamu konfirmasi.
+              {t(
+                'Struk dan slip bar ke printer depan, slip dapur ke printer dapur. "Tercetak" hanya kalau printer melapor atau kamu konfirmasi.',
+                'Receipts and bar slips go to the front printer; kitchen slips go to the kitchen printer. "Printed" only appears when confirmed.'
+              )}
             </p>
           </div>
-          <button onClick={onClose} aria-label="Tutup" className="icon-btn ink-soft -mr-2 h-10 w-10 shrink-0 rounded-full">
+          <button onClick={onClose} aria-label={t("Tutup", "Close")} className="icon-btn ink-soft -mr-2 h-10 w-10 shrink-0 rounded-full">
             <IconClose className="h-5 w-5" />
           </button>
         </div>
         <div className="px-5">
           <div className="segmented flex w-full" role="tablist">
             <button role="tab" aria-selected={tab === "open"} onClick={() => setTab("open")} className="segmented-item min-h-[2.5rem] flex-1">
-              Perlu perhatian <span className="tabular-nums">{queue.open?.length ?? 0}</span>
+              {t("Perlu perhatian", "Needs attention")} <span className="tabular-nums">{queue.open?.length ?? 0}</span>
             </button>
             <button role="tab" aria-selected={tab === "recent"} onClick={() => setTab("recent")} className="segmented-item min-h-[2.5rem] flex-1">
-              12 jam terakhir
+              {t("12 jam terakhir", "Last 12 hours")}
             </button>
           </div>
-          {queue.error && <p className="notice notice-warn mt-2 text-sm">{queue.error} — status di bawah mungkin tidak terbaru.</p>}
+          {queue.error && (
+            <p className="notice notice-warn mt-2 text-sm">
+              {queue.error} — {t("status di bawah mungkin tidak terbaru.", "status below may be outdated.")}
+            </p>
+          )}
           <PrinterDevices devices={queue.devices} />
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5 pt-3">
           {rows === null ? (
-            <p className="ink-soft py-8 text-center text-sm">Memuat…</p>
+            <p className="ink-soft py-8 text-center text-sm">{t("Memuat…", "Loading…")}</p>
           ) : rows.length === 0 ? (
-            <p className="ink-soft py-8 text-center text-sm">{tab === "open" ? "Tidak ada yang menunggu. Semua slip sudah tercetak atau ditarik." : "Belum ada cetakan."}</p>
+            <p className="ink-soft py-8 text-center text-sm">
+              {tab === "open"
+                ? t("Tidak ada yang menunggu. Semua slip sudah tercetak atau ditarik.", "Nothing waiting. Every slip is printed or withdrawn.")
+                : t("Belum ada cetakan.", "No print jobs yet.")}
+            </p>
           ) : (
             <ul className="hairline-t">
-              {rows.map((j) => (
+              {rows.map((j) => {
+                const st = printStatusMeta(j.status, lang);
+                return (
                 <li key={j.id} className="hairline-b py-3">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <p className="text-[15px] font-semibold">
-                        {j.table_label ? `${j.table_label} · ` : ""}
-                        {j.order_label}
+                        {j.table_label ? `${localizeOrderLabel(j.table_label, lang)} · ` : ""}
+                        {localizeOrderLabel(j.order_label, lang)}
                       </p>
                       <p className="ink-soft text-[13px]">
-                        {j.kind_label}
-                        {j.copy_kind === "reprint" ? " · cetak ulang" : ""} · {PRINTER_LABEL[j.printer]} · {clockTime(j.created_at)}
-                        {j.attempts > 1 ? ` · percobaan ke-${j.attempts}` : ""}
+                        {printKindLabel(j.kind, lang)}
+                        {j.copy_kind === "reprint" ? t(" · cetak ulang", " · reprint") : ""} · {printerLabel(j.printer, lang)} · {clockTime(j.created_at, lang)}
+                        {j.attempts > 1 ? t(` · percobaan ke-${j.attempts}`, ` · attempt #${j.attempts}`) : ""}
                       </p>
                       {j.error && (
                         <p className="text-[13px]" style={{ color: j.status === "pending" ? "var(--ink-soft)" : "var(--bad)" }}>
@@ -288,29 +345,40 @@ export function PrintQueueSheet({
                       )}
                       {j.status === "held" && (
                         <p className="text-[13px]" style={{ color: "var(--warn)" }}>
-                          Menunggu lebih dari 15 menit. Printer tidak mencetaknya sendiri supaya pesanan lama tidak keluar seperti pesanan baru.
+                          {t(
+                            "Menunggu lebih dari 15 menit. Printer tidak mencetaknya sendiri supaya pesanan lama tidak keluar seperti pesanan baru.",
+                            "Waited over 15 minutes. Held so an old order does not suddenly print like a new one."
+                          )}
                         </p>
                       )}
                       {j.status === "delivered" && (
-                        <p className="ink-soft text-[13px]">Printer menerima slip ini, tapi tidak bisa memastikan kertasnya keluar.</p>
+                        <p className="ink-soft text-[13px]">
+                          {t("Printer menerima slip ini, tapi tidak bisa memastikan kertasnya keluar.", "Printer accepted this slip, but could not confirm paper output.")}
+                        </p>
                       )}
-                      {j.released && j.status !== "printed" && <p className="ink-soft text-[13px]">Akan dicetak dengan tanda TERLAMBAT.</p>}
+                      {j.released && j.status !== "printed" && (
+                        <p className="ink-soft text-[13px]">{t("Akan dicetak dengan tanda TERLAMBAT.", "Will print marked LATE.")}</p>
+                      )}
                       {j.status === "uncertain" && !j.error && (
                         <p className="text-[13px]" style={{ color: "var(--warn)" }}>
-                          Printer mengambil slip ini tapi tidak melapor. Cek kertasnya dulu sebelum mencetak ulang.
+                          {t(
+                            "Printer mengambil slip ini tapi tidak melapor. Cek kertasnya dulu sebelum mencetak ulang.",
+                            "Printer picked up this slip without confirming. Check the paper before reprinting."
+                          )}
                         </p>
                       )}
                     </div>
-                    <span className={`${PRINT_STATUS[j.status].cls} shrink-0`}>
-                      {PRINT_STATUS[j.status].text}
-                      {j.status === "printed" && j.confirmed_by_person ? " (dikonfirmasi)" : ""}
+                    <span className={`${st.cls} shrink-0`}>
+                      {st.text}
+                      {j.status === "printed" && j.confirmed_by_person ? t(" (dikonfirmasi)", " (confirmed)") : ""}
                     </span>
                   </div>
                   <div className="mt-2">
                     <PrintJobActions job={j} token={token} onChanged={() => void queue.load()} onBrowserPrint={onBrowserPrint} onPreview={onPreview} compact />
                   </div>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           )}
         </div>
@@ -322,20 +390,22 @@ export function PrintQueueSheet({
 /** One line per printer from what its bridge last reported. Nothing is shown
  *  until a bridge has reported at all, so a till without one looks as before. */
 function PrinterDevices({ devices }: { devices: PrintDevice[] }) {
+  const { lang, isEn, t } = useLang();
   if (devices.length === 0) return null;
+  const states = isEn ? DEVICE_STATE_EN : DEVICE_STATE;
   return (
     <ul className="mt-2 space-y-1">
       {devices.map((d) => {
-        const st = DEVICE_STATE[d.state];
+        const st = states[d.state];
         const color = d.silent ? "var(--warn)" : { good: "var(--good)", warn: "var(--warn)", bad: "var(--bad)", quiet: "var(--ink-soft)" }[st.tone];
         return (
           <li key={`${d.printer}:${d.device}`} className="flex flex-wrap items-baseline justify-between gap-x-3 text-[13px]">
             <span>
-              <span className="font-semibold">{PRINTER_LABEL[d.printer]}</span>
+              <span className="font-semibold">{printerLabel(d.printer, lang)}</span>
               <span className="ink-faint"> · {d.device}</span>
             </span>
             <span style={{ color }}>
-              {d.silent ? `Tidak melapor sejak ${clockTime(d.last_seen_at)}` : st.text}
+              {d.silent ? t(`Tidak melapor sejak ${clockTime(d.last_seen_at, lang)}`, `Silent since ${clockTime(d.last_seen_at, lang)}`) : st.text}
               {!d.silent && d.detail && st.tone !== "good" && st.text !== d.detail ? ` — ${d.detail}` : ""}
             </span>
           </li>
@@ -359,20 +429,21 @@ export function BrowserPrintSheet({
   onDone: () => void;
   previewOnly?: boolean; // till-13: look at any slip, printed or not, without taking it
 }) {
+  const { lang, t } = useLang();
   const [doc, setDoc] = useState<PrintDoc | null>(null);
-  const [meta, setMeta] = useState<{ printer: "front" | "kitchen"; kind_label?: string; order_label?: string } | null>(null);
+  const [meta, setMeta] = useState<{ printer: "front" | "kitchen"; kind?: string; kind_label?: string; order_label?: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [asked, setAsked] = useState(false);
   const [busy, setBusy] = useState(false);
   // Preview first; the job is only taken when the dialog is actually opened.
   useEffect(() => {
-    api<{ document: PrintDoc; printer: "front" | "kitchen"; kind_label?: string; order_label?: string }>(`/pos/print-jobs/${jobId}`, { token })
+    api<{ document: PrintDoc; printer: "front" | "kitchen"; kind?: string; kind_label?: string; order_label?: string }>(`/pos/print-jobs/${jobId}`, { token })
       .then((j) => {
         setDoc(j.document);
-        setMeta({ printer: j.printer, kind_label: j.kind_label, order_label: j.order_label });
+        setMeta({ printer: j.printer, kind: j.kind ?? j.document.kind, kind_label: j.kind_label, order_label: j.order_label });
       })
-      .catch((e: unknown) => setError(e instanceof ApiError ? e.detail : "Slip tidak bisa diambil"));
-  }, [jobId, token]);
+      .catch((e: unknown) => setError(e instanceof ApiError ? e.detail : t("Slip tidak bisa diambil", "Could not load slip")));
+  }, [jobId, token, t]);
 
   async function openDialog() {
     setBusy(true);
@@ -382,7 +453,7 @@ export function BrowserPrintSheet({
       window.print();
       setAsked(true);
     } catch (e: unknown) {
-      setError(e instanceof ApiError ? e.detail : "Slip tidak bisa diambil — coba lagi");
+      setError(e instanceof ApiError ? e.detail : t("Slip tidak bisa diambil — coba lagi", "Could not load slip — try again"));
     } finally {
       setBusy(false);
     }
@@ -394,10 +465,12 @@ export function BrowserPrintSheet({
       await api(`/pos/print-jobs/${jobId}/browser-result`, { token, body: { ok } });
       onDone();
     } catch (e: unknown) {
-      setError(e instanceof ApiError ? e.detail : "Belum tersimpan — coba lagi");
+      setError(e instanceof ApiError ? e.detail : t("Belum tersimpan — coba lagi", "Not saved — try again"));
       setBusy(false);
     }
   }
+
+  const previewTitle = meta?.kind ? printKindLabel(meta.kind, lang) : meta?.kind_label ?? t("Lihat slip", "View slip");
 
   return (
     <div className="sheet-scrim z-[65] items-center p-4 print:bg-transparent" onClick={() => !asked && onDone()}>
@@ -405,14 +478,23 @@ export function BrowserPrintSheet({
       <div className="sheet-panel max-h-[92dvh] w-full overflow-y-auto sm:max-w-md print:shadow-none" onClick={(e) => e.stopPropagation()}>
         <div className="px-5 pt-4 print:hidden">
           <p className="flex items-center gap-2 text-[17px] font-semibold">
-            <IconPrinter className="h-5 w-5" /> {previewOnly ? (meta?.kind_label ?? "Lihat slip") : "Cetak manual lewat browser"}
+            <IconPrinter className="h-5 w-5" /> {previewOnly ? previewTitle : t("Cetak manual lewat browser", "Manual browser print")}
           </p>
           <p className="ink-soft text-[13px]">
             {previewOnly
-              ? `Seperti yang keluar di ${meta?.printer === "kitchen" ? "printer dapur" : "printer depan"}, kertas 80 mm.`
+              ? t(
+                  `Seperti yang keluar di ${meta?.printer === "kitchen" ? "printer dapur" : "printer depan"}, kertas 80 mm.`,
+                  `As printed on the ${meta?.printer === "kitchen" ? "kitchen printer" : "front printer"}, 80 mm paper.`
+                )
               : meta?.printer === "kitchen"
-                ? "Slip dapur. Dicetak di printer yang tersambung ke tablet ini (biasanya printer depan) — antar kertasnya ke dapur."
-                : "Cadangan kalau printer belum tersambung otomatis. Pilih printer depan di dialog cetak."}
+                ? t(
+                    "Slip dapur. Dicetak di printer yang tersambung ke tablet ini (biasanya printer depan) — antar kertasnya ke dapur.",
+                    "Kitchen slip. Prints on this tablet's printer (usually front) — carry the paper to the kitchen."
+                  )
+                : t(
+                    "Cadangan kalau printer belum tersambung otomatis. Pilih printer depan di dialog cetak.",
+                    "Fallback when automatic printing is offline. Choose the front printer in the print dialog."
+                  )}
           </p>
         </div>
         {error && <p className="notice notice-bad mx-5 mt-3 print:hidden">{error}</p>}
@@ -424,26 +506,26 @@ export function BrowserPrintSheet({
         <div className="px-5 pb-5 pt-3 print:hidden">
           {previewOnly ? (
             <button onClick={onDone} className="btn-quiet w-full py-3">
-              Tutup
+              {t("Tutup", "Close")}
             </button>
           ) : !asked ? (
             <div className="flex gap-2">
               <button onClick={onDone} className="btn-quiet px-4 py-3" disabled={busy}>
-                Tutup
+                {t("Tutup", "Close")}
               </button>
               <button onClick={() => void openDialog()} disabled={!doc || busy} className="btn-accent flex-1 py-3">
-                Buka dialog cetak
+                {t("Buka dialog cetak", "Open print dialog")}
               </button>
             </div>
           ) : (
             <>
-              <p className="text-[15px] font-semibold">Apakah kertasnya keluar dengan benar?</p>
+              <p className="text-[15px] font-semibold">{t("Apakah kertasnya keluar dengan benar?", "Did the paper print properly?")}</p>
               <div className="mt-2 flex gap-2">
                 <button onClick={() => answer(false)} disabled={busy} className="btn-quiet flex-1 py-3">
-                  Tidak keluar
+                  {t("Tidak keluar", "Did not print")}
                 </button>
                 <button onClick={() => answer(true)} disabled={busy} className="btn-accent flex-1 py-3">
-                  Ya, sudah tercetak
+                  {t("Ya, sudah tercetak", "Yes, printed")}
                 </button>
               </div>
             </>

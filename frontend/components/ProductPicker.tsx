@@ -3,6 +3,7 @@
 import { useEffect, useId, useState } from "react";
 import { IconCheck, IconClose } from "@/components/icons";
 import { formatRupiah } from "@/lib/format";
+import { useLang } from "@/lib/i18n";
 import {
   groupRule,
   hasSizeChoice,
@@ -42,6 +43,7 @@ export function ProductPicker({
   onRemove?: () => void;
   onClose: () => void;
 }) {
+  const { lang, t } = useLang();
   const [sel, setSel] = useState<Selection>(initial);
   const titleId = useId();
   const noteId = useId();
@@ -54,8 +56,8 @@ export function ProductPicker({
 
   const variant = selectedVariant(product, sel);
   const mods = selectedModifiers(product, sel);
-  const missing = missingChoices(product, sel);
-  const explain = missingMessage(missing);
+  const missing = missingChoices(product, sel, lang);
+  const explain = missingMessage(missing, lang);
   const unit = unitPrice(product, sel);
   const cappedQty = Math.min(sel.qty, Math.max(1, maxQty));
   const ready = missing.length === 0 && maxQty > 0;
@@ -76,19 +78,21 @@ export function ProductPicker({
               {product.name}
             </h2>
             <p className="ink-soft mt-0.5 text-sm tabular-nums">
-              {hasSizeChoice(product) && !variant ? `dari ${formatRupiah(Math.min(...product.variants.map((v) => Number(v.sell_price))))}` : formatRupiah(base)}
+              {hasSizeChoice(product) && !variant
+                ? `${t("dari", "from")} ${formatRupiah(Math.min(...product.variants.map((v) => Number(v.sell_price))))}`
+                : formatRupiah(base)}
               {meta ? ` · ${meta}` : ""}
             </p>
           </div>
-          <button onClick={onClose} aria-label="Tutup" className="icon-btn ink-soft -mr-2 h-10 w-10 shrink-0 rounded-full">
+          <button onClick={onClose} aria-label={t("Tutup", "Close")} className="icon-btn ink-soft -mr-2 h-10 w-10 shrink-0 rounded-full">
             <IconClose className="h-5 w-5" />
           </button>
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-4">
           {hasSizeChoice(product) && (
-            <ChoiceGroup label="Ukuran" required answered={!!variant} hint={null}>
-              <div role="radiogroup" aria-label="Ukuran" className="grid grid-cols-2 gap-2">
+            <ChoiceGroup label={t("Ukuran", "Size")} required answered={!!variant} hint={null}>
+              <div role="radiogroup" aria-label={t("Ukuran", "Size")} className="grid grid-cols-2 gap-2">
                 {product.variants.map((v) => (
                   <OptionButton
                     key={v.id}
@@ -111,11 +115,11 @@ export function ProductPicker({
               g.selection === "multi"
                 ? max !== null
                   ? min > 1
-                    ? `pilih ${min}–${max}`
-                    : `boleh sampai ${max}`
+                    ? t(`pilih ${min}–${max}`, `pick ${min}–${max}`)
+                    : t(`boleh sampai ${max}`, `up to ${max}`)
                   : min > 1
-                    ? `pilih minimal ${min}`
-                    : "boleh lebih dari satu"
+                    ? t(`pilih minimal ${min}`, `pick at least ${min}`)
+                    : t("boleh lebih dari satu", "multiple allowed")
                 : null;
             return (
               <ChoiceGroup key={g.id} label={g.name} required={required} answered={picked.length >= Math.max(1, min)} hint={hint}>
@@ -146,8 +150,8 @@ export function ProductPicker({
 
           <div className="mt-5">
             <label htmlFor={noteId} className="flex items-baseline justify-between">
-              <span className="text-[15px] font-semibold">Catatan</span>
-              <span className="ink-faint text-[13px]">opsional</span>
+              <span className="text-[15px] font-semibold">{t("Catatan", "Notes")}</span>
+              <span className="ink-faint text-[13px]">{t("opsional", "optional")}</span>
             </label>
             <input
               id={noteId}
@@ -155,18 +159,18 @@ export function ProductPicker({
               maxLength={200}
               onChange={(e) => { const notes = e.target.value.slice(0, 200); setSel((cur) => ({ ...cur, notes })); }}
               className="field mt-2"
-              placeholder="mis. es sedikit, tanpa gula"
+              placeholder={t("mis. es sedikit, tanpa gula", "e.g. less ice, no sugar")}
             />
           </div>
         </div>
 
         <div className="hairline-t px-6 pb-6 pt-4">
           <div className="flex items-center justify-between gap-4">
-            <div className="surface-inset flex items-center gap-1 rounded-2xl p-1" role="group" aria-label="Jumlah">
+            <div className="surface-inset flex items-center gap-1 rounded-2xl p-1" role="group" aria-label={t("Jumlah", "Quantity")}>
               <button
                 onClick={() => setSel((cur) => ({ ...cur, qty: Math.max(1, Math.min(cur.qty, maxQty) - 1) }))}
                 disabled={cappedQty <= 1}
-                aria-label="Kurangi jumlah"
+                aria-label={t("Kurangi jumlah", "Decrease quantity")}
                 className="h-11 w-11 rounded-xl text-2xl font-medium transition-colors hover:bg-[color:var(--surface)] disabled:opacity-30"
               >
                 −
@@ -177,7 +181,7 @@ export function ProductPicker({
               <button
                 onClick={() => setSel((cur) => ({ ...cur, qty: Math.min(maxQty, Math.min(cur.qty, maxQty) + 1) }))}
                 disabled={cappedQty >= maxQty}
-                aria-label="Tambah jumlah"
+                aria-label={t("Tambah jumlah", "Increase quantity")}
                 className="h-11 w-11 rounded-xl text-2xl font-medium transition-colors hover:bg-[color:var(--surface)] disabled:opacity-30"
               >
                 +
@@ -185,7 +189,7 @@ export function ProductPicker({
             </div>
             <div className="min-w-0 text-right">
               <p className="ink-faint truncate text-xs tabular-nums">
-                {variant || !hasSizeChoice(product) ? formatRupiah(base) : "pilih ukuran"}
+                {variant || !hasSizeChoice(product) ? formatRupiah(base) : t("pilih ukuran", "select size")}
                 {mods.filter((m) => Number(m.price_delta) !== 0).map((m) => ` + ${m.name} ${formatRupiah(m.price_delta)}`).join("")}
                 {cappedQty > 1 ? ` × ${cappedQty}` : ""}
               </p>
@@ -193,12 +197,12 @@ export function ProductPicker({
             </div>
           </div>
           <p className="mt-3 min-h-[1.25rem] text-center text-sm font-medium" style={{ color: explain ? "var(--warn)" : undefined }} aria-live="polite">
-            {maxQty <= 0 ? "Stok habis" : explain ?? ""}
+            {maxQty <= 0 ? t("Stok habis", "Out of stock") : explain ?? ""}
           </p>
           <div className="mt-2 flex gap-2">
             {editing && onRemove && (
               <button onClick={onRemove} className="btn-quiet px-4 py-3.5 text-[15px] text-[color:var(--bad)]">
-                Hapus
+                {t("Hapus", "Remove")}
               </button>
             )}
             <button
@@ -206,7 +210,7 @@ export function ProductPicker({
               disabled={!ready}
               className="btn-accent flex-1 py-3.5 text-base"
             >
-              {editing ? "Simpan perubahan" : "Tambah ke pesanan"}
+              {editing ? t("Simpan perubahan", "Save changes") : t("Tambah ke pesanan", "Add to order")}
             </button>
           </div>
         </div>
@@ -228,19 +232,20 @@ function ChoiceGroup({
   hint: string | null;
   children: React.ReactNode;
 }) {
+  const { t } = useLang();
   return (
     <section className="mt-5 first:mt-1">
       <div className="mb-2 flex items-baseline justify-between gap-3">
         <h3 className="text-[15px] font-semibold">
-          {label} <span className="ink-faint font-normal">· {required ? "wajib" : "opsional"}</span>
+          {label} <span className="ink-faint font-normal">· {required ? t("wajib", "required") : t("opsional", "optional")}</span>
         </h3>
         <span className="flex items-center gap-1 text-[13px]" style={{ color: required && !answered ? "var(--warn)" : "var(--ink-faint)" }}>
           {required && answered ? (
             <>
-              <span style={{ color: "var(--good)" }}><IconCheck className="h-3.5 w-3.5" /></span> <span className="ink-faint">{hint ?? "terpilih"}</span>
+              <span style={{ color: "var(--good)" }}><IconCheck className="h-3.5 w-3.5" /></span> <span className="ink-faint">{hint ?? t("terpilih", "selected")}</span>
             </>
           ) : required ? (
-            hint ?? "belum dipilih"
+            hint ?? t("belum dipilih", "not selected")
           ) : (
             hint
           )}

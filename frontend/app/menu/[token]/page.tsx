@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { formatRupiah } from "@/lib/format";
+import { normalizeLang, useLang } from "@/lib/i18n";
 import { Figure } from "@/components/motion";
 import { ProductPicker } from "@/components/ProductPicker";
 import { IconCheck, IconClose, IconNote, IconSearch } from "@/components/icons";
@@ -42,7 +43,7 @@ type MenuItem = {
   variants: Variant[];
   modifier_groups: ModifierGroup[];
 };
-type Menu = { business_name: string; items: MenuItem[] };
+type Menu = { business_name: string; language_preference?: string; items: MenuItem[] };
 type CartLine = { uid: string; item: MenuItem; variant: Variant | null; modifiers: Modifier[]; qty: number; notes: string };
 type SavedLine = { item_id: string; variant_id: string | null; modifier_ids: string[]; qty: number; notes: string };
 type Quote = { subtotal: string; service_charge: string; tax_total: string; tax_inclusive: boolean; tax_label?: string; tax_rate?: string; rounding: string; total: string };
@@ -102,6 +103,8 @@ function recall<T>(key: string): T | null {
 }
 
 export default function MenuPage() {
+  const { lang, isEn, syncLang, t } = useLang();
+  const locale = isEn ? "en-US" : "id-ID";
   const params = useParams<{ token: string }>();
   const token = params.token;
   const suffix = token.slice(-16);
@@ -132,14 +135,17 @@ export default function MenuPage() {
   const loadMenu = useCallback(async () => {
     try {
       const m = await api<Menu>(`/menu/${token}`);
+      syncLang(m.language_preference);
+      const en = normalizeLang(m.language_preference) === "en";
+      document.title = en ? `${m.business_name} Menu` : `Menu ${m.business_name}`;
       setMenu(m);
       setLoadError(null);
       return m;
     } catch (e: unknown) {
-      setLoadError(e instanceof ApiError ? e.detail : "Menu belum bisa dimuat — periksa sinyal, lalu coba lagi.");
+      setLoadError(e instanceof ApiError ? e.detail : t("Menu belum bisa dimuat — periksa sinyal, lalu coba lagi.", "Could not load menu — check your signal and try again."));
       return null;
     }
-  }, [token]);
+  }, [token, syncLang, t]);
   useEffect(() => {
     void loadMenu();
     setPlaced(recall<{ id: string; key: string | null }>(ORDER_KEY));
@@ -156,13 +162,13 @@ export default function MenuPage() {
       const variant = item && s.variant_id ? item.variants.find((v) => v.id === s.variant_id) ?? null : item ? selectedVariant(item, freshSelection(item)) : null;
       const mods = item ? item.modifier_groups.flatMap((g) => g.modifiers).filter((x) => s.modifier_ids.includes(x.id)) : [];
       if (!item || !item.available || (s.variant_id && !variant) || mods.length !== s.modifier_ids.length) {
-        dropped.push(item?.name ?? "Satu menu");
+        dropped.push(item?.name ?? t("Satu menu", "An item"));
         continue;
       }
       kept.push({ uid: `m${++lineSeq}`, item, variant, modifiers: mods, qty: s.qty, notes: s.notes });
     }
     return { kept, dropped };
-  }, []);
+  }, [t]);
 
   // A refresh before sending keeps the guest's choices.
   const restored = useRef(false);
@@ -174,8 +180,14 @@ export default function MenuPage() {
     const { kept, dropped } = rebuild(saved.lines, menu);
     setCart(kept);
     submitRef.current = saved.ref;
-    if (dropped.length) setNotice(`${dropped.join(", ")} sedang tidak tersedia dan dihapus dari pesananmu.`);
-  }, [menu, CART_KEY, rebuild]);
+    if (dropped.length)
+      setNotice(
+        t(
+          `${dropped.join(", ")} sedang tidak tersedia dan dihapus dari pesananmu.`,
+          `${dropped.join(", ")} is currently unavailable and was removed from your order.`
+        )
+      );
+  }, [menu, CART_KEY, rebuild, t]);
   useEffect(() => {
     if (!restored.current) return;
     store(
@@ -229,7 +241,7 @@ export default function MenuPage() {
         .catch(async (e: unknown) => {
           if (cancelled) return;
           setQuote(null);
-          setQuoteError(e instanceof ApiError ? e.detail : "Total belum bisa dihitung — periksa sinyal.");
+          setQuoteError(e instanceof ApiError ? e.detail : t("Total belum bisa dihitung — periksa sinyal.", "Could not calculate total — check your signal."));
           if (e instanceof ApiError && (e.status === 409 || e.status === 404)) {
             const m = await loadMenu();
             if (m) {
@@ -239,7 +251,12 @@ export default function MenuPage() {
               );
               if (dropped.length) {
                 setCart(kept);
-                setNotice(`${dropped.join(", ")} baru saja habis dan dihapus dari pesananmu.`);
+                setNotice(
+                  t(
+                    `${dropped.join(", ")} baru saja habis dan dihapus dari pesananmu.`,
+                    `${dropped.join(", ")} just sold out and was removed from your order.`
+                  )
+                );
               }
             }
           }
@@ -249,13 +266,13 @@ export default function MenuPage() {
       cancelled = true;
       clearTimeout(handle);
     };
-  }, [checkout, body, orderType, token, loadMenu, rebuild, cart, adding]);
+  }, [checkout, body, orderType, token, loadMenu, rebuild, cart, adding, t]);
 
   const needsTable = !adding && orderType === "dine_in" && !table.trim();
   async function send() {
     if (cart.length === 0 || busy || !quote) return;
     if (!adding && orderType === "dine_in" && !table.trim()) {
-      setSubmitError("Isi nomor meja dulu ya.");
+      setSubmitError(t("Isi nomor meja dulu ya.", "Please enter your table number first."));
       return;
     }
     setBusy(true);
@@ -266,7 +283,7 @@ export default function MenuPage() {
     if (!submitRef.current) submitRef.current = newRef();
     store(CART_KEY, { lines: cart.map((l) => ({ item_id: l.item.id, variant_id: l.variant?.id ?? null, modifier_ids: l.modifiers.map((m) => m.id), qty: l.qty, notes: l.notes })), ref: submitRef.current });
     try {
-      const t =
+      const tk =
         adding && placed?.key
           ? await api<Ticket>(`/menu/${token}/orders/${placed.id}/lines`, {
               body: { key: placed.key, lines: body, note: note.trim() || null, client_ref: submitRef.current, expected_total: quote.total },
@@ -282,7 +299,7 @@ export default function MenuPage() {
                 expected_total: quote.total,
               },
             });
-      const saved = adding && placed ? placed : { id: t.id, key: t.access_key };
+      const saved = adding && placed ? placed : { id: tk.id, key: tk.access_key };
       setAdding(null);
       store(ORDER_KEY, saved);
       store(CART_KEY, null);
@@ -293,7 +310,7 @@ export default function MenuPage() {
     } catch (e: unknown) {
       if (e instanceof ApiError) {
         setSubmitError(e.detail);
-        if (e.status === 409 && adding && /dibayar|dibatalkan/.test(e.detail)) {
+        if (e.status === 409 && adding && /dibayar|dibatalkan|paid|cancelled/i.test(e.detail)) {
           // The table paid (or the bill was cancelled) meanwhile: this round
           // becomes a new order. The cart stays; the guest sends it again.
           setAdding(null);
@@ -311,11 +328,22 @@ export default function MenuPage() {
               m
             );
             setCart(kept);
-            if (dropped.length) setNotice(`${dropped.join(", ")} sedang tidak tersedia dan dihapus dari pesananmu.`);
+            if (dropped.length)
+              setNotice(
+                t(
+                  `${dropped.join(", ")} sedang tidak tersedia dan dihapus dari pesananmu.`,
+                  `${dropped.join(", ")} is currently unavailable and was removed from your order.`
+                )
+              );
           }
         }
       } else {
-        setSubmitError("Sinyal terputus. Tekan Kirim lagi — pesananmu tidak akan terkirim dua kali.");
+        setSubmitError(
+          t(
+            "Sinyal terputus. Tekan Kirim lagi — pesananmu tidak akan terkirim dua kali.",
+            "Signal lost. Tap Send again — your order will not be submitted twice."
+          )
+        );
       }
     } finally {
       setBusy(false);
@@ -348,10 +376,10 @@ export default function MenuPage() {
     return (
       <main className="mx-auto flex min-h-[100dvh] max-w-md items-center justify-center px-6 text-center">
         <div>
-          <p className="text-lg font-semibold">Menu belum bisa dibuka</p>
+          <p className="text-lg font-semibold">{t("Menu belum bisa dibuka", "Menu unavailable")}</p>
           <p className="ink-soft mt-1 text-sm">{loadError}</p>
           <button onClick={() => void loadMenu()} className="btn-accent mt-5 px-6 py-3">
-            Coba lagi
+            {t("Coba lagi", "Try again")}
           </button>
         </div>
       </main>
@@ -360,10 +388,10 @@ export default function MenuPage() {
 
   const count = cart.reduce((n, l) => n + l.qty, 0);
   const estimate = cart.reduce((s, l) => s + linePrice(l) * l.qty, 0);
-  const q = search.trim().toLocaleLowerCase("id-ID");
-  const items = (menu?.items ?? []).filter((i) => !q || i.name.toLocaleLowerCase("id-ID").includes(q));
+  const q = search.trim().toLocaleLowerCase(locale);
+  const items = (menu?.items ?? []).filter((i) => !q || i.name.toLocaleLowerCase(locale).includes(q));
   // till-10: read by section like a printed menu; a search shows one flat list.
-  const grouped = groupByCategory(items);
+  const grouped = groupByCategory(items, lang);
   const sections: { name: string | null; items: MenuItem[] }[] = q || grouped.length < 2 ? [{ name: null, items }] : grouped;
 
   return (
@@ -371,24 +399,24 @@ export default function MenuPage() {
       <header className="pb-3 pt-6">
         {adding ? (
           <div className="flex items-center justify-between gap-3">
-            <p className="ink-soft text-[13px] font-medium">Tambah pesanan{adding.table ? ` · ${adding.table}` : ""}</p>
+            <p className="ink-soft text-[13px] font-medium">{t("Tambah pesanan", "Add more items")}{adding.table ? ` · ${adding.table}` : ""}</p>
             <button onClick={() => setAdding(null)} className="text-[13px] font-semibold" style={{ color: "var(--accent)" }}>
-              Lihat pesananku
+              {t("Lihat pesananku", "View my order")}
             </button>
           </div>
         ) : (
-          <p className="ink-soft text-[13px] font-medium">Pesan dari meja · bayar di kasir</p>
+          <p className="ink-soft text-[13px] font-medium">{t("Pesan dari meja · bayar di kasir", "Order from your table · pay at the counter")}</p>
         )}
         <h1 className="mt-0.5 text-[26px] font-semibold tracking-[-0.025em]">{menu?.business_name ?? " "}</h1>
       </header>
       <div className="sticky-bar sticky top-0 z-10 -mx-4 px-4 py-2">
         <label className="relative block">
-          <span className="sr-only">Cari menu</span>
+          <span className="sr-only">{t("Cari menu", "Search menu")}</span>
           <IconSearch className="ink-faint pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2" />
-          <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} className="field py-2.5 pl-10" placeholder="Cari menu" />
+          <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} className="field py-2.5 pl-10" placeholder={t("Cari menu", "Search menu")} />
         </label>
         {sections.length > 1 && (
-          <nav className="chip-row -mx-1 mt-2 flex gap-2 overflow-x-auto px-1 pb-0.5" aria-label="Kategori menu">
+          <nav className="chip-row -mx-1 mt-2 flex gap-2 overflow-x-auto px-1 pb-0.5" aria-label={t("Kategori menu", "Menu categories")}>
             {sections.map((sec) => (
               <button
                 key={sec.name}
@@ -406,7 +434,7 @@ export default function MenuPage() {
       {notice && (
         <p role="status" className="notice notice-warn mt-2 flex items-start justify-between gap-3">
           {notice}
-          <button onClick={() => setNotice(null)} aria-label="Tutup pemberitahuan" className="shrink-0">
+          <button onClick={() => setNotice(null)} aria-label={t("Tutup pemberitahuan", "Dismiss notice")} className="shrink-0">
             <IconClose className="h-4 w-4" />
           </button>
         </p>
@@ -419,7 +447,11 @@ export default function MenuPage() {
           ))}
         </ul>
       ) : items.length === 0 ? (
-        <p className="ink-soft mt-10 text-center text-sm">{q ? `Tidak ada menu "${search}".` : "Menu belum diisi. Tanya kasir ya."}</p>
+        <p className="ink-soft mt-10 text-center text-sm">
+          {q
+            ? t(`Tidak ada menu "${search}".`, `No items matching "${search}".`)
+            : t("Menu belum diisi. Tanya kasir ya.", "No menu items yet. Please ask at the counter.")}
+        </p>
       ) : (
         sections.map((sec, si) => (
         <section
@@ -450,13 +482,18 @@ export default function MenuPage() {
                   <div className={`min-w-0 flex-1 ${item.available ? "" : "opacity-50"}`}>
                     <p className="text-[16px] font-semibold leading-snug">{item.name}</p>
                     <p className="text-sm tabular-nums">
-                      {sized && <span className="ink-soft">dari </span>}
+                      {sized && <span className="ink-soft">{t("dari ", "from ")}</span>}
                       {formatRupiah(from)}
-                      {!isQuickAdd(item) && item.available && <span className="ink-faint"> · pilih {sized ? "ukuran" : "varian"}</span>}
+                      {!isQuickAdd(item) && item.available && (
+                        <span className="ink-faint">
+                          {" "}
+                          · {sized ? t("pilih ukuran", "choose size") : t("pilih varian", "options")}
+                        </span>
+                      )}
                     </p>
                   </div>
                   {!item.available ? (
-                    <span className="pill-quiet">Habis</span>
+                    <span className="pill-quiet">{t("Habis", "Sold out")}</span>
                   ) : (
                     <span
                       key={inCart}
@@ -485,9 +522,9 @@ export default function MenuPage() {
             className="btn-accent mx-auto flex w-full max-w-lg items-center justify-between px-5 py-4 text-base"
           >
             <span className="tabular-nums">
-              {count} item · <Figure value={Number(estimate)} quick />
+              {count} {isEn ? (count === 1 ? "item" : "items") : "item"} · <Figure value={Number(estimate)} quick />
             </span>
-            <span>Lihat pesanan</span>
+            <span>{t("Lihat pesanan", "View order")}</span>
           </button>
         </div>
       )}
@@ -512,16 +549,16 @@ export default function MenuPage() {
 
       {checkout && (
         <div className="sheet-scrim z-50" onClick={() => !busy && setCheckout(false)}>
-          <div role="dialog" aria-modal="true" aria-label="Pesanan kamu" className="sheet-panel sm:max-w-lg" onClick={(e) => e.stopPropagation()}>
+          <div role="dialog" aria-modal="true" aria-label={t("Pesanan kamu", "Your order")} className="sheet-panel sm:max-w-lg" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between px-5 pb-2 pt-4">
-              <h2 className="text-[21px] font-semibold tracking-[-0.02em]">Pesanan kamu</h2>
-              <button onClick={() => setCheckout(false)} aria-label="Kembali ke menu" className="icon-btn ink-soft -mr-2 h-10 w-10 rounded-full">
+              <h2 className="text-[21px] font-semibold tracking-[-0.02em]">{t("Pesanan kamu", "Your order")}</h2>
+              <button onClick={() => setCheckout(false)} aria-label={t("Kembali ke menu", "Back to menu")} className="icon-btn ink-soft -mr-2 h-10 w-10 rounded-full">
                 <IconClose className="h-5 w-5" />
               </button>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-5">
               {cart.length === 0 ? (
-                <p className="ink-soft py-8 text-center text-sm">Pesananmu kosong. Kembali ke menu untuk memilih.</p>
+                <p className="ink-soft py-8 text-center text-sm">{t("Pesananmu kosong. Kembali ke menu untuk memilih.", "Your order is empty. Go back to the menu to pick items.")}</p>
               ) : (
                 <ul className="hairline-t">
                   {cart.map((l) => (
@@ -534,16 +571,16 @@ export default function MenuPage() {
                             <IconNote className="h-3.5 w-3.5 shrink-0" /> {l.notes}
                           </p>
                         )}
-                        <p className="ink-faint text-xs tabular-nums">{formatRupiah(linePrice(l))} · ubah</p>
+                        <p className="ink-faint text-xs tabular-nums">{formatRupiah(linePrice(l))} · {t("ubah", "edit")}</p>
                       </button>
                       <div className="flex shrink-0 flex-col items-end gap-1.5">
                         <p className="text-[15px] font-semibold tabular-nums">{formatRupiah(linePrice(l) * l.qty)}</p>
                         <div className="surface-inset flex items-center rounded-xl p-0.5">
-                          <button onClick={() => changeQty(l.uid, -1)} aria-label={`Kurangi ${l.item.name}`} className="h-9 w-9 rounded-[10px] text-lg">
+                          <button onClick={() => changeQty(l.uid, -1)} aria-label={t(`Kurangi ${l.item.name}`, `Decrease ${l.item.name}`)} className="h-9 w-9 rounded-[10px] text-lg">
                             −
                           </button>
                           <span className="w-7 text-center text-sm font-semibold tabular-nums">{l.qty}</span>
-                          <button onClick={() => changeQty(l.uid, 1)} aria-label={`Tambah ${l.item.name}`} className="h-9 w-9 rounded-[10px] text-lg">
+                          <button onClick={() => changeQty(l.uid, 1)} aria-label={t(`Tambah ${l.item.name}`, `Increase ${l.item.name}`)} className="h-9 w-9 rounded-[10px] text-lg">
                             +
                           </button>
                         </div>
@@ -554,14 +591,18 @@ export default function MenuPage() {
               )}
 
               {adding ? (
-                <p className="ink-soft mt-4 text-[13px]">Ditambahkan ke pesanan{adding.table ? ` ${adding.table}` : " mejamu"}.</p>
+                <p className="ink-soft mt-4 text-[13px]">
+                  {isEn
+                    ? `Adding to ${adding.table ? `${adding.table}'s` : "your table's"} order.`
+                    : `Ditambahkan ke pesanan${adding.table ? ` ${adding.table}` : " mejamu"}.`}
+                </p>
               ) : (
               <>
-              <div className="segmented mt-4 grid w-full grid-cols-2 gap-[3px]" role="group" aria-label="Makan di mana">
+              <div className="segmented mt-4 grid w-full grid-cols-2 gap-[3px]" role="group" aria-label={t("Makan di mana", "Dining option")}>
                 {(
                   [
-                    ["dine_in", "Makan di sini"],
-                    ["takeaway", "Bawa pulang"],
+                    ["dine_in", t("Makan di sini", "Dine-in")],
+                    ["takeaway", t("Bawa pulang", "Takeaway")],
                   ] as [OrderType, string][]
                 ).map(([kind, label]) => (
                   <button key={kind} onClick={() => setOrderType(kind)} aria-pressed={orderType === kind} className="segmented-item min-h-[2.75rem]">
@@ -571,19 +612,19 @@ export default function MenuPage() {
               </div>
               <div className="mt-2 grid grid-cols-2 gap-2">
                 {orderType === "dine_in" && (
-                  <input value={table} onChange={(e) => setTable(e.target.value.slice(0, 20))} className="field" placeholder="Nomor meja" aria-required="true" aria-label="Nomor meja" />
+                  <input value={table} onChange={(e) => setTable(e.target.value.slice(0, 20))} className="field" placeholder={t("Nomor meja", "Table number")} aria-required="true" aria-label={t("Nomor meja", "Table number")} />
                 )}
                 <input
                   value={name}
                   onChange={(e) => setName(e.target.value.slice(0, 60))}
                   className={`field ${orderType === "dine_in" ? "" : "col-span-2"}`}
-                  placeholder="Nama (opsional)"
-                  aria-label="Nama"
+                  placeholder={t("Nama (opsional)", "Name (optional)")}
+                  aria-label={t("Nama", "Name")}
                 />
               </div>
               </>
               )}
-              <input value={note} onChange={(e) => setNote(e.target.value.slice(0, 200))} className="field mt-2" placeholder="Pesan untuk dapur (opsional)" aria-label="Pesan untuk dapur" />
+              <input value={note} onChange={(e) => setNote(e.target.value.slice(0, 200))} className="field mt-2" placeholder={t("Pesan untuk dapur (opsional)", "Note for kitchen (optional)")} aria-label={t("Pesan untuk dapur", "Note for kitchen")} />
             </div>
 
             <div className="hairline-t px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-3">
@@ -603,13 +644,13 @@ export default function MenuPage() {
                   )}
                   {Number(quote.tax_total) > 0 && (
                     <div className="flex justify-between">
-                      <dt className="ink-soft">{taxLineLabel(quote.tax_label, quote.tax_rate, quote.tax_inclusive)}</dt>
+                      <dt className="ink-soft">{taxLineLabel(quote.tax_label, quote.tax_rate, quote.tax_inclusive, lang)}</dt>
                       <dd className="tabular-nums">{formatRupiah(quote.tax_total)}</dd>
                     </div>
                   )}
                   {Number(quote.rounding) !== 0 && (
                     <div className="flex justify-between">
-                      <dt className="ink-soft">Pembulatan</dt>
+                      <dt className="ink-soft">{t("Pembulatan", "Rounding")}</dt>
                       <dd className="tabular-nums">{formatRupiah(quote.rounding)}</dd>
                     </div>
                   )}
@@ -621,8 +662,14 @@ export default function MenuPage() {
               </div>
               <p className="ink-soft mt-1 text-[13px] leading-snug">
                 {adding || orderType === "dine_in"
-                  ? "Belum dibayar. Kasir mengonfirmasi pesananmu lalu mengirimnya ke dapur/bar, dan notanya diantar ke meja. Bayar di kasir sebelum pulang."
-                  : "Belum dibayar. Setelah kirim, sebutkan nomor pesanan di kasir dan bayar di sana. Pesanan dibuat setelah dibayar."}
+                  ? t(
+                      "Belum dibayar. Kasir mengonfirmasi pesananmu lalu mengirimnya ke dapur/bar, dan notanya diantar ke meja. Bayar di kasir sebelum pulang.",
+                      "Unpaid. Staff confirm your order, send it to the bar/kitchen, and bring a table bill. Pay at the counter before leaving."
+                    )
+                  : t(
+                      "Belum dibayar. Setelah kirim, sebutkan nomor pesanan di kasir dan bayar di sana. Pesanan dibuat setelah dibayar.",
+                      "Unpaid. After sending, give your order number and pay at the counter. Preparation starts once paid."
+                    )}
               </p>
               {(quoteError || submitError) && (
                 <p role="alert" className="notice notice-bad mt-2">
@@ -630,9 +677,23 @@ export default function MenuPage() {
                 </p>
               )}
               <button onClick={send} disabled={busy || cart.length === 0 || !quote || needsTable} className="btn-accent mt-3 w-full py-3.5 text-base">
-                {busy ? "Mengirim…" : !quote && !quoteError ? "Menghitung total…" : adding ? "Tambahkan ke pesanan" : "Kirim pesanan"}
+                {busy
+                  ? t("Mengirim…", "Sending…")
+                  : !quote && !quoteError
+                    ? t("Menghitung total…", "Calculating total…")
+                    : adding
+                      ? t("Tambahkan ke pesanan", "Add to order")
+                      : t("Kirim pesanan", "Submit order")}
               </button>
-              <FormHint missing={cart.length === 0 ? "Pilih menu dulu" : needsTable ? "Isi nomor meja dulu ya" : null} />
+              <FormHint
+                missing={
+                  cart.length === 0
+                    ? t("Pilih menu dulu", "Pick items first")
+                    : needsTable
+                      ? t("Isi nomor meja dulu ya", "Please enter your table number")
+                      : null
+                }
+              />
             </div>
           </div>
         </div>
@@ -643,8 +704,10 @@ export default function MenuPage() {
 
 // Only what is known (bill-2): the cashier has or has not sent the items, and
 // the bill is or is not paid. No kitchen progress is claimed from a printer.
-const DINE_IN_STEPS = ["Menunggu kasir", "Dikirim ke dapur/bar", "Lunas"];
-const TAKEAWAY_STEPS = ["Bayar di kasir", "Lunas · dibuat"];
+const DINE_IN_STEPS_ID = ["Menunggu kasir", "Dikirim ke dapur/bar", "Lunas"];
+const DINE_IN_STEPS_EN = ["Waiting for cashier", "Sent to bar/kitchen", "Paid"];
+const TAKEAWAY_STEPS_ID = ["Bayar di kasir", "Lunas · dibuat"];
+const TAKEAWAY_STEPS_EN = ["Pay at counter", "Paid · preparing"];
 
 function OrderStatus({
   token,
@@ -659,20 +722,27 @@ function OrderStatus({
   onAgain: () => void;
   onAdd: (table: string | null) => void;
 }) {
+  const { isEn, t } = useLang();
   const [ticket, setTicket] = useState<Ticket | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [gone, setGone] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const t = await api<Ticket>(`/menu/${token}/orders/${placed.id}${placed.key ? `?key=${encodeURIComponent(placed.key)}` : ""}`);
-      setTicket(t);
+      const tk = await api<Ticket>(`/menu/${token}/orders/${placed.id}${placed.key ? `?key=${encodeURIComponent(placed.key)}` : ""}`);
+      setTicket(tk);
       setError(null);
     } catch (e: unknown) {
       if (e instanceof ApiError && e.status === 404) setGone(true);
-      else setError("Status belum bisa diperbarui — periksa sinyal. Nomor pesananmu tetap berlaku.");
+      else
+        setError(
+          t(
+            "Status belum bisa diperbarui — periksa sinyal. Nomor pesananmu tetap berlaku.",
+            "Could not refresh status — check your signal. Your order number is still valid."
+          )
+        );
     }
-  }, [token, placed]);
+  }, [token, placed, t]);
 
   const finished = ticket !== null && (ticket.stage === "paid" || ticket.stage === "cancelled");
   useEffect(() => {
@@ -687,10 +757,10 @@ function OrderStatus({
   if (gone) {
     return (
       <main className="mx-auto flex min-h-[100dvh] max-w-md flex-col items-center justify-center px-6 text-center">
-        <p className="text-lg font-semibold">Pesanan tidak ditemukan</p>
-        <p className="ink-soft mt-1 text-sm">Tanyakan ke kasir, atau buat pesanan baru.</p>
+        <p className="text-lg font-semibold">{t("Pesanan tidak ditemukan", "Order not found")}</p>
+        <p className="ink-soft mt-1 text-sm">{t("Tanyakan ke kasir, atau buat pesanan baru.", "Ask at the counter, or place a new order.")}</p>
         <button onClick={onAgain} className="btn-accent mt-5 px-6 py-3">
-          Kembali ke menu
+          {t("Kembali ke menu", "Back to menu")}
         </button>
       </main>
     );
@@ -698,40 +768,46 @@ function OrderStatus({
 
   const stage = ticket?.stage;
   const dineIn = ticket?.order_type === "dine_in" && stage !== "pay";
-  const steps = dineIn ? DINE_IN_STEPS : TAKEAWAY_STEPS;
+  const steps = dineIn ? (isEn ? DINE_IN_STEPS_EN : DINE_IN_STEPS_ID) : isEn ? TAKEAWAY_STEPS_EN : TAKEAWAY_STEPS_ID;
   const stepIndex = !ticket ? -1 : dineIn ? (stage === "waiting" ? 0 : stage === "sent" ? 1 : 2) : stage === "pay" ? 0 : 1;
   const cancelled = stage === "cancelled";
   const paid = stage === "paid";
 
   const headline = !ticket
-    ? "Memuat pesanan…"
+    ? t("Memuat pesanan…", "Loading order…")
     : cancelled
       ? ticket.status === "refunded"
-        ? "Pesanan dikembalikan"
-        : "Pesanan dibatalkan"
+        ? t("Pesanan dikembalikan", "Order refunded")
+        : t("Pesanan dibatalkan", "Order cancelled")
       : stage === "waiting"
-        ? "Menunggu konfirmasi kasir"
+        ? t("Menunggu konfirmasi kasir", "Waiting for cashier confirmation")
         : stage === "sent"
-          ? "Pesanan dikirim ke dapur/bar"
+          ? t("Pesanan dikirim ke dapur/bar", "Sent to bar/kitchen")
           : stage === "pay"
-            ? "Sebutkan nomor ini di kasir"
+            ? t("Sebutkan nomor ini di kasir", "Give this number at the counter")
             : ticket.order_type === "takeaway"
-              ? "Sudah dibayar · sedang dibuat"
-              : "Lunas · terima kasih!";
+              ? t("Sudah dibayar · sedang dibuat", "Paid · being prepared")
+              : t("Lunas · terima kasih!", "Paid · thank you!");
 
   const sub = !ticket
     ? ""
     : cancelled
-      ? "Kasir tidak memproses pesanan ini. Silakan tanya di kasir."
+      ? t("Kasir tidak memproses pesanan ini. Silakan tanya di kasir.", "This order was not processed. Please check with the counter.")
       : stage === "waiting"
-        ? "Kasir memeriksa pesananmu lalu mengirimnya ke dapur/bar. Nota akan diantar ke mejamu."
+        ? t(
+            "Kasir memeriksa pesananmu lalu mengirimnya ke dapur/bar. Nota akan diantar ke mejamu.",
+            "Staff are reviewing your order before sending it to the bar/kitchen. Your table bill will be brought over."
+          )
         : stage === "sent"
-          ? "Nota diantar ke mejamu sebagai tanda pesanan diterima. Bayar di kasir sebelum pulang."
+          ? t(
+              "Nota diantar ke mejamu sebagai tanda pesanan diterima. Bayar di kasir sebelum pulang.",
+              "A table bill confirms your order is in progress. Pay at the counter before leaving."
+            )
           : stage === "pay"
-            ? "Bayar di kasir dulu ya. Pesanan dibuat setelah dibayar."
+            ? t("Bayar di kasir dulu ya. Pesanan dibuat setelah dibayar.", "Please pay at the counter. Preparation begins once paid.")
             : ticket.order_type === "takeaway"
-              ? "Sebutkan nomor pesananmu saat mengambil."
-              : "Sampai jumpa lagi!";
+              ? t("Sebutkan nomor pesananmu saat mengambil.", "Give your order number when collecting.")
+              : t("Sampai jumpa lagi!", "See you again soon!");
 
   const others = ticket ? ticket.lines.some((l) => !l.mine) && ticket.lines.some((l) => l.mine) : false;
 
@@ -739,16 +815,20 @@ function OrderStatus({
     <main className="mx-auto min-h-[100dvh] max-w-md px-4 pb-10 pt-6">
       <p className="ink-soft text-[13px] font-medium">{businessName}</p>
       <section className="glass-card mt-3 px-6 pb-6 pt-7 text-center" aria-live="polite">
-        <p className="ink-soft text-sm">Nomor pesanan</p>
+        <p className="ink-soft text-sm">{t("Nomor pesanan", "Order number")}</p>
         <p className="mt-1 text-[64px] font-semibold leading-none tabular-nums tracking-[-0.03em]">{ticket ? ticket.order_no ?? ticket.code : "…"}</p>
         {ticket?.order_type === "dine_in" && ticket.table_label && <p className="mt-1 text-[17px] font-semibold">{ticket.table_label}</p>}
         <h1 className="mt-4 text-[20px] font-semibold tracking-[-0.015em]">{headline}</h1>
         <p className="ink-soft mx-auto mt-1 max-w-[19rem] text-[15px]">{sub}</p>
-        {ticket?.revised && !cancelled && !paid && <p className="notice notice-warn mt-3 text-sm">Kasir memperbarui pesananmu. Periksa isi dan totalnya di bawah.</p>}
+        {ticket?.revised && !cancelled && !paid && (
+          <p className="notice notice-warn mt-3 text-sm">
+            {t("Kasir memperbarui pesananmu. Periksa isi dan totalnya di bawah.", "Staff updated your order. Please review the items and total below.")}
+          </p>
+        )}
         {error && <p className="notice notice-warn mt-3 text-sm">{error}</p>}
 
         {ticket && !cancelled && (
-          <ol className="mt-6 grid gap-1.5 text-left" style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }} aria-label="Langkah pesanan">
+          <ol className="mt-6 grid gap-1.5 text-left" style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }} aria-label={t("Langkah pesanan", "Order progress")}>
             {steps.map((label, i) => {
               const done = i < stepIndex || (paid && i === stepIndex);
               const current = !done && i === stepIndex;
@@ -768,25 +848,25 @@ function OrderStatus({
 
       {ticket && ticket.can_add && dineIn && !paid && !cancelled && (
         <button onClick={() => onAdd(ticket.table_label)} className="btn-accent mt-3 w-full py-3.5 text-base">
-          Tambah pesanan
+          {t("Tambah pesanan", "Add more items")}
         </button>
       )}
 
       {ticket && (
-        <section className="glass-card mt-3 overflow-hidden p-0" aria-label="Isi pesanan">
+        <section className="glass-card mt-3 overflow-hidden p-0" aria-label={t("Isi pesanan", "Order items")}>
           <ul>
             {ticket.lines.map((l, i) => (
               <li key={i} className={`flex items-start justify-between gap-3 px-5 py-3 ${i > 0 ? "hairline-t" : ""}`}>
                 <div className="min-w-0">
                   <p className="text-[15px] font-semibold">
                     {Number(l.quantity)}× {l.name}
-                    {others && l.mine && <span className="ink-soft text-[13px] font-normal"> · kamu</span>}
+                    {others && l.mine && <span className="ink-soft text-[13px] font-normal">{t(" · kamu", " · yours")}</span>}
                   </p>
                   {l.modifiers.length > 0 && <p className="ink-soft text-[13px]">{l.modifiers.join(", ")}</p>}
-                  {l.notes && <p className="ink-soft text-[13px]">Catatan: {l.notes}</p>}
+                  {l.notes && <p className="ink-soft text-[13px]">{t("Catatan:", "Note:")} {l.notes}</p>}
                   {dineIn && ticket.status === "open" && (
                     <p className={`mt-0.5 text-[12px] font-medium ${l.sent ? "ink-soft" : ""}`} style={l.sent ? undefined : { color: "var(--warn)" }}>
-                      {l.sent ? "Dikirim ke dapur/bar" : "Menunggu kasir"}
+                      {l.sent ? t("Dikirim ke dapur/bar", "Sent to bar/kitchen") : t("Menunggu kasir", "Waiting for cashier")}
                     </p>
                   )}
                 </div>
@@ -796,13 +876,17 @@ function OrderStatus({
           </ul>
           <div className="hairline-t flex items-baseline justify-between px-5 py-3">
             <span className="ink-soft text-sm">
-              {!ticket.is_estimate ? "Total dibayar" : dineIn ? "Total meja sementara" : "Total dibayar di kasir"}
+              {!ticket.is_estimate
+                ? t("Total dibayar", "Total paid")
+                : dineIn
+                  ? t("Total meja sementara", "Estimated table bill")
+                  : t("Total dibayar di kasir", "Total due at counter")}
             </span>
             <span className="text-[21px] font-semibold tabular-nums">{formatRupiah(ticket.total)}</span>
           </div>
           {(ticket.table_label || ticket.guest_name) && (
             <p className="ink-soft hairline-t px-5 py-2.5 text-[13px]">
-              {ticket.order_type === "takeaway" ? "Bawa pulang" : ticket.table_label}
+              {ticket.order_type === "takeaway" ? t("Bawa pulang", "Takeaway") : ticket.table_label}
               {ticket.guest_name ? ` · ${ticket.guest_name}` : ""}
             </p>
           )}
@@ -811,7 +895,7 @@ function OrderStatus({
 
       {finished && (
         <button onClick={onAgain} className="btn-accent mt-5 w-full py-3.5 text-base">
-          Pesan lagi
+          {t("Pesan lagi", "Order again")}
         </button>
       )}
     </main>

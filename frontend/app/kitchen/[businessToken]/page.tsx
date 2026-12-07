@@ -6,7 +6,8 @@ import { api, ApiError } from "@/lib/api";
 import { PinPad, StaffPicker, type PosBusiness, type StaffLite } from "@/components/pos/StaffDoor";
 import { IconAlert, IconCheck, IconLock, IconNote, IconPlugOff } from "@/components/icons";
 import { formatQty } from "@/lib/format";
-import { clockTime, minutesSince, orderHeading, orderLabel, waitLabel, type KitchenBoard, type KitchenLine, type KitchenTicket, type PrepState } from "@/lib/pos";
+import { normalizeLang, useLang } from "@/lib/i18n";
+import { clockTime, minutesSince, orderHeading, orderLabel, serviceLabel, waitLabel, type KitchenBoard, type KitchenLine, type KitchenTicket, type PrepState } from "@/lib/pos";
 
 // Kitchen display (M11-T2, svc-4/7). Same pairing link as the till, a
 // different page. Paid orders only, oldest first, in the order the work
@@ -18,6 +19,7 @@ import { clockTime, minutesSince, orderHeading, orderLabel, waitLabel, type Kitc
 const KITCHEN_TOKEN_KEY = "wp_kitchen_token";
 
 export default function KitchenPage() {
+  const { syncLang, t } = useLang();
   const params = useParams<{ businessToken: string }>();
   const pairingToken = params.businessToken;
   const [business, setBusiness] = useState<PosBusiness | null>(null);
@@ -45,9 +47,14 @@ export default function KitchenPage() {
       /* no saved session */
     }
     api<PosBusiness>(`/pos/business/${pairingToken}`)
-      .then(setBusiness)
-      .catch((e: unknown) => setBootError(e instanceof ApiError ? e.detail : "Tidak bisa terhubung ke server."));
-  }, [pairingToken]);
+      .then((b) => {
+        syncLang(b.language_preference);
+        const en = normalizeLang(b.language_preference) === "en";
+        document.title = en ? `${b.business_name} Kitchen` : `Dapur ${b.business_name}`;
+        setBusiness(b);
+      })
+      .catch((e: unknown) => setBootError(e instanceof ApiError ? e.detail : t("Tidak bisa terhubung ke server.", "Could not connect to the server.")));
+  }, [pairingToken, syncLang, t]);
 
   async function login(who: StaffLite, entered: string) {
     try {
@@ -61,13 +68,13 @@ export default function KitchenPage() {
       setPin("");
       setLoginNotice(undefined);
     } catch (e: unknown) {
-      if (e instanceof ApiError && e.status === 401 && e.detail.startsWith("Perangkat ini")) {
+      if (e instanceof ApiError && e.status === 401 && /^(Perangkat ini|This device)/i.test(e.detail)) {
         // Re-paired while open: no PIN will work here again (as on the till).
         setBootError(e.detail);
         return;
       }
       if (!(e instanceof ApiError)) {
-        setLoginNotice("Tidak bisa terhubung ke server — periksa Wi-Fi, lalu coba lagi.");
+        setLoginNotice(t("Tidak bisa terhubung ke server — periksa Wi-Fi, lalu coba lagi.", "Could not connect to the server — check Wi-Fi and try again."));
       } else {
         setLoginNotice(e.status === 429 ? e.detail : undefined);
       }
@@ -92,7 +99,7 @@ export default function KitchenPage() {
           <span className="surface-inset ink-faint mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl" style={{ boxShadow: "inset 0 0 0 1px var(--hairline)" }}>
             <IconPlugOff className="h-6 w-6" />
           </span>
-          <p className="text-lg font-semibold tracking-[-0.015em]">Layar dapur tidak bisa dibuka</p>
+          <p className="text-lg font-semibold tracking-[-0.015em]">{t("Layar dapur tidak bisa dibuka", "Kitchen display unavailable")}</p>
           <p className="ink-soft mt-2 text-sm">{bootError}</p>
         </div>
       </main>
@@ -106,7 +113,7 @@ export default function KitchenPage() {
   if (!business) {
     return (
       <main className="flex min-h-screen items-center justify-center">
-        <p className="ink-soft animate-pulse text-lg">Menyiapkan layar dapur…</p>
+        <p className="ink-soft animate-pulse text-lg">{t("Menyiapkan layar dapur…", "Preparing kitchen display…")}</p>
       </main>
     );
   }
@@ -116,8 +123,8 @@ export default function KitchenPage() {
     return (
       <StaffPicker
         business={business}
-        title="Siapa yang jaga dapur?"
-        note="Layar dapur · masuk dengan PIN kasir"
+        title={t("Siapa yang jaga dapur?", "Who's in the kitchen?")}
+        note={t("Layar dapur · masuk dengan PIN kasir", "Kitchen display · sign in with your staff PIN")}
         onPick={(s) => {
           setStaff(s);
           setPin("");
@@ -162,6 +169,7 @@ function Board({
   onLock: () => void;
   onExpired: () => void;
 }) {
+  const { lang, syncLang, t } = useLang();
   const [board, setBoard] = useState<KitchenBoard | null>(null);
   const [tab, setTab] = useState<"queue" | "history">("queue");
   const [busy, setBusy] = useState<Record<string, boolean>>({});
@@ -181,6 +189,7 @@ function Board({
     inFlight.current = true;
     try {
       const data = await api<KitchenBoard>("/pos/kitchen/board", { token });
+      syncLang(data.language_preference);
       setBoard(data);
       setOffset(new Date(data.server_time).getTime() - Date.now());
       setLastOk(Date.now());
@@ -188,11 +197,11 @@ function Board({
     } catch (e: unknown) {
       if (e instanceof ApiError && e.status === 401) onExpired();
       // Keep the last board on screen: a failed refresh must never look like an empty kitchen.
-      setFetchError(e instanceof ApiError ? e.detail : "Tidak bisa terhubung ke server");
+      setFetchError(e instanceof ApiError ? e.detail : t("Tidak bisa terhubung ke server", "Could not connect to the server"));
     } finally {
       inFlight.current = false;
     }
-  }, [token, onExpired]);
+  }, [token, onExpired, syncLang, t]);
 
   useEffect(() => {
     void load();
@@ -245,47 +254,47 @@ function Board({
 
   /** One tap, one move. The state the tablet was showing goes with it, so a
    *  second tablet that already moved the ticket wins and this one is told. */
-  async function move(t: KitchenTicket, state: PrepState) {
-    if (busy[t.order_id]) return;
-    setBusy((b) => ({ ...b, [t.order_id]: true }));
-    notify(t.order_id, null);
+  async function move(ticket: KitchenTicket, state: PrepState) {
+    if (busy[ticket.order_id]) return;
+    setBusy((b) => ({ ...b, [ticket.order_id]: true }));
+    notify(ticket.order_id, null);
     try {
-      const updated = await api<KitchenTicket>(`/pos/kitchen/${t.order_id}/state`, {
+      const updated = await api<KitchenTicket>(`/pos/kitchen/${ticket.order_id}/state`, {
         token,
-        body: t.status === "completed" ? { state, expected: t.state } : { state },
+        body: ticket.status === "completed" ? { state, expected: ticket.state } : { state },
       });
       replaceTicket(updated);
     } catch (e: unknown) {
-      const message = e instanceof ApiError ? e.detail : "Belum tersimpan — periksa koneksi, lalu coba lagi.";
-      notify(t.order_id, message);
-      announce(`${orderLabel(t)}: ${message}`);
+      const message = e instanceof ApiError ? e.detail : t("Belum tersimpan — periksa koneksi, lalu coba lagi.", "Not saved — check connection and try again.");
+      notify(ticket.order_id, message);
+      announce(`${orderLabel(ticket, lang)}: ${message}`);
       void load();
     } finally {
-      setBusy((b) => ({ ...b, [t.order_id]: false }));
+      setBusy((b) => ({ ...b, [ticket.order_id]: false }));
     }
   }
 
-  async function toggleLine(t: KitchenTicket, line: KitchenLine) {
-    if (!line.line_id || busy[t.order_id] || t.state === "ready") return;
-    setBusy((b) => ({ ...b, [t.order_id]: true }));
-    notify(t.order_id, null);
+  async function toggleLine(ticket: KitchenTicket, line: KitchenLine) {
+    if (!line.line_id || busy[ticket.order_id] || ticket.state === "ready") return;
+    setBusy((b) => ({ ...b, [ticket.order_id]: true }));
+    notify(ticket.order_id, null);
     try {
-      const updated = await api<KitchenTicket>(`/pos/kitchen/${t.order_id}/lines/${line.line_id}`, { token, body: { done: !line.done } });
+      const updated = await api<KitchenTicket>(`/pos/kitchen/${ticket.order_id}/lines/${line.line_id}`, { token, body: { done: !line.done } });
       replaceTicket(updated);
     } catch (e: unknown) {
-      const message = e instanceof ApiError ? e.detail : "Belum tersimpan — coba lagi.";
-      notify(t.order_id, message);
-      announce(`${orderLabel(t)}: ${message}`);
+      const message = e instanceof ApiError ? e.detail : t("Belum tersimpan — coba lagi.", "Not saved — try again.");
+      notify(ticket.order_id, message);
+      announce(`${orderLabel(ticket, lang)}: ${message}`);
       void load();
     } finally {
-      setBusy((b) => ({ ...b, [t.order_id]: false }));
+      setBusy((b) => ({ ...b, [ticket.order_id]: false }));
     }
   }
 
   const columns: { state: PrepState; title: string; hint: string }[] = [
-    { state: "new", title: "Baru", hint: "Sudah dibayar, belum dimulai" },
-    { state: "preparing", title: "Disiapkan", hint: "Centang item yang sudah jadi" },
-    { state: "ready", title: "Siap diambil", hint: "Tunggu sampai diserahkan" },
+    { state: "new", title: t("Baru", "New"), hint: t("Sudah dibayar, belum dimulai", "Paid, not started yet") },
+    { state: "preparing", title: t("Disiapkan", "Preparing"), hint: t("Centang item yang sudah jadi", "Check off completed items") },
+    { state: "ready", title: t("Siap diambil", "Ready"), hint: t("Tunggu sampai diserahkan", "Waiting for handover") },
   ];
   const tickets = board?.tickets ?? [];
 
@@ -295,32 +304,32 @@ function Board({
         <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-x-5 gap-y-2 px-4 py-2.5 sm:px-6">
           <div className="min-w-0">
             <p className="ink-faint truncate text-[12px] font-medium">{businessName}</p>
-            <p className="truncate text-[17px] font-semibold tracking-[-0.015em]">Dapur · {staffName}</p>
+            <p className="truncate text-[17px] font-semibold tracking-[-0.015em]">{t("Dapur", "Kitchen")} · {staffName}</p>
           </div>
-          <div className="segmented" role="tablist" aria-label="Tampilan dapur">
+          <div className="segmented" role="tablist" aria-label={t("Tampilan dapur", "Kitchen view")}>
             <button role="tab" aria-selected={tab === "queue"} onClick={() => setTab("queue")} className="segmented-item min-h-[2.75rem] px-4">
-              Antrean <span className="tabular-nums">{tickets.length}</span>
+              {t("Antrean", "Queue")} <span className="tabular-nums">{tickets.length}</span>
             </button>
             <button role="tab" aria-selected={tab === "history"} onClick={() => setTab("history")} className="segmented-item min-h-[2.75rem] px-4">
-              Sudah diserahkan
+              {t("Sudah diserahkan", "Handed over")}
             </button>
           </div>
           <div className="ml-auto flex items-center gap-3">
             <p className="flex items-center gap-2 text-[13px] font-medium" role="status" style={{ color: stale ? "var(--warn)" : "var(--ink-faint)" }}>
               <span className="h-2 w-2 rounded-full" style={{ background: stale ? "var(--warn)" : "var(--good)" }} />
               {board === null && !fetchError
-                ? "Menghubungkan…"
+                ? t("Menghubungkan…", "Connecting…")
                 : stale
-                  ? `Koneksi terputus${lastOk ? ` · data dari ${clockTime(new Date(lastOk + offset).toISOString())}` : ""}`
-                  : "Tersambung"}
+                  ? `${t("Koneksi terputus", "Connection lost")}${lastOk ? ` · ${t("data dari", "as of")} ${clockTime(new Date(lastOk + offset).toISOString(), lang)}` : ""}`
+                  : t("Tersambung", "Connected")}
             </p>
             {stale && (
               <button onClick={() => void load()} className="btn-quiet px-3 py-2 text-sm">
-                Coba lagi
+                {t("Coba lagi", "Retry")}
               </button>
             )}
-            <button onClick={onLock} className="icon-btn ink-soft h-11 w-auto gap-1.5 rounded-xl px-3 text-sm" title="Kunci layar dapur">
-              <IconLock className="h-[18px] w-[18px]" /> Kunci
+            <button onClick={onLock} className="icon-btn ink-soft h-11 w-auto gap-1.5 rounded-xl px-3 text-sm" title={t("Kunci layar dapur", "Lock kitchen screen")}>
+              <IconLock className="h-[18px] w-[18px]" /> {t("Kunci", "Lock")}
             </button>
           </div>
         </div>
@@ -333,10 +342,12 @@ function Board({
               <span className="surface-inset ink-faint mx-auto flex h-12 w-12 items-center justify-center rounded-2xl">
                 <IconPlugOff className="h-6 w-6" />
               </span>
-              <p className="mt-4 text-lg font-semibold">Antrean belum bisa dimuat</p>
-              <p className="ink-soft mt-1 text-sm">{fetchError}. Pesanan tidak hilang — layar akan mencoba lagi otomatis.</p>
+              <p className="mt-4 text-lg font-semibold">{t("Antrean belum bisa dimuat", "Could not load queue")}</p>
+              <p className="ink-soft mt-1 text-sm">
+                {fetchError}. {t("Pesanan tidak hilang — layar akan mencoba lagi otomatis.", "Orders are safe — the display will retry automatically.")}
+              </p>
               <button onClick={() => void load()} className="btn-accent mt-5 px-6 py-3">
-                Coba sekarang
+                {t("Coba sekarang", "Try now")}
               </button>
             </div>
           ) : (
@@ -354,29 +365,30 @@ function Board({
               <p role="alert" className="notice notice-warn mb-4 flex items-center justify-between gap-3 text-[15px]">
                 {banner}
                 <button onClick={() => setBanner(null)} className="rounded-lg px-2 py-1 text-sm underline underline-offset-2">
-                  Tutup
+                  {t("Tutup", "Close")}
                 </button>
               </p>
             )}
             {board.cancellations.length > 0 && (
-              <section aria-label="Pesanan dibatalkan" className="mb-4 space-y-2">
-                {board.cancellations.map((t) => (
-                  <div key={t.order_id} role="alert" className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl px-4 py-3" style={{ background: "var(--bad-bg)", color: "var(--bad)" }}>
+              <section aria-label={t("Pesanan dibatalkan", "Cancelled orders")} className="mb-4 space-y-2">
+                {board.cancellations.map((tk) => (
+                  <div key={tk.order_id} role="alert" className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl px-4 py-3" style={{ background: "var(--bad-bg)", color: "var(--bad)" }}>
                     <IconAlert className="h-5 w-5 shrink-0" />
                     <div className="min-w-0 flex-1">
                       <p className="text-[17px] font-semibold">
-                        {orderHeading(t).main}
-                        {orderHeading(t).sub ? ` · ${orderHeading(t).sub}` : ""} {t.status === "refunded" ? "dikembalikan" : "dibatalkan"} — hentikan pembuatan
+                        {orderHeading(tk, lang).main}
+                        {orderHeading(tk, lang).sub ? ` · ${orderHeading(tk, lang).sub}` : ""}{" "}
+                        {tk.status === "refunded" ? t("dikembalikan", "refunded") : t("dibatalkan", "voided")} — {t("hentikan pembuatan", "stop making")}
                       </p>
                       <p className="text-sm">
-                        {lineText(t.lines)}
-                        {t.reversed_by ? ` · disetujui ${t.reversed_by}` : ""}
-                        {t.reversal_reason ? ` · alasan: ${t.reversal_reason}` : ""}
+                        {lineText(tk.lines)}
+                        {tk.reversed_by ? ` · ${t("disetujui", "approved by")} ${tk.reversed_by}` : ""}
+                        {tk.reversal_reason ? ` · ${t("alasan:", "reason:")} ${tk.reversal_reason}` : ""}
                       </p>
-                      {notices[t.order_id] && <p className="text-sm font-medium">{notices[t.order_id]}</p>}
+                      {notices[tk.order_id] && <p className="text-sm font-medium">{notices[tk.order_id]}</p>}
                     </div>
-                    <button onClick={() => move(t, "done")} disabled={busy[t.order_id]} className="btn-quiet min-h-[2.75rem] px-4 text-sm" style={{ color: "var(--bad)" }}>
-                      Oke, mengerti
+                    <button onClick={() => move(tk, "done")} disabled={busy[tk.order_id]} className="btn-quiet min-h-[2.75rem] px-4 text-sm" style={{ color: "var(--bad)" }}>
+                      {t("Oke, mengerti", "Got it")}
                     </button>
                   </div>
                 ))}
@@ -385,14 +397,20 @@ function Board({
 
             {tickets.length === 0 && board.cancellations.length === 0 ? (
               <div className="mx-auto mt-16 max-w-md text-center">
-                <p className="text-[22px] font-semibold tracking-[-0.02em]">Antrean kosong</p>
-                <p className="ink-soft mt-1">Pesanan yang sudah dibayar muncul di sini otomatis, yang terlama di atas.</p>
-                {stale && <p className="mt-3 text-sm font-medium" style={{ color: "var(--warn)" }}>Koneksi sedang terputus — bisa jadi ada pesanan yang belum tampil.</p>}
+                <p className="text-[22px] font-semibold tracking-[-0.02em]">{t("Antrean kosong", "Queue is empty")}</p>
+                <p className="ink-soft mt-1">
+                  {t("Pesanan yang sudah dibayar muncul di sini otomatis, yang terlama di atas.", "Paid orders appear here automatically, oldest first.")}
+                </p>
+                {stale && (
+                  <p className="mt-3 text-sm font-medium" style={{ color: "var(--warn)" }}>
+                    {t("Koneksi sedang terputus — bisa jadi ada pesanan yang belum tampil.", "Connection lost — newer orders may not be shown yet.")}
+                  </p>
+                )}
               </div>
             ) : (
               <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {columns.map((col) => {
-                  const inCol = tickets.filter((t) => t.state === col.state);
+                  const inCol = tickets.filter((tk) => tk.state === col.state);
                   return (
                     <section key={col.state} aria-label={col.title} className="min-w-0">
                       <div className="mb-2.5 flex items-baseline justify-between px-1">
@@ -403,13 +421,13 @@ function Board({
                       </div>
                       {inCol.length === 0 ? (
                         <p className="ink-faint rounded-2xl px-4 py-6 text-center text-sm" style={{ boxShadow: "inset 0 0 0 1px var(--hairline)" }}>
-                          Tidak ada
+                          {t("Tidak ada", "None")}
                         </p>
                       ) : (
                         <ul className="space-y-3">
-                          {inCol.map((t) => (
-                            <li key={t.order_id}>
-                              <TicketCard ticket={t} now={now} busy={!!busy[t.order_id]} notice={notices[t.order_id]} onMove={move} onToggle={toggleLine} />
+                          {inCol.map((tk) => (
+                            <li key={tk.order_id}>
+                              <TicketCard ticket={tk} now={now} busy={!!busy[tk.order_id]} notice={notices[tk.order_id]} onMove={move} onToggle={toggleLine} />
                             </li>
                           ))}
                         </ul>
@@ -426,14 +444,12 @@ function Board({
   );
 }
 
-const SERVICE: Record<string, string> = { dine_in: "Makan di sini", takeaway: "Bawa pulang", pickup: "Ojol", delivery: "Antar kurir kafe" };
-
 function lineText(lines: KitchenLine[]) {
   return lines.map((l) => `${formatQty(l.quantity)}× ${l.size ? `${l.item_name} ${l.size}` : l.item_name || l.name}`).join(", ");
 }
 
 function TicketCard({
-  ticket: t,
+  ticket: tk,
   now,
   busy,
   notice,
@@ -447,55 +463,57 @@ function TicketCard({
   onMove: (t: KitchenTicket, s: PrepState) => void;
   onToggle: (t: KitchenTicket, l: KitchenLine) => void;
 }) {
-  const waited = minutesSince(t.sold_at, now);
+  const { lang, isEn, t } = useLang();
+  const waited = minutesSince(tk.sold_at, now);
   // Relative, never a promised time: the longest-waiting tickets are marked,
   // the rest stay quiet.
   const level = waited >= 20 ? "long" : waited >= 10 ? "warm" : "fresh";
-  const pending = t.lines.filter((l) => !l.done).length;
-  const multi = t.lines.length > 1;
-  const takeaway = t.order_type !== "dine_in";
+  const pending = tk.lines.filter((l) => !l.done).length;
+  const multi = tk.lines.length > 1;
+  const takeaway = tk.order_type !== "dine_in";
+  const head = orderHeading(tk, lang);
 
   return (
     <article
       className="glass-card overflow-hidden p-0"
-      style={level === "long" && t.state !== "ready" ? { boxShadow: "0 0 0 1.5px var(--warn), var(--shadow-card)" } : undefined}
-      aria-label={orderLabel(t)}
+      style={level === "long" && tk.state !== "ready" ? { boxShadow: "0 0 0 1.5px var(--warn), var(--shadow-card)" } : undefined}
+      aria-label={orderLabel(tk, lang)}
     >
       <div className="flex items-start justify-between gap-3 px-4 pb-2 pt-3.5">
         <div className="min-w-0">
-          <p className="text-[30px] font-semibold leading-none tabular-nums tracking-[-0.025em]">{orderHeading(t).main}</p>
-          {orderHeading(t).sub && <p className="mt-1 text-[17px] font-semibold tabular-nums">{orderHeading(t).sub}</p>}
+          <p className="text-[30px] font-semibold leading-none tabular-nums tracking-[-0.025em]">{head.main}</p>
+          {head.sub && <p className="mt-1 text-[17px] font-semibold tabular-nums">{head.sub}</p>}
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <span
               className="rounded-md px-2 py-0.5 text-[13px] font-semibold"
               style={takeaway ? { background: "var(--ink)", color: "var(--surface)" } : { background: "var(--fill)", color: "var(--ink)" }}
             >
-              {t.order_type === "dine_in" ? t.table_label || "Makan di sini" : SERVICE[t.order_type] ?? t.order_type}
+              {tk.order_type === "dine_in" ? tk.table_label || t("Makan di sini", "Dine-in") : serviceLabel(tk.order_type, lang)}
             </span>
-            {t.batch_no > 0 && <span className="pill-warn text-[13px]">TAMBAHAN</span>}
-            {t.guest_name && <span className="ink-soft truncate text-sm">{t.guest_name}</span>}
+            {tk.batch_no > 0 && <span className="pill-warn text-[13px]">{t("TAMBAHAN", "ADD-ON")}</span>}
+            {tk.guest_name && <span className="ink-soft truncate text-sm">{tk.guest_name}</span>}
           </div>
-          {t.delivery_address && <p className="ink-soft mt-1 text-sm">{t.delivery_address}</p>}
+          {tk.delivery_address && <p className="ink-soft mt-1 text-sm">{tk.delivery_address}</p>}
         </div>
         <div className="shrink-0 text-right">
           <p
             className={`text-[17px] tabular-nums ${level === "fresh" ? "font-medium" : "font-semibold"}`}
             style={level === "fresh" ? undefined : { color: "var(--warn)" }}
           >
-            {waitLabel(waited)}
+            {waitLabel(waited, lang)}
           </p>
-          <p className="ink-faint text-xs tabular-nums">bayar {clockTime(t.sold_at)}</p>
+          <p className="ink-faint text-xs tabular-nums">{t("bayar", "paid")} {clockTime(tk.sold_at, lang)}</p>
         </div>
       </div>
 
       <ul className="hairline-t">
-        {t.lines.map((l, i) => {
-          const tickable = t.state !== "ready" && !!l.line_id && multi;
+        {tk.lines.map((l, i) => {
+          const tickable = tk.state !== "ready" && !!l.line_id && multi;
           const body = (
             <>
               <span className="w-9 shrink-0 text-[22px] font-semibold leading-tight tabular-nums">{formatQty(l.quantity)}×</span>
               <span className="min-w-0 flex-1">
-                <span className={`block text-[19px] font-semibold leading-tight ${l.done && t.state === "preparing" ? "ink-faint line-through decoration-2" : ""}`}>
+                <span className={`block text-[19px] font-semibold leading-tight ${l.done && tk.state === "preparing" ? "ink-faint line-through decoration-2" : ""}`}>
                   {l.item_name || l.name}
                   {l.size && <span className="font-medium"> · {l.size}</span>}
                 </span>
@@ -506,7 +524,7 @@ function TicketCard({
                   </span>
                 )}
               </span>
-              {multi && t.state !== "ready" && (
+              {multi && tk.state !== "ready" && (
                 <span
                   aria-hidden
                   className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
@@ -524,7 +542,7 @@ function TicketCard({
                   role="checkbox"
                   aria-checked={l.done}
                   disabled={busy}
-                  onClick={() => onToggle(t, l)}
+                  onClick={() => onToggle(tk, l)}
                   className="flex min-h-[3.5rem] w-full items-start gap-3 px-4 py-2.5 text-left transition-colors hover:bg-[color:var(--row-hover)] active:bg-[color:var(--row-press)] disabled:cursor-wait"
                 >
                   {body}
@@ -536,9 +554,9 @@ function TicketCard({
           );
         })}
       </ul>
-      {t.note && (
+      {tk.note && (
         <p className="hairline-t px-4 py-2 text-[15px] font-semibold" style={{ color: "var(--warn)" }}>
-          Catatan pesanan: {t.note}
+          {t("Catatan pesanan:", "Order note:")} {tk.note}
         </p>
       )}
 
@@ -548,31 +566,39 @@ function TicketCard({
             {notice}
           </p>
         )}
-        {t.state === "new" && (
-          <button onClick={() => onMove(t, "preparing")} disabled={busy} className="btn-accent min-h-[3.25rem] w-full text-base">
-            {busy ? "Menyimpan…" : "Mulai siapkan"}
+        {tk.state === "new" && (
+          <button onClick={() => onMove(tk, "preparing")} disabled={busy} className="btn-accent min-h-[3.25rem] w-full text-base">
+            {busy ? t("Menyimpan…", "Saving…") : t("Mulai siapkan", "Start preparing")}
           </button>
         )}
-        {t.state === "preparing" && (
+        {tk.state === "preparing" && (
           <>
             <button
-              onClick={() => onMove(t, "ready")}
+              onClick={() => onMove(tk, "ready")}
               disabled={busy || (multi && pending > 0)}
               className="btn-accent min-h-[3.25rem] w-full text-base"
             >
-              {busy ? "Menyimpan…" : multi && pending > 0 ? `${pending} item belum selesai` : "Siap diambil"}
+              {busy
+                ? t("Menyimpan…", "Saving…")
+                : multi && pending > 0
+                  ? isEn
+                    ? `${pending} ${pending === 1 ? "item" : "items"} remaining`
+                    : `${pending} item belum selesai`
+                  : t("Siap diambil", "Ready for pickup")}
             </button>
-            {multi && pending > 0 && <p className="ink-faint mt-1.5 text-center text-xs">Ketuk tiap item yang sudah jadi</p>}
+            {multi && pending > 0 && (
+              <p className="ink-faint mt-1.5 text-center text-xs">{t("Ketuk tiap item yang sudah jadi", "Tap each item as it finishes")}</p>
+            )}
           </>
         )}
-        {t.state === "ready" && (
+        {tk.state === "ready" && (
           <>
-            <button onClick={() => onMove(t, "done")} disabled={busy} className="btn-quiet min-h-[3.25rem] w-full text-base font-semibold" style={{ boxShadow: "0 0 0 1.5px var(--good)" }}>
-              {busy ? "Menyimpan…" : "Sudah diserahkan"}
+            <button onClick={() => onMove(tk, "done")} disabled={busy} className="btn-quiet min-h-[3.25rem] w-full text-base font-semibold" style={{ boxShadow: "0 0 0 1.5px var(--good)" }}>
+              {busy ? t("Menyimpan…", "Saving…") : t("Sudah diserahkan", "Handed over")}
             </button>
             <p className="ink-faint mt-1.5 text-center text-xs">
-              Siap sejak {t.state_since ? clockTime(t.state_since) : "tadi"}
-              {t.state_by ? ` · ${t.state_by}` : ""}
+              {t("Siap sejak", "Ready since")} {tk.state_since ? clockTime(tk.state_since, lang) : t("tadi", "earlier")}
+              {tk.state_by ? ` · ${tk.state_by}` : ""}
             </p>
           </>
         )}
@@ -582,43 +608,50 @@ function TicketCard({
 }
 
 function History({ tickets, now }: { tickets: KitchenTicket[]; now: number }) {
+  const { lang, t } = useLang();
   if (tickets.length === 0) {
     return (
       <div className="mx-auto mt-16 max-w-md text-center">
-        <p className="text-[22px] font-semibold tracking-[-0.02em]">Belum ada yang diserahkan</p>
-        <p className="ink-soft mt-1">Pesanan yang sudah diserahkan dalam 12 jam terakhir tercatat di sini.</p>
+        <p className="text-[22px] font-semibold tracking-[-0.02em]">{t("Belum ada yang diserahkan", "Nothing handed over yet")}</p>
+        <p className="ink-soft mt-1">{t("Pesanan yang sudah diserahkan dalam 12 jam terakhir tercatat di sini.", "Orders handed over in the last 12 hours appear here.")}</p>
       </div>
     );
   }
   return (
     <ul className="glass-card mx-auto max-w-3xl overflow-hidden p-0">
-      {tickets.map((t, i) => (
-        <li key={t.order_id} className={`flex items-start gap-4 px-5 py-3.5 ${i > 0 ? "hairline-t" : ""}`}>
+      {tickets.map((tk, i) => {
+        const head = orderHeading(tk, lang);
+        return (
+        <li key={tk.order_id} className={`flex items-start gap-4 px-5 py-3.5 ${i > 0 ? "hairline-t" : ""}`}>
           <p className="w-28 shrink-0 text-[17px] font-semibold leading-tight tabular-nums">
-            {orderHeading(t).main}
-            {orderHeading(t).sub && <span className="ink-soft block text-[13px] font-medium">{orderHeading(t).sub}</span>}
+            {head.main}
+            {head.sub && <span className="ink-soft block text-[13px] font-medium">{head.sub}</span>}
           </p>
           <div className="min-w-0 flex-1">
-            <p className="text-[15px] leading-snug">{lineText(t.lines)}</p>
+            <p className="text-[15px] leading-snug">{lineText(tk.lines)}</p>
             <p className="ink-soft text-[13px]">
-              {t.order_type === "dine_in" ? t.table_label || "Makan di sini" : SERVICE[t.order_type] ?? t.order_type}
-              {t.guest_name ? ` · ${t.guest_name}` : ""}
-
+              {tk.order_type === "dine_in" ? tk.table_label || t("Makan di sini", "Dine-in") : serviceLabel(tk.order_type, lang)}
+              {tk.guest_name ? ` · ${tk.guest_name}` : ""}
             </p>
           </div>
           <div className="shrink-0 text-right">
-            {t.status !== "completed" ? (
-              <span className="pill-bad">{t.status === "refunded" ? "Dikembalikan" : "Dibatalkan"}</span>
+            {tk.status !== "completed" ? (
+              <span className="pill-bad">{tk.status === "refunded" ? t("Dikembalikan", "Refunded") : t("Dibatalkan", "Voided")}</span>
             ) : (
-              <p className="text-sm font-medium tabular-nums">{t.state_since ? clockTime(t.state_since) : ""}</p>
+              <p className="text-sm font-medium tabular-nums">{tk.state_since ? clockTime(tk.state_since, lang) : ""}</p>
             )}
             <p className="ink-faint text-xs">
-              {t.state_since ? (minutesSince(t.state_since, now) < 1 ? "baru saja" : `${waitLabel(minutesSince(t.state_since, now))} lalu`) : ""}
-              {t.state_by ? ` · ${t.state_by}` : ""}
+              {tk.state_since
+                ? minutesSince(tk.state_since, now) < 1
+                  ? t("baru saja", "just now")
+                  : `${waitLabel(minutesSince(tk.state_since, now), lang)}${t(" lalu", " ago")}`
+                : ""}
+              {tk.state_by ? ` · ${tk.state_by}` : ""}
             </p>
           </div>
         </li>
-      ))}
+        );
+      })}
     </ul>
   );
 }

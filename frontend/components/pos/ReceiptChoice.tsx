@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import { api, ApiError } from "@/lib/api";
 import { formatRupiah } from "@/lib/format";
+import { useLang } from "@/lib/i18n";
 import { IconCheck, IconPrinter } from "@/components/icons";
 
 type Choice = "paper" | "qr" | "whatsapp" | "none";
@@ -31,6 +32,7 @@ export function ReceiptChoiceSheet({
   whatsappLive: boolean;
   onDone: (message: string | null) => void;
 }) {
+  const { t } = useLang();
   const [busy, setBusy] = useState<Choice | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [shown, setShown] = useState<{ kind: "qr" | "whatsapp"; url: string; image: string } | null>(null);
@@ -40,13 +42,13 @@ export function ReceiptChoiceSheet({
     setError(null);
     try {
       const out = await api<ChoiceOut>(`/pos/orders/${orderId}/receipt-choice`, { token, body: { choice } });
-      if (choice === "paper") return onDone("Struk masuk antrean cetak");
+      if (choice === "paper") return onDone(t("Struk masuk antrean cetak", "Receipt queued for printing"));
       if (choice === "none") return onDone(null);
       const url = choice === "qr" ? `${window.location.origin}${out.web_path}` : out.whatsapp_link ?? "";
       const image = await QRCode.toDataURL(url, { width: 560, margin: 1, errorCorrectionLevel: "M" });
       setShown({ kind: choice, url, image });
     } catch (e: unknown) {
-      setError(e instanceof ApiError ? e.detail : "Belum tersimpan — periksa koneksi, lalu coba lagi.");
+      setError(e instanceof ApiError ? e.detail : t("Belum tersimpan — periksa koneksi, lalu coba lagi.", "Not saved — check connection and try again."));
     } finally {
       setBusy(null);
     }
@@ -68,12 +70,12 @@ export function ReceiptChoiceSheet({
           </span>
           <div className="min-w-0">
             <p className="ink-soft text-[13px] font-medium">
-              {title} · lunas {formatRupiah(amount)}
+              {title} · {t("lunas", "paid")} {formatRupiah(amount)}
             </p>
             {change > 0 ? (
-              <p className="text-[26px] font-semibold tabular-nums tracking-[-0.02em]">Kembalian {formatRupiah(change)}</p>
+              <p className="text-[26px] font-semibold tabular-nums tracking-[-0.02em]">{t("Kembalian", "Change")} {formatRupiah(change)}</p>
             ) : (
-              <p className="text-[22px] font-semibold tracking-[-0.02em]">Pembayaran diterima</p>
+              <p className="text-[22px] font-semibold tracking-[-0.02em]">{t("Pembayaran diterima", "Payment received")}</p>
             )}
           </div>
         </div>
@@ -81,38 +83,57 @@ export function ReceiptChoiceSheet({
         {shown ? (
           <div className="mt-5 text-center">
             <p className="text-[17px] font-semibold">
-              {shown.kind === "qr" ? "Minta pelanggan memindai kode ini" : "Pindai, lalu tekan kirim di WhatsApp"}
+              {shown.kind === "qr"
+                ? t("Minta pelanggan memindai kode ini", "Ask the customer to scan this code")
+                : t("Pindai, lalu tekan kirim di WhatsApp", "Scan, then press send in WhatsApp")}
             </p>
             <p className="ink-soft mt-0.5 text-sm">
               {shown.kind === "qr"
-                ? "Struknya terbuka di HP pelanggan — tanpa aplikasi, tanpa nomor HP."
-                : "WhatsApp terbuka dengan pesan STRUK sudah terisi; struk dibalas otomatis."}
+                ? t(
+                    "Struknya terbuka di HP pelanggan — tanpa aplikasi, tanpa nomor HP.",
+                    "Opens the receipt on the customer's phone — no app or phone number needed."
+                  )
+                : t(
+                    "WhatsApp terbuka dengan pesan STRUK sudah terisi; struk dibalas otomatis.",
+                    "WhatsApp opens with the receipt message pre-filled and replies automatically."
+                  )}
             </p>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={shown.image} alt="Kode QR struk" className="mx-auto mt-4 h-64 w-64 rounded-2xl bg-white p-3" />
-            <button onClick={() => onDone(shown.kind === "qr" ? "Struk QR ditampilkan" : "Struk WhatsApp ditampilkan")} className="btn-accent mt-5 w-full py-3.5 text-base">
-              Selesai
+            <img src={shown.image} alt={t("Kode QR struk", "Receipt QR code")} className="mx-auto mt-4 h-64 w-64 rounded-2xl bg-white p-3" />
+            <button
+              onClick={() =>
+                onDone(
+                  shown.kind === "qr"
+                    ? t("Struk QR ditampilkan", "QR receipt shown")
+                    : t("Struk WhatsApp ditampilkan", "WhatsApp receipt shown")
+                )
+              }
+              className="btn-accent mt-5 w-full py-3.5 text-base"
+            >
+              {t("Selesai", "Done")}
             </button>
           </div>
         ) : (
           <>
             <p id="receipt-choice-title" className="mt-5 text-[17px] font-semibold">
-              Struknya mau bagaimana?
+              {t("Struknya mau bagaimana?", "How would they like the receipt?")}
             </p>
-            <p className="ink-soft text-sm">Slip dapur dan bar sudah dicetak. Tanyakan ke pelanggan.</p>
+            <p className="ink-soft text-sm">
+              {t("Slip dapur dan bar sudah dicetak. Tanyakan ke pelanggan.", "Kitchen and bar tickets are already printing. Ask the customer.")}
+            </p>
             <div className="mt-4 grid grid-cols-2 gap-2.5">
-              <ChoiceButton label="Kertas" sub="dicetak sekarang" busy={busy === "paper"} disabled={busy !== null} onClick={() => void choose("paper")}>
+              <ChoiceButton label={t("Kertas", "Paper")} sub={t("dicetak sekarang", "print now")} busy={busy === "paper"} disabled={busy !== null} onClick={() => void choose("paper")}>
                 <IconPrinter className="h-5 w-5" />
               </ChoiceButton>
-              <ChoiceButton label="QR" sub="pelanggan memindai" busy={busy === "qr"} disabled={busy !== null} onClick={() => void choose("qr")} />
+              <ChoiceButton label="QR" sub={t("pelanggan memindai", "customer scans")} busy={busy === "qr"} disabled={busy !== null} onClick={() => void choose("qr")} />
               <ChoiceButton
                 label="WhatsApp"
-                sub={whatsappLive ? "dikirim ke WA pelanggan" : "Belum aktif"}
+                sub={whatsappLive ? t("dikirim ke WA pelanggan", "sent to customer WA") : t("Belum aktif", "Not enabled")}
                 busy={busy === "whatsapp"}
                 disabled={busy !== null || !whatsappLive}
                 onClick={() => void choose("whatsapp")}
               />
-              <ChoiceButton label="Tidak perlu" sub="tanpa struk" busy={busy === "none"} disabled={busy !== null} onClick={() => void choose("none")} />
+              <ChoiceButton label={t("Tidak perlu", "No receipt")} sub={t("tanpa struk", "skip receipt")} busy={busy === "none"} disabled={busy !== null} onClick={() => void choose("none")} />
             </div>
             {error && (
               <p role="alert" className="notice notice-bad mt-3">
@@ -141,6 +162,7 @@ function ChoiceButton({
   onClick: () => void;
   children?: React.ReactNode;
 }) {
+  const { t } = useLang();
   return (
     <button
       onClick={onClick}
@@ -149,7 +171,7 @@ function ChoiceButton({
     >
       <span className="flex items-center gap-2 text-[17px] font-semibold">
         {children}
-        {busy ? "Menyimpan…" : label}
+        {busy ? t("Menyimpan…", "Saving…") : label}
       </span>
       <span className="ink-soft text-[13px]">{sub}</span>
     </button>

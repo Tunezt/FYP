@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
+import { useLang } from "@/lib/i18n";
 
 // A print job's frozen document (prt-3), drawn as the slip it will be on paper.
 // The same blocks a print bridge turns into ESC/POS; here they become an 80mm
@@ -40,12 +41,13 @@ export type PrintDoc = { v: number; kind: string; blocks: PrintBlock[]; reprint?
 
 /** till-7: the WhatsApp receipt QR at the foot of a receipt, as on paper. */
 function QrBlock({ data }: { data: string }) {
+  const { t } = useLang();
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
     QRCode.toDataURL(data, { width: 280, margin: 1, errorCorrectionLevel: "M" }).then(setSrc).catch(() => setSrc(null));
   }, [data]);
   // eslint-disable-next-line @next/next/no-img-element
-  return src ? <img src={src} alt="Kode QR struk WhatsApp" className="mx-auto my-2 h-36 w-36" /> : null;
+  return src ? <img src={src} alt={t("Kode QR struk WhatsApp", "WhatsApp receipt QR code")} className="mx-auto my-2 h-36 w-36" /> : null;
 }
 
 /** till-12: the logo bitmap exactly as the printer gets it (576 dots = the

@@ -4,8 +4,9 @@ import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { formatQty, formatRupiah } from "@/lib/format";
+import { normalizeLang, useLang } from "@/lib/i18n";
 import { orderHeading, paymentLabel, serviceDateLabel, taxLineLabel } from "@/lib/pos";
-import { ORDER_TYPE_LABEL, type OrderType } from "@/lib/types";
+import { orderTypeLabel, type OrderType } from "@/lib/types";
 import type { Receipt } from "@/components/pos/Receipts";
 import { Wordmark } from "@/components/Wordmark";
 import { MoonSpinner } from "@/components/motion";
@@ -15,6 +16,7 @@ import { IconAlert, IconCheck, IconUpload } from "@/components/icons";
  *  decision 4). No login: the unguessable code in the address is the key. The
  *  same content as the paper receipt, laid out for a phone. */
 export default function ReceiptPage() {
+  const { lang, isEn, syncLang, t } = useLang();
   const { code } = useParams<{ code: string }>();
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -42,9 +44,20 @@ export default function ReceiptPage() {
 
   useEffect(() => {
     api<Receipt>(`/public/struk/${encodeURIComponent(code)}`)
-      .then(setReceipt)
-      .catch((e: unknown) => setError(e instanceof ApiError ? e.detail : "Struk belum bisa dimuat — periksa koneksi, lalu muat ulang."));
-  }, [code]);
+      .then((data) => {
+        syncLang(data.language_preference);
+        const en = normalizeLang(data.language_preference) === "en";
+        document.title = en ? `${data.business_name} Receipt` : `Struk ${data.business_name}`;
+        setReceipt(data);
+      })
+      .catch((e: unknown) =>
+        setError(
+          e instanceof ApiError
+            ? e.detail
+            : t("Struk belum bisa dimuat — periksa koneksi, lalu muat ulang.", "Could not load receipt — check your connection and reload.")
+        )
+      );
+  }, [code, syncLang, t]);
 
   if (error) {
     return (
@@ -57,7 +70,7 @@ export default function ReceiptPage() {
           >
             <IconAlert className="h-5 w-5" />
           </span>
-          <p className="mt-3 text-lg font-semibold">Struk tidak bisa dibuka</p>
+          <p className="mt-3 text-lg font-semibold">{t("Struk tidak bisa dibuka", "Receipt unavailable")}</p>
           <p className="ink-soft mt-1 text-sm">{error}</p>
         </div>
       </main>
@@ -67,31 +80,33 @@ export default function ReceiptPage() {
     return (
       <main className="flex min-h-screen items-center justify-center px-4">
         <p className="ink-soft flex items-center gap-2 text-sm" role="status">
-          <MoonSpinner /> Membuka struk…
+          <MoonSpinner /> {t("Membuka struk…", "Opening receipt…")}
         </p>
       </main>
     );
   }
 
   const r = receipt;
-  const when = new Date(r.sold_at).toLocaleString("id-ID", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
-  const head = orderHeading(r);
+  const when = new Date(r.sold_at).toLocaleString(isEn ? "en-GB" : "id-ID", {
+    day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
+  });
+  const head = orderHeading(r, lang);
   const contact = [r.business_phone, r.business_instagram ? `IG ${r.business_instagram}` : null].filter(Boolean).join(" · ");
   const extras: [string, string][] = [];
-  if (Number(r.discount_total) > 0) extras.push(["Diskon", `− ${formatRupiah(r.discount_total)}`]);
+  if (Number(r.discount_total) > 0) extras.push([t("Diskon", "Discount"), `− ${formatRupiah(r.discount_total)}`]);
   if (Number(r.promo_total) > 0) extras.push([`Promo${r.promo_names.length ? ` (${r.promo_names.join(", ")})` : ""}`, `− ${formatRupiah(r.promo_total)}`]);
   if (Number(r.voucher_total) > 0) extras.push([`Voucher ${r.voucher_code ?? ""}`.trim(), `− ${formatRupiah(r.voucher_total)}`]);
   if (Number(r.service_charge) > 0) extras.push(["Service", formatRupiah(r.service_charge)]);
-  if (Number(r.delivery_fee) > 0) extras.push(["Ongkos kirim", formatRupiah(r.delivery_fee)]);
-  if (Number(r.tax_total) > 0) extras.push([taxLineLabel(r.tax_label, r.tax_rate, r.tax_inclusive), formatRupiah(r.tax_total)]);
-  if (Number(r.rounding) !== 0) extras.push(["Pembulatan", formatRupiah(r.rounding)]);
+  if (Number(r.delivery_fee) > 0) extras.push([t("Ongkos kirim", "Delivery fee"), formatRupiah(r.delivery_fee)]);
+  if (Number(r.tax_total) > 0) extras.push([taxLineLabel(r.tax_label, r.tax_rate, r.tax_inclusive, lang), formatRupiah(r.tax_total)]);
+  if (Number(r.rounding) !== 0) extras.push([t("Pembulatan", "Rounding"), formatRupiah(r.rounding)]);
 
   return (
     <main className="min-h-screen px-4 py-8">
       {/* The receipt comes out of the slot the way paper does, and ends in a
           torn edge: the same slip the counter prints, kept on a phone. */}
       <div className="receipt-shadow mx-auto w-full max-w-sm">
-      <article className="receipt-paper px-5 pb-9 pt-6" aria-label={`Struk ${r.business_name}`}>
+      <article className="receipt-paper px-5 pb-9 pt-6" aria-label={t(`Struk ${r.business_name}`, `${r.business_name} receipt`)}>
         <header className="text-center">
           {r.business_logo ? (
             <h1>
@@ -108,10 +123,10 @@ export default function ReceiptPage() {
           <p className="text-[30px] font-semibold leading-none tracking-[-0.02em]">{head.main}</p>
           {head.sub && <p className="mt-1 font-medium">{head.sub}</p>}
           <p className="ink-soft mt-2 text-sm">
-            {ORDER_TYPE_LABEL[r.order_type as OrderType] ?? r.order_type} · {when}
+            {orderTypeLabel(r.order_type as OrderType, lang)} · {when}
           </p>
           {r.status !== "completed" && (
-            <p className="pill-bad mx-auto mt-2 w-fit">{r.status === "voided" ? "Dibatalkan" : "Dikembalikan"}</p>
+            <p className="pill-bad mx-auto mt-2 w-fit">{r.status === "voided" ? t("Dibatalkan", "Voided") : t("Dikembalikan", "Refunded")}</p>
           )}
         </div>
 
@@ -154,11 +169,11 @@ export default function ReceiptPage() {
             .filter((p) => Number(p.amount) > 0)
             .map((p, i) => (
               <div key={i}>
-                <Row label={paymentLabel(p)} value={formatRupiah(p.amount)} />
+                <Row label={paymentLabel(p, lang)} value={formatRupiah(p.amount)} />
                 {p.method === "cash" && p.tendered && Number(p.tendered) > Number(p.amount) && (
                   <>
-                    <Row label="Diterima" value={formatRupiah(p.tendered)} />
-                    <Row label="Kembali" value={formatRupiah(Number(p.tendered) - Number(p.amount))} />
+                    <Row label={t("Diterima", "Tendered")} value={formatRupiah(p.tendered)} />
+                    <Row label={t("Kembali", "Change")} value={formatRupiah(Number(p.tendered) - Number(p.amount))} />
                   </>
                 )}
               </div>
@@ -167,28 +182,31 @@ export default function ReceiptPage() {
 
         <footer className="hairline-t mt-4 pt-4 text-center">
           {r.receipt_footer && <p className="ink-soft mb-1 text-sm">{r.receipt_footer}</p>}
-          <p className="text-sm">Terima kasih sudah mampir!</p>
+          <p className="text-sm">{t("Terima kasih sudah mampir!", "Thank you for visiting!")}</p>
           <p className="ink-faint mt-1 text-xs">
             Ref {r.number}
-            {r.service_date ? ` · ${serviceDateLabel(r.service_date)}` : ""}
+            {r.service_date ? ` · ${serviceDateLabel(r.service_date, lang)}` : ""}
           </p>
         </footer>
       </article>
       </div>
       <div className="receipt-after mx-auto mt-5 flex max-w-sm flex-col items-center gap-3">
-        <button type="button" onClick={() => void keep(`Struk ${r.business_name}`)} className="btn-quiet px-5 py-2.5 text-sm">
+        <button type="button" onClick={() => void keep(t(`Struk ${r.business_name}`, `${r.business_name} receipt`))} className="btn-quiet px-5 py-2.5 text-sm">
           {shared === "copied" ? (
             <>
-              <IconCheck className="h-4 w-4" /> Tautan tersalin
+              <IconCheck className="h-4 w-4" /> {t("Tautan tersalin", "Link copied")}
             </>
           ) : (
             <>
-              <IconUpload className="h-4 w-4" /> Simpan struk
+              <IconUpload className="h-4 w-4" /> {t("Simpan struk", "Save receipt")}
             </>
           )}
         </button>
         <p className="ink-faint text-center text-xs">
-          Simpan halaman ini, atau ambil tangkapan layar, sebagai bukti pembayaran.
+          {t(
+            "Simpan halaman ini, atau ambil tangkapan layar, sebagai bukti pembayaran.",
+            "Save this page or take a screenshot as proof of payment."
+          )}
         </p>
       </div>
     </main>

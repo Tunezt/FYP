@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { api, ApiError, POS_PAIRING_KEY, POS_TOKEN_KEY } from "@/lib/api";
 import { FormHint, missingText } from "@/components/FormHint";
 import { Till } from "@/components/pos/Till";
-import { Wordmark } from "@/components/Wordmark";
+import { BrandMark } from "@/components/ui";
+import { useLang } from "@/lib/i18n";
 
 /** The till's own address (kasir-1). A tablet that has been set up goes
  *  straight to "Siapa yang jaga?". One that has not asks, once, for the
@@ -42,6 +43,7 @@ export default function KasirPage() {
 }
 
 function SetUpTill({ onPaired }: { onPaired: (token: string) => void }) {
+  const { lang, isEn, setLang, t } = useLang();
   const [phone, setPhone] = useState("");
   const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
@@ -59,7 +61,7 @@ function SetUpTill({ onPaired }: { onPaired: (token: string) => void }) {
       // never stored here: a till is not a way into the dashboard.
       const login = await api<{ registered: boolean; token: string | null }>("/auth/login-pin", { body: { phone, pin } });
       if (!login.token) {
-        setError("Nomor ini belum terdaftar sebagai pemilik usaha.");
+        setError(t("Nomor ini belum terdaftar sebagai pemilik usaha.", "This phone number is not registered as a business owner."));
         return;
       }
       const res = await api<{ pairing_token: string }>("/auth/pos-pairing", { method: "POST", token: login.token });
@@ -68,7 +70,7 @@ function SetUpTill({ onPaired }: { onPaired: (token: string) => void }) {
       } catch {}
       onPaired(res.pairing_token);
     } catch (e) {
-      setError(e instanceof ApiError ? e.detail : "Tidak bisa terhubung ke server. Periksa internet lalu coba lagi.");
+      setError(e instanceof ApiError ? e.detail : t("Tidak bisa terhubung ke server. Periksa internet lalu coba lagi.", "Could not connect to the server. Check your internet and try again."));
     } finally {
       setBusy(false);
     }
@@ -77,15 +79,30 @@ function SetUpTill({ onPaired }: { onPaired: (token: string) => void }) {
   return (
     <main className="flex min-h-screen items-center justify-center px-4 py-10">
       <div className="w-full max-w-sm animate-scale-in">
-        <Wordmark className="mx-auto w-[168px]" />
-        <h1 className="mt-9 text-center text-[1.625rem] font-semibold tracking-[-0.022em]">Siapkan kasir</h1>
+        <div className="flex justify-center">
+          <BrandMark size="md" showWordmark={!isEn} name={isEn ? "POS Setup" : "Poernama"} />
+        </div>
+        <h1 className="mt-9 text-center text-[1.625rem] font-semibold tracking-[-0.022em]">{t("Siapkan kasir", "Set up POS")}</h1>
         <p className="ink-soft mx-auto mt-1.5 max-w-[19rem] text-center text-[15px] leading-relaxed">
-          Sekali saja di perangkat ini. Setelah itu kasir langsung terbuka di alamat ini.
+          {t(
+            "Sekali saja di perangkat ini. Setelah itu kasir langsung terbuka di alamat ini.",
+            "One-time setup on this tablet. After this, the POS opens directly at this address."
+          )}
         </p>
 
         <div className="glass-card mt-6 select-text px-6 pb-6 pt-5">
+          <div className="mb-3 flex justify-end">
+            <div className="segmented grid grid-cols-2 gap-[2px]" role="group" aria-label={t("Bahasa", "Language")}>
+              <button type="button" onClick={() => setLang("id")} aria-pressed={!isEn} className="segmented-item px-2.5 py-1 text-xs">
+                ID
+              </button>
+              <button type="button" onClick={() => setLang("en")} aria-pressed={isEn} className="segmented-item px-2.5 py-1 text-xs">
+                EN
+              </button>
+            </div>
+          </div>
           <label className="block">
-            <span className="ink-soft mb-1.5 block text-[13px] font-medium">Nomor HP pemilik</span>
+            <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nomor HP pemilik", "Owner phone number")}</span>
             <input
               className="field tabular-nums"
               inputMode="tel"
@@ -97,7 +114,7 @@ function SetUpTill({ onPaired }: { onPaired: (token: string) => void }) {
             />
           </label>
           <label className="mt-4 block">
-            <span className="ink-soft mb-1.5 block text-[13px] font-medium">PIN pemilik</span>
+            <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("PIN pemilik", "Owner PIN")}</span>
             <input
               className="field py-3 text-center text-2xl font-semibold tabular-nums tracking-[0.45em]"
               inputMode="numeric"
@@ -111,10 +128,16 @@ function SetUpTill({ onPaired }: { onPaired: (token: string) => void }) {
             />
           </label>
           <button onClick={() => void pair()} disabled={busy || !ready} className="btn-accent mt-5 w-full py-3.5">
-            {busy ? "Memeriksa…" : "Jadikan perangkat ini kasir"}
+            {busy ? t("Memeriksa…", "Checking…") : t("Jadikan perangkat ini kasir", "Pair this device as POS")}
           </button>
           {!busy && (
-            <FormHint missing={missingText("Isi", [phone.replace(/\D/g, "").length < 8 && "nomor HP", pin.length < 4 && "PIN (4 angka)"])} />
+            <FormHint
+              missing={missingText(
+                t("Isi", "Enter"),
+                [phone.replace(/\D/g, "").length < 8 && t("nomor HP", "phone number"), pin.length < 4 && t("PIN (4 angka)", "4-digit PIN")],
+                lang
+              )}
+            />
           )}
           {error && (
             <p role="alert" className="notice notice-bad mt-4">
@@ -124,7 +147,10 @@ function SetUpTill({ onPaired }: { onPaired: (token: string) => void }) {
         </div>
 
         <p className="ink-faint mx-auto mt-5 max-w-[19rem] text-center text-[13px] leading-relaxed">
-          Staf tidak perlu tahu PIN ini. Setelah disiapkan, mereka masuk dengan nama dan PIN masing-masing.
+          {t(
+            "Staf tidak perlu tahu PIN ini. Setelah disiapkan, mereka masuk dengan nama dan PIN masing-masing.",
+            "Staff do not need this PIN. Once paired, they sign in with their own name and PIN."
+          )}
         </p>
       </div>
     </main>

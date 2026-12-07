@@ -140,6 +140,17 @@ export const PRINT_KIND_LABEL: Record<string, string> = {
   bar_cancel: "Batal bar",
   kitchen_cancel: "Batal dapur",
 };
+export const PRINT_KIND_LABEL_EN: Record<string, string> = {
+  receipt: "Receipt",
+  nota: "Table bill",
+  bar_ticket: "Bar slip",
+  kitchen_ticket: "Kitchen slip",
+  bar_cancel: "Bar void",
+  kitchen_cancel: "Kitchen void",
+};
+export function printKindLabel(kind: string, lang: Lang = getActiveLang()): string {
+  return (lang === "en" ? PRINT_KIND_LABEL_EN[kind] : PRINT_KIND_LABEL[kind]) ?? kind;
+}
 
 export type KitchenLine = {
   name: string;
@@ -177,6 +188,7 @@ export type KitchenTicket = {
 
 export type KitchenBoard = {
   server_time: string;
+  language_preference?: string;
   tickets: KitchenTicket[];
   cancellations: KitchenTicket[];
   history: KitchenTicket[];
@@ -188,8 +200,21 @@ export const PREP_LABEL: Record<PrepState, string> = {
   ready: "Siap diambil",
   done: "Diserahkan",
 };
+export const PREP_LABEL_EN: Record<PrepState, string> = {
+  new: "New",
+  preparing: "Preparing",
+  ready: "Ready",
+  done: "Handed over",
+};
+export function prepLabel(state: PrepState, lang: Lang = getActiveLang()): string {
+  return lang === "en" ? PREP_LABEL_EN[state] : PREP_LABEL[state];
+}
 
 export const SOURCE_LABEL: Record<string, string> = { pos: "Kasir", menu: "QR" };
+export const SOURCE_LABEL_EN: Record<string, string> = { pos: "POS", menu: "QR" };
+export function sourceLabel(source: string, lang: Lang = getActiveLang()): string {
+  return (lang === "en" ? SOURCE_LABEL_EN[source] : SOURCE_LABEL[source]) ?? source;
+}
 
 /* till-9: three ways an order leaves the counter at Poernama. "pickup" is an
  * online-delivery order (GoFood, GrabFood, ShopeeFood) that the app's driver
@@ -202,9 +227,27 @@ export const SERVICE_LABEL: Record<string, string> = {
   pickup: "Ojol",
   delivery: "Antar kurir kafe",
 };
+export const SERVICE_LABEL_EN: Record<string, string> = {
+  dine_in: "Dine-in",
+  takeaway: "Takeaway",
+  pickup: "Delivery app",
+  delivery: "Cafe delivery",
+};
+export function serviceLabel(orderType: string, lang: Lang = getActiveLang()): string {
+  return (lang === "en" ? SERVICE_LABEL_EN[orderType] : SERVICE_LABEL[orderType]) ?? orderType;
+}
 
 /** A payment's name on a receipt; an ojol order paid in the app says so (till-9). */
-export function paymentLabel(p: { method: string; reference?: string | null }): string {
+export function paymentLabel(p: { method: string; reference?: string | null }, lang: Lang = getActiveLang()): string {
+  if (lang === "en") {
+    if (p.method === "other" && p.reference === "ojol") return "Paid in app";
+    return (
+      { cash: "Cash", qris: "QRIS", points: "Points", transfer: "Transfer", card: "Card", ewallet: "E-wallet", other: "Other" } as Record<
+        string,
+        string
+      >
+    )[p.method] ?? p.method.toUpperCase();
+  }
   if (p.method === "other" && p.reference === "ojol") return "Dibayar aplikasi";
   return ({ cash: "Tunai", qris: "QRIS", points: "Poin", transfer: "Transfer", card: "Kartu", ewallet: "E-wallet", other: "Lainnya" } as Record<string, string>)[p.method] ?? p.method.toUpperCase();
 }
@@ -215,6 +258,14 @@ export const SERVICE_HINT: Record<string, string> = {
   takeaway: "dibungkus",
   pickup: "GoFood · Grab",
 };
+export const SERVICE_HINT_EN: Record<string, string> = {
+  dine_in: "served to table",
+  takeaway: "packed to go",
+  pickup: "GoFood · Grab",
+};
+export function serviceHint(orderType: string, lang: Lang = getActiveLang()): string | undefined {
+  return lang === "en" ? SERVICE_HINT_EN[orderType] : SERVICE_HINT[orderType];
+}
 
 /** A reference a device invents once per submission, so a retry is the same
  *  submission (svc-2). 20 url-safe characters. */
@@ -230,27 +281,42 @@ export type Identity = {
   external_ref?: string | null;
 };
 
-export function orderHeading(o: Identity): { main: string; sub: string | null } {
-  const batch = o.batch_no ? `Tambahan ${o.batch_no}` : null;
-  const table = (o.table_label ?? "").trim().replace(/^meja\s*/i, "");
+export function orderHeading(o: Identity, lang: Lang = getActiveLang()): { main: string; sub: string | null } {
+  const en = lang === "en";
+  const batch = o.batch_no ? `${en ? "Add-on" : "Tambahan"} ${o.batch_no}` : null;
+  const table = (o.table_label ?? "").trim().replace(/^(meja|table)\s*/i, "");
   const driver = o.external_ref ? `Driver ${o.external_ref}` : null;
   if (o.order_type === "dine_in" && table) {
-    return { main: `MEJA ${table.toUpperCase()}`, sub: [`Pesanan ${o.order_no}`, batch, driver].filter(Boolean).join(" · ") };
+    return {
+      main: `${en ? "TABLE" : "MEJA"} ${table.toUpperCase()}`,
+      sub: [`${en ? "Order" : "Pesanan"} ${o.order_no}`, batch, driver].filter(Boolean).join(" · "),
+    };
   }
-  return { main: `PESANAN ${o.order_no}`, sub: [batch, driver].filter(Boolean).join(" · ") || null };
+  return { main: `${en ? "ORDER" : "PESANAN"} ${o.order_no}`, sub: [batch, driver].filter(Boolean).join(" · ") || null };
 }
 
 /** "Pesanan 042" / "Pesanan 042 · Tambahan 1", for sentences and toasts. */
-export function orderLabel(o: Identity): string {
+export function orderLabel(o: Identity, lang: Lang = getActiveLang()): string {
+  if (lang === "en") return `Order ${o.order_no}${o.batch_no ? ` · Add-on ${o.batch_no}` : ""}`;
   return `Pesanan ${o.order_no}${o.batch_no ? ` · Tambahan ${o.batch_no}` : ""}`;
 }
 
 /** "PBJT 10% (termasuk)" — the tax by the name and rate the café set
  *  (till-5a), the same words the printed receipt uses. */
-export function taxLineLabel(label: string | null | undefined, rate: string | number | null | undefined, inclusive: boolean): string {
+export function taxLineLabel(
+  label: string | null | undefined,
+  rate: string | number | null | undefined,
+  inclusive: boolean,
+  lang: Lang = getActiveLang()
+): string {
+  const en = lang === "en";
   const pct = Math.round(Number(rate ?? 0) * 100 * 100) / 100;
-  const base = `${(label ?? "Pajak").trim() || "Pajak"} ${String(pct).replace(".", ",")}%`;
-  return inclusive ? `${base} (termasuk)` : base;
+  const pctStr = en ? String(pct) : String(pct).replace(".", ",");
+  const fallback = en ? "Tax" : "Pajak";
+  const raw = (label ?? fallback).trim() || fallback;
+  const name = en && raw.toLowerCase() === "pajak" ? "Tax" : raw;
+  const base = `${name} ${pctStr}%`;
+  return inclusive ? `${base} (${en ? "incl." : "termasuk"})` : base;
 }
 
 /** "Matcha Latte · Standar": a size is written whenever the server sends one,
@@ -270,10 +336,10 @@ export function quickCash(due: number): number[] {
   return out.slice(0, 4);
 }
 
-export function serviceDateLabel(isoDate: string | null): string {
+export function serviceDateLabel(isoDate: string | null, lang: Lang = getActiveLang()): string {
   if (!isoDate) return "";
   const [y, m, d] = isoDate.split("-").map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString("id-ID", { day: "numeric", month: "short" });
+  return new Date(y, m - 1, d).toLocaleDateString(lang === "en" ? "en-US" : "id-ID", { day: "numeric", month: "short" });
 }
 
 export function newRef(): string {
@@ -287,7 +353,14 @@ export function minutesSince(iso: string, now: number = Date.now()): number {
   return Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60000));
 }
 
-export function waitLabel(minutes: number): string {
+export function waitLabel(minutes: number, lang: Lang = getActiveLang()): string {
+  if (lang === "en") {
+    if (minutes < 1) return "just now";
+    if (minutes < 60) return `${minutes}m`;
+    const h = Math.floor(minutes / 60);
+    const m = minutes % 60;
+    return m ? `${h}h ${m}m` : `${h}h`;
+  }
   if (minutes < 1) return "baru saja";
   if (minutes < 60) return `${minutes} mnt`;
   const h = Math.floor(minutes / 60);
@@ -295,14 +368,18 @@ export function waitLabel(minutes: number): string {
   return m ? `${h} j ${m} mnt` : `${h} jam`;
 }
 
-export function clockTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
+export function clockTime(iso: string, lang: Lang = getActiveLang()): string {
+  return new Date(iso).toLocaleTimeString(lang === "en" ? "en-GB" : "id-ID", { hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
-export function lineSummary(lines: { name: string; size: string | null; quantity: string }[], max = 2): string {
+export function lineSummary(
+  lines: { name: string; size: string | null; quantity: string }[],
+  max = 2,
+  lang: Lang = getActiveLang()
+): string {
   const parts = lines.slice(0, max).map((l) => `${Number(l.quantity)}× ${l.size ? `${l.name} ${l.size}` : l.name}`);
   const rest = lines.length - max;
-  return rest > 0 ? `${parts.join(", ")} +${rest} lagi` : parts.join(", ");
+  return rest > 0 ? `${parts.join(", ")} +${rest} ${lang === "en" ? "more" : "lagi"}` : parts.join(", ");
 }
 
 export type { Modifier, ModifierGroup, Variant };

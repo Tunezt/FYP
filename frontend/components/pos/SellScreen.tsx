@@ -7,10 +7,10 @@ import { FormHint, missingText } from "@/components/FormHint";
 import { ProductPicker } from "@/components/ProductPicker";
 import { IconCheck, IconClose, IconLock, IconNote, IconPrinter, IconSearch, IconTag, IconWallet } from "@/components/icons";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import { Wordmark } from "@/components/Wordmark";
 import { formatQty, formatRupiah, initials } from "@/lib/format";
+import { translateApiError, useLang, type Lang } from "@/lib/i18n";
 import { Figure } from "@/components/motion";
-import { MoneyInput } from "@/components/ui";
+import { BrandMark, MoneyInput } from "@/components/ui";
 import {
   displayName,
   freshSelection,
@@ -28,7 +28,8 @@ import {
   newRef,
   orderHeading,
   orderLabel,
-  PRINT_KIND_LABEL,
+  paymentLabel,
+  printKindLabel,
   quickCash,
   type ActiveLine,
   type ActiveOrder,
@@ -40,8 +41,8 @@ import { TransactionsView } from "@/components/pos/Receipts";
 import { ReceiptChoiceSheet } from "@/components/pos/ReceiptChoice";
 import {
   BrowserPrintSheet,
-  PRINT_STATUS,
-  PRINTER_LABEL,
+  printerLabel,
+  printStatusMeta,
   PrintJobActions,
   PrintQueueSheet,
   usePrintQueue,
@@ -97,7 +98,7 @@ type Quote = {
 
 // till-9: "app" — an ojol order the customer already paid in GoFood/Grab/Shopee.
 type PayMode = "cash" | "qris" | "split" | "app";
-type PosConfig = { require_shift: boolean; receipt_mode: "always" | "ask"; whatsapp_receipts: boolean };
+type PosConfig = { require_shift: boolean; receipt_mode: "always" | "ask"; whatsapp_receipts: boolean; language_preference?: string };
 type Shift = {
   id: string;
   staff_name: string;
@@ -152,8 +153,11 @@ const sentBody = (lines: ActiveLine[]) =>
   lines
     .filter((l) => l.item_id)
     .map((l) => ({ item_id: l.item_id, variant_id: l.variant_id, modifier_ids: l.modifier_ids, quantity: Number(l.quantity), notes: l.notes }));
-const titleOf = (o: ActiveOrder) => {
-  const h = orderHeading(o);
+const titleOf = (o: ActiveOrder, lang: Lang) => {
+  const h = orderHeading(o, lang);
+  if (lang === "en") {
+    return h.sub ? `${h.main === `ORDER ${o.order_no}` ? `Order ${o.order_no}` : `${h.main.replace("TABLE", "Table")} · ${h.sub}`}` : `Order ${o.order_no}`;
+  }
   return h.sub ? `${h.main === `PESANAN ${o.order_no}` ? `Pesanan ${o.order_no}` : `${h.main.replace("MEJA", "Meja")} · ${h.sub}`}` : `Pesanan ${o.order_no}`;
 };
 const fingerprint = (cart: CartLine[], orderType: string, guest: string, table: string) =>
@@ -178,6 +182,8 @@ export function SellScreen({
   businessName: string;
   onLock: () => void;
 }) {
+  const { lang, isEn, syncLang, t } = useLang();
+  const locale = isEn ? "en-US" : "id-ID";
   const token = posToken ?? (typeof window !== "undefined" ? localStorage.getItem(POS_TOKEN_KEY) : null);
   const [view, setView] = useState<View>("new");
 
@@ -191,17 +197,17 @@ export function SellScreen({
         setItems(rows);
         setItemsError(null);
       })
-      .catch((e: unknown) => setItemsError(e instanceof ApiError ? e.detail : "Menu tidak bisa dimuat — periksa koneksi."));
-  }, [token]);
+      .catch((e: unknown) => setItemsError(e instanceof ApiError ? e.detail : t("Menu tidak bisa dimuat — periksa koneksi.", "Could not load menu — check connection.")));
+  }, [token, t]);
   useEffect(loadItems, [loadItems]);
   const sellable = useMemo(() => (items ?? []).filter((i) => Number(i.sell_price) > 0), [items]);
   const visible = useMemo(() => {
-    const q = search.trim().toLocaleLowerCase("id-ID");
-    return q ? sellable.filter((i) => i.name.toLocaleLowerCase("id-ID").includes(q)) : sellable;
-  }, [sellable, search]);
+    const q = search.trim().toLocaleLowerCase(locale);
+    return q ? sellable.filter((i) => i.name.toLocaleLowerCase(locale).includes(q)) : sellable;
+  }, [sellable, search, locale]);
   const itemById = useMemo(() => new Map((items ?? []).map((i) => [i.id, i])), [items]);
   // till-10: the menu read by section, like the café's own menu board.
-  const groups = useMemo(() => groupByCategory(sellable), [sellable]);
+  const groups = useMemo(() => groupByCategory(sellable, lang), [sellable, lang]);
   const [category, setCategory] = useState<string | null>(null);
   const activeCategory = category && groups.some((g) => g.name === category) ? category : null;
 
@@ -330,12 +336,12 @@ export function SellScreen({
         })
         .catch((e: unknown) => {
           setQuote(null);
-          setPanelError(e instanceof ApiError ? e.detail : "Total belum bisa dihitung — periksa koneksi.");
+          setPanelError(e instanceof ApiError ? e.detail : t("Total belum bisa dihitung — periksa koneksi.", "Could not calculate total — check connection."));
         })
         .finally(() => setQuoting(false));
     }, 150);
     return () => clearTimeout(handle);
-  }, [cart, sentLines, billDiscount, voucherCode, token, orderType]);
+  }, [cart, sentLines, billDiscount, voucherCode, token, orderType, t]);
   const cartTotal = quote
     ? Number(quote.total)
     : cart.reduce((s, l) => s + linePrice(l) * l.qty - l.discount, 0) + sentLines.reduce((s, l) => s + Number(l.line_total ?? 0), 0);
@@ -360,12 +366,12 @@ export function SellScreen({
       return rows;
     } catch (e: unknown) {
       // Keep the last good list on screen, and say it may be old.
-      if (seq === activeSeq.current) setActiveError(e instanceof ApiError ? e.detail : "Tidak bisa terhubung ke server");
+      if (seq === activeSeq.current) setActiveError(e instanceof ApiError ? e.detail : t("Tidak bisa terhubung ke server", "Could not connect to the server"));
       return null;
     } finally {
       if (seq === activeSeq.current) setActiveLoading(false);
     }
-  }, [token]);
+  }, [token, t]);
   useEffect(() => {
     void loadActive();
     const id = setInterval(() => {
@@ -382,11 +388,11 @@ export function SellScreen({
     try {
       const jobs = await api<PrintJob[]>("/pos/print-jobs?scope=recent&printer=front", { token });
       const receipt = jobs.find((j) => j.order_id === orderId && j.kind === "receipt" && j.copy_kind === "original");
-      if (!receipt) return showToast("Struk pesanan ini belum ada di antrean cetak.");
+      if (!receipt) return showToast(t("Struk pesanan ini belum ada di antrean cetak.", "Receipt for this order is not in the print queue yet."));
       if (receipt.status === "pending" || receipt.status === "failed") setBrowserJob(receipt.id);
       else setPrintSheet(true);
     } catch (e: unknown) {
-      showToast(e instanceof ApiError ? e.detail : "Antrean cetak tidak bisa dimuat.");
+      showToast(e instanceof ApiError ? e.detail : t("Antrean cetak tidak bisa dimuat.", "Could not load print queue."));
     }
   }
   const openOrders = (active ?? []).filter((o) => o.payment === "unpaid");
@@ -399,12 +405,12 @@ export function SellScreen({
     if (cart.length === 0) return true;
     if (ctx.kind === "open" && !dirty) return true;
     if (!orderType) {
-      setPanelError("Pilih jenis pesanan dulu — pesanan ini belum bisa disimpan.");
+      setPanelError(t("Pilih jenis pesanan dulu — pesanan ini belum bisa disimpan.", "Choose an order type first — this order cannot be held yet."));
       setView("new");
       return false;
     }
     if (orderType === "delivery") {
-      setPanelError("Pesanan antar dibayar langsung — tidak bisa disimpan untuk nanti.");
+      setPanelError(t("Pesanan antar dibayar langsung — tidak bisa disimpan untuk nanti.", "Delivery orders must be paid right away and cannot be held."));
       setView("new");
       return false;
     }
@@ -431,13 +437,18 @@ export function SellScreen({
           },
         });
       }
-      showToast(`${orderLabel(saved)} disimpan${saved.guest_name ? ` · ${saved.guest_name}` : ""} — ada di Pesanan aktif`);
+      showToast(
+        t(
+          `${orderLabel(saved, lang)} disimpan${saved.guest_name ? ` · ${saved.guest_name}` : ""} — ada di Pesanan aktif`,
+          `${orderLabel(saved, lang)} held${saved.guest_name ? ` · ${saved.guest_name}` : ""} — moved to Active orders`
+        )
+      );
       resetOrder();
       void loadActive();
       return true;
     } catch (e: unknown) {
       if (e instanceof ApiError && e.openBillId) setConflict({ billId: e.openBillId, message: e.detail });
-      setPanelError(e instanceof ApiError ? e.detail : "Belum tersimpan — periksa koneksi, lalu coba lagi.");
+      setPanelError(e instanceof ApiError ? e.detail : t("Belum tersimpan — periksa koneksi, lalu coba lagi.", "Not saved — check connection and try again."));
       if (!quiet) setDrawer(true);
       setView("new");
       void loadActive();
@@ -485,12 +496,19 @@ export function SellScreen({
       kind: "open",
       id: o.id,
       rev: o.rev,
-      title: titleOf(o),
+      title: titleOf(o, lang),
       source: o.source,
       baseline: fingerprint(lines, type, o.guest_name ?? "", o.table_label ?? ""),
     });
     payRef.current = newRef();
-    setPanelError(missing.length ? `${missing.join(", ")} sudah tidak ada di menu — ganti atau hapus sebelum dibayar.` : null);
+    setPanelError(
+      missing.length
+        ? t(
+            `${missing.join(", ")} sudah tidak ada di menu — ganti atau hapus sebelum dibayar.`,
+            `${missing.join(", ")} is no longer on the menu — replace or remove before checkout.`
+          )
+        : null
+    );
     setView("new");
   }
 
@@ -511,7 +529,7 @@ export function SellScreen({
   async function sendCurrent(): Promise<void> {
     if (busy) return;
     if (!tableLabel.trim()) {
-      setPanelError("Isi nomor meja dulu — slip dan nota memakai nomor meja.");
+      setPanelError(t("Isi nomor meja dulu — slip dan nota memakai nomor meja.", "Enter a table number first — tickets and table bills require one."));
       return;
     }
     setBusy(true);
@@ -536,14 +554,26 @@ export function SellScreen({
               },
             });
       const n = cart.reduce((s, l) => s + l.qty, 0);
-      showToast(`${orderHeading(saved).main} · ${n} item dikirim ke dapur/bar — nota dicetak`);
+      showToast(
+        t(
+          `${orderHeading(saved, lang).main} · ${n} item dikirim ke dapur/bar — nota dicetak`,
+          `${orderHeading(saved, lang).main} · ${n} ${n === 1 ? "item" : "items"} sent to bar/kitchen — table bill printed`
+        )
+      );
       resetOrder();
       setDrawer(false);
       void loadActive();
       void printQueue.load();
     } catch (e: unknown) {
       if (e instanceof ApiError && e.openBillId) setConflict({ billId: e.openBillId, message: e.detail });
-      setPanelError(e instanceof ApiError ? e.detail : "Belum terkirim — periksa koneksi, lalu coba lagi. Tidak akan terkirim dua kali.");
+      setPanelError(
+        e instanceof ApiError
+          ? e.detail
+          : t(
+              "Belum terkirim — periksa koneksi, lalu coba lagi. Tidak akan terkirim dua kali.",
+              "Not sent — check connection and try again. It will not send twice."
+            )
+      );
       if (e instanceof ApiError && e.status === 409) void loadActive();
     } finally {
       setBusy(false);
@@ -561,7 +591,7 @@ export function SellScreen({
       holdRef.current = newRef();
       loadIntoPanel(bill, keep);
     } catch (e: unknown) {
-      setPanelError(e instanceof ApiError ? e.detail : "Tagihan meja belum bisa dibuka — coba lagi.");
+      setPanelError(e instanceof ApiError ? e.detail : t("Tagihan meja belum bisa dibuka — coba lagi.", "Could not open table bill — try again."));
       setConflict(null);
     }
   }
@@ -570,21 +600,37 @@ export function SellScreen({
   const [voiding, setVoiding] = useState<{ uid: string; title: string; max: number; qty: number; reason: string; error: string | null } | null>(null);
   async function submitVoid() {
     if (!voiding || ctx.kind !== "open") return;
-    if (!voiding.reason.trim()) return setVoiding({ ...voiding, error: "Tulis alasannya — dapur/bar menerima slip BATAL dengan alasan ini." });
-    if (dirty) return setVoiding({ ...voiding, error: "Simpan atau kirim perubahan lain dulu, lalu batalkan item ini." });
+    if (!voiding.reason.trim())
+      return setVoiding({
+        ...voiding,
+        error: t(
+          "Tulis alasannya — dapur/bar menerima slip BATAL dengan alasan ini.",
+          "Enter a reason — bar/kitchen gets a VOID slip with this reason."
+        ),
+      });
+    if (dirty)
+      return setVoiding({
+        ...voiding,
+        error: t("Simpan atau kirim perubahan lain dulu, lalu batalkan item ini.", "Save or send other changes first before voiding this item."),
+      });
     setBusy(true);
     try {
       const updated = await api<ActiveOrder>(`/pos/open-orders/${ctx.id}/lines/${voiding.uid}/cancel`, {
         token,
         body: { rev: ctx.rev, quantity: voiding.qty, reason: voiding.reason.trim() },
       });
-      showToast(`${voiding.qty}× ${voiding.title} dibatalkan — slip BATAL ke ${"dapur/bar"}`);
+      showToast(
+        t(
+          `${voiding.qty}× ${voiding.title} dibatalkan — slip BATAL ke dapur/bar`,
+          `${voiding.qty}× ${voiding.title} voided — VOID slip sent to bar/kitchen`
+        )
+      );
       setVoiding(null);
       loadIntoPanel(updated);
       void loadActive();
       void printQueue.load();
     } catch (e: unknown) {
-      setVoiding({ ...voiding, error: e instanceof ApiError ? e.detail : "Belum tersimpan — periksa koneksi, lalu coba lagi." });
+      setVoiding({ ...voiding, error: e instanceof ApiError ? e.detail : t("Belum tersimpan — periksa koneksi, lalu coba lagi.", "Not saved — check connection and try again.") });
       if (e instanceof ApiError && e.status === 409) void loadActive();
     } finally {
       setBusy(false);
@@ -597,7 +643,12 @@ export function SellScreen({
       setPanelError(null);
       return;
     }
-    if (ctx.kind === "open" && dirty && !window.confirm("Perubahan belum disimpan. Tutup tanpa menyimpan?")) return;
+    if (
+      ctx.kind === "open" &&
+      dirty &&
+      !window.confirm(t("Perubahan belum disimpan. Tutup tanpa menyimpan?", "Unsaved changes. Close without saving?"))
+    )
+      return;
     resetOrder();
   }
 
@@ -653,7 +704,7 @@ export function SellScreen({
       setCustomerNew(null);
       setCustomerQuery("");
     } catch (e: unknown) {
-      setCustomerError(e instanceof ApiError ? e.detail : "Gagal menyimpan pelanggan.");
+      setCustomerError(e instanceof ApiError ? e.detail : t("Gagal menyimpan pelanggan.", "Could not save customer."));
     }
   }
 
@@ -673,24 +724,30 @@ export function SellScreen({
   const tenderedValue = payMode === "cash" ? Number(tendered || 0) : 0;
   const tenderedShort = tendered !== "" && tenderedValue < cashAmount;
 
-  const payFill = missingText("Isi", [
-    orderType === "pickup" && !externalRef.trim() && "kode pesanan ojol",
-    orderType === "delivery" && !deliveryAddress.trim() && "alamat pengantaran",
-    orderType === "delivery" && !deliveryPhone.trim() && !customer?.phone && "nomor HP penerima",
-    needsPin && managerPin.length < 4 && "PIN pemilik/manajer untuk diskon",
-  ]);
+  const payFill = missingText(
+    t("Isi", "Enter"),
+    [
+      orderType === "pickup" && !externalRef.trim() && t("kode pesanan ojol", "delivery app order code"),
+      orderType === "delivery" && !deliveryAddress.trim() && t("alamat pengantaran", "delivery address"),
+      orderType === "delivery" && !deliveryPhone.trim() && !customer?.phone && t("nomor HP penerima", "recipient phone"),
+      needsPin && managerPin.length < 4 && t("PIN pemilik/manajer untuk diskon", "owner/manager PIN for discount"),
+    ],
+    lang
+  );
   const payMissing =
-    (!orderType ? "Pilih jenis pesanan" : null) ??
+    (!orderType ? t("Pilih jenis pesanan", "Choose order type") : null) ??
     payFill ??
-    (!splitValid ? "Bagian tunai harus lebih dari 0 dan kurang dari total" : null) ??
-    (tenderedShort ? "Uang diterima kurang dari total" : null) ??
-    (quote?.voucher_error && voucherCode.trim() ? "Kode voucher tidak berlaku — hapus atau ganti kodenya" : null);
+    (!splitValid ? t("Bagian tunai harus lebih dari 0 dan kurang dari total", "Cash portion must be between 0 and the total") : null) ??
+    (tenderedShort ? t("Uang diterima kurang dari total", "Tendered amount is less than total") : null) ??
+    (quote?.voucher_error && voucherCode.trim()
+      ? t("Kode voucher tidak berlaku — hapus atau ganti kodenya", "Voucher code is invalid — clear or change it")
+      : null);
 
   function openPay() {
     if ((cart.length === 0 && sentLines.length === 0) || !orderType) return;
     const missing = cart.filter((l) => !itemById.has(l.item.id));
     if (missing.length) {
-      setPanelError("Ada item yang sudah tidak ada di menu — hapus dulu.");
+      setPanelError(t("Ada item yang sudah tidak ada di menu — hapus dulu.", "Some items are no longer on the menu — remove them first."));
       return;
     }
     setPayError(null);
@@ -703,9 +760,10 @@ export function SellScreen({
 
   async function confirmPay() {
     if ((cart.length === 0 && sentLines.length === 0) || busy || payMissing) return;
-    if (orderType === "delivery" && !deliveryAddress.trim()) return setPayError("Pesanan antar perlu alamat pengantaran.");
-    if (orderType === "delivery" && !deliveryPhone.trim() && !customer?.phone) return setPayError("Pesanan antar perlu nomor HP penerima.");
-    if (needsPin && managerPin.length < 4) return setPayError("Diskon perlu PIN manajer — minta pemilik atau manajer memasukkan PIN-nya.");
+    if (orderType === "delivery" && !deliveryAddress.trim()) return setPayError(t("Pesanan antar perlu alamat pengantaran.", "Delivery orders require an address."));
+    if (orderType === "delivery" && !deliveryPhone.trim() && !customer?.phone) return setPayError(t("Pesanan antar perlu nomor HP penerima.", "Delivery orders require a recipient phone."));
+    if (needsPin && managerPin.length < 4)
+      return setPayError(t("Diskon perlu PIN manajer — minta pemilik atau manajer memasukkan PIN-nya.", "Discounts require an owner or manager PIN."));
     setBusy(true);
     setPayError(null);
     const payments = [
@@ -764,16 +822,23 @@ export function SellScreen({
       }
       const change = res.payments.reduce((n, p) => n + (p.tendered && Number(p.tendered) > Number(p.amount) ? Number(p.tendered) - Number(p.amount) : 0), 0);
       if (config?.receipt_mode === "ask") {
-        setReceiptAsk({ id: res.id, title: `Pesanan ${res.order_no}${res.batch_no ? ` · Tambahan ${res.batch_no}` : ""}`, amount: res.total, change });
+        setReceiptAsk({
+          id: res.id,
+          title: isEn
+            ? `Order ${res.order_no}${res.batch_no ? ` · Add-on ${res.batch_no}` : ""}`
+            : `Pesanan ${res.order_no}${res.batch_no ? ` · Tambahan ${res.batch_no}` : ""}`,
+          amount: res.total,
+          change,
+        });
       } else {
         // A table's bill that was sent already has its slips; only the receipt is new.
         setFlash({
           ...res,
           paper: !sentLines.length
-            ? "struk & slip masuk antrean cetak"
+            ? t("struk & slip masuk antrean cetak", "receipt & slips queued to print")
             : cart.length
-              ? "slip item baru & struk masuk antrean cetak"
-              : "struk masuk antrean cetak",
+              ? t("slip item baru & struk masuk antrean cetak", "new item slips & receipt queued")
+              : t("struk masuk antrean cetak", "receipt queued to print"),
         });
         window.setTimeout(() => setFlash((f) => (f?.id === res.id ? null : f)), 6000);
       }
@@ -790,9 +855,16 @@ export function SellScreen({
     } catch (e: unknown) {
       // The payment reference is kept: tapping "Bayar" again after a dropped
       // connection replays this same payment instead of charging twice.
-      setPayError(e instanceof ApiError ? e.detail : "Koneksi terputus — tekan Bayar lagi. Pembayaran tidak akan tercatat dua kali.");
+      setPayError(
+        e instanceof ApiError
+          ? e.detail
+          : t(
+              "Koneksi terputus — tekan Bayar lagi. Pembayaran tidak akan tercatat dua kali.",
+              "Connection lost — tap Pay again. Payment will not be charged twice."
+            )
+      );
       if (e instanceof ApiError && e.status === 409) void loadActive();
-      if (e instanceof ApiError && e.detail.startsWith("Shift belum dibuka")) {
+      if (e instanceof ApiError && /^(Shift belum dibuka|Shift is not open)/i.test(e.detail)) {
         setPaying(false);
         loadShift();
       }
@@ -814,11 +886,16 @@ export function SellScreen({
       try {
         await api(`/pos/tickets/${o.id}/cancel`, { token, body: { reason: reason || null } });
         if (ctx.kind === "open" && ctx.id === o.id) resetOrder();
-        showToast(`${orderLabel(o)} dibatalkan${o.sent_batches ? " — slip BATAL ke dapur/bar" : ""}`);
+        showToast(
+          t(
+            `${orderLabel(o, lang)} dibatalkan${o.sent_batches ? " — slip BATAL ke dapur/bar" : ""}`,
+            `${orderLabel(o, lang)} cancelled${o.sent_batches ? " — VOID slip sent to bar/kitchen" : ""}`
+          )
+        );
         await loadActive();
         return true;
       } catch (e: unknown) {
-        showToast(e instanceof ApiError ? e.detail : "Gagal membatalkan — coba lagi.");
+        showToast(e instanceof ApiError ? e.detail : t("Gagal membatalkan — coba lagi.", "Could not cancel — try again."));
         await loadActive();
         return false;
       } finally {
@@ -829,11 +906,16 @@ export function SellScreen({
       setBusyId(o.id);
       try {
         const updated = await api<ActiveOrder>(`/pos/open-orders/${o.id}/reprice`, { token, body: { rev: o.rev } });
-        showToast(`${orderLabel(o)} diperbarui ke harga sekarang · ${formatRupiah(updated.total)}`);
+        showToast(
+          t(
+            `${orderLabel(o, lang)} diperbarui ke harga sekarang · ${formatRupiah(updated.total)}`,
+            `${orderLabel(o, lang)} updated to current prices · ${formatRupiah(updated.total)}`
+          )
+        );
         if (ctx.kind === "open" && ctx.id === o.id) loadIntoPanel(updated);
         await loadActive();
       } catch (e: unknown) {
-        showToast(e instanceof ApiError ? e.detail : "Gagal memperbarui harga — coba lagi.");
+        showToast(e instanceof ApiError ? e.detail : t("Gagal memperbarui harga — coba lagi.", "Could not update prices — try again."));
         await loadActive();
       } finally {
         setBusyId(null);
@@ -848,11 +930,16 @@ export function SellScreen({
       setBusyId(o.id);
       try {
         const sent = await api<ActiveOrder>(`/pos/open-orders/${o.id}/send`, { token, body: { rev: o.rev } });
-        showToast(`${orderHeading(sent).main} · dikirim ke dapur/bar — nota dicetak`);
+        showToast(
+          t(
+            `${orderHeading(sent, lang).main} · dikirim ke dapur/bar — nota dicetak`,
+            `${orderHeading(sent, lang).main} · sent to bar/kitchen — table bill printed`
+          )
+        );
         if (ctx.kind === "open" && ctx.id === o.id) loadIntoPanel(sent);
         void printQueue.load();
       } catch (e: unknown) {
-        showToast(e instanceof ApiError ? e.detail : "Belum terkirim — coba lagi.");
+        showToast(e instanceof ApiError ? e.detail : t("Belum terkirim — coba lagi.", "Not sent — try again."));
       } finally {
         setBusyId(null);
         await loadActive();
@@ -875,8 +962,13 @@ export function SellScreen({
   // cashier has counted the opening cash. The server refuses it too.
   const [config, setConfig] = useState<PosConfig | null>(null);
   useEffect(() => {
-    api<PosConfig>("/pos/config", { token }).then(setConfig).catch(() => setConfig(null));
-  }, [token]);
+    api<PosConfig>("/pos/config", { token })
+      .then((cfg) => {
+        setConfig(cfg);
+        syncLang(cfg.language_preference);
+      })
+      .catch(() => setConfig(null));
+  }, [token, syncLang]);
   const shiftGate = !!config?.require_shift && shift === null && !shiftResult;
   async function openShiftNow() {
     if (shiftAmount === "" || busy) return;
@@ -886,18 +978,22 @@ export function SellScreen({
       setShift(await api<Shift>("/pos/shift/open", { token, body: { opening_float: Number(shiftAmount) } }));
       setShiftAmount("");
     } catch (e: unknown) {
-      setShiftError(e instanceof ApiError ? e.detail : "Gagal membuka shift — coba lagi.");
+      setShiftError(e instanceof ApiError ? e.detail : t("Gagal membuka shift — coba lagi.", "Could not open shift — try again."));
     } finally {
       setBusy(false);
     }
   }
 
   const shiftMissing =
-    shiftAmount === "" ? (shiftSheet === "open" ? "Isi modal awal — tulis 0 kalau laci kosong" : "Isi uang yang dihitung di laci") : null;
+    shiftAmount === ""
+      ? shiftSheet === "open"
+        ? t("Isi modal awal — tulis 0 kalau laci kosong", "Enter opening float — type 0 if drawer is empty")
+        : t("Isi uang yang dihitung di laci", "Enter the cash counted in the drawer")
+      : null;
   async function submitShift() {
     if (shiftMissing) return;
     const amount = Number(shiftAmount || 0);
-    if (!Number.isFinite(amount) || amount < 0) return setShiftError("Masukkan angka yang benar.");
+    if (!Number.isFinite(amount) || amount < 0) return setShiftError(t("Masukkan angka yang benar.", "Enter a valid number."));
     setBusy(true);
     setShiftError(null);
     try {
@@ -912,7 +1008,7 @@ export function SellScreen({
       setShiftAmount("");
       setShiftNote("");
     } catch (e: unknown) {
-      setShiftError(e instanceof ApiError ? e.detail : "Gagal menyimpan — coba lagi.");
+      setShiftError(e instanceof ApiError ? e.detail : t("Gagal menyimpan — coba lagi.", "Could not save — try again."));
     } finally {
       setBusy(false);
     }
@@ -931,14 +1027,17 @@ export function SellScreen({
     setCashSheet(true);
     if (suppliers.length === 0) api<SupplierLite[]>("/pos/suppliers", { token }).then(setSuppliers).catch(() => setSuppliers([]));
   }
-  const cashFill = missingText("Isi", [!(Number(cashInput || 0) > 0) && "jumlah", !cashReason.trim() && "alasan"]);
+  const cashFill = missingText(t("Isi", "Enter"), [!(Number(cashInput || 0) > 0) && t("jumlah", "amount"), !cashReason.trim() && t("alasan", "reason")], lang);
   const cashNoSupplier = cashKind === "supplier_payment" && !cashSupplier;
-  const cashMissing = cashFill && cashNoSupplier ? `${cashFill}, lalu pilih supplier` : cashFill ?? (cashNoSupplier ? "Pilih supplier yang dibayar" : null);
+  const cashMissing =
+    cashFill && cashNoSupplier
+      ? t(`${cashFill}, lalu pilih supplier`, `${cashFill}, then pick a supplier`)
+      : cashFill ?? (cashNoSupplier ? t("Pilih supplier yang dibayar", "Select the supplier being paid") : null);
   async function submitCash() {
     if (cashMissing) return;
     const amount = Number(cashInput || 0);
-    if (!Number.isFinite(amount) || amount <= 0) return setCashError("Masukkan jumlah lebih dari nol.");
-    if (!cashReason.trim()) return setCashError("Tulis alasannya.");
+    if (!Number.isFinite(amount) || amount <= 0) return setCashError(t("Masukkan jumlah lebih dari nol.", "Enter an amount greater than zero."));
+    if (!cashReason.trim()) return setCashError(t("Tulis alasannya.", "Enter a reason."));
     setBusy(true);
     setCashError(null);
     try {
@@ -955,12 +1054,18 @@ export function SellScreen({
       setCashSheet(false);
       setCashInput("");
       setCashReason("");
-      showToast(
-        `${cashKind === "cash_in" ? "Kas masuk" : cashKind === "bank_drop" ? "Setor bank" : cashKind === "supplier_payment" ? "Bayar supplier" : "Kas keluar"} ${formatRupiah(amount)} dicatat`
-      );
+      const kindWord =
+        cashKind === "cash_in"
+          ? t("Kas masuk", "Cash in")
+          : cashKind === "bank_drop"
+            ? t("Setor bank", "Bank drop")
+            : cashKind === "supplier_payment"
+              ? t("Bayar supplier", "Supplier payment")
+              : t("Kas keluar", "Petty cash");
+      showToast(`${kindWord} ${formatRupiah(amount)} ${t("dicatat", "recorded")}`);
       loadShift();
     } catch (e: unknown) {
-      setCashError(e instanceof ApiError ? e.detail : "Gagal menyimpan — coba lagi.");
+      setCashError(e instanceof ApiError ? e.detail : t("Gagal menyimpan — coba lagi.", "Could not save — try again."));
     } finally {
       setBusy(false);
     }
@@ -1011,11 +1116,11 @@ export function SellScreen({
         <span className="line-clamp-2 pr-6 text-[15px] font-semibold leading-snug">{item.name}</span>
         <span className="mt-auto flex w-full flex-wrap items-baseline justify-between gap-x-2 pt-1.5">
           <span className="whitespace-nowrap text-sm font-medium tabular-nums">
-            {item.variants.length > 1 ? <span className="ink-faint font-normal">dari </span> : null}
+            {item.variants.length > 1 ? <span className="ink-faint font-normal">{t("dari ", "from ")}</span> : null}
             {formatRupiah(item.variants.length > 1 ? minPrice : item.sell_price)}
           </span>
           <span className={`whitespace-nowrap text-[11.5px] font-medium ${low || out ? "" : "ink-faint"}`} style={low || out ? { color: "var(--warn)" } : undefined}>
-            {out ? "habis" : low ? `sisa ${formatQty(stock)}` : asks ? "ada pilihan" : ""}
+            {out ? t("habis", "out") : low ? t(`sisa ${formatQty(stock)}`, `${formatQty(stock)} left`) : asks ? t("ada pilihan", "options") : ""}
           </span>
         </span>
       </button>
@@ -1071,7 +1176,7 @@ export function SellScreen({
     />
   );
   const count = cart.reduce((n, l) => n + l.qty, 0);
-  const panelTitle = ctx.kind === "open" ? ctx.title : "Pesanan baru";
+  const panelTitle = ctx.kind === "open" ? ctx.title : t("Pesanan baru", "New order");
 
   return (
     <div className="min-h-[100dvh]">
@@ -1080,15 +1185,15 @@ export function SellScreen({
           {/* The sign over the counter. The SVG's box is its artwork, and the
               swash under the letters hangs low, so it sits a hair above centre. */}
           <div className="flex min-w-0 items-center lg:w-44">
-            <Wordmark className="w-[128px] -translate-y-px" title={businessName} />
+            <BrandMark name={businessName} showWordmark={businessName === "Poernama"} size="sm" className="-translate-y-px" />
           </div>
-          <nav aria-label="Ruang kerja kasir" className="order-last w-full lg:order-none lg:w-auto lg:flex-1 lg:text-center">
+          <nav aria-label={t("Ruang kerja kasir", "POS workspace")} className="order-last w-full lg:order-none lg:w-auto lg:flex-1 lg:text-center">
             <div className="segmented flex w-full lg:inline-flex lg:w-auto" role="tablist">
               {(
                 [
                   ["new", panelTitle, count],
-                  ["active", "Pesanan aktif", openOrders.length],
-                  ["history", "Riwayat transaksi", null],
+                  ["active", t("Pesanan aktif", "Active orders"), openOrders.length],
+                  ["history", t("Riwayat transaksi", "Transactions"), null],
                 ] as [View, string, number | null][]
               ).map(([id, label, n]) => (
                 <button
@@ -1101,7 +1206,7 @@ export function SellScreen({
                   {label}
                   {n !== null && n > 0 && <span className={`tabular-nums ${view === id ? "font-semibold" : "ink-faint"}`}>{n}</span>}
                   {id === "active" && toSend > 0 && (
-                    <span className="h-2 w-2 rounded-full" style={{ background: "var(--warn)" }} aria-label={`${toSend} pesanan perlu dikirim ke dapur/bar`} />
+                    <span className="h-2 w-2 rounded-full" style={{ background: "var(--warn)" }} aria-label={t(`${toSend} pesanan perlu dikirim ke dapur/bar`, `${toSend} orders waiting to be sent to bar/kitchen`)} />
                   )}
                 </button>
               ))}
@@ -1117,7 +1222,7 @@ export function SellScreen({
                 className="btn-quiet whitespace-nowrap px-3.5 py-2 text-sm"
                 style={{ color: "var(--warn)" }}
               >
-                Buka shift
+                {t("Buka shift", "Open shift")}
               </button>
             ) : (
               <button
@@ -1126,34 +1231,38 @@ export function SellScreen({
                   setShiftSheet("close");
                 }}
                 className="min-h-[2.75rem] rounded-xl px-3 py-1.5 text-left transition-colors hover:bg-[color:var(--row-hover)]"
-                title="Tutup shift"
+                title={t("Tutup shift", "Close shift")}
               >
-                <span className="ink-faint block text-[11px] font-medium leading-tight">Kas seharusnya</span>
+                <span className="ink-faint block text-[11px] font-medium leading-tight">{t("Kas seharusnya", "Expected cash")}</span>
                 <span className="block text-sm font-semibold tabular-nums leading-tight">{formatRupiah(shift.expected_cash ?? shift.opening_float)}</span>
               </button>
             )}
             <button
               onClick={() => setPrintSheet(true)}
               className="icon-btn h-11 w-auto gap-1.5 rounded-xl px-2.5 text-sm"
-              title="Antrean cetak"
+              title={t("Antrean cetak", "Print queue")}
               style={{ color: printQueue.attention > 0 ? "var(--bad)" : printQueue.error ? "var(--warn)" : "var(--ink-soft)" }}
             >
               <IconPrinter className="h-[18px] w-[18px]" />
               <span className="tabular-nums">
-                {printQueue.attention > 0 ? `${printQueue.attention} perlu dicek` : printQueue.waiting > 0 ? `${printQueue.waiting} antre` : ""}
+                {printQueue.attention > 0
+                  ? t(`${printQueue.attention} perlu dicek`, `${printQueue.attention} issue`)
+                  : printQueue.waiting > 0
+                    ? t(`${printQueue.waiting} antre`, `${printQueue.waiting} queued`)
+                    : ""}
               </span>
-              <span className="hidden xl:inline">{printQueue.attention === 0 && printQueue.waiting === 0 ? "Cetak" : ""}</span>
+              <span className="hidden xl:inline">{printQueue.attention === 0 && printQueue.waiting === 0 ? t("Cetak", "Print") : ""}</span>
             </button>
-            <button onClick={openCashSheet} className="icon-btn ink-soft h-11 w-auto gap-1.5 rounded-xl px-2.5 text-sm" title="Kas masuk / keluar">
-              <IconWallet className="h-[18px] w-[18px]" /> <span className="hidden xl:inline">Kas</span>
+            <button onClick={openCashSheet} className="icon-btn ink-soft h-11 w-auto gap-1.5 rounded-xl px-2.5 text-sm" title={t("Kas masuk / keluar", "Cash in / out")}>
+              <IconWallet className="h-[18px] w-[18px]" /> <span className="hidden xl:inline">{t("Kas", "Cash")}</span>
             </button>
             <ThemeToggle scope="pos" className="h-11 w-11 rounded-xl" />
             {/* Who is on the till, and the way to hand it over: one control. */}
             <button
               onClick={onLock}
               className="ml-1 flex h-11 items-center gap-2 rounded-full bg-[color:var(--surface)] pl-1.5 pr-3 shadow-key transition-colors hover:bg-[color:var(--surface-inset)] active:bg-[color:var(--row-press)]"
-              title="Kunci kasir"
-              aria-label={`Kasir ${staffName} — kunci kasir`}
+              title={t("Kunci kasir", "Lock POS")}
+              aria-label={t(`Kasir ${staffName} — kunci kasir`, `Cashier ${staffName} — lock POS`)}
             >
               <span className="surface-inset flex h-8 w-8 items-center justify-center rounded-full text-[11px] font-semibold" style={{ boxShadow: "inset 0 0 0 1px var(--hairline)" }}>
                 {initials(staffName)}
@@ -1172,7 +1281,7 @@ export function SellScreen({
           <div className="notice notice-warn flex flex-wrap items-center justify-between gap-2 text-sm" role="alert">
             <span>{printQueue.alerts.join(" ")}</span>
             <button onClick={() => setPrintSheet(true)} className="underline underline-offset-2">
-              Lihat antrean cetak
+              {t("Lihat antrean cetak", "View print queue")}
             </button>
           </div>
         </div>
@@ -1184,13 +1293,13 @@ export function SellScreen({
             <div className="min-w-0 pb-32 pt-4 lg:pb-8">
               <div className="flex items-center gap-3">
                 <label className="relative block min-w-0 flex-1">
-                  <span className="sr-only">Cari menu</span>
+                  <span className="sr-only">{t("Cari menu", "Search menu")}</span>
                   <IconSearch className="ink-faint pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2" />
                   <input
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     className="field py-2.5 pl-10"
-                    placeholder="Cari menu"
+                    placeholder={t("Cari menu", "Search menu")}
                     type="search"
                   />
                 </label>
@@ -1200,7 +1309,7 @@ export function SellScreen({
                 <p className="notice notice-bad mt-3 flex items-center justify-between gap-3">
                   {itemsError}
                   <button onClick={loadItems} className="underline underline-offset-2">
-                    Coba lagi
+                    {t("Coba lagi", "Try again")}
                   </button>
                 </p>
               )}
@@ -1211,13 +1320,17 @@ export function SellScreen({
                   ))}
                 </div>
               ) : visible.length === 0 ? (
-                <p className="ink-soft mt-10 text-center text-sm">{search ? `Tidak ada menu "${search}".` : "Menu belum diisi — tambahkan barang di dashboard."}</p>
+                <p className="ink-soft mt-10 text-center text-sm">
+                  {search
+                    ? t(`Tidak ada menu "${search}".`, `No menu items matching "${search}".`)
+                    : t("Menu belum diisi — tambahkan barang di dashboard.", "No menu items yet — add items in the dashboard.")}
+                </p>
               ) : search.trim() || groups.length < 2 ? (
                 <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-2.5">{visible.map(productTile)}</div>
               ) : (
                 <>
                   {/* till-10: jump to one section, or read them all in order */}
-                  <div className="chip-row -mx-1 mt-3 flex gap-2 overflow-x-auto px-1 pb-1" role="group" aria-label="Kategori menu">
+                  <div className="chip-row -mx-1 mt-3 flex gap-2 overflow-x-auto px-1 pb-1" role="group" aria-label={t("Kategori menu", "Menu categories")}>
                     {[null, ...groups.map((g) => g.name)].map((name) => (
                       <button
                         key={name ?? "*"}
@@ -1226,7 +1339,7 @@ export function SellScreen({
                         aria-pressed={activeCategory === name}
                         className="choice-chip min-h-[2.75rem] shrink-0 whitespace-nowrap px-4"
                       >
-                        {name ?? "Semua"}
+                        {name ?? t("Semua", "All")}
                       </button>
                     ))}
                   </div>
@@ -1255,26 +1368,37 @@ export function SellScreen({
             {/* Tablet: a persistent summary that opens the drawer */}
             <div className="fixed inset-x-0 bottom-0 z-20 px-4 pb-4 lg:hidden">
               <div className="dock mx-auto flex max-w-3xl items-center gap-3 rounded-3xl px-4 py-3">
-                <button onClick={() => setDrawer(true)} className="min-w-0 flex-1 text-left" aria-label="Lihat pesanan">
+                <button onClick={() => setDrawer(true)} className="min-w-0 flex-1 text-left" aria-label={t("Lihat pesanan", "View order")}>
                   <p className="ink-soft truncate text-[13px] font-medium">
-                    {panelTitle} · {count > 0 ? `${count} item${sentLines.length ? " baru" : ""} · lihat` : sentLines.length ? "semua terkirim" : "kosong"}
-                    {tableBill && cart.length > 0 && !tableLabel.trim() && <span style={{ color: "var(--warn)" }}> · isi nomor meja</span>}
-                    {count > 0 && !orderType && <span style={{ color: "var(--warn)" }}> · pilih jenis pesanan</span>}
+                    {panelTitle} ·{" "}
+                    {count > 0
+                      ? isEn
+                        ? `${count} ${sentLines.length ? "new " : ""}${count === 1 ? "item" : "items"} · view`
+                        : `${count} item${sentLines.length ? " baru" : ""} · lihat`
+                      : sentLines.length
+                        ? t("semua terkirim", "all sent")
+                        : t("kosong", "empty")}
+                    {tableBill && cart.length > 0 && !tableLabel.trim() && (
+                      <span style={{ color: "var(--warn)" }}>{t(" · isi nomor meja", " · enter table no.")}</span>
+                    )}
+                    {count > 0 && !orderType && (
+                      <span style={{ color: "var(--warn)" }}>{t(" · pilih jenis pesanan", " · choose order type")}</span>
+                    )}
                   </p>
                   <p className="text-[22px] font-semibold tabular-nums tracking-[-0.02em]">
                     <Figure value={Number(cartTotal)} quick />
                   </p>
                 </button>
                 <button onClick={() => setDrawer(true)} className="btn-quiet px-4 py-3 text-sm">
-                  Pesanan
+                  {t("Pesanan", "Order")}
                 </button>
                 {tableBill && cart.length > 0 ? (
                   <button onClick={() => void sendCurrent()} disabled={busy || !tableLabel.trim()} className="btn-accent px-6 py-3">
-                    Kirim
+                    {t("Kirim", "Send")}
                   </button>
                 ) : (
                   <button onClick={openPay} disabled={(cart.length === 0 && sentLines.length === 0) || busy || !orderType} className="btn-accent px-6 py-3">
-                    Bayar
+                    {t("Bayar", "Pay")}
                   </button>
                 )}
               </div>
@@ -1300,16 +1424,26 @@ export function SellScreen({
               onRetry={() => void loadActive()}
               printSlot={(o) => (
                 <div className="surface-inset mt-3 rounded-2xl px-3 py-2.5">
-                  <p className="text-[13px] font-semibold">Cetakan</p>
+                  <p className="text-[13px] font-semibold">{t("Cetakan", "Print jobs")}</p>
                   <ul className="mt-1 space-y-2">
-                    {o.print_jobs.map((p) => (
+                    {o.print_jobs.map((p) => {
+                      const st = printStatusMeta(p.status, lang);
+                      return (
                       <li key={p.job_id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                         <span className="text-[13px]">
-                          {PRINT_KIND_LABEL[p.kind] ?? p.kind}
-                          {p.batch ? (p.batch > 1 ? ` · tambahan ${p.batch - 1}` : " · kiriman pertama") : ""}
-                          <span className="ink-faint"> · {PRINTER_LABEL[p.printer]}{p.reprints ? ` · cetak ulang ${p.reprints}×` : ""}</span>
+                          {printKindLabel(p.kind, lang)}
+                          {p.batch
+                            ? p.batch > 1
+                              ? t(` · tambahan ${p.batch - 1}`, ` · add-on ${p.batch - 1}`)
+                              : t(" · kiriman pertama", " · first batch")
+                            : ""}
+                          <span className="ink-faint">
+                            {" "}
+                            · {printerLabel(p.printer, lang)}
+                            {p.reprints ? t(` · cetak ulang ${p.reprints}×`, ` · reprinted ${p.reprints}×`) : ""}
+                          </span>
                         </span>
-                        <span className={PRINT_STATUS[p.status].cls}>{PRINT_STATUS[p.status].text}</span>
+                        <span className={st.cls}>{st.text}</span>
                         <div className="w-full">
                           <PrintJobActions
                             job={{ id: p.job_id, status: p.status, printer: p.printer }}
@@ -1324,7 +1458,8 @@ export function SellScreen({
                           />
                         </div>
                       </li>
-                    ))}
+                      );
+                    })}
                   </ul>
                 </div>
               )}
@@ -1357,7 +1492,11 @@ export function SellScreen({
             0,
             stockCap(picker.item) - cart.filter((l) => l.item.id === picker.item.id && l.uid !== picker.editUid).reduce((n, l) => n + l.qty, 0)
           )}
-          meta={picker.item.made_to_order ? "dibuat saat dipesan" : `sisa ${formatQty(picker.item.current_stock)} ${picker.item.unit}`}
+          meta={
+            picker.item.made_to_order
+              ? t("dibuat saat dipesan", "made to order")
+              : t(`sisa ${formatQty(picker.item.current_stock)} ${picker.item.unit}`, `${formatQty(picker.item.current_stock)} ${picker.item.unit} left`)
+          }
           onSubmit={(sel) => {
             putInCart(picker.item, sel, picker.editUid);
             setPicker(null);
@@ -1374,7 +1513,11 @@ export function SellScreen({
         const target = cart.find((l) => l.uid === lineDiscountFor);
         const gross = target ? linePrice(target) * target.qty : 0;
         const value = Number(lineDiscountDraft || 0);
-        const discountMissing = !(value > 0) ? "Isi potongannya" : value > gross ? `Diskon tidak boleh lebih dari ${formatRupiah(gross)}` : null;
+        const discountMissing = !(value > 0)
+          ? t("Isi potongannya", "Enter discount amount")
+          : value > gross
+            ? t(`Diskon tidak boleh lebih dari ${formatRupiah(gross)}`, `Discount cannot exceed ${formatRupiah(gross)}`)
+            : null;
         const save = () => {
           if (discountMissing) return;
           setCart((c) => c.map((l) => (l.uid === lineDiscountFor ? { ...l, discount: value } : l)));
@@ -1382,15 +1525,15 @@ export function SellScreen({
         };
         return (
         <div className="sheet-scrim z-[60]" onClick={() => setLineDiscountFor(null)}>
-          <div role="dialog" aria-modal="true" aria-label="Diskon item" className="sheet-panel block px-6 pb-6 pt-5 sm:max-w-sm" onClick={(e) => e.stopPropagation()}>
+          <div role="dialog" aria-modal="true" aria-label={t("Diskon item", "Item discount")} className="sheet-panel block px-6 pb-6 pt-5 sm:max-w-sm" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-start gap-3">
               <span className="surface-inset ink-soft mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl">
                 <IconTag className="h-[18px] w-[18px]" />
               </span>
               <div className="min-w-0">
-                <p className="text-[19px] font-semibold leading-tight tracking-[-0.015em]">Diskon item</p>
+                <p className="text-[19px] font-semibold leading-tight tracking-[-0.015em]">{t("Diskon item", "Item discount")}</p>
                 <p className="ink-soft mt-0.5 truncate text-sm tabular-nums">
-                  {target ? `${target.item.name} · ${formatRupiah(gross)}` : "Potongan untuk baris ini saja"}
+                  {target ? `${target.item.name} · ${formatRupiah(gross)}` : t("Potongan untuk baris ini saja", "Discount for this line only")}
                 </p>
               </div>
             </div>
@@ -1404,7 +1547,7 @@ export function SellScreen({
                 onKeyDown={(e) => e.key === "Enter" && save()}
                 className="field py-3 pl-12 text-2xl font-semibold tabular-nums"
                 placeholder="0"
-                aria-label="Diskon dalam rupiah"
+                aria-label={t("Diskon dalam rupiah", "Discount in rupiah")}
               />
             </label>
             <div className="mt-4 flex gap-2">
@@ -1416,14 +1559,14 @@ export function SellScreen({
                   }}
                   className="btn-quiet px-4 py-3 text-[color:var(--bad)]"
                 >
-                  Hapus
+                  {t("Hapus", "Remove")}
                 </button>
               )}
               <button onClick={() => setLineDiscountFor(null)} className="btn-quiet px-4 py-3">
-                Batal
+                {t("Batal", "Cancel")}
               </button>
               <button onClick={save} disabled={!!discountMissing} className="btn-accent flex-1 py-3">
-                Simpan
+                {t("Simpan", "Save")}
               </button>
             </div>
             <FormHint missing={discountMissing} />
@@ -1440,15 +1583,17 @@ export function SellScreen({
         };
         return (
         <div className="sheet-scrim z-[60]" onClick={() => setNoteFor(null)}>
-          <div role="dialog" aria-modal="true" aria-label="Catatan item" className="sheet-panel block px-6 pb-6 pt-5 sm:max-w-md" onClick={(e) => e.stopPropagation()}>
+          <div role="dialog" aria-modal="true" aria-label={t("Catatan item", "Item note")} className="sheet-panel block px-6 pb-6 pt-5 sm:max-w-md" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-start gap-3">
               <span className="surface-inset ink-soft mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl">
                 <IconNote className="h-[18px] w-[18px]" />
               </span>
               <div className="min-w-0">
-                <p className="text-[19px] font-semibold leading-tight tracking-[-0.015em]">Catatan item</p>
+                <p className="text-[19px] font-semibold leading-tight tracking-[-0.015em]">{t("Catatan item", "Item note")}</p>
                 <p className="ink-soft mt-0.5 truncate text-sm">
-                  {target ? `${target.item.name} · ikut tercetak di slip bar/dapur` : "Ikut tercetak di slip bar/dapur"}
+                  {target
+                    ? `${target.item.name} · ${t("ikut tercetak di slip bar/dapur", "prints on bar/kitchen slip")}`
+                    : t("Ikut tercetak di slip bar/dapur", "Prints on bar/kitchen slip")}
                 </p>
               </div>
             </div>
@@ -1459,20 +1604,20 @@ export function SellScreen({
               onChange={(e) => setNoteDraft(e.target.value.slice(0, 200))}
               onKeyDown={(e) => e.key === "Enter" && save(noteDraft)}
               className="field mt-4 select-text py-3"
-              placeholder="mis. es sedikit, tanpa gula"
-              aria-label="Catatan untuk bar/dapur"
+              placeholder={t("mis. es sedikit, tanpa gula", "e.g. less ice, no sugar")}
+              aria-label={t("Catatan untuk bar/dapur", "Note for bar/kitchen")}
             />
             <div className="mt-4 flex gap-2">
               {target?.notes && (
                 <button onClick={() => save("")} className="btn-quiet px-4 py-3 text-[color:var(--bad)]">
-                  Hapus
+                  {t("Hapus", "Remove")}
                 </button>
               )}
               <button onClick={() => setNoteFor(null)} className="btn-quiet px-4 py-3">
-                Batal
+                {t("Batal", "Cancel")}
               </button>
               <button onClick={() => save(noteDraft)} disabled={noteDraft.trim() === (target?.notes ?? "")} className="btn-accent flex-1 py-3">
-                Simpan catatan
+                {t("Simpan catatan", "Save note")}
               </button>
             </div>
           </div>
@@ -1482,10 +1627,11 @@ export function SellScreen({
 
       {paying && (
         <div className="sheet-scrim z-[55]" onClick={() => !busy && setPaying(false)}>
-          <div role="dialog" aria-modal="true" aria-label="Pembayaran" className="sheet-panel sm:max-w-md" onClick={(e) => e.stopPropagation()}>
+          <div role="dialog" aria-modal="true" aria-label={t("Pembayaran", "Payment")} className="sheet-panel sm:max-w-md" onClick={(e) => e.stopPropagation()}>
             <div className="overflow-y-auto px-6 pb-6 pt-5">
               <p className="ink-soft text-[13px] font-medium">
-                {panelTitle} · {count + sentLines.reduce((n, l) => n + Number(l.quantity), 0)} item
+                {panelTitle} · {count + sentLines.reduce((n, l) => n + Number(l.quantity), 0)}{" "}
+                {isEn ? (count + sentLines.reduce((n, l) => n + Number(l.quantity), 0) === 1 ? "item" : "items") : "item"}
               </p>
               <p className="text-[32px] font-semibold tabular-nums tracking-[-0.025em]">{formatRupiah(cartTotal)}</p>
               {quote && Number(quote.promo_total) > 0 && (
@@ -1501,25 +1647,25 @@ export function SellScreen({
                     value={deliveryPhone}
                     onChange={(e) => setDeliveryPhone(e.target.value.slice(0, 32))}
                     className="field col-span-2 text-sm tabular-nums"
-                    placeholder={customer?.phone ? `HP: ${customer.phone}` : "Nomor HP penerima"}
+                    placeholder={customer?.phone ? `${t("HP", "Phone")}: ${customer.phone}` : t("Nomor HP penerima", "Recipient phone number")}
                   />
                   <input
                     value={deliveryAddress}
                     onChange={(e) => setDeliveryAddress(e.target.value.slice(0, 300))}
                     className="field col-span-2 text-sm"
-                    placeholder="Alamat pengantaran"
+                    placeholder={t("Alamat pengantaran", "Delivery address")}
                   />
                 </div>
               )}
 
               <div className="mt-4">
-                <span className="text-[13px] font-medium">Pelanggan terdaftar (opsional)</span>
+                <span className="text-[13px] font-medium">{t("Pelanggan terdaftar (opsional)", "Registered customer (optional)")}</span>
                 {customer ? (
                   <div className="surface-inset mt-1 flex items-center justify-between rounded-2xl px-3 py-2 text-sm">
                     <span className="truncate">
                       <span className="font-semibold">{customer.name}</span>
                       {customer.phone ? <span className="ink-faint"> · {customer.phone}</span> : null}
-                      {loyalty?.is_active ? <span className="ink-faint"> · {customer.points_balance} poin</span> : null}
+                      {loyalty?.is_active ? <span className="ink-faint"> · {customer.points_balance} {t("poin", "pts")}</span> : null}
                     </span>
                     <button
                       onClick={() => {
@@ -1528,25 +1674,25 @@ export function SellScreen({
                       }}
                       className="ink-soft ml-2 shrink-0 rounded-lg px-2 py-1 text-xs"
                     >
-                      ganti
+                      {t("ganti", "change")}
                     </button>
                   </div>
                 ) : customerNew ? (
                   <div className="mt-1 grid grid-cols-2 gap-2">
-                    <input autoFocus value={customerNew.name} onChange={(e) => setCustomerNew({ ...customerNew, name: e.target.value })} className="field text-sm" placeholder="Nama" aria-required="true" />
-                    <input inputMode="tel" value={customerNew.phone} onChange={(e) => setCustomerNew({ ...customerNew, phone: e.target.value })} className="field text-sm tabular-nums" placeholder="Nomor HP" />
+                    <input autoFocus value={customerNew.name} onChange={(e) => setCustomerNew({ ...customerNew, name: e.target.value })} className="field text-sm" placeholder={t("Nama", "Name")} aria-required="true" />
+                    <input inputMode="tel" value={customerNew.phone} onChange={(e) => setCustomerNew({ ...customerNew, phone: e.target.value })} className="field text-sm tabular-nums" placeholder={t("Nomor HP", "Phone number")} />
                     <button onClick={quickAddCustomer} disabled={!customerNew.name.trim()} className="btn-accent py-2 text-sm">
-                      Simpan pelanggan
+                      {t("Simpan pelanggan", "Save customer")}
                     </button>
                     <button onClick={() => setCustomerNew(null)} className="btn-quiet py-2 text-sm">
-                      Batal
+                      {t("Batal", "Cancel")}
                     </button>
-                    <FormHint className="col-span-2 !mt-0" missing={!customerNew.name.trim() ? "Isi nama pelanggan" : null} />
+                    <FormHint className="col-span-2 !mt-0" missing={!customerNew.name.trim() ? t("Isi nama pelanggan", "Enter customer name") : null} />
                     {customerError && <p className="col-span-2 text-xs text-[color:var(--bad)]">{customerError}</p>}
                   </div>
                 ) : (
                   <div className="relative mt-1">
-                    <input value={customerQuery} onChange={(e) => setCustomerQuery(e.target.value)} className="field text-sm" placeholder="Cari nama atau nomor HP" />
+                    <input value={customerQuery} onChange={(e) => setCustomerQuery(e.target.value)} className="field text-sm" placeholder={t("Cari nama atau nomor HP", "Search name or phone")} />
                     {(customerMatches.length > 0 || customerQuery.trim().length >= 2) && (
                       <ul className="popover-panel absolute left-0 right-0 top-full mt-1 text-sm" style={{ position: "absolute" }}>
                         {customerMatches.map((m) => (
@@ -1571,7 +1717,7 @@ export function SellScreen({
                             }}
                             className="ink-soft w-full rounded-xl px-3 py-2 text-left text-xs hover:bg-[color:var(--row-hover)]"
                           >
-                            + Pelanggan baru &ldquo;{customerQuery.trim()}&rdquo;
+                            + {t("Pelanggan baru", "New customer")} &ldquo;{customerQuery.trim()}&rdquo;
                           </button>
                         </li>
                       </ul>
@@ -1582,17 +1728,19 @@ export function SellScreen({
 
               <div className="mt-3 grid grid-cols-2 gap-2">
                 <label className="block">
-                  <span className="text-[13px] font-medium">Kode voucher</span>
-                  <input value={voucherCode} onChange={(e) => setVoucherCode(e.target.value.toUpperCase())} className="field mt-1 font-mono text-sm" placeholder="HEMAT5" />
+                  <span className="text-[13px] font-medium">{t("Kode voucher", "Voucher code")}</span>
+                  <input value={voucherCode} onChange={(e) => setVoucherCode(e.target.value.toUpperCase())} className="field mt-1 font-mono text-sm" placeholder={t("HEMAT5", "SAVE5")} />
                 </label>
                 <label className="block">
-                  <span className="text-[13px] font-medium">Diskon struk (Rp)</span>
+                  <span className="text-[13px] font-medium">{t("Diskon struk (Rp)", "Bill discount (Rp)")}</span>
                   <MoneyInput value={billDiscount} onValue={setBillDiscount} className="field mt-1 text-sm" placeholder="0" />
                 </label>
-                {quote?.voucher_error && voucherCode.trim() && <p className="col-span-2 text-xs text-[color:var(--bad)]">{quote.voucher_error}</p>}
+                {quote?.voucher_error && voucherCode.trim() && (
+                  <p className="col-span-2 text-xs text-[color:var(--bad)]">{translateApiError(quote.voucher_error, lang)}</p>
+                )}
                 {needsPin && (
                   <label className="col-span-2 block">
-                    <span className="text-[13px] font-medium">PIN pemilik / manajer untuk diskon</span>
+                    <span className="text-[13px] font-medium">{t("PIN pemilik / manajer untuk diskon", "Owner / manager PIN for discount")}</span>
                     <input
                       type="password"
                       inputMode="numeric"
@@ -1609,20 +1757,20 @@ export function SellScreen({
                 <label className="surface-inset mt-3 flex items-center justify-between rounded-2xl px-3 py-2.5 text-sm">
                   <span className="flex items-center gap-2">
                     <input type="checkbox" checked={usePoints} onChange={(e) => setUsePoints(e.target.checked)} />
-                    Pakai poin <span className="ink-faint">({customer.points_balance} poin)</span>
+                    {t("Pakai poin", "Use points")} <span className="ink-faint">({customer.points_balance} {t("poin", "pts")})</span>
                   </span>
                   {pointsAmount > 0 && <span className="font-semibold tabular-nums">− {formatRupiah(pointsAmount)}</span>}
                 </label>
               )}
 
-              <div className="segmented mt-4 flex w-full" role="group" aria-label="Cara bayar">
+              <div className="segmented mt-4 flex w-full" role="group" aria-label={t("Cara bayar", "Payment method")}>
                 {(
                   [
-                    ...(orderType === "pickup" ? [["app", "Via aplikasi"]] : []),
-                    ["cash", "Tunai"],
+                    ...(orderType === "pickup" ? [["app", t("Via aplikasi", "Paid in app")]] : []),
+                    ["cash", t("Tunai", "Cash")],
                     ["qris", "QRIS"],
                     // An ojol driver pays one way or the app does; no split.
-                    ...(orderType === "pickup" ? [] : [["split", "Tunai + QRIS"]]),
+                    ...(orderType === "pickup" ? [] : [["split", t("Tunai + QRIS", "Cash + QRIS")]]),
                   ] as [PayMode, string][]
                 ).map(([mode, label]) => (
                   <button key={mode} onClick={() => setPayMode(mode)} aria-pressed={payMode === mode} className="segmented-item min-h-[2.75rem] flex-1">
@@ -1632,25 +1780,29 @@ export function SellScreen({
               </div>
               {payMode === "app" && (
                 <p className="ink-soft mt-2 text-sm">
-                  Pelanggan sudah membayar di aplikasi ojol. Uang ini ditagih ke aplikasinya, tidak masuk laci kas.
+                  {t(
+                    "Pelanggan sudah membayar di aplikasi ojol. Uang ini ditagih ke aplikasinya, tidak masuk laci kas.",
+                    "The customer already paid in the delivery app. This settles with the app and does not enter the cash drawer."
+                  )}
                 </p>
               )}
               {payMode === "split" && (
                 <div className="mt-3">
                   <label className="text-[13px] font-medium" htmlFor="cash-part">
-                    Bagian tunai (sisanya QRIS)
+                    {t("Bagian tunai (sisanya QRIS)", "Cash portion (rest by QRIS)")}
                   </label>
                   <MoneyInput id="cash-part" value={cashPart} onValue={setCashPart} placeholder="0" aria-required="true" className="field mt-1 py-3 text-xl font-semibold" />
                   <p className="ink-soft mt-1 text-sm tabular-nums">
-                    Tunai {formatRupiah(cashAmount)} · QRIS {formatRupiah(Math.max(0, qrisAmount))}
-                    {!splitValid && cashPart !== "" && " — tunai harus di antara 0 dan total"}
+                    {t("Tunai", "Cash")} {formatRupiah(cashAmount)} · QRIS {formatRupiah(Math.max(0, qrisAmount))}
+                    {!splitValid && cashPart !== "" && t(" — tunai harus di antara 0 dan total", " — cash must be between 0 and total")}
                   </p>
                 </div>
               )}
               {payMode === "cash" && cashAmount > 0 && (
                 <div className="mt-3">
                   <label className="text-[13px] font-medium" htmlFor="tendered">
-                    Uang diterima <span className="ink-faint font-normal">(opsional, untuk kembalian)</span>
+                    {t("Uang diterima", "Cash tendered")}{" "}
+                    <span className="ink-faint font-normal">{t("(opsional, untuk kembalian)", "(optional, for change)")}</span>
                   </label>
                   <MoneyInput
                     id="tendered"
@@ -1660,7 +1812,7 @@ export function SellScreen({
                     className="field mt-1 py-3 text-xl font-semibold tabular-nums"
                     aria-invalid={tenderedShort || undefined}
                   />
-                  <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Uang diterima">
+                  <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label={t("Uang diterima", "Cash tendered")}>
                     {quickCash(cashAmount).map((v) => (
                       <button
                         key={v}
@@ -1669,18 +1821,18 @@ export function SellScreen({
                         aria-pressed={tenderedValue === v}
                         className="choice-chip min-h-[2.75rem] tabular-nums"
                       >
-                        {v === cashAmount ? "Uang pas" : formatRupiah(v)}
+                        {v === cashAmount ? t("Uang pas", "Exact") : formatRupiah(v)}
                       </button>
                     ))}
                   </div>
                   {tenderedValue > cashAmount && (
                     <p className="mt-2 text-[17px] font-semibold tabular-nums" role="status">
-                      Kembalian {formatRupiah(tenderedValue - cashAmount)}
+                      {t("Kembalian", "Change")} {formatRupiah(tenderedValue - cashAmount)}
                     </p>
                   )}
                 </div>
               )}
-              {pointsAmount > 0 && <p className="ink-soft mt-2 text-sm">Sisa dibayar {formatRupiah(moneyDue)}</p>}
+              {pointsAmount > 0 && <p className="ink-soft mt-2 text-sm">{t("Sisa dibayar", "Balance due")} {formatRupiah(moneyDue)}</p>}
 
               {payError && (
                 <p role="alert" className="notice notice-bad mt-4">
@@ -1691,10 +1843,10 @@ export function SellScreen({
                 {/* Not "Kembali": on a payment screen that word is the change
                     handed back, and the receipt prints it that way. */}
                 <button onClick={() => setPaying(false)} disabled={busy} className="btn-quiet px-5 py-3.5">
-                  Ubah pesanan
+                  {t("Ubah pesanan", "Edit order")}
                 </button>
                 <button onClick={confirmPay} disabled={busy || !!payMissing} className="btn-accent flex-1 py-3.5 text-base">
-                  {busy ? "Memproses…" : `Terima ${formatRupiah(moneyDue)}`}
+                  {busy ? t("Memproses…", "Processing…") : `${t("Terima", "Charge")} ${formatRupiah(moneyDue)}`}
                 </button>
               </div>
               <FormHint missing={payMissing} />
@@ -1706,50 +1858,64 @@ export function SellScreen({
       {shiftSheet && (
         <div className="sheet-scrim" onClick={() => !busy && setShiftSheet(null)}>
           <div className="sheet-panel block overflow-y-auto px-6 pb-8 pt-5 sm:max-w-md" onClick={(e) => e.stopPropagation()}>
-            <p className="text-[19px] font-semibold tracking-[-0.015em]">{shiftSheet === "open" ? "Buka shift" : "Tutup shift"}</p>
+            <p className="text-[19px] font-semibold tracking-[-0.015em]">{shiftSheet === "open" ? t("Buka shift", "Open shift") : t("Tutup shift", "Close shift")}</p>
             {shiftSheet === "open" ? (
-              <p className="ink-soft text-sm">Modal awal di laci kasir.</p>
+              <p className="ink-soft text-sm">{t("Modal awal di laci kasir.", "Opening cash float in the drawer.")}</p>
             ) : shift ? (
               <>
               {openOrders.length > 0 && (
                 <div className="notice notice-warn mt-3 text-sm" role="alert">
                   <p className="font-semibold">
-                    Masih ada {openOrders.length} pesanan belum dibayar
+                    {isEn
+                      ? `${openOrders.length} unpaid ${openOrders.length === 1 ? "order" : "orders"} still open`
+                      : `Masih ada ${openOrders.length} pesanan belum dibayar`}
                   </p>
                   <p className="mt-0.5">
                     {openOrders
                       .slice(0, 4)
-                      .map((o) => orderHeading(o).main)
+                      .map((o) => orderHeading(o, lang).main)
                       .join(", ")}
-                    {openOrders.length > 4 ? `, +${openOrders.length - 4} lagi` : ""}. Uangnya belum masuk laci. Pesanan ini tetap tersimpan dan terbawa ke shift berikutnya — pastikan memang belum dibayar sebelum menutup.
+                    {openOrders.length > 4 ? `, +${openOrders.length - 4} ${t("lagi", "more")}` : ""}.{" "}
+                    {t(
+                      "Uangnya belum masuk laci. Pesanan ini tetap tersimpan dan terbawa ke shift berikutnya — pastikan memang belum dibayar sebelum menutup.",
+                      "Their cash is not in the drawer yet. They stay open into the next shift — confirm they are genuinely unpaid before closing."
+                    )}
                   </p>
                 </div>
               )}
               <dl className="mt-3 space-y-1 text-sm">
-                <Row label="Modal awal" value={formatRupiah(shift.opening_float)} />
-                <Row label="Penjualan tunai" value={`+${formatRupiah(shift.cash_sales)}`} />
-                {Number(shift.cash_refunds) > 0 && <Row label="Refund tunai" value={`−${formatRupiah(shift.cash_refunds)}`} />}
-                {Number(shift.cash_in) > 0 && <Row label="Kas masuk" value={`+${formatRupiah(shift.cash_in)}`} />}
-                {Number(shift.cash_out) > 0 && <Row label="Kas keluar" value={`−${formatRupiah(shift.cash_out)}`} />}
+                <Row label={t("Modal awal", "Opening float")} value={formatRupiah(shift.opening_float)} />
+                <Row label={t("Penjualan tunai", "Cash sales")} value={`+${formatRupiah(shift.cash_sales)}`} />
+                {Number(shift.cash_refunds) > 0 && <Row label={t("Refund tunai", "Cash refunds")} value={`−${formatRupiah(shift.cash_refunds)}`} />}
+                {Number(shift.cash_in) > 0 && <Row label={t("Kas masuk", "Cash in")} value={`+${formatRupiah(shift.cash_in)}`} />}
+                {Number(shift.cash_out) > 0 && <Row label={t("Kas keluar", "Cash out")} value={`−${formatRupiah(shift.cash_out)}`} />}
                 <div className="hairline-t flex justify-between pt-1 font-semibold">
-                  <dt>Kas seharusnya</dt>
+                  <dt>{t("Kas seharusnya", "Expected cash")}</dt>
                   <dd className="tabular-nums">{formatRupiah(shift.expected_cash ?? 0)}</dd>
                 </div>
               </dl>
               </>
             ) : null}
             <label className="mt-5 block">
-              <span className="text-[13px] font-medium">{shiftSheet === "open" ? "Modal awal (Rp)" : "Uang dihitung (Rp)"}</span>
+              <span className="text-[13px] font-medium">
+                {shiftSheet === "open" ? t("Modal awal (Rp)", "Opening float (Rp)") : t("Uang dihitung (Rp)", "Counted cash (Rp)")}
+              </span>
               <MoneyInput autoFocus value={shiftAmount} onValue={setShiftAmount} className="field mt-1 py-3 text-2xl font-semibold" placeholder="0" aria-required="true" />
             </label>
-            {shiftSheet === "close" && <input value={shiftNote} onChange={(e) => setShiftNote(e.target.value)} className="field mt-3 text-sm" placeholder="Catatan (opsional)" />}
+            {shiftSheet === "close" && (
+              <input value={shiftNote} onChange={(e) => setShiftNote(e.target.value)} className="field mt-3 text-sm" placeholder={t("Catatan (opsional)", "Notes (optional)")} />
+            )}
             {shiftError && <p className="notice notice-bad mt-3">{shiftError}</p>}
             <div className="mt-5 flex gap-3">
               <button onClick={() => setShiftSheet(null)} className="btn-quiet flex-1 py-3">
-                Batal
+                {t("Batal", "Cancel")}
               </button>
               <button onClick={submitShift} disabled={busy || !!shiftMissing} className="btn-accent flex-1 py-3">
-                {shiftSheet === "open" ? "Buka shift" : openOrders.length > 0 ? "Tetap tutup shift" : "Tutup shift"}
+                {shiftSheet === "open"
+                  ? t("Buka shift", "Open shift")
+                  : openOrders.length > 0
+                    ? t("Tetap tutup shift", "Close shift anyway")
+                    : t("Tutup shift", "Close shift")}
               </button>
             </div>
             <FormHint missing={shiftMissing} />
@@ -1764,11 +1930,16 @@ export function SellScreen({
               {businessName} · {staffName}
             </p>
             <h2 id="shift-gate-title" className="mt-1 text-[24px] font-semibold tracking-[-0.02em]">
-              Buka shift dulu
+              {t("Buka shift dulu", "Open shift first")}
             </h2>
-            <p className="ink-soft mt-1 text-sm">Hitung uang di laci, lalu isi modal awalnya. Penjualan baru bisa diterima setelah shift dibuka.</p>
+            <p className="ink-soft mt-1 text-sm">
+              {t(
+                "Hitung uang di laci, lalu isi modal awalnya. Penjualan baru bisa diterima setelah shift dibuka.",
+                "Count the cash in the drawer and enter the opening float. Sales can only be taken once a shift is open."
+              )}
+            </p>
             <label className="mt-5 block">
-              <span className="text-[13px] font-medium">Modal awal di laci (Rp)</span>
+              <span className="text-[13px] font-medium">{t("Modal awal di laci (Rp)", "Opening drawer float (Rp)")}</span>
               <MoneyInput
                 autoFocus
                 value={shiftAmount}
@@ -1780,11 +1951,11 @@ export function SellScreen({
             </label>
             {shiftError && <p className="notice notice-bad mt-3">{shiftError}</p>}
             <button onClick={() => void openShiftNow()} disabled={busy || shiftAmount === ""} className="btn-accent mt-5 w-full py-3.5 text-base">
-              {busy ? "Membuka…" : "Buka shift"}
+              {busy ? t("Membuka…", "Opening…") : t("Buka shift", "Open shift")}
             </button>
-            <FormHint missing={shiftAmount === "" ? "Isi modal awal — tulis 0 kalau laci kosong" : null} />
+            <FormHint missing={shiftAmount === "" ? t("Isi modal awal — tulis 0 kalau laci kosong", "Enter opening float — type 0 if drawer is empty") : null} />
             <button onClick={onLock} className="ink-soft mt-4 flex min-h-[2.75rem] w-full items-center justify-center gap-1.5 rounded-xl text-sm">
-              <IconLock className="h-4 w-4" /> Bukan {staffName}? Kunci kasir
+              <IconLock className="h-4 w-4" /> {t(`Bukan ${staffName}? Kunci kasir`, `Not ${staffName}? Lock POS`)}
             </button>
           </div>
         </div>
@@ -1793,12 +1964,12 @@ export function SellScreen({
       {shiftResult && (
         <div className="sheet-scrim" onClick={() => setShiftResult(null)}>
           <div className="sheet-panel block px-6 pb-8 pt-5 sm:max-w-sm" onClick={(e) => e.stopPropagation()}>
-            <p className="text-[19px] font-semibold tracking-[-0.015em]">Shift ditutup · {shiftResult.staff_name}</p>
+            <p className="text-[19px] font-semibold tracking-[-0.015em]">{t("Shift ditutup", "Shift closed")} · {shiftResult.staff_name}</p>
             <dl className="mt-4 space-y-2 text-sm">
-              <Row label="Kas seharusnya" value={formatRupiah(shiftResult.expected_cash ?? 0)} />
-              <Row label="Uang dihitung" value={formatRupiah(shiftResult.counted_cash ?? 0)} />
+              <Row label={t("Kas seharusnya", "Expected cash")} value={formatRupiah(shiftResult.expected_cash ?? 0)} />
+              <Row label={t("Uang dihitung", "Counted cash")} value={formatRupiah(shiftResult.counted_cash ?? 0)} />
               <div className="flex justify-between">
-                <dt className="ink-soft">Selisih</dt>
+                <dt className="ink-soft">{t("Selisih", "Variance")}</dt>
                 <dd className={`font-semibold tabular-nums ${Number(shiftResult.variance) < 0 ? "text-[color:var(--bad)]" : ""}`}>
                   {Number(shiftResult.variance) > 0 ? "+" : ""}
                   {formatRupiah(shiftResult.variance ?? 0)}
@@ -1806,7 +1977,7 @@ export function SellScreen({
               </div>
             </dl>
             <button onClick={() => setShiftResult(null)} className="btn-accent mt-6 w-full py-3">
-              Oke
+              {t("Oke", "OK")}
             </button>
           </div>
         </div>
@@ -1815,15 +1986,15 @@ export function SellScreen({
       {cashSheet && (
         <div className="sheet-scrim" onClick={() => !busy && setCashSheet(false)}>
           <div className="sheet-panel block overflow-y-auto px-6 pb-8 pt-5 sm:max-w-md" onClick={(e) => e.stopPropagation()}>
-            <p className="text-[19px] font-semibold tracking-[-0.015em]">Kas masuk / keluar</p>
-            <p className="ink-soft text-sm">Uang laci di luar penjualan. Semua masuk pembukuan.</p>
+            <p className="text-[19px] font-semibold tracking-[-0.015em]">{t("Kas masuk / keluar", "Cash in / out")}</p>
+            <p className="ink-soft text-sm">{t("Uang laci di luar penjualan. Semua masuk pembukuan.", "Drawer cash outside sales. Every entry posts to the ledger.")}</p>
             <div className="mt-4 grid grid-cols-2 gap-2">
               {(
                 [
-                  ["petty_cash", "Kas keluar (beli kecil)"],
-                  ["cash_in", "Kas masuk"],
-                  ["supplier_payment", "Bayar supplier"],
-                  ["bank_drop", "Setor ke bank"],
+                  ["petty_cash", t("Kas keluar (beli kecil)", "Petty cash out")],
+                  ["cash_in", t("Kas masuk", "Cash in")],
+                  ["supplier_payment", t("Bayar supplier", "Pay supplier")],
+                  ["bank_drop", t("Setor ke bank", "Bank drop")],
                 ] as [CashKind, string][]
               ).map(([kind, label]) => (
                 <button key={kind} onClick={() => setCashKind(kind)} aria-pressed={cashKind === kind} className="choice-card min-h-[2.75rem] px-3 py-2.5 text-sm">
@@ -1832,15 +2003,27 @@ export function SellScreen({
               ))}
             </div>
             <label className="mt-4 block">
-              <span className="text-[13px] font-medium">Jumlah (Rp)</span>
+              <span className="text-[13px] font-medium">{t("Jumlah (Rp)", "Amount (Rp)")}</span>
               <MoneyInput autoFocus value={cashInput} onValue={setCashInput} className="field mt-1 py-3 text-2xl font-semibold" placeholder="0" aria-required="true" />
             </label>
-            <input value={cashReason} onChange={(e) => setCashReason(e.target.value)} className="field mt-3 text-sm" placeholder={cashKind === "petty_cash" ? "Beli apa? (mis. es batu)" : "Alasan"} aria-required="true" />
+            <input
+              value={cashReason}
+              onChange={(e) => setCashReason(e.target.value)}
+              className="field mt-3 text-sm"
+              placeholder={cashKind === "petty_cash" ? t("Beli apa? (mis. es batu)", "What was bought? (e.g. ice cubes)") : t("Alasan", "Reason")}
+              aria-required="true"
+            />
             {cashKind === "petty_cash" && (
               <div className="mt-3 flex flex-wrap gap-2">
-                {["bahan baku", "operasional", "lainnya"].map((cat) => (
+                {(
+                  [
+                    ["bahan baku", t("bahan baku", "ingredients")],
+                    ["operasional", t("operasional", "operations")],
+                    ["lainnya", t("lainnya", "other")],
+                  ] as const
+                ).map(([cat, label]) => (
                   <button key={cat} onClick={() => setCashCategory(cat)} aria-pressed={cashCategory === cat} className="choice-card px-3 py-1.5 text-xs">
-                    {cat}
+                    {label}
                   </button>
                 ))}
               </div>
@@ -1849,7 +2032,7 @@ export function SellScreen({
               <Select
                 variant="field"
                 className="mt-3"
-                placeholder="Pilih supplier…"
+                placeholder={t("Pilih supplier…", "Select supplier…")}
                 ariaLabel="Supplier"
                 options={suppliers.map((sp) => ({ value: sp.id, label: sp.name }))}
                 value={cashSupplier}
@@ -1859,10 +2042,10 @@ export function SellScreen({
             {cashError && <p className="notice notice-bad mt-3">{cashError}</p>}
             <div className="mt-5 flex gap-3">
               <button onClick={() => setCashSheet(false)} className="btn-quiet flex-1 py-3">
-                Batal
+                {t("Batal", "Cancel")}
               </button>
               <button onClick={submitCash} disabled={busy || !!cashMissing} className="btn-accent flex-1 py-3">
-                Catat
+                {t("Catat", "Record")}
               </button>
             </div>
             <FormHint missing={cashMissing} />
@@ -1872,44 +2055,55 @@ export function SellScreen({
 
       {voiding && (
         <div className="sheet-scrim z-[60]" onClick={() => !busy && setVoiding(null)}>
-          <div role="dialog" aria-modal="true" aria-label="Batalkan item" className="sheet-panel block px-6 pb-8 pt-5 sm:max-w-sm" onClick={(e) => e.stopPropagation()}>
-            <p className="text-[19px] font-semibold tracking-[-0.015em]">Batalkan {voiding.title}</p>
-            <p className="ink-soft text-sm">Sudah dikirim. Bar/dapur menerima slip BATAL dengan alasan di bawah; tagihan berkurang.</p>
+          <div role="dialog" aria-modal="true" aria-label={t("Batalkan item", "Void item")} className="sheet-panel block px-6 pb-8 pt-5 sm:max-w-sm" onClick={(e) => e.stopPropagation()}>
+            <p className="text-[19px] font-semibold tracking-[-0.015em]">{t("Batalkan", "Void")} {voiding.title}</p>
+            <p className="ink-soft text-sm">
+              {t(
+                "Sudah dikirim. Bar/dapur menerima slip BATAL dengan alasan di bawah; tagihan berkurang.",
+                "Already sent. Bar/kitchen gets a VOID slip with the reason below; the bill updates."
+              )}
+            </p>
             {voiding.max > 1 && (
               <div className="mt-4 flex items-center justify-between">
-                <span className="text-sm font-medium">Jumlah dibatalkan</span>
+                <span className="text-sm font-medium">{t("Jumlah dibatalkan", "Quantity to void")}</span>
                 <div className="surface-inset flex items-center rounded-xl p-0.5">
-                  <button onClick={() => setVoiding({ ...voiding, qty: Math.max(1, voiding.qty - 1) })} className="h-11 w-11 rounded-[10px] text-lg" aria-label="Kurangi">
+                  <button onClick={() => setVoiding({ ...voiding, qty: Math.max(1, voiding.qty - 1) })} className="h-11 w-11 rounded-[10px] text-lg" aria-label={t("Kurangi", "Decrease")}>
                     −
                   </button>
                   <span className="w-8 text-center text-sm font-semibold tabular-nums">{voiding.qty}</span>
-                  <button onClick={() => setVoiding({ ...voiding, qty: Math.min(voiding.max, voiding.qty + 1) })} className="h-11 w-11 rounded-[10px] text-lg" aria-label="Tambah">
+                  <button onClick={() => setVoiding({ ...voiding, qty: Math.min(voiding.max, voiding.qty + 1) })} className="h-11 w-11 rounded-[10px] text-lg" aria-label={t("Tambah", "Increase")}>
                     +
                   </button>
                 </div>
               </div>
             )}
             <label className="mt-4 block">
-              <span className="text-[13px] font-medium">Alasan</span>
+              <span className="text-[13px] font-medium">{t("Alasan", "Reason")}</span>
               <input
                 autoFocus
                 value={voiding.reason}
                 onChange={(e) => setVoiding({ ...voiding, reason: e.target.value.slice(0, 200), error: null })}
                 className="field mt-1 text-sm"
-                placeholder="mis. salah ukuran, tamu tidak jadi" aria-required="true"
+                placeholder={t("mis. salah ukuran, tamu tidak jadi", "e.g. wrong size, guest cancelled")} aria-required="true"
               />
             </label>
             {voiding.error && <p className="notice notice-bad mt-3 text-sm">{voiding.error}</p>}
             <div className="mt-5 flex gap-3">
               <button onClick={() => setVoiding(null)} disabled={busy} className="btn-quiet flex-1 py-3">
-                Kembali
+                {t("Kembali", "Back")}
               </button>
               <button onClick={() => void submitVoid()} disabled={busy || !voiding.reason.trim() || dirty} className="btn-danger flex-1 py-3">
-                Batalkan {voiding.qty} item
+                {t(`Batalkan ${voiding.qty} item`, `Void ${voiding.qty} ${voiding.qty === 1 ? "item" : "items"}`)}
               </button>
             </div>
             <FormHint
-              missing={!voiding.reason.trim() ? "Tulis alasannya" : dirty ? "Simpan atau kirim perubahan lain dulu" : null}
+              missing={
+                !voiding.reason.trim()
+                  ? t("Tulis alasannya", "Enter a reason")
+                  : dirty
+                    ? t("Simpan atau kirim perubahan lain dulu", "Save or send other changes first")
+                    : null
+              }
             />
           </div>
         </div>
@@ -1917,15 +2111,17 @@ export function SellScreen({
 
       {conflict && (
         <div className="sheet-scrim z-[60]" onClick={() => setConflict(null)}>
-          <div role="dialog" aria-modal="true" aria-label="Meja sudah punya tagihan" className="sheet-panel block px-6 pb-8 pt-5 sm:max-w-sm" onClick={(e) => e.stopPropagation()}>
-            <p className="text-[19px] font-semibold tracking-[-0.015em]">Meja ini sudah punya tagihan</p>
+          <div role="dialog" aria-modal="true" aria-label={t("Meja sudah punya tagihan", "Table already has an open bill")} className="sheet-panel block px-6 pb-8 pt-5 sm:max-w-sm" onClick={(e) => e.stopPropagation()}>
+            <p className="text-[19px] font-semibold tracking-[-0.015em]">{t("Meja ini sudah punya tagihan", "This table already has a bill")}</p>
             <p className="ink-soft mt-1 text-sm">{conflict.message}</p>
             <div className="mt-5 space-y-2">
               <button onClick={() => void joinExistingBill()} className="btn-accent w-full py-3">
-                {ctx.kind === "new" && cart.length ? `Tambahkan ${count} item ke tagihan itu` : "Buka tagihan itu"}
+                {ctx.kind === "new" && cart.length
+                  ? t(`Tambahkan ${count} item ke tagihan itu`, `Add ${count} ${count === 1 ? "item" : "items"} to that bill`)
+                  : t("Buka tagihan itu", "Open that bill")}
               </button>
               <button onClick={() => setConflict(null)} className="btn-quiet w-full py-3">
-                Ganti nomor meja
+                {t("Ganti nomor meja", "Change table number")}
               </button>
             </div>
           </div>
@@ -1940,23 +2136,23 @@ export function SellScreen({
             </span>
             <div className="min-w-0">
               <p className="truncate font-semibold tabular-nums">
-                Pesanan {flash.order_no}
-                {flash.batch_no ? ` · Tambahan ${flash.batch_no}` : ""} · lunas {formatRupiah(flash.total)}
+                {t("Pesanan", "Order")} {flash.order_no}
+                {flash.batch_no ? ` · ${t("Tambahan", "Add-on")} ${flash.batch_no}` : ""} · {t("lunas", "paid")} {formatRupiah(flash.total)}
               </p>
               <p className="ink-soft truncate text-xs">
-                {flash.payments.map((p) => `${p.method === "cash" ? "tunai" : p.method === "points" ? "poin" : p.method.toUpperCase()} ${formatRupiah(p.amount)}`).join(" + ")}
+                {flash.payments.map((p) => `${paymentLabel(p, lang).toLowerCase()} ${formatRupiah(p.amount)}`).join(" + ")}
                 {flash.payments
                   .filter((p) => p.tendered && Number(p.tendered) > Number(p.amount))
-                  .map((p) => ` · kembalian ${formatRupiah(Number(p.tendered) - Number(p.amount))}`)
+                  .map((p) => ` · ${t("kembalian", "change")} ${formatRupiah(Number(p.tendered) - Number(p.amount))}`)
                   .join("")}
                 {" · "}
                 {flash.paper}
               </p>
             </div>
             <button onClick={() => void printReceiptOf(flash.id)} className="btn-quiet ml-1 shrink-0 px-3 py-2 text-sm">
-              <IconPrinter className="h-4 w-4" /> Struk
+              <IconPrinter className="h-4 w-4" /> {t("Struk", "Receipt")}
             </button>
-            <button onClick={() => setFlash(null)} className="icon-btn ink-soft h-11 w-11 shrink-0 rounded-full" aria-label="Tutup">
+            <button onClick={() => setFlash(null)} className="icon-btn ink-soft h-11 w-11 shrink-0 rounded-full" aria-label={t("Tutup", "Close")}>
               <IconClose className="h-5 w-5" />
             </button>
           </div>
