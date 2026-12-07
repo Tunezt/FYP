@@ -3233,3 +3233,14 @@ Entries below follow roadmap §6. One task per commit, `[<task-id>] <description
 - Fixed all 11 blockers from the blind non-maker Round-1 code audit: EN stock & catalog Excel templates round-tripping with `Item Name`/`Min Stock`/`Regular` variants, `DEMO_OWNER_PHONES` outbound guard covering `628120002222`, EN `backup_failed` alert messages & dashboard label, EN vision arithmetic ambiguities & menu/receipt default `"Regular"` variants, EN `pin-lockouts` who/scope strings, EN `useOwnerData` fallbacks, negative EN Rupiah (`-Rp 25,000`) in `<Figure>`, client-side translation of `PrintQueue` fallback errors and expanded `translateApiError`, and Indonesian `Sheet` close `aria-label` regression fix.
 - Added 2 regression tests in `test_english_seed.py` locking EN stock/catalog template round-trips, EN vision ambiguities, EN backup alert formatting, and `DEMO_OWNER_PHONES` guards.
 **Deviation:** none. **Next:** en-mode-6 (Resolve the 7 remaining edge-case findings from the blind re-audit before Part B captures).
+
+
+### [en-mode-6] Fix multi-business EN picker, negative Rupiah formatters, kitchen state errors, and loading brand flash
+**Date:** 2026-12-08
+**Status:** done
+**Changed:** backend/app/whatsapp/processor.py, backend/app/jobs/summary.py, backend/app/services/printing.py, backend/app/whatsapp/receipts.py, backend/app/services/catalog_import.py, backend/tests/test_english_seed.py, frontend/lib/i18n.tsx, frontend/app/register/page.tsx, frontend/app/(dashboard)/layout.tsx, frontend/app/(dashboard)/settings/page.tsx
+**Gates:** alembic up / down -1 / up ok (0053); seed ok (5 alerts); pytest 1043 passed, 0 failed, 0 skipped; frontend `npm run build` ok (18/18 pages); `impeccable detect --json` 0 findings on all 3 changed UI files.
+**Notes:**
+- Fixed all 7 blockers from the second blind audit: matched actual EN multi-business picker prefixes in `processor.py` (`Got it —`, `This number is linked`, `I wasn't sure`), formatted negative Rupiah as `-Rp 150,000` / `-Rp 200` in `summary.py`, `printing.py`, and `whatsapp/receipts.py`, localized `parse_catalog_workbook` unknown-sheet warning, expanded `translateApiError` with real multi-word kitchen states (`STATE_LABEL_ID`), promo/voucher/customer/owner-number/backdated-sale/POS/QR-menu/print-state/DB-503/Pydantic-422 field errors, hid Poernama wordmark on `/register` in EN mode, and eliminated initial-load Poernama brand/logo flash in `(dashboard)/layout.tsx` and `settings/page.tsx`.
+- Added unit test in `test_english_seed.py` covering negative Rupiah formatting and EN/ID unknown-sheet warnings.
+**Deviation:** none. **Next:** en-mode-7 (Fix final 4 edge cases: live discount/void notes in orders.py, table_key 'table' stripping in bills.py, and final 2 error mappings).

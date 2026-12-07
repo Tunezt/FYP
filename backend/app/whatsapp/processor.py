@@ -184,18 +184,18 @@ async def _process_message(message: dict, held_since: float | None = None) -> No
     if pick_reply is not None:
         # wa-gw-5: a number on several cafes picking one; no cafe's data is read.
         phone = normalize_phone(sender)
+        is_en_pick = pick_reply.startswith(("Got it —", "This number is linked", "I wasn't sure"))
         if msg_type == "image":
             _held_photos[phone] = (held_since if held_since is not None else time.monotonic(), message)
-            all_en = pick_reply.startswith("Which cafe") or pick_reply.startswith("Switched") or pick_reply.startswith("Reply")
             if held_since is not None:
                 return  # still no cafe after a reply: the list was just sent, keep waiting quietly
             pick_reply += (
                 "\n\n📷 I kept your photo and will read it as soon as you pick."
-                if all_en else
+                if is_en_pick else
                 "\n\n📷 Fotonya kusimpan dulu, kubaca begitu kamu pilih.\n"
                 "_(I kept your photo and will read it as soon as you pick.)_"
             )
-        if pick_reply.startswith(("Which cafe", "Switched", "Reply")):
+        if is_en_pick:
             await send_text(sender, pick_reply, lang="en")
         else:
             await send_text(sender, pick_reply)

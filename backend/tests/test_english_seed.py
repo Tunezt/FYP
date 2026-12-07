@@ -209,3 +209,28 @@ def test_en_vision_backup_and_demo_phone_guards():
     id_msg = alert_message(res, id_biz)
     assert "Automatic database backup FAILED" in en_msg
     assert "Backup otomatis database GAGAL" in id_msg
+
+
+def test_en_negative_rupiah_and_unknown_sheet_warning():
+    import io
+    import pandas as pd
+    from app.jobs.summary import rp as summary_rp
+    from app.services.catalog_import import parse_catalog_workbook
+    from app.services.printing import _rp as print_rp
+    from app.whatsapp.receipts import _rp as receipt_rp
+
+    assert summary_rp(-150000, "en") == "-Rp 150,000"
+    assert summary_rp(-150000, "id") == "-Rp 150.000"
+    assert print_rp(-200, "en") == "-Rp 200"
+    assert print_rp(-200, "id") == "-Rp 200"
+    assert receipt_rp(-200, "en") == "-Rp 200"
+    assert receipt_rp(-200, "id") == "-Rp 200"
+
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as xw:
+        pd.DataFrame({"Item Name": ["Latte"], "Quantity": [10]}).to_excel(xw, index=False, sheet_name="Items")
+        pd.DataFrame({"Notes": ["hello"]}).to_excel(xw, index=False, sheet_name="ExtraNotes")
+    wb_en = parse_catalog_workbook(buf.getvalue(), lang="en")
+    assert any("skipped (unrecognized sheet name)" in w for w in wb_en.warnings)
+    wb_id = parse_catalog_workbook(buf.getvalue(), lang="id")
+    assert any("diabaikan (nama tidak dikenali)" in w for w in wb_id.warnings)

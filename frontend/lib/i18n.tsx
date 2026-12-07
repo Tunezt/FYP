@@ -275,10 +275,97 @@ const EXACT_API_ERRORS: Record<string, string> = {
   "Berkas tidak bisa dibaca — pakai template katalog":
     "Could not read the workbook — please use the catalog template.",
   "Jenis otorisasi tidak dikenali": "Authorization type not recognized.",
-  // Print queue fallback strings (services/printing.py)
+  // Promos & vouchers (owner dashboard)
+  "Nama promo tidak boleh kosong": "Promo name cannot be empty.",
+  "Jenis promo tidak dikenali": "Promo type not recognized.",
+  "Nilai promo tidak valid (persen 0–100, rupiah lebih dari nol)":
+    "Invalid promo value (percent 0–100, amount must be greater than zero).",
+  "Barang promo tidak ditemukan": "Promo item not found.",
+  "Barang bonus tidak ditemukan": "Bonus item not found.",
+  "Jumlah bonus harus lebih dari nol": "Bonus quantity must be greater than zero.",
+  "Batas per struk harus lebih dari nol": "Per-receipt limit must be greater than zero.",
+  "Syarat promo tidak lengkap atau tidak valid": "Promo conditions are incomplete or invalid.",
+  "Kode voucher minimal 3 karakter (huruf, angka, tanda minus)":
+    "Voucher code must be at least 3 characters (letters, numbers, hyphen).",
+  "Jenis voucher tidak dikenali": "Voucher type not recognized.",
+  "Nilai voucher tidak valid (persen 0–100, rupiah lebih dari nol)":
+    "Invalid voucher value (percent 0–100, amount must be greater than zero).",
+  "Batas potongan harus lebih dari nol": "Discount cap must be greater than zero.",
+  "Minimal belanja tidak boleh negatif": "Minimum spend cannot be negative.",
+  "Tanggal kedaluwarsa harus setelah tanggal mulai": "Expiry date must be after start date.",
+  "Jumlah pemakaian harus lebih dari nol dan tidak kurang dari yang sudah terpakai":
+    "Usage limit must be greater than zero and no less than already redeemed.",
+  "Jumlah kode harus 1–1000 (satu kode tertentu hanya bisa dibuat satu)":
+    "Code count must be 1–1000 (a custom code can only generate one).",
+  "Kode voucher ini sudah ada": "This voucher code already exists.",
+  // WhatsApp owner numbers & customer validation
+  "Nama tidak boleh kosong": "Name cannot be empty.",
+  "Nomor ini sudah dipakai untuk asisten WhatsApp": "This number is already registered for the WhatsApp assistant.",
+  "Maksimal 10 nomor tambahan": "Maximum 10 additional numbers allowed.",
+  "Nomor tidak ditemukan": "Number not found.",
+  "Nomor HP tidak valid — pakai 8–15 angka": "Invalid phone number — use 8–15 digits.",
+  // Backdated sales & POS receipt choice / order types / pricing / points / cash
+  "Penjualan lebih dari 60 hari lalu tidak bisa dicatat di sini — hubungi pengembang":
+    "Sales older than 60 days cannot be recorded here — contact support.",
+  "Kasir tidak dikenali atau sudah tidak aktif": "Cashier not recognized or no longer active.",
+  "Pilihan struk tidak dikenali": "Receipt option not recognized.",
+  "Struk hanya untuk transaksi yang sudah dibayar": "Receipts are only available for paid transactions.",
+  "Struk lewat WhatsApp belum aktif — pilih Kertas atau QR":
+    "WhatsApp receipts are not active yet — choose Paper or QR.",
+  "Pesanan antar perlu alamat pengantaran": "Delivery orders require a delivery address.",
+  "Pesanan antar perlu nomor HP penerima — isi nomornya atau pilih pelanggan yang punya nomor":
+    "Delivery orders require a recipient phone number — enter one or select a customer with a phone number.",
+  "Jumlah harus lebih dari nol": "Quantity must be greater than zero.",
+  "Harga tidak boleh negatif": "Price cannot be negative.",
+  "Diskon baris tidak boleh lebih besar dari harga barisnya": "Line discount cannot exceed the line price.",
+  "Diskon tidak boleh lebih besar dari total belanja": "Discount cannot exceed the order total.",
+  "Pengaturan pajak / service charge tidak valid — periksa di dashboard":
+    "Invalid tax / service charge settings — check Settings in the dashboard.",
+  "Pengaturan pembulatan tidak valid — periksa di dashboard":
+    "Invalid rounding settings — check Settings in the dashboard.",
+  "Pilihan tambahan tidak dikenali atau sudah tidak aktif":
+    "Add-on option not recognized or no longer active.",
+  "Pesanan ini sudah dibayar di kasir lain": "This order was already paid on another register.",
+  "Pesanan ini sudah dibayar dan dikembalikan": "This order was already paid and refunded.",
+  "Pesanan ini sudah dibatalkan kasir — tanyakan ke kasir ya":
+    "This order was cancelled by the cashier — please check at the counter.",
+  "Tulis alasan pembatalan — dapur dan bar perlu tahu kenapa":
+    "Enter a cancellation reason so the kitchen and bar know why.",
+  "Hanya pesanan makan di sini yang dikirim dulu — pesanan bawa pulang dibayar langsung":
+    "Only dine-in orders can be sent first — takeaway orders are paid right away.",
+  "Isi nomor meja dulu sebelum mengirim pesanan": "Enter a table number before sending the order.",
+  "Tambahan untuk struk yang sudah dibayar langsung dibayar, tidak dikirim dulu":
+    "Additions to a paid receipt are charged immediately, not sent as an open tab.",
+  "Tidak ada item baru untuk dikirim": "There are no new items to send.",
+  "Program poin belum aktif — nyalakan di dashboard": "Points program is not active — enable it in Settings.",
+  "Bayar pakai poin perlu pelanggan terdaftar": "Paying with points requires a registered customer.",
+  "Nilai poin harus kelipatan nilai satu poin": "Points redemption must be a multiple of one point's value.",
+  "Jumlah poin harus lebih dari nol": "Points amount must be greater than zero.",
+  "Jenis kas tidak dikenali": "Cash movement type not recognized.",
+  "Sumber atau tujuan uang tidak dikenali": "Cash source or destination not recognized.",
+  "Jumlah tidak boleh nol atau negatif": "Amount must be greater than zero.",
+  "Alasan tidak boleh kosong": "Reason cannot be empty.",
+  // Catalog import structural errors
+  "Berkas tidak bisa dibaca — pastikan formatnya Excel (.xlsx)":
+    "Could not read file — make sure it is an Excel (.xlsx) workbook.",
+  "Tidak ada sheet yang dikenali — pakai template katalog (Barang, Varian, Pilihan, Satuan, Konversi, Resep)":
+    "No recognized sheets found — use the catalog template (Items, Variants, Modifiers, Units, Conversions, Recipes).",
+  "Kolom wajib tidak ditemukan — pakai template katalog agar judul kolomnya cocok":
+    "Required columns not found — use the catalog template so column headers match.",
+  "Tidak ada baris barang yang bisa dibaca di berkas ini":
+    "No usable item rows found in this file.",
+  // Print queue & print slip states
   "printer tidak memastikan slip tercetak": "printer did not confirm the slip was printed",
   "printer melaporkan gagal": "printer reported a failure",
   "belum terkirim ke printer": "not sent to the printer yet",
+  "Slip ini masih menunggu printer": "This slip is still waiting for the printer.",
+  "Slip ini sedang dikirim ke printer — tunggu hasilnya atau cetak ulang":
+    "This slip is being sent to the printer — wait for confirmation or reprint.",
+  "Slip ini sudah tercetak": "This slip has already been printed.",
+  "Slip ini gagal dicetak — coba lagi atau cetak ulang":
+    "This slip failed to print — retry or reprint.",
+  "Slip ini sudah dibatalkan karena pesanannya dibatalkan":
+    "This slip was cancelled because the order was cancelled.",
   "Slip ini tidak bisa diubah sekarang": "This print slip cannot be updated right now.",
   "Slip ini tidak bisa dicetak sekarang": "This print slip cannot be printed right now.",
   "Belum ada print bridge yang melapor untuk printer ini — jalankan bridge di tablet dulu":
@@ -289,6 +376,10 @@ const EXACT_API_ERRORS: Record<string, string> = {
 };
 
 const _PREP_EN: Record<string, string> = {
+  baru: "new",
+  "sedang disiapkan": "being prepared",
+  "siap diambil": "ready for pickup",
+  "sudah diserahkan": "served",
   antre: "queued",
   dimasak: "being prepared",
   siap: "ready",
@@ -296,6 +387,50 @@ const _PREP_EN: Record<string, string> = {
   dibatalkan: "cancelled",
   dibayar: "paid",
 };
+
+const _VALIDATION_FIELDS_EN: [RegExp, string][] = [
+  [/\buang diterima hanya untuk tunai dan tidak boleh kurang dari jumlahnya\b/gi, "cash tendered is only for cash payments and cannot be less than the amount"],
+  [/\bcatatan di bawah struk\b/gi, "receipt footer"],
+  [/\balamat pengantaran\b/gi, "delivery address"],
+  [/\bdaftar barang\b/gi, "item list"],
+  [/\bjenis pesanan\b/gi, "order type"],
+  [/\buang diterima\b/gi, "cash tendered"],
+  [/\buang dihitung\b/gi, "counted cash"],
+  [/\bkategori menu\b/gi, "menu category"],
+  [/\bbatas minimum\b/gi, "min stock"],
+  [/\blogo di struk\b/gi, "receipt logo"],
+  [/\bPIN manajer\b/gi, "manager PIN"],
+  [/\bharga modal\b/gi, "cost price"],
+  [/\bharga jual\b/gi, "sell price"],
+  [/\bmodal awal\b/gi, "opening float"],
+  [/\bnomor meja\b/gi, "table number"],
+  [/\bjenis foto\b/gi, "photo format"],
+  [/\bnomor HP\b/gi, "phone number"],
+  [/\bpembayaran\b/gi, "payments"],
+  [/\btanggal\b/gi, "date"],
+  [/\bsatuan\b/gi, "unit"],
+  [/\bcatatan\b/gi, "notes"],
+  [/\bjumlah\b/gi, "quantity"],
+  [/\balasan\b/gi, "reason"],
+  [/\bkasir\b/gi, "cashier"],
+  [/\bwaktu\b/gi, "time"],
+  [/\bnilai\b/gi, "value"],
+  [/\bjenis\b/gi, "type"],
+  [/\bnama\b/gi, "name"],
+  [/\bkode\b/gi, "code"],
+  [/\bfoto\b/gi, "photo"],
+  [/\bstok\b/gi, "stock"],
+  [/\bisian\b/gi, "input"],
+  [/\bdan lainnya\b/gi, "and more"],
+];
+
+function _translateValidationFields(fields: string): string {
+  let out = fields;
+  for (const [re, rep] of _VALIDATION_FIELDS_EN) {
+    out = out.replace(re, rep);
+  }
+  return out;
+}
 
 function _rpEn(text: string): string {
   return text.replace(/Rp\s*([\d.]+)/g, (_m, n: string) => `Rp ${n.replace(/\./g, ",")}`);
@@ -376,26 +511,51 @@ const PATTERN_API_ERRORS: [RegExp, (...m: string[]) => string][] = [
   ],
   [
     /^Harga berubah sejak dipesan:\s*(.+?)\s*[—-]/i,
-    (_all, parts) => `Prices changed since ordered: ${_rpEn(parts)} — update the order and confirm with the customer.`,
+    (_all, parts) => {
+      const cleaned = _rpEn(parts)
+        .replace(/\bsudah tidak tersedia\b/gi, "is no longer available")
+        .replace(/\bdan\s+(\d+)\s+lainnya\b/gi, "and $1 more");
+      return `Prices changed since ordered: ${cleaned} — update the order and confirm with the customer.`;
+    },
   ],
   [
     /^Harga berubah.*/i,
     () => "Prices have changed since this order was created. Refresh to update.",
   ],
   [
+    /^Ukuran\s+(.+?)\s+belum dipilih/i,
+    (_all, item) => `Size for ${item} has not been selected — please pick a size first.`,
+  ],
+  [
+    /^Pilihan\s+'(.+?)'\s+wajib diisi/i,
+    (_all, grp) => `"${grp}" selection is required.`,
+  ],
+  [
+    /^Pilihan\s+'(.+?)'\s+hanya boleh satu/i,
+    (_all, grp) => `Only one option can be selected for "${grp}".`,
+  ],
+  [
+    /^Pilihan\s+'(.+?)'\s+melebihi batas maksimal/i,
+    (_all, grp) => `"${grp}" selection exceeds the maximum allowed.`,
+  ],
+  [
+    /^Minimal tukar\s+(\d+)\s+poin/i,
+    (_all, n) => `Minimum redemption is ${n} points.`,
+  ],
+  [
     /^Masih ada\s+(\d+)\s+item belum selesai/i,
     (_all, n) => `${n} item${n === "1" ? " is" : "s are"} still unfinished — mark all items done first.`,
   ],
   [
-    /^Pesanan ini sudah\s+(\S+)\s+dari perangkat lain/i,
+    /^Pesanan ini sudah\s+(.+?)\s+dari perangkat lain/i,
     (_all, st) => `This order is already ${_PREP_EN[st.toLowerCase()] ?? st} from another device — screen updated.`,
   ],
   [
-    /^Pesanan sudah\s+(\S+)\s*[—-]\s*item tidak bisa diubah/i,
+    /^Pesanan sudah\s+(.+?)\s*[—-]\s*item tidak bisa diubah/i,
     (_all, st) => `Order is already ${_PREP_EN[st.toLowerCase()] ?? st} — items can no longer be changed.`,
   ],
   [
-    /^Pesanan sudah\s+(\S+)\s*[—-]\s*tidak bisa diubah ke\s+(\S+)/i,
+    /^Pesanan sudah\s+(.+?)\s*[—-]\s*tidak bisa diubah ke\s+(.+)$/i,
     (_all, cur, want) =>
       `Order is already ${_PREP_EN[cur.toLowerCase()] ?? cur} — cannot change to ${_PREP_EN[want.toLowerCase()] ?? want}.`,
   ],
@@ -445,7 +605,11 @@ const PATTERN_API_ERRORS: [RegExp, (...m: string[]) => string][] = [
   ],
   [
     /^Isian belum benar:\s*(.+?)\s*[—-]\s*periksa lagi/i,
-    (_all, fields) => `Invalid input: ${fields.replace(" dan lainnya", " and more")} — check and try saving again.`,
+    (_all, fields) => `Invalid input: ${_translateValidationFields(fields)} — check and try saving again.`,
+  ],
+  [
+    /^Database tidak dapat dihubungi/i,
+    () => "Could not reach the database. Make sure local PostgreSQL is running and DATABASE_URL in backend/.env is valid.",
   ],
   [
     /^Fitur ini khusus/i,

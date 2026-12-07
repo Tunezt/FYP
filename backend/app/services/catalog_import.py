@@ -151,7 +151,7 @@ def _cell(record, mapping, field_name):
 
 # ── parse ───────────────────────────────────────────────────────────────────
 
-def parse_catalog_workbook(data: bytes) -> Workbook:
+def parse_catalog_workbook(data: bytes, *, lang: str = "id") -> Workbook:
     try:
         book = pd.read_excel(io.BytesIO(data), sheet_name=None)
     except Exception as exc:
@@ -167,7 +167,10 @@ def parse_catalog_workbook(data: bytes) -> Workbook:
 
     for name, kind in kinds.items():
         if kind is None:
-            wb.warnings.append(f"Sheet '{name}' diabaikan (nama tidak dikenali)")
+            wb.warnings.append(
+                f"Sheet '{name}' skipped (unrecognized sheet name)"
+                if lang == "en" else f"Sheet '{name}' diabaikan (nama tidak dikenali)"
+            )
             continue
         wb.sheet_names[kind] = name
         df = book[name]
@@ -494,7 +497,7 @@ async def import_catalog(session: AsyncSession, business: Business, data: bytes)
     """parse → validate → apply. Raises StockTemplateError (file/structure) or
     CatalogImportInvalid (row errors) BEFORE anything is written."""
     lang = "en" if getattr(business, "language_preference", "id") == "en" else "id"
-    wb = parse_catalog_workbook(data)
+    wb = parse_catalog_workbook(data, lang=lang)
     errors = validate_catalog_workbook(wb, await load_existing(session), lang=lang)
     if errors:
         raise CatalogImportInvalid(errors)

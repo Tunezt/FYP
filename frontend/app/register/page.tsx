@@ -68,6 +68,10 @@ export default function RegisterPage() {
     setRegToken(sessionStorage.getItem("wp_registration_token") ?? "missing");
   }, []);
 
+  useEffect(() => {
+    document.title = isEn ? "Register" : "Daftar · Poernama";
+  }, [isEn]);
+
   if (regToken === null) return null;
 
   if (regToken === "missing" && step === 1) {
@@ -75,7 +79,7 @@ export default function RegisterPage() {
       <main className="flex min-h-screen items-center justify-center px-4">
         <div className="glass-card max-w-md animate-scale-in px-8 py-10 text-center">
           <span className="flex justify-center">
-            <BrandMark size="md" />
+            <BrandMark size="md" showWordmark={!isEn} name={isEn ? "Cafe Hub" : "Poernama"} />
           </span>
           <h1 className="mt-5 text-xl font-semibold tracking-[-0.015em]">{t("Daftar ke Poernama", "Register your business")}</h1>
           {/* Sign-up by WhatsApp code waits on Meta's business verification;

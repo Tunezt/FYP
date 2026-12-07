@@ -84,8 +84,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   }
 
   const secondaryActive = SECONDARY_MOBILE.some(({ href }) => pathname.startsWith(href));
-  const bizName = business.data?.name ?? "Poernama";
-  const isCustomBiz = bizName.trim().toLowerCase() !== "poernama" && business.data?.receipt_logo !== true;
+  const bizLoaded = !!business.data;
+  const bizName = business.data?.name ?? "";
+  const isCustomBiz = !bizLoaded || (bizName.trim().toLowerCase() !== "poernama" && business.data?.receipt_logo !== true);
 
   const navLink = ({ href, label, labelEn, Icon }: (typeof NAV_DAILY)[number]) => {
     const shown = isEn ? labelEn : label;
@@ -121,22 +122,28 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <div className="shell-panel flex h-full flex-col rounded-[1.75rem] px-2.5 pb-2.5 pt-3 xl:px-3 xl:pb-3">
           <Link
             href="/overview"
-            aria-label={t(`${bizName} — ke Ringkasan`, `${bizName} — go to Overview`)}
+            aria-label={bizName ? t(`${bizName} — ke Ringkasan`, `${bizName} — go to Overview`) : t("Ringkasan", "Overview")}
             className="flex items-center justify-center rounded-2xl px-1 pb-5 pt-5 xl:px-4 xl:pb-7 xl:pt-8"
           >
-            <BrandMark
-              size="sm"
-              lit
-              name={business.data?.name}
-              showWordmark={business.data?.receipt_logo}
-              className={`travel-sign hidden xl:block ${isCustomBiz ? "" : "translate-x-[2px]"}`}
-            />
-            {isCustomBiz ? (
-              <span className="display-voice travel-sign text-lg font-semibold tracking-[-0.02em] xl:hidden">
-                {initials(bizName)}
-              </span>
+            {bizLoaded ? (
+              <>
+                <BrandMark
+                  size="sm"
+                  lit
+                  name={business.data?.name}
+                  showWordmark={business.data?.receipt_logo}
+                  className={`travel-sign hidden xl:block ${isCustomBiz ? "" : "translate-x-[2px]"}`}
+                />
+                {isCustomBiz ? (
+                  <span className="display-voice travel-sign text-lg font-semibold tracking-[-0.02em] xl:hidden">
+                    {initials(bizName)}
+                  </span>
+                ) : (
+                  <Monogram className="wordmark-lit travel-sign w-[30px] xl:hidden" />
+                )}
+              </>
             ) : (
-              <Monogram className="wordmark-lit travel-sign w-[30px] xl:hidden" />
+              <span className="inline-block h-7 w-28" aria-hidden />
             )}
           </Link>
 
@@ -187,15 +194,19 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <div className="mb-4 flex items-center justify-between md:hidden">
           <Link
             href="/overview"
-            aria-label={t(`${bizName} — ke Ringkasan`, `${bizName} — go to Overview`)}
+            aria-label={bizName ? t(`${bizName} — ke Ringkasan`, `${bizName} — go to Overview`) : t("Ringkasan", "Overview")}
             className="rounded-lg py-1.5"
           >
-            <BrandMark
-              size="sm"
-              name={business.data?.name}
-              showWordmark={business.data?.receipt_logo}
-              className={isCustomBiz ? "travel-sign" : "travel-sign !w-[124px]"}
-            />
+            {bizLoaded ? (
+              <BrandMark
+                size="sm"
+                name={business.data?.name}
+                showWordmark={business.data?.receipt_logo}
+                className={isCustomBiz ? "travel-sign" : "travel-sign !w-[124px]"}
+              />
+            ) : (
+              <span className="inline-block h-6 w-24" aria-hidden />
+            )}
           </Link>
           <ThemeToggle className="h-10 w-10" />
         </div>

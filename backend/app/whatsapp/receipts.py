@@ -67,7 +67,9 @@ def _allowed(sender: str, now: float | None = None) -> bool:
 
 
 def _rp(amount, lang: str = "id") -> str:
-    formatted = "Rp " + f"{Decimal(amount):,.0f}"
+    d = Decimal(amount)
+    sign = "-" if d < 0 else ""
+    formatted = f"{sign}Rp {abs(d):,.0f}"
     return formatted if lang == "en" else formatted.replace(",", ".")
 
 

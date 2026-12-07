@@ -1429,7 +1429,7 @@ function ReceiptDetails({ business, loading, onSaved }: { business: Business | n
             </p>
           )}
           {/* till-12: the signage lettering at the top of every receipt (Poernama wordmark only) */}
-          {(!business?.name || business.name === "Poernama") && (
+          {business?.name === "Poernama" && (
             <label className="flex items-start gap-3 pb-1">
               <input
                 type="checkbox"

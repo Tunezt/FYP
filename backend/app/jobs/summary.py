@@ -33,7 +33,9 @@ _MONTHS_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oc
 
 
 def rp(value, lang: str = "id") -> str:
-    formatted = "Rp " + f"{int(Decimal(value or 0).quantize(Decimal('1'))):,}"
+    n = int(Decimal(value or 0).quantize(Decimal("1")))
+    sign = "-" if n < 0 else ""
+    formatted = f"{sign}Rp {abs(n):,}"
     return formatted if lang == "en" else formatted.replace(",", ".")
 
 
