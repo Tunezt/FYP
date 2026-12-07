@@ -82,9 +82,9 @@ def new_uid() -> str:
 
 
 def table_key(label: str | None) -> str | None:
-    """How people say a table: "Meja 7", "meja 7", "MEJA7" and "7" are one."""
+    """How people say a table: "Meja 7", "Table 7", "meja 7", "MEJA7" and "7" are one."""
     s = re.sub(r"\s+", " ", (label or "").strip().lower())
-    s = re.sub(r"^meja\s*[:.#-]?\s*", "", s).strip()
+    s = re.sub(r"^(?:meja|table)\s*[:.#-]?\s*", "", s).strip()
     return s or None
 
 

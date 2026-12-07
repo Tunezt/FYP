@@ -234,3 +234,12 @@ def test_en_negative_rupiah_and_unknown_sheet_warning():
     assert any("skipped (unrecognized sheet name)" in w for w in wb_en.warnings)
     wb_id = parse_catalog_workbook(buf.getvalue(), lang="id")
     assert any("diabaikan (nama tidak dikenali)" in w for w in wb_id.warnings)
+
+    from app.jobs.rules import _rp as rules_rp
+    from app.services.bills import table_key
+
+    assert table_key("Table 3") == "3"
+    assert table_key("table: 12") == "12"
+    assert table_key("Meja 3") == "3"
+    assert rules_rp(-50000, "en") == "-Rp 50,000"
+    assert rules_rp(-50000, "id") == "-Rp 50.000"

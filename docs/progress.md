@@ -3244,3 +3244,15 @@ Entries below follow roadmap §6. One task per commit, `[<task-id>] <description
 - Fixed all 7 blockers from the second blind audit: matched actual EN multi-business picker prefixes in `processor.py` (`Got it —`, `This number is linked`, `I wasn't sure`), formatted negative Rupiah as `-Rp 150,000` / `-Rp 200` in `summary.py`, `printing.py`, and `whatsapp/receipts.py`, localized `parse_catalog_workbook` unknown-sheet warning, expanded `translateApiError` with real multi-word kitchen states (`STATE_LABEL_ID`), promo/voucher/customer/owner-number/backdated-sale/POS/QR-menu/print-state/DB-503/Pydantic-422 field errors, hid Poernama wordmark on `/register` in EN mode, and eliminated initial-load Poernama brand/logo flash in `(dashboard)/layout.tsx` and `settings/page.tsx`.
 - Added unit test in `test_english_seed.py` covering negative Rupiah formatting and EN/ID unknown-sheet warnings.
 **Deviation:** none. **Next:** en-mode-7 (Fix final 4 edge cases: live discount/void notes in orders.py, table_key 'table' stripping in bills.py, and final 2 error mappings).
+
+
+### [en-mode-7] Localize live discount/reversal notes, EN table matching, and final error mappings
+**Date:** 2026-12-08
+**Status:** done
+**Changed:** backend/app/services/orders.py, backend/app/services/bills.py, backend/app/jobs/rules.py, backend/app/services/anomaly.py, backend/tests/test_english_seed.py, frontend/lib/i18n.tsx, frontend/components/pos/Receipts.tsx, frontend/app/register/page.tsx
+**Gates:** alembic up / down -1 / up ok (0053); seed ok (5 alerts); pytest 1043 passed, 0 failed, 0 skipped; frontend `npm run build` ok (18/18 pages); `impeccable detect --json` 0 findings on all 2 changed UI files.
+**Notes:**
+- Localized live discount approval notes (`manual discount on sale #...`) and live void/refund line & points tags (`void by ...` / `refund by ...`) in `services/orders.py` based on `business.language_preference`.
+- Updated `bills.table_key()` to strip both `meja` and `table` prefixes so EN dine-in tables (`Table 3` vs `3`) match reliably on POS and QR menus.
+- Fixed negative Rupiah sign placement (`-Rp 50,000`) in `jobs/rules.py` and `services/anomaly.py`, fixed reversing-line spacing on `Receipts.tsx`, synced hydrated `language` state on `/register`, and added remaining `translateApiError` entries (`tidak keluar lewat cetak browser`, QR menu unavailable modifier, stale print attempt, open-order reversal).
+**Deviation:** none. **Next:** Complete blind Proof #1 sign-off and proceed to Part B high-DPI v3 English captures.

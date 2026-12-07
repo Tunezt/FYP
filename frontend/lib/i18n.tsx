@@ -325,6 +325,8 @@ const EXACT_API_ERRORS: Record<string, string> = {
     "Invalid rounding settings — check Settings in the dashboard.",
   "Pilihan tambahan tidak dikenali atau sudah tidak aktif":
     "Add-on option not recognized or no longer active.",
+  "Pilihan tambahan tidak dikenali atau sudah tidak tersedia":
+    "Add-on option not recognized or no longer available.",
   "Pesanan ini sudah dibayar di kasir lain": "This order was already paid on another register.",
   "Pesanan ini sudah dibayar dan dikembalikan": "This order was already paid and refunded.",
   "Pesanan ini sudah dibatalkan kasir — tanyakan ke kasir ya":
@@ -358,6 +360,9 @@ const EXACT_API_ERRORS: Record<string, string> = {
   "printer tidak memastikan slip tercetak": "printer did not confirm the slip was printed",
   "printer melaporkan gagal": "printer reported a failure",
   "belum terkirim ke printer": "not sent to the printer yet",
+  "tidak keluar lewat cetak browser": "did not print via browser print",
+  "Laporan ini untuk percobaan cetak yang sudah lewat atau dari perangkat lain — diabaikan":
+    "This report is for an older print attempt or another device — ignored.",
   "Slip ini masih menunggu printer": "This slip is still waiting for the printer.",
   "Slip ini sedang dikirim ke printer — tunggu hasilnya atau cetak ulang":
     "This slip is being sent to the printer — wait for confirmation or reprint.",
@@ -565,7 +570,17 @@ const PATTERN_API_ERRORS: [RegExp, (...m: string[]) => string][] = [
   ],
   [
     /^Transaksi ini\s+(.+?)\s*[—-]\s*tidak bisa dibalik lagi/i,
-    (_all, st) => `This transaction is already ${st.includes("batal") ? "voided" : st.includes("kembali") ? "refunded" : st} — cannot be reversed again.`,
+    (_all, st) => {
+      const low = st.toLowerCase();
+      const mapped = low.includes("batal")
+        ? "voided"
+        : low.includes("kembali")
+          ? "refunded"
+          : low.includes("terbuka")
+            ? "still open"
+            : st;
+      return `This transaction is ${mapped} — cannot be reversed.`;
+    },
   ],
   [
     /^Pilihan\s+'(.+?)'\s+perlu diperiksa lagi/i,

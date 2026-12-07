@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import Text, func, select
 
 from app.models import (
-    Approval, Item, ItemVariant, Modifier, ModifierGroup, Order, OrderLine, OrderLineModifier, Payment, RecipeLine,
+    Approval, Business, Item, ItemVariant, Modifier, ModifierGroup, Order, OrderLine, OrderLineModifier, Payment, RecipeLine,
     StockMovement,
 )
 from app.services.catalog import default_variant
@@ -476,10 +476,16 @@ async def create_order(
     await session.flush()
 
     if discount_approver is not None and bill.discount_total > 0:
+        biz = await session.get(Business, business_id)
+        is_en = biz is not None and getattr(biz, "language_preference", "id") == "en"
+        discount_note = (
+            f"manual discount on sale #{str(order.id)[-8:].upper()}"
+            if is_en else f"diskon manual pada penjualan #{str(order.id)[-8:].upper()}"
+        )
         await record_approval(
             session, business_id, action="discount", approver=discount_approver,
             requested_by=staff_id, order_id=order.id, amount=bill.discount_total,
-            note=f"diskon manual pada penjualan #{str(order.id)[-8:].upper()}", created_at=sold_at,
+            note=discount_note, created_at=sold_at,
         )
 
     created = CreatedOrder(order=order)
@@ -760,7 +766,9 @@ async def _reverse(
 
     now = datetime.now(timezone.utc)
     reason = "sale_void" if kind == "void" else "refund"
-    tag = f"{kind} oleh {manager.name}" + (f": {note}" if note else "")
+    biz = await session.get(Business, business_id)
+    is_en = biz is not None and getattr(biz, "language_preference", "id") == "en"
+    tag = f"{kind} {'by' if is_en else 'oleh'} {manager.name}" + (f": {note}" if note else "")
     reversal = Reversal(order=order, reversing_lines=[], reversing_payments=[], restocked={})
 
     for line in originals:

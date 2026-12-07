@@ -74,7 +74,9 @@ def _lang(business: Business) -> str:
 
 
 def _rp(v, lang: str = "id") -> str:
-    formatted = f"Rp {float(v):,.0f}"
+    n = float(v)
+    sign = "-" if n < 0 else ""
+    formatted = f"{sign}Rp {abs(n):,.0f}"
     return formatted if lang == "en" else formatted.replace(",", ".")
 
 

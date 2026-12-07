@@ -484,9 +484,9 @@ export function ReceiptSheet({ receipt, onClose }: { receipt: Receipt; onClose: 
             </p>
             <div className="flex justify-between gap-2 pl-3">
               <span>
-                {formatQty(l.quantity)} x @{formatRupiah(l.unit_price).replace("Rp", "").trim()}
+                {formatQty(l.quantity)} x @{formatRupiah(l.unit_price).replace(/Rp\s*/g, "").trim()}
               </span>
-              <span>{formatRupiah(l.line_total).replace("Rp", "").trim()}</span>
+              <span>{formatRupiah(l.line_total).replace(/Rp\s*/g, "").trim()}</span>
             </div>
             {l.modifiers.map((m, j) => (
               <div key={j} className="pl-3 text-[11px]">

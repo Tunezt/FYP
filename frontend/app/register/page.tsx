@@ -70,7 +70,8 @@ export default function RegisterPage() {
 
   useEffect(() => {
     document.title = isEn ? "Register" : "Daftar · Poernama";
-  }, [isEn]);
+    setLanguage(lang);
+  }, [isEn, lang]);
 
   if (regToken === null) return null;
 
