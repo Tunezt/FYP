@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatCompactRupiah, formatRupiah } from "@/lib/format";
+import { useLang, type Lang } from "@/lib/i18n";
 import type { PnlMonth, TrendPoint } from "@/lib/types";
 
 /* The product's charts, drawn here rather than by a charting library: one
@@ -72,9 +73,10 @@ function clamp(v: number, lo: number, hi: number) {
   return Math.min(hi, Math.max(lo, v));
 }
 
-const dayShort = (iso: string) => new Date(iso).toLocaleDateString("id-ID", { day: "numeric", month: "short" });
-const dayFull = (iso: string) =>
-  new Date(iso).toLocaleDateString("id-ID", { weekday: "short", day: "numeric", month: "short" });
+const dayShort = (iso: string, lang: Lang) =>
+  new Date(iso).toLocaleDateString(lang === "en" ? "en-GB" : "id-ID", { day: "numeric", month: "short" });
+const dayFull = (iso: string, lang: Lang) =>
+  new Date(iso).toLocaleDateString(lang === "en" ? "en-GB" : "id-ID", { weekday: "short", day: "numeric", month: "short" });
 
 /** Sales over time. Point at it (or drag a finger, or use the arrow keys) and
  * a lit point travels the line to the nearest day and says what that day
@@ -82,13 +84,14 @@ const dayFull = (iso: string) =>
 export function TrendChart({
   points,
   axis = true,
-  label = "Grafik penjualan per hari",
+  label,
 }: {
   points: TrendPoint[];
   /** Draw the value axis on the left. */
   axis?: boolean;
   label?: string;
 }) {
+  const { lang, t } = useLang();
   const [ref, { w, h }] = useSize<HTMLDivElement>();
   const gradient = useId();
   const [active, setActive] = useState<number | null>(null);
@@ -149,7 +152,7 @@ export function TrendChart({
       ref={ref}
       className="chart relative h-full w-full touch-pan-y select-none"
       role="group"
-      aria-label={label}
+      aria-label={label ?? t("Grafik penjualan per hari", "Daily sales chart")}
       tabIndex={0}
       onKeyDown={onKey}
       onFocus={(e) => e.target === e.currentTarget && e.currentTarget.matches(":focus-visible") && setActive(n - 1)}
@@ -173,14 +176,14 @@ export function TrendChart({
               <line x1={geo.left} x2={w - geo.right} y1={geo.y(t)} y2={geo.y(t)} className="chart-grid" />
               {axis && (
                 <text x={geo.left - 10} y={geo.y(t)} dy="0.32em" textAnchor="end" className="chart-tick">
-                  {formatCompactRupiah(t)}
+                  {formatCompactRupiah(t, lang)}
                 </text>
               )}
             </g>
           ))}
           {geo.labels.map((i) => (
             <text key={points[i].date} x={geo.xy[i][0]} y={geo.yBase + 22} textAnchor="middle" className="chart-tick">
-              {dayShort(points[i].date)}
+              {dayShort(points[i].date, lang)}
             </text>
           ))}
 
@@ -221,32 +224,30 @@ export function TrendChart({
             transform: `translate(${clamp(at[0], 76, Math.max(76, w - 76))}px, ${Math.max(at[1] - 18, 66)}px) translate(-50%, -100%)`,
           }}
         >
-          <p className="ink-soft">{dayFull(point.date)}</p>
-          <p className="text-sm font-semibold tabular-nums">{formatRupiah(point.revenue)}</p>
-          <p className="ink-faint">{point.transactions} transaksi</p>
+          <p className="ink-soft">{dayFull(point.date, lang)}</p>
+          <p className="text-sm font-semibold tabular-nums">{formatRupiah(point.revenue, lang)}</p>
+          <p className="ink-faint">
+            {point.transactions} {t("transaksi", point.transactions === 1 ? "transaction" : "transactions")}
+          </p>
         </div>
       )}
     </div>
   );
 }
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
-const MONTHS_LONG = [
-  "Januari",
-  "Februari",
-  "Maret",
-  "April",
-  "Mei",
-  "Juni",
-  "Juli",
-  "Agustus",
-  "September",
-  "Oktober",
-  "November",
-  "Desember",
+const MONTHS_ID = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+const MONTHS_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTHS_LONG_ID = [
+  "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+  "Juli", "Agustus", "September", "Oktober", "November", "Desember",
+];
+const MONTHS_LONG_EN = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
 ];
 const monthIndex = (ym: string) => Number(ym.slice(5)) - 1;
-const compact = new Intl.NumberFormat("id-ID", { notation: "compact" });
+const compactId = new Intl.NumberFormat("id-ID", { notation: "compact" });
+const compactEn = new Intl.NumberFormat("en-US", { notation: "compact" });
 
 /** A column with a rounded cap and a square foot, standing on the baseline. */
 function column(x: number, yBase: number, width: number, height: number): string {
@@ -258,6 +259,10 @@ function column(x: number, yBase: number, width: number, height: number): string
 /** Money in beside money out, month by month, with what was left written
  * under each pair. Point at a month (or arrow to it) for the three figures. */
 export function PnlBars({ months }: { months: PnlMonth[] }) {
+  const { lang, isEn, t } = useLang();
+  const monthsShort = isEn ? MONTHS_EN : MONTHS_ID;
+  const monthsLong = isEn ? MONTHS_LONG_EN : MONTHS_LONG_ID;
+  const compact = isEn ? compactEn : compactId;
   const [ref, { w, h }] = useSize<HTMLDivElement>();
   const [active, setActive] = useState<number | null>(null);
   const n = months.length;
@@ -292,7 +297,7 @@ export function PnlBars({ months }: { months: PnlMonth[] }) {
       ref={ref}
       className="chart relative h-full w-full touch-pan-y select-none"
       role="group"
-      aria-label="Grafik untung dan rugi per bulan"
+      aria-label={t("Grafik untung dan rugi per bulan", "Monthly profit and loss chart")}
       tabIndex={0}
       onKeyDown={onKey}
       onFocus={(e) => e.target === e.currentTarget && e.currentTarget.matches(":focus-visible") && setActive(n - 1)}
@@ -337,7 +342,7 @@ export function PnlBars({ months }: { months: PnlMonth[] }) {
                   style={{ animationDelay: `${i * 55 + 90}ms` }}
                 />
                 <text x={cx} y={geo.yBase + 22} textAnchor="middle" className="chart-tick chart-tick-lg">
-                  {MONTHS[monthIndex(m.month)] ?? m.month}
+                  {monthsShort[monthIndex(m.month)] ?? m.month}
                 </text>
                 <text
                   x={cx}
@@ -368,26 +373,26 @@ export function PnlBars({ months }: { months: PnlMonth[] }) {
           }}
         >
           <p className="ink-soft">
-            {MONTHS_LONG[monthIndex(month.month)] ?? month.month} {month.month.slice(0, 4)}
+            {monthsLong[monthIndex(month.month)] ?? month.month} {month.month.slice(0, 4)}
           </p>
           <dl className="mt-1 space-y-0.5">
             <div className="flex items-center justify-between gap-4">
               <dt className="ink-soft flex items-center gap-1.5">
                 <span className="chart-key chart-key-in" aria-hidden />
-                Masuk
+                {t("Masuk", "Revenue")}
               </dt>
-              <dd className="font-semibold tabular-nums">{formatRupiah(month.revenue)}</dd>
+              <dd className="font-semibold tabular-nums">{formatRupiah(month.revenue, lang)}</dd>
             </div>
             <div className="flex items-center justify-between gap-4">
               <dt className="ink-soft flex items-center gap-1.5">
                 <span className="chart-key chart-key-out" aria-hidden />
-                Keluar
+                {t("Keluar", "Expenses")}
               </dt>
-              <dd className="font-semibold tabular-nums">{formatRupiah(month.expenses)}</dd>
+              <dd className="font-semibold tabular-nums">{formatRupiah(month.expenses, lang)}</dd>
             </div>
             <div className="hairline-t mt-1 flex items-center justify-between gap-4 pt-1">
-              <dt className="ink-soft">{month.net >= 0 ? "Untung" : "Rugi"}</dt>
-              <dd className="text-sm font-semibold tabular-nums">{formatRupiah(Math.abs(month.net))}</dd>
+              <dt className="ink-soft">{month.net >= 0 ? t("Untung", "Profit") : t("Rugi", "Loss")}</dt>
+              <dd className="text-sm font-semibold tabular-nums">{formatRupiah(Math.abs(month.net), lang)}</dd>
             </div>
           </dl>
         </div>

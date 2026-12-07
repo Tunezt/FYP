@@ -3,6 +3,7 @@
 // (numeric(12,2) / numeric(12,3)); they become numbers only to be drawn.
 
 import type { Modifier, ModifierGroup, Variant } from "@/lib/choices";
+import { getActiveLang, type Lang } from "@/lib/i18n";
 
 export type PosItem = {
   id: string;
@@ -21,23 +22,41 @@ export type PosItem = {
  * set the order a menu is read in. Anything else follows alphabetically, and
  * products not sorted yet come last under "Lainnya". */
 export const MENU_CATEGORY_SUGGESTIONS = ["Kopi", "Non-kopi", "Makanan", "Camilan", "Dessert"];
+export const MENU_CATEGORY_SUGGESTIONS_EN = ["Coffee", "Non-coffee", "Food", "Snacks", "Dessert"];
 export const MENU_CATEGORY_UNSORTED = "Lainnya";
+export const MENU_CATEGORY_UNSORTED_EN = "Other";
 
-export function groupByCategory<T extends { menu_category?: string | null }>(items: T[]): { name: string; items: T[] }[] {
+export function menuCategorySuggestionsFor(lang: Lang = getActiveLang()): string[] {
+  return lang === "en" ? MENU_CATEGORY_SUGGESTIONS_EN : MENU_CATEGORY_SUGGESTIONS;
+}
+
+export function menuCategoryUnsortedFor(lang: Lang = getActiveLang()): string {
+  return lang === "en" ? MENU_CATEGORY_UNSORTED_EN : MENU_CATEGORY_UNSORTED;
+}
+
+export function groupByCategory<T extends { menu_category?: string | null }>(
+  items: T[],
+  lang: Lang = getActiveLang()
+): { name: string; items: T[] }[] {
+  const locale = lang === "en" ? "en-US" : "id-ID";
+  const unsorted = menuCategoryUnsortedFor(lang);
+  const suggestions = menuCategorySuggestionsFor(lang);
   const groups = new Map<string, { name: string; items: T[] }>();
   for (const item of items) {
-    const name = item.menu_category?.trim() || MENU_CATEGORY_UNSORTED;
-    const key = name.toLocaleLowerCase("id-ID");
+    const name = item.menu_category?.trim() || unsorted;
+    const key = name.toLocaleLowerCase(locale);
     if (!groups.has(key)) groups.set(key, { name, items: [] });
     groups.get(key)!.items.push(item);
   }
   const rank = (name: string) => {
-    const key = name.toLocaleLowerCase("id-ID");
-    if (key === MENU_CATEGORY_UNSORTED.toLocaleLowerCase("id-ID")) return 1000;
-    const i = MENU_CATEGORY_SUGGESTIONS.findIndex((s) => s.toLocaleLowerCase("id-ID") === key);
-    return i === -1 ? 100 : i;
+    const key = name.toLocaleLowerCase(locale);
+    if (key === unsorted.toLocaleLowerCase(locale)) return 1000;
+    const i = suggestions.findIndex((s) => s.toLocaleLowerCase(locale) === key);
+    if (i !== -1) return i;
+    const j = MENU_CATEGORY_SUGGESTIONS.findIndex((s) => s.toLocaleLowerCase("id-ID") === key);
+    return j === -1 ? 100 : j;
   };
-  return [...groups.values()].sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name, "id-ID"));
+  return [...groups.values()].sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name, locale));
 }
 
 export type PrepState = "new" | "preparing" | "ready" | "done";

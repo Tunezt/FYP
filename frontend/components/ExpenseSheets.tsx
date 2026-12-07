@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/lib/api";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { formatRupiah } from "@/lib/format";
+import { translateApiError, useLang, type Lang } from "@/lib/i18n";
 import { readPhoto, todayIso, type Photo } from "@/lib/photo";
 import type { InventoryItem } from "@/lib/types";
 import { MoneyInput, Sheet } from "@/components/ui";
@@ -11,11 +12,6 @@ import { DateRangePicker } from "@/components/DateRangePicker";
 import { Select } from "@/components/Select";
 import { FormHint, missingText } from "@/components/FormHint";
 import { IconAlert, IconCamera, IconCheck, IconClose } from "@/components/icons";
-
-/* Recording money that left the café, from the dashboard (till-1). Until the
- * café's WhatsApp number is live this is the only way to keep a nota: a typed
- * expense, or a photo that goes through the same reader and the same
- * draft-then-confirm as the WhatsApp assistant. */
 
 export const EXPENSE_CATEGORIES: { value: string; label: string }[] = [
   { value: "bahan baku", label: "Bahan baku" },
@@ -27,10 +23,30 @@ export const EXPENSE_CATEGORIES: { value: string; label: string }[] = [
   { value: "lainnya", label: "Lainnya" },
 ];
 
-const errText = (e: unknown, fallback: string) => (e instanceof ApiError ? e.detail : e instanceof Error ? e.message : fallback);
+export const EXPENSE_CATEGORIES_EN: { value: string; label: string }[] = [
+  { value: "bahan baku", label: "Ingredients & supplies" },
+  { value: "operasional", label: "Operations" },
+  { value: "gaji", label: "Wages & salaries" },
+  { value: "sewa", label: "Rent" },
+  { value: "listrik", label: "Utilities" },
+  { value: "pemasaran", label: "Marketing" },
+  { value: "lainnya", label: "Other" },
+];
 
-/** A photo slot: pick, preview, remove. */
+export function expenseCategoriesFor(lang: Lang): { value: string; label: string }[] {
+  return lang === "en" ? EXPENSE_CATEGORIES_EN : EXPENSE_CATEGORIES;
+}
+
+export function expenseCategoryLabel(value: string | null, lang: Lang): string {
+  const list = expenseCategoriesFor(lang);
+  return list.find((c) => c.value === value)?.label ?? value ?? (lang === "en" ? "Other" : "Lainnya");
+}
+
+const errText = (e: unknown, fallback: string, lang: Lang) =>
+  e instanceof ApiError ? translateApiError(e.detail, lang) : e instanceof Error ? e.message : fallback;
+
 function PhotoPicker({ photo, onPhoto, label }: { photo: Photo | null; onPhoto: (p: Photo | null) => void; label: string }) {
+  const { lang, t } = useLang();
   const input = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
   return (
@@ -38,9 +54,16 @@ function PhotoPicker({ photo, onPhoto, label }: { photo: Photo | null; onPhoto: 
       {photo ? (
         <div className="surface-inset flex items-center gap-3 rounded-2xl p-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={photo.previewUrl} alt="Foto nota" className="h-14 w-14 rounded-xl object-cover" />
-          <span className="ink-soft min-w-0 flex-1 text-sm">Foto terlampir · {Math.max(1, Math.round(photo.bytes / 1024))} KB</span>
-          <button type="button" onClick={() => onPhoto(null)} className="icon-btn ink-soft h-11 w-11 rounded-full" aria-label="Hapus foto">
+          <img src={photo.previewUrl} alt={t("Foto nota", "Receipt photo")} className="h-14 w-14 rounded-xl object-cover" />
+          <span className="ink-soft min-w-0 flex-1 text-sm">
+            {t("Foto terlampir", "Photo attached")} · {Math.max(1, Math.round(photo.bytes / 1024))} KB
+          </span>
+          <button
+            type="button"
+            onClick={() => onPhoto(null)}
+            className="icon-btn ink-soft h-11 w-11 rounded-full"
+            aria-label={t("Hapus foto", "Remove photo")}
+          >
             <IconClose className="h-5 w-5" />
           </button>
         </div>
@@ -64,7 +87,7 @@ function PhotoPicker({ photo, onPhoto, label }: { photo: Photo | null; onPhoto: 
             setError(null);
             onPhoto(await readPhoto(file));
           } catch (err) {
-            setError(errText(err, "Foto tidak bisa dibuka."));
+            setError(errText(err, t("Foto tidak bisa dibuka.", "Could not open photo."), lang));
           }
         }}
       />
@@ -84,6 +107,8 @@ export function AddExpenseSheet({
   onSaved: (message: string) => void;
   initialPhoto?: Photo | null;
 }) {
+  const { lang, t } = useLang();
+  const categories = expenseCategoriesFor(lang);
   const mutate = useOwnerMutation();
   const [amount, setAmount] = useState("");
   const [category, setCategory] = useState("");
@@ -104,7 +129,11 @@ export function AddExpenseSheet({
   }, [open, initialPhoto]);
 
   const value = Number(amount || 0);
-  const missing = missingText("Isi", [!(value > 0) && "jumlah", !category && "jenis pengeluaran"]);
+  const missing = missingText(
+    t("Isi", "Enter"),
+    [!(value > 0) && t("jumlah", "amount"), !category && t("jenis pengeluaran", "expense category")],
+    lang
+  );
   const future = day > todayIso();
 
   async function save() {
@@ -119,32 +148,33 @@ export function AddExpenseSheet({
         description: note.trim() || null,
         ...(photo ? { image_base64: photo.base64, mime_type: photo.mime } : {}),
       });
-      onSaved(`Pengeluaran ${formatRupiah(value)} dicatat`);
+      onSaved(t(`Pengeluaran ${formatRupiah(value, lang)} dicatat`, `Expense of ${formatRupiah(value, lang)} recorded`));
       onClose();
     } catch (e) {
-      setError(errText(e, "Gagal menyimpan — coba lagi."));
+      setError(errText(e, t("Gagal menyimpan — coba lagi.", "Failed to save — please try again."), lang));
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <Sheet open={open} onClose={() => !busy && onClose()} title="Tambah pengeluaran">
+    <Sheet open={open} onClose={() => !busy && onClose()} title={t("Tambah pengeluaran", "Add expense")}>
       <div className="space-y-4">
         <label className="block">
-          <span className="ink-soft mb-1.5 block text-[13px] font-medium">Jumlah (Rp)</span>
+          <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Jumlah (Rp)", "Amount (Rp)")}</span>
           <MoneyInput
             autoFocus
             className="field py-3 text-2xl font-semibold"
-            placeholder="0" aria-required="true"
+            placeholder="0"
+            aria-required="true"
             value={amount}
             onValue={setAmount}
           />
         </label>
         <div>
-          <span className="ink-soft mb-1.5 block text-[13px] font-medium">Jenis</span>
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Jenis pengeluaran">
-            {EXPENSE_CATEGORIES.map((c) => (
+          <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Jenis", "Category")}</span>
+          <div className="flex flex-wrap gap-2" role="group" aria-label={t("Jenis pengeluaran", "Expense category")}>
+            {categories.map((c) => (
               <button
                 key={c.value}
                 type="button"
@@ -160,11 +190,11 @@ export function AddExpenseSheet({
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="block">
-            <span className="ink-soft mb-1.5 block text-[13px] font-medium">Tanggal</span>
+            <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Tanggal", "Date")}</span>
             <DateRangePicker
               single
               variant="field"
-              placeholder="Hari ini"
+              placeholder={t("Hari ini", "Today")}
               since={day}
               until={day}
               max={todayIso()}
@@ -172,17 +202,35 @@ export function AddExpenseSheet({
             />
           </label>
           <label className="block">
-            <span className="ink-soft mb-1.5 block text-[13px] font-medium">Catatan (opsional)</span>
-            <input className="field" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} placeholder="mis. isi ulang gas" />
+            <span className="ink-soft mb-1.5 block text-[13px] font-medium">
+              {t("Catatan (opsional)", "Note (optional)")}
+            </span>
+            <input
+              className="field"
+              maxLength={200}
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder={t("mis. isi ulang gas", "e.g. gas cylinder refill")}
+            />
           </label>
         </div>
-        <PhotoPicker photo={photo} onPhoto={setPhoto} label="Lampirkan foto nota (opsional)" />
+        <PhotoPicker
+          photo={photo}
+          onPhoto={setPhoto}
+          label={t("Lampirkan foto nota (opsional)", "Attach receipt photo (optional)")}
+        />
         {error && <p className="notice notice-bad">{error}</p>}
         <div>
           <button onClick={save} disabled={!!missing || future || busy} className="btn-accent w-full py-3.5">
-            {busy ? "Menyimpan…" : value > 0 ? `Simpan ${formatRupiah(value)}` : "Simpan pengeluaran"}
+            {busy
+              ? t("Menyimpan…", "Saving…")
+              : value > 0
+                ? t(`Simpan ${formatRupiah(value, lang)}`, `Save ${formatRupiah(value, lang)}`)
+                : t("Simpan pengeluaran", "Save expense")}
           </button>
-          <FormHint missing={future ? "Tanggal tidak boleh setelah hari ini" : missing} />
+          <FormHint
+            missing={future ? t("Tanggal tidak boleh setelah hari ini", "Date cannot be in the future") : missing}
+          />
         </div>
       </div>
     </Sheet>
@@ -212,7 +260,7 @@ type EditLine = {
   unit: string;
   unitPrice: string;
   lineTotal: string;
-  target: string; // item id, or "" = cost only, nothing into stock
+  target: string;
   reason: string | null;
 };
 
@@ -239,10 +287,8 @@ function toLines(d: Draft): EditLine[] {
   ];
 }
 
-/** The whole photo flow: a button that opens the camera, the reading state,
- *  the check sheet, and the result. `onManual` hands the photo to the typed
- *  form when the reader cannot help. */
 export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: string) => void; onManual: (photo: Photo | null) => void }) {
+  const { lang, t } = useLang();
   const input = useRef<HTMLInputElement>(null);
   const mutate = useOwnerMutation();
   const [photo, setPhoto] = useState<Photo | null>(null);
@@ -269,7 +315,7 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
       setTotal(whole(out.draft.total_amount));
       setPhase("check");
     } catch (e) {
-      setError(errText(e, "Foto belum bisa dibaca — coba lagi."));
+      setError(errText(e, t("Foto belum bisa dibaca — coba lagi.", "Could not read photo — please try again."), lang));
       setPhase("failed");
     }
   }
@@ -283,21 +329,24 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
 
   const itemOptions = useMemo(
     () => [
-      { value: SKIP, label: "Tidak masuk stok (biaya saja)" },
+      { value: SKIP, label: t("Tidak masuk stok (biaya saja)", "Skip stock (expense only)") },
       ...(items.data ?? []).map((i) => ({ value: i.id, label: `${i.name} (${i.unit})` })),
     ],
-    [items.data]
+    [items.data, t]
   );
   const stocked = lines.filter((l) => l.target && l.target !== SKIP);
   const stockedValue = stocked.reduce((s, l) => s + num(l.lineTotal), 0);
   const totalValue = num(total);
   const badLine = lines.find((l) => !l.name.trim() || !(num(l.quantity) > 0));
   const missing = badLine
-    ? `Isi nama dan jumlah "${badLine.name.trim() || "baris kosong"}"`
+    ? t(
+        `Isi nama dan jumlah "${badLine.name.trim() || "baris kosong"}"`,
+        `Enter name and quantity for "${badLine.name.trim() || "empty line"}"`
+      )
     : stocked.length === 0 && !(totalValue > 0)
-      ? "Isi total nota, atau pilih barang yang masuk stok"
+      ? t("Isi total nota, atau pilih barang yang masuk stok", "Enter the receipt total or match an item to stock")
       : notaDate > todayIso()
-        ? "Tanggal nota tidak boleh setelah hari ini"
+        ? t("Tanggal nota tidak boleh setelah hari ini", "Receipt date cannot be in the future")
         : null;
   const needsCheck = scan && (scan.draft.confidence !== "high" || scan.draft.ambiguities.length > 0);
 
@@ -321,14 +370,21 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
         })),
       });
       const parts = [
-        out.stocked.length ? `${out.stocked.length} barang masuk stok` : null,
-        Number(out.expense_amount) > 0 ? `${formatRupiah(out.expense_amount)} dicatat sebagai pengeluaran` : null,
+        out.stocked.length
+          ? t(`${out.stocked.length} barang masuk stok`, `${out.stocked.length} items added to stock`)
+          : null,
+        Number(out.expense_amount) > 0
+          ? t(
+              `${formatRupiah(out.expense_amount, lang)} dicatat sebagai pengeluaran`,
+              `${formatRupiah(out.expense_amount, lang)} recorded as expense`
+            )
+          : null,
       ].filter(Boolean);
-      onSaved(`Nota tersimpan${parts.length ? ": " + parts.join(", ") : ""}.`);
+      onSaved(t(`Nota tersimpan${parts.length ? ": " + parts.join(", ") : ""}.`, `Receipt saved${parts.length ? ": " + parts.join(", ") : ""}.`));
       setPhase("idle");
       setScan(null);
     } catch (e) {
-      setError(errText(e, "Gagal menyimpan — coba lagi."));
+      setError(errText(e, t("Gagal menyimpan — coba lagi.", "Failed to save — please try again."), lang));
     } finally {
       setBusy(false);
     }
@@ -339,7 +395,7 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
   return (
     <>
       <button onClick={() => input.current?.click()} className="btn-accent px-4 py-2.5 text-sm">
-        <IconCamera className="h-[18px] w-[18px]" /> Foto nota
+        <IconCamera className="h-[18px] w-[18px]" /> {t("Foto nota", "Scan receipt")}
       </button>
       <input
         ref={input}
@@ -355,21 +411,28 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
           try {
             await read(await readPhoto(file));
           } catch (err) {
-            setError(errText(err, "Foto tidak bisa dibuka."));
+            setError(errText(err, t("Foto tidak bisa dibuka.", "Could not open photo."), lang));
             setPhase("failed");
           }
         }}
       />
 
-      <Sheet open={phase === "reading" || phase === "failed"} onClose={close} title={phase === "reading" ? "Membaca nota…" : "Nota belum terbaca"}>
+      <Sheet
+        open={phase === "reading" || phase === "failed"}
+        onClose={close}
+        title={phase === "reading" ? t("Membaca nota…", "Reading receipt…") : t("Nota belum terbaca", "Could not read receipt")}
+      >
         <div className="space-y-4">
           {photo && (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={photo.previewUrl} alt="Foto nota" className="mx-auto max-h-56 rounded-2xl object-contain" />
+            <img src={photo.previewUrl} alt={t("Foto nota", "Receipt photo")} className="mx-auto max-h-56 rounded-2xl object-contain" />
           )}
           {phase === "reading" ? (
             <p className="ink-soft text-center text-sm" role="status">
-              Biasanya 5–15 detik. Belum ada yang disimpan — kamu periksa dulu hasilnya.
+              {t(
+                "Biasanya 5–15 detik. Belum ada yang disimpan — kamu periksa dulu hasilnya.",
+                "Usually takes 5–15 seconds. Nothing is saved until you review and confirm."
+              )}
             </p>
           ) : (
             <>
@@ -377,7 +440,7 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
               <div className="flex gap-2">
                 {photo && (
                   <button onClick={() => void read(photo)} className="btn-quiet flex-1 py-3 text-sm">
-                    Coba baca lagi
+                    {t("Coba baca lagi", "Try scanning again")}
                   </button>
                 )}
                 <button
@@ -388,7 +451,7 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
                   }}
                   className="btn-accent flex-1 py-3 text-sm"
                 >
-                  Catat manual
+                  {t("Catat manual", "Enter manually")}
                 </button>
               </div>
             </>
@@ -396,25 +459,28 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
         </div>
       </Sheet>
 
-      <Sheet open={phase === "check" && scan !== null} onClose={close} title="Periksa nota">
+      <Sheet open={phase === "check" && scan !== null} onClose={close} title={t("Periksa nota", "Review receipt")}>
         {scan && (
           <div className="space-y-4">
             <div className="flex items-start gap-3">
               {photo && (
-                <a href={photo.previewUrl} target="_blank" rel="noreferrer" className="shrink-0" title="Buka foto">
+                <a href={photo.previewUrl} target="_blank" rel="noreferrer" className="shrink-0" title={t("Buka foto", "Open photo")}>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={photo.previewUrl} alt="Foto nota" className="h-20 w-16 rounded-xl object-cover" />
+                  <img src={photo.previewUrl} alt={t("Foto nota", "Receipt photo")} className="h-20 w-16 rounded-xl object-cover" />
                 </a>
               )}
               <p className="ink-soft text-sm">
-                Cocokkan dengan nota. Baris yang dipilih barangnya masuk stok; sisanya dicatat sebagai biaya. Belum ada yang
-                disimpan sampai kamu tekan Simpan.
+                {t(
+                  "Cocokkan dengan nota. Baris yang dipilih barangnya masuk stok; sisanya dicatat sebagai biaya. Belum ada yang disimpan sampai kamu tekan Simpan.",
+                  "Check against the paper receipt. Matched lines go into stock; unmatched lines are booked as expense only. Nothing is saved until you tap Save."
+                )}
               </p>
             </div>
             {needsCheck && (
               <div className="notice notice-warn text-sm" role="alert">
                 <p className="flex items-center gap-1.5 font-semibold">
-                  <IconAlert className="h-4 w-4" /> Ada bagian yang kurang jelas — cek lagi
+                  <IconAlert className="h-4 w-4" />{" "}
+                  {t("Ada bagian yang kurang jelas — cek lagi", "Some lines were unclear — please double-check")}
                 </p>
                 {scan.draft.ambiguities.length > 0 && (
                   <ul className="mt-1 list-disc pl-5 font-normal">
@@ -427,15 +493,19 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
             )}
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="block">
-                <span className="ink-soft mb-1.5 block text-[13px] font-medium">Toko / supplier</span>
+                <span className="ink-soft mb-1.5 block text-[13px] font-medium">
+                  {t("Toko / supplier", "Shop / supplier")}
+                </span>
                 <input className="field" maxLength={120} value={supplier} onChange={(e) => setSupplier(e.target.value)} />
               </label>
               <label className="block">
-                <span className="ink-soft mb-1.5 block text-[13px] font-medium">Tanggal nota</span>
+                <span className="ink-soft mb-1.5 block text-[13px] font-medium">
+                  {t("Tanggal nota", "Receipt date")}
+                </span>
                 <DateRangePicker
                   single
                   variant="field"
-                  placeholder="Tanggal di nota"
+                  placeholder={t("Tanggal di nota", "Date on receipt")}
                   since={notaDate}
                   until={notaDate}
                   max={todayIso()}
@@ -450,32 +520,40 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
                 return (
                   <li key={l.key} className="surface-inset rounded-2xl p-3">
                     <div className="grid grid-cols-[minmax(0,1fr)_5rem_4.5rem] gap-2">
-                      <input className="field py-2 text-sm font-medium" aria-label="Nama barang" value={l.name} onChange={(e) => set(l.key, { name: e.target.value })} />
-                      <input className="field py-2 text-sm tabular-nums" aria-label="Jumlah" inputMode="decimal" value={l.quantity} onChange={(e) => set(l.key, { quantity: e.target.value.replace(/[^0-9.,]/g, "") })} />
-                      <input className="field py-2 text-sm" aria-label="Satuan" placeholder="satuan" value={l.unit} onChange={(e) => set(l.key, { unit: e.target.value.slice(0, 20) })} />
+                      <input className="field py-2 text-sm font-medium" aria-label={t("Nama barang", "Item name")} value={l.name} onChange={(e) => set(l.key, { name: e.target.value })} />
+                      <input className="field py-2 text-sm tabular-nums" aria-label={t("Jumlah", "Quantity")} inputMode="decimal" value={l.quantity} onChange={(e) => set(l.key, { quantity: e.target.value.replace(/[^0-9.,]/g, "") })} />
+                      <input className="field py-2 text-sm" aria-label={t("Satuan", "Unit")} placeholder={t("satuan", "unit")} value={l.unit} onChange={(e) => set(l.key, { unit: e.target.value.slice(0, 20) })} />
                     </div>
                     <div className="mt-2 grid grid-cols-2 gap-2">
                       <label className="block">
-                        <span className="ink-faint text-xs">Harga satuan</span>
+                        <span className="ink-faint text-xs">{t("Harga satuan", "Unit price")}</span>
                         <MoneyInput className="field py-2 text-sm" value={l.unitPrice} onValue={(v) => set(l.key, { unitPrice: v })} />
                       </label>
                       <label className="block">
-                        <span className="ink-faint text-xs">Total baris</span>
+                        <span className="ink-faint text-xs">{t("Total baris", "Line total")}</span>
                         <MoneyInput className="field py-2 text-sm" value={l.lineTotal} onValue={(v) => set(l.key, { lineTotal: v })} />
                       </label>
                     </div>
                     <div className="mt-2">
-                      <span className="ink-faint text-xs">Masuk stok sebagai</span>
+                      <span className="ink-faint text-xs">{t("Masuk stok sebagai", "Receive into stock as")}</span>
                       <Select
                         variant="field"
                         allowEmpty={false}
-                        ariaLabel={`Barang untuk ${l.name}`}
+                        ariaLabel={t(`Barang untuk ${l.name}`, `Stock item for ${l.name}`)}
                         options={itemOptions}
                         value={l.target || SKIP}
                         onChange={(v) => set(l.key, { target: v, reason: null })}
                       />
-                      {l.reason && !toStock && <p className="mt-1 text-xs" style={{ color: "var(--warn)" }}>Tidak cocok otomatis: {l.reason}</p>}
-                      {l.reason && toStock && <p className="mt-1 text-xs" style={{ color: "var(--warn)" }}>Perlu dicek: {l.reason}</p>}
+                      {l.reason && !toStock && (
+                        <p className="mt-1 text-xs" style={{ color: "var(--warn)" }}>
+                          {t("Tidak cocok otomatis", "Not matched automatically")}: {l.reason}
+                        </p>
+                      )}
+                      {l.reason && toStock && (
+                        <p className="mt-1 text-xs" style={{ color: "var(--warn)" }}>
+                          {t("Perlu dicek", "Needs review")}: {l.reason}
+                        </p>
+                      )}
                     </div>
                   </li>
                 );
@@ -483,17 +561,20 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
             </ul>
 
             <label className="block">
-              <span className="ink-soft mb-1.5 block text-[13px] font-medium">Total nota (Rp)</span>
+              <span className="ink-soft mb-1.5 block text-[13px] font-medium">
+                {t("Total nota (Rp)", "Receipt total (Rp)")}
+              </span>
               <MoneyInput className="field py-3 text-xl font-semibold" value={total} onValue={setTotal} />
             </label>
             <p className="ink-soft text-sm tabular-nums">
-              {stocked.length} baris masuk stok ({formatRupiah(stockedValue)}) ·{" "}
-              {formatRupiah(Math.max(0, totalValue - stockedValue))} dicatat sebagai biaya lain
+              {stocked.length} {t("baris masuk stok", "lines into stock")} ({formatRupiah(stockedValue, lang)}) ·{" "}
+              {formatRupiah(Math.max(0, totalValue - stockedValue), lang)}{" "}
+              {t("dicatat sebagai biaya lain", "booked as other expense")}
             </p>
             {error && <p className="notice notice-bad">{error}</p>}
             <div>
               <button onClick={confirm} disabled={!!missing || busy} className="btn-accent w-full py-3.5">
-                {busy ? "Menyimpan…" : "Simpan nota"}
+                {busy ? t("Menyimpan…", "Saving…") : t("Simpan nota", "Save receipt")}
               </button>
               <FormHint missing={missing} />
             </div>

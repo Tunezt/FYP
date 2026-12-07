@@ -6,10 +6,12 @@ import { MoonSpinner } from "@/components/motion";
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { getOwnerToken } from "@/lib/api";
+import { useLang } from "@/lib/i18n";
 
 
 /** Root: bounce to the dashboard if an owner session exists, else to login. */
 export default function Home() {
+  const { t } = useLang();
   const router = useRouter();
 
   useEffect(() => {
@@ -22,7 +24,7 @@ export default function Home() {
         <BrandMark size="lg" />
         <p className="sr-only">Poernama</p>
         <p className="ink-soft mt-4 flex items-center gap-2 text-sm">
-          <MoonSpinner /> Menyiapkan dashboard…
+          <MoonSpinner /> {t("Menyiapkan dashboard…", "Preparing dashboard…")}
         </p>
       </div>
       {/* In the server HTML of the home page, which is what Meta's verification reads. */}

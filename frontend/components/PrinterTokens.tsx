@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { isDemo } from "@/lib/demo";
+import { translateApiError, useLang } from "@/lib/i18n";
 import { CopyField, Plate } from "@/components/ui";
 import { HelpTip } from "@/components/HelpTip";
 
@@ -20,8 +21,7 @@ type PrintDevice = {
 };
 type Routing = { bar: number; kitchen: number; none: number; unmapped: { id: string; name: string }[] };
 
-// What a test ticket proved, in the words the evidence supports.
-const TEST_TEXT: Record<string, { text: string; tone: "good" | "warn" | "bad" | "quiet" }> = {
+const TEST_TEXT_ID: Record<string, { text: string; tone: "good" | "warn" | "bad" | "quiet" }> = {
   waiting: { text: "Menunggu bridge mengambilnya…", tone: "quiet" },
   printed: { text: "Tercetak — printer mengonfirmasi", tone: "good" },
   delivered: { text: "Terkirim ke printer (printer tidak bisa memastikan kertas keluar)", tone: "warn" },
@@ -29,8 +29,16 @@ const TEST_TEXT: Record<string, { text: string; tone: "good" | "warn" | "bad" | 
   failed: { text: "Gagal", tone: "bad" },
   not_picked_up: { text: "Tidak diambil bridge — pastikan bridge jalan di tablet", tone: "bad" },
 };
+const TEST_TEXT_EN: Record<string, { text: string; tone: "good" | "warn" | "bad" | "quiet" }> = {
+  waiting: { text: "Waiting for print bridge to pick up…", tone: "quiet" },
+  printed: { text: "Printed — printer confirmed", tone: "good" },
+  delivered: { text: "Sent to printer (printer cannot confirm paper output)", tone: "warn" },
+  uncertain: { text: "Uncertain — check the paper tray", tone: "warn" },
+  failed: { text: "Failed", tone: "bad" },
+  not_picked_up: { text: "Not picked up — check that the bridge is running on the tablet", tone: "bad" },
+};
 
-const DEVICE_TEXT: Record<string, string> = {
+const DEVICE_TEXT_ID: Record<string, string> = {
   ready: "siap",
   reachable: "tersambung (status tidak dibaca)",
   paper_low: "kertas hampir habis",
@@ -40,23 +48,33 @@ const DEVICE_TEXT: Record<string, string> = {
   error: "error",
   unknown: "status tidak diketahui",
 };
+const DEVICE_TEXT_EN: Record<string, string> = {
+  ready: "ready",
+  reachable: "connected (status unreadable)",
+  paper_low: "paper low",
+  paper_out: "out of paper",
+  cover_open: "printer cover open",
+  offline: "printer unreachable",
+  error: "error",
+  unknown: "status unknown",
+};
 
-const PRINTERS: { id: PrinterToken["printer"]; name: string; what: string }[] = [
-  { id: "front", name: "Printer depan", what: "struk pelanggan dan slip bar, sebagai kertas terpisah" },
-  { id: "kitchen", name: "Printer dapur", what: "slip dapur saja" },
-];
-
-/** prt-4: the owner issues one device token per printer. Honest about what it
- *  is for: a printer, or a small bridge next to it, pulls its jobs with this
- *  token. Which hardware does that is recorded in docs/printing.md; this card
- *  claims no compatibility. */
 export function PrinterTokens() {
+  const { lang, isEn, t } = useLang();
+  const printers: { id: PrinterToken["printer"]; name: string; what: string }[] = isEn
+    ? [
+        { id: "front", name: "Front printer", what: "customer receipts and bar tickets, on separate slips" },
+        { id: "kitchen", name: "Kitchen printer", what: "kitchen tickets only" },
+      ]
+    : [
+        { id: "front", name: "Printer depan", what: "struk pelanggan dan slip bar, sebagai kertas terpisah" },
+        { id: "kitchen", name: "Printer dapur", what: "slip dapur saja" },
+      ];
   const mutate = useOwnerMutation();
   const devices = useOwnerData<PrintDevice[]>("/api/printers/devices");
   const routing = useOwnerData<Routing>("/api/printers/routing");
   const [testing, setTesting] = useState<string | null>(null);
 
-  // The bridge answers a test ticket within a poll or two; watch for it.
   async function printTest(printer: PrinterToken["printer"]) {
     setTesting(printer);
     setError(null);
@@ -69,7 +87,11 @@ export function PrinterTokens() {
         if (seen && seen.test_state && seen.test_state !== "waiting") break;
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Tes cetak belum bisa dijalankan — coba lagi.");
+      setError(
+        e instanceof Error
+          ? translateApiError(e.message, lang)
+          : t("Tes cetak belum bisa dijalankan — coba lagi.", "Could not start test print — please try again.")
+      );
     } finally {
       setTesting(null);
       devices.reload();
@@ -81,7 +103,11 @@ export function PrinterTokens() {
       await mutate(`/api/items/${itemId}`, { prep_station: station }, "PATCH");
       routing.reload();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Belum tersimpan — coba lagi.");
+      setError(
+        e instanceof Error
+          ? translateApiError(e.message, lang)
+          : t("Belum tersimpan — coba lagi.", "Could not save — please try again.")
+      );
     }
   }
   const [tokens, setTokens] = useState<Partial<Record<PrinterToken["printer"], PrinterToken>>>({});
@@ -91,17 +117,27 @@ export function PrinterTokens() {
   async function issue(printer: PrinterToken["printer"]) {
     setError(null);
     if (isDemo()) {
-      // till-17: demo saves nothing, so there is no token to show.
-      setError("Ini mode demo — token printer hanya bisa dibuat setelah masuk dengan nomor HP dan PIN pemilik.");
+      setError(
+        t(
+          "Ini mode demo — token printer hanya bisa dibuat setelah masuk dengan nomor HP dan PIN pemilik.",
+          "Demo mode — printer tokens can only be created after signing in with the owner phone and PIN."
+        )
+      );
       return;
     }
     setBusy(printer);
     try {
-      const t = await mutate<PrinterToken>(`/api/printers/${printer}/token`, {});
-      if (!t?.token) throw new Error("Token belum diterima dari server — coba lagi.");
-      setTokens((prev) => ({ ...prev, [printer]: t }));
+      const tok = await mutate<PrinterToken>(`/api/printers/${printer}/token`, {});
+      if (!tok?.token) {
+        throw new Error(t("Token belum diterima dari server — coba lagi.", "Token not received from server — please try again."));
+      }
+      setTokens((prev) => ({ ...prev, [printer]: tok }));
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Token belum bisa dibuat — coba lagi ya.");
+      setError(
+        e instanceof Error
+          ? translateApiError(e.message, lang)
+          : t("Token belum bisa dibuat — coba lagi ya.", "Could not create token — please try again.")
+      );
     } finally {
       setBusy(null);
     }
@@ -110,28 +146,34 @@ export function PrinterTokens() {
   return (
     <section>
       <h2 className="mb-2 flex items-center gap-2 section-title">
-        Printer
-        <HelpTip title="Printer">
-          Kasir tidak mengirim ke printer secara langsung. Setiap slip disimpan dulu di server, lalu program print
-          bridge di jaringan kafe (laptop, HP Android dengan Termux, atau komputer kecil) mengambilnya dengan token di
-          bawah dan mengirimnya ke printer. Kalau printer mati, slip tidak hilang dan penjualan tidak batal. Sebelum
-          printer tersambung, kasir tetap bisa mencetak manual lewat browser.
+        {t("Printer", "Printers")}
+        <HelpTip title={t("Printer", "Printers")}>
+          {t(
+            "Kasir tidak mengirim ke printer secara langsung. Setiap slip disimpan dulu di server, lalu program print bridge di jaringan kafe (laptop, HP Android dengan Termux, atau komputer kecil) mengambilnya dengan token di bawah dan mengirimnya ke printer. Kalau printer mati, slip tidak hilang dan penjualan tidak batal. Sebelum printer tersambung, kasir tetap bisa mencetak manual lewat browser.",
+            "The till queues each slip on the server, and the local print bridge pulls jobs with the device token below. If a printer goes offline, slips stay queued and sales continue uninterrupted. Until a bridge is linked, staff can still print manually via the browser."
+          )}
         </HelpTip>
       </h2>
       <Plate className="space-y-4 px-6 py-5">
-        {PRINTERS.map((p) => (
+        {printers.map((p) => (
           <div key={p.id} className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <p className="text-sm font-semibold">{p.name}</p>
-                <p className="ink-soft text-xs">Mencetak {p.what}.</p>
+                <p className="ink-soft text-xs">
+                  {t("Mencetak", "Prints")} {p.what}.
+                </p>
               </div>
               <div className="flex flex-wrap gap-2">
                 <button onClick={() => void printTest(p.id)} disabled={testing !== null} className="btn-quiet px-4 py-2 text-sm">
-                  {testing === p.id ? "Mencetak tes…" : "Cetak tes"}
+                  {testing === p.id ? t("Mencetak tes…", "Printing test…") : t("Cetak tes", "Test print")}
                 </button>
                 <button onClick={() => issue(p.id)} disabled={busy !== null} className="btn-quiet px-4 py-2 text-sm">
-                  {busy === p.id ? "Membuat…" : tokens[p.id] ? "Buat ulang token" : "Buat token perangkat"}
+                  {busy === p.id
+                    ? t("Membuat…", "Creating…")
+                    : tokens[p.id]
+                      ? t("Buat ulang token", "Regenerate token")
+                      : t("Buat token perangkat", "Create device token")}
                 </button>
               </div>
             </div>
@@ -141,8 +183,10 @@ export function PrinterTokens() {
               <div className="space-y-1">
                 <CopyField value={tokens[p.id]!.token} />
                 <p className="ink-faint text-xs">
-                  Pasang di perangkat printer {p.name.toLowerCase()} saja. Tidak ada masa berlaku: token ini terus
-                  dipakai sampai kamu menekan &ldquo;Putuskan perangkat lama&rdquo; di bagian perangkat kasir.
+                  {t(
+                    `Pasang di perangkat printer ${p.name.toLowerCase()} saja. Tidak ada masa berlaku: token ini terus dipakai sampai kamu menekan “Putuskan perangkat lama” di bagian perangkat kasir.`,
+                    `Install on the ${p.name.toLowerCase()} bridge only. This token stays valid until you disconnect devices under POS till settings.`
+                  )}
                 </p>
               </div>
             )}
@@ -150,7 +194,7 @@ export function PrinterTokens() {
         ))}
         {error && <p className="notice notice-bad">{error}</p>}
         <button onClick={devices.reload} className="btn-quiet px-3 py-1.5 text-xs">
-          Periksa status bridge lagi
+          {t("Periksa status bridge lagi", "Refresh bridge status")}
         </button>
         <Routing routing={routing.data} onAssign={assign} />
       </Plate>
@@ -159,55 +203,69 @@ export function PrinterTokens() {
 }
 
 function BridgeSeen({ devices, loaded }: { devices: PrintDevice[]; loaded: boolean }) {
+  const { isEn, t } = useLang();
+  const deviceText = isEn ? DEVICE_TEXT_EN : DEVICE_TEXT_ID;
   if (!loaded) return null;
-  if (devices.length === 0) return <p className="ink-faint text-xs">Belum ada print bridge yang melapor untuk printer ini.</p>;
+  if (devices.length === 0) {
+    return (
+      <p className="ink-faint text-xs">
+        {t("Belum ada print bridge yang melapor untuk printer ini.", "No print bridge has reported in for this printer yet.")}
+      </p>
+    );
+  }
   return (
     <ul className="space-y-0.5">
       {devices.map((d) => (
         <li key={d.device} className="text-xs" style={{ color: d.silent || !["ready", "reachable"].includes(d.state) ? "var(--warn)" : "var(--ink-soft)" }}>
-          Bridge {d.device}: {d.silent ? "tidak melapor sejak" : `${DEVICE_TEXT[d.state] ?? d.state} ·`}{" "}
-          {new Date(d.last_seen_at).toLocaleString("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+          Bridge {d.device}: {d.silent ? t("tidak melapor sejak", "silent since") : `${deviceText[d.state] ?? d.state} ·`}{" "}
+          {new Date(d.last_seen_at).toLocaleString(isEn ? "en-GB" : "id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false })}
         </li>
       ))}
     </ul>
   );
 }
 
-/** What the last test ticket proved for this printer. */
 function TestResult({ devices }: { devices: PrintDevice[] }) {
+  const { isEn, t } = useLang();
+  const testText = isEn ? TEST_TEXT_EN : TEST_TEXT_ID;
   const latest = devices.filter((d) => d.test_state).sort((a, b) => (b.test_at ?? "").localeCompare(a.test_at ?? ""))[0];
   if (!latest || !latest.test_state) return null;
-  const shown = TEST_TEXT[latest.test_state] ?? { text: latest.test_state, tone: "quiet" as const };
+  const shown = testText[latest.test_state] ?? { text: latest.test_state, tone: "quiet" as const };
   const color = { good: "var(--good)", warn: "var(--warn)", bad: "var(--bad)", quiet: "var(--ink-soft)" }[shown.tone];
   return (
     <p className="text-xs" style={{ color }}>
-      Tes cetak: {shown.text}
-      {/* The label already says what a confirmed print means; the detail only adds something when it went wrong. */}
+      {t("Tes cetak", "Test print")}: {shown.text}
       {latest.test_detail && latest.test_state !== "printed" ? ` — ${latest.test_detail}` : ""}
     </p>
   );
 }
 
-/** Which products go where. A product nobody has assigned still prints, on the
- *  Bar slip with a warning, so this list exists to be emptied rather than to
- *  hide a silently dropped item. */
 function Routing({ routing, onAssign }: { routing: Routing | null; onAssign: (id: string, station: "bar" | "kitchen" | "none") => void }) {
+  const { t } = useLang();
   if (!routing) return null;
   return (
     <div className="space-y-2 border-t border-[color:var(--hairline)] pt-4">
       <div>
-        <p className="text-sm font-semibold">Tujuan cetak produk</p>
+        <p className="text-sm font-semibold">{t("Tujuan cetak produk", "Item ticket routing")}</p>
         <p className="ink-soft text-xs">
-          Bar {routing.bar} · Dapur {routing.kitchen} · tanpa persiapan {routing.none}. Tujuan diatur per produk (Stok → ubah), tidak pernah ditebak dari namanya.
+          Bar {routing.bar} · {t("Dapur", "Kitchen")} {routing.kitchen} · {t("tanpa persiapan", "no prep")} {routing.none}.{" "}
+          {t(
+            "Tujuan diatur per produk (Stok → ubah), tidak pernah ditebak dari namanya.",
+            "Stations are set per item under Inventory and never guessed from names."
+          )}
         </p>
       </div>
       {routing.unmapped.length === 0 ? (
-        <p className="text-xs" style={{ color: "var(--good)" }}>Semua produk sudah punya tujuan.</p>
+        <p className="text-xs" style={{ color: "var(--good)" }}>
+          {t("Semua produk sudah punya tujuan.", "Every item has a prep station assigned.")}
+        </p>
       ) : (
         <div className="space-y-1">
           <p className="text-xs" style={{ color: "var(--warn)" }}>
-            {routing.unmapped.length} produk belum punya tujuan. Sementara ini slipnya keluar di printer depan dengan tanda
-            “TUJUAN BELUM DIATUR”, jadi tidak ada yang hilang — tapi dapur tidak akan menerimanya.
+            {t(
+              `${routing.unmapped.length} produk belum punya tujuan. Sementara ini slipnya keluar di printer depan dengan tanda “TUJUAN BELUM DIATUR”, jadi tidak ada yang hilang — tapi dapur tidak akan menerimanya.`,
+              `${routing.unmapped.length} item(s) have no station yet. Their slips print at the front printer marked “STATION UNASSIGNED” so nothing is lost, but the kitchen will not receive them.`
+            )}
           </p>
           <ul className="space-y-1">
             {routing.unmapped.map((item) => (
@@ -216,7 +274,7 @@ function Routing({ routing, onAssign }: { routing: Routing | null; onAssign: (id
                 <span className="flex gap-1">
                   {(["bar", "kitchen", "none"] as const).map((station) => (
                     <button key={station} onClick={() => onAssign(item.id, station)} className="btn-quiet px-2.5 py-1 text-xs">
-                      {station === "bar" ? "Bar" : station === "kitchen" ? "Dapur" : "Tanpa persiapan"}
+                      {station === "bar" ? "Bar" : station === "kitchen" ? t("Dapur", "Kitchen") : t("Tanpa persiapan", "No prep")}
                     </button>
                   ))}
                 </span>

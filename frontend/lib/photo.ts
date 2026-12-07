@@ -11,20 +11,29 @@ export type Photo = {
 
 const MAX_SIDE = 1600;
 
+import { getActiveLang } from "@/lib/i18n";
+
 export async function readPhoto(file: File): Promise<Photo> {
-  if (!file.type.startsWith("image/")) throw new Error("Pilih file foto (JPG atau PNG).");
+  const en = getActiveLang() === "en";
+  if (!file.type.startsWith("image/")) {
+    throw new Error(en ? "Choose an image file (JPG or PNG)." : "Pilih file foto (JPG atau PNG).");
+  }
   let bitmap: ImageBitmap;
   try {
     bitmap = await createImageBitmap(file);
   } catch {
-    throw new Error("Foto ini tidak bisa dibuka di browser — coba foto ulang dengan kamera biasa.");
+    throw new Error(
+      en
+        ? "This photo could not be opened in the browser — try retaking it with the standard camera."
+        : "Foto ini tidak bisa dibuka di browser — coba foto ulang dengan kamera biasa."
+    );
   }
   const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(bitmap.width * scale);
   canvas.height = Math.round(bitmap.height * scale);
   const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Browser ini tidak bisa mengolah foto.");
+  if (!ctx) throw new Error(en ? "This browser cannot process the photo." : "Browser ini tidak bisa mengolah foto.");
   ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);

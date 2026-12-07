@@ -6,10 +6,11 @@ import QRCode from "qrcode";
 import { Select } from "@/components/Select";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { ApiError } from "@/lib/api";
-import { ORDER_TYPE_LABEL, type Business, type LoyaltySettings, type OrderType, type PricingSettings, type StaffMember } from "@/lib/types";
+import { normalizeLang, useLang, type Lang } from "@/lib/i18n";
+import { ORDER_TYPE_LABEL, orderTypeLabel, type Business, type LoyaltySettings, type OrderType, type PricingSettings, type StaffMember } from "@/lib/types";
 import { CopyField, MoneyInput, Plate, Sheet, Skeleton } from "@/components/ui";
 import { SectionIndex, useHashLanding } from "@/components/SectionIndex";
-import { SETTINGS_INDEX } from "@/lib/settings-sections";
+import { settingsIndexFor } from "@/lib/settings-sections";
 import { HelpTip } from "@/components/HelpTip";
 import { PinLockouts } from "@/components/PinLockouts";
 import { PrinterTokens } from "@/components/PrinterTokens";
@@ -21,6 +22,11 @@ const ROLE_LABEL: Record<string, string> = {
   owner: "pemilik",
   manager: "manajer — bisa setujui batal, refund & diskon",
   staff: "staf kasir",
+};
+const ROLE_LABEL_EN: Record<string, string> = {
+  owner: "owner",
+  manager: "manager — can approve voids, refunds & discounts",
+  staff: "cashier staff",
 };
 
 type PricingForm = {
@@ -41,7 +47,7 @@ const pct = (fraction: string | undefined) => {
   return Number.isFinite(n) ? String(Math.round(n * 100) / 100) : "0";
 };
 
-function toForm(p: PricingSettings | null | undefined): PricingForm {
+function toForm(p: PricingSettings | null | undefined, lang: Lang = "id"): PricingForm {
   return {
     tax_percent: pct(p?.tax_rate),
     tax_inclusive: p?.tax_inclusive ?? true,
@@ -52,7 +58,7 @@ function toForm(p: PricingSettings | null | undefined): PricingForm {
     discount_requires_pin: p?.discount_requires_pin ?? true,
     service_types: p?.service_applies_to ?? ["dine_in", "takeaway", "delivery", "pickup"],
     delivery_fee: String(Math.round(Number(p?.delivery_fee ?? 0))),
-    tax_label: p?.tax_label ?? "Pajak",
+    tax_label: p?.tax_label ?? (lang === "en" ? "Tax" : "Pajak"),
   };
 }
 
@@ -69,13 +75,22 @@ function toLoyaltyForm(l: LoyaltySettings | null | undefined): LoyaltyForm {
 
 export default function SettingsPage() {
   useHashLanding();
+  const { lang, isEn, setLang, t } = useLang();
+  const locale = isEn ? "en-US" : "id-ID";
+  const roleLabel = isEn ? ROLE_LABEL_EN : ROLE_LABEL;
   const business = useOwnerData<Business>("/api/business");
   const staff = useOwnerData<StaffMember[]>("/auth/staff");
   const pricing = useOwnerData<PricingSettings>("/api/pricing-settings");
   const loyalty = useOwnerData<LoyaltySettings>("/api/loyalty-settings");
   const mutate = useOwnerMutation();
 
-  const [profileDraft, setProfileDraft] = useState<{ name: string; business_type: string; day_start_hour: number; require_shift: boolean } | null>(null);
+  const [profileDraft, setProfileDraft] = useState<{
+    name: string;
+    business_type: string;
+    language_preference: string;
+    day_start_hour: number;
+    require_shift: boolean;
+  } | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
   const [staffSheet, setStaffSheet] = useState(false);
   const [staffDraft, setStaffDraft] = useState<{ name: string; pin: string; role: "staff" | "manager" }>({
@@ -121,18 +136,21 @@ export default function SettingsPage() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setImportResult({ ok: false, message: typeof data.detail === "string" ? data.detail : "Impor gagal." });
+        setImportResult({ ok: false, message: typeof data.detail === "string" ? data.detail : t("Impor gagal.", "Import failed.") });
         return;
       }
       setImportResult({
         ok: true,
-        message:
-          `Tersimpan: ${data.items_created} barang baru, ${data.items_updated} diperbarui, ` +
-          `${data.variants} varian, ${data.modifier_groups} kelompok pilihan (${data.modifiers} pilihan), ` +
-          `${data.uoms} satuan, ${data.conversions} konversi, ${data.recipe_lines} baris resep.`,
+        message: isEn
+          ? `Saved: ${data.items_created} new items, ${data.items_updated} updated, ` +
+            `${data.variants} variants, ${data.modifier_groups} option groups (${data.modifiers} options), ` +
+            `${data.uoms} units, ${data.conversions} conversions, ${data.recipe_lines} recipe lines.`
+          : `Tersimpan: ${data.items_created} barang baru, ${data.items_updated} diperbarui, ` +
+            `${data.variants} varian, ${data.modifier_groups} kelompok pilihan (${data.modifiers} pilihan), ` +
+            `${data.uoms} satuan, ${data.conversions} konversi, ${data.recipe_lines} baris resep.`,
       });
     } catch {
-      setImportResult({ ok: false, message: "Tidak bisa terhubung ke server." });
+      setImportResult({ ok: false, message: t("Tidak bisa terhubung ke server.", "Could not connect to the server.") });
     } finally {
       setImportBusy(false);
     }
@@ -142,25 +160,30 @@ export default function SettingsPage() {
   const draft = profileDraft ?? {
     name: b?.name ?? "",
     business_type: b?.business_type ?? "cafe",
+    language_preference: b?.language_preference ?? "id",
     day_start_hour: b?.day_start_hour ?? 0,
     require_shift: b?.require_shift ?? false,
   };
-  const pricingForm: PricingForm = pricingDraft ?? toForm(pricing.data);
+  const pricingForm: PricingForm = pricingDraft ?? toForm(pricing.data, lang);
   const loyaltyForm: LoyaltyForm = loyaltyDraft ?? toLoyaltyForm(loyalty.data);
   // till-2: each save button says what it is waiting for.
   const percentOk = (v: string) => v.trim() !== "" && Number(v) >= 0 && Number(v) < 100;
   const pricingMissing = !percentOk(pricingForm.tax_percent) || !percentOk(pricingForm.service_percent)
-    ? "Persentase pajak dan service harus 0–99"
+    ? t("Persentase pajak dan service harus 0–99", "Tax and service rates must be 0–99%")
     : !pricingForm.tax_label.trim()
-      ? "Isi nama pajak di struk"
+      ? t("Isi nama pajak di struk", "Enter the tax label for receipts")
       : null;
   const loyaltyMissing = !(Number(loyaltyForm.rupiah_per_point) > 0)
-    ? "Isi belanja per 1 poin (lebih dari 0)"
+    ? t("Isi belanja per 1 poin (lebih dari 0)", "Enter spend per 1 point (greater than 0)")
     : loyaltyForm.point_value === "" || loyaltyForm.min_redeem_points === ""
-      ? "Isi nilai poin dan minimal tukar (boleh 0)"
+      ? t("Isi nilai poin dan minimal tukar (boleh 0)", "Enter point value and minimum redeem (0 allowed)")
       : null;
-  const profileMissing = !draft.name.trim() ? "Isi nama usaha" : null;
-  const staffMissing = missingText("Isi", [!staffDraft.name.trim() && "nama", staffDraft.pin.length !== 4 && "PIN 4 angka"]);
+  const profileMissing = !draft.name.trim() ? t("Isi nama usaha", "Enter business name") : null;
+  const staffMissing = missingText(
+    t("Isi", "Enter"),
+    [!staffDraft.name.trim() && t("nama", "name"), staffDraft.pin.length !== 4 && t("PIN 4 angka", "4-digit PIN")],
+    lang
+  );
 
   async function saveLoyalty() {
     setLoyaltyBusy(true);
@@ -170,7 +193,12 @@ export default function SettingsPage() {
       const value = Number(loyaltyForm.point_value);
       const min = Number(loyaltyForm.min_redeem_points);
       if (!(per > 0) || !(value >= 0) || !(min >= 0)) {
-        setLoyaltyError("Rupiah per poin harus lebih dari nol; nilai poin dan minimal tukar tidak boleh negatif.");
+        setLoyaltyError(
+          t(
+            "Rupiah per poin harus lebih dari nol; nilai poin dan minimal tukar tidak boleh negatif.",
+            "Spend per point must be greater than zero; point value and minimum redeem cannot be negative."
+          )
+        );
         return;
       }
       await mutate(
@@ -181,7 +209,7 @@ export default function SettingsPage() {
       setLoyaltyDraft(null);
       loyalty.reload();
     } catch {
-      setLoyaltyError("Gagal menyimpan — coba lagi.");
+      setLoyaltyError(t("Gagal menyimpan — coba lagi.", "Could not save — please try again."));
     } finally {
       setLoyaltyBusy(false);
     }
@@ -195,7 +223,12 @@ export default function SettingsPage() {
       const service = Number(pricingForm.service_percent);
       const unit = Number(pricingForm.rounding_unit);
       if (!(tax >= 0 && tax < 100) || !(service >= 0 && service < 100) || !(unit >= 0)) {
-        setPricingError("Persentase harus 0–99 dan pembulatan tidak boleh negatif.");
+        setPricingError(
+          t(
+            "Persentase harus 0–99 dan pembulatan tidak boleh negatif.",
+            "Percentages must be 0–99 and rounding cannot be negative."
+          )
+        );
         return;
       }
       await mutate(
@@ -217,7 +250,7 @@ export default function SettingsPage() {
       setPricingDraft(null);
       pricing.reload();
     } catch {
-      setPricingError("Gagal menyimpan — coba lagi.");
+      setPricingError(t("Gagal menyimpan — coba lagi.", "Could not save — please try again."));
     } finally {
       setPricingBusy(false);
     }
@@ -227,6 +260,7 @@ export default function SettingsPage() {
     setSavingProfile(true);
     try {
       await mutate("/api/business", draft, "PATCH");
+      setLang(normalizeLang(draft.language_preference));
       setProfileDraft(null);
       business.reload();
     } finally {
@@ -243,7 +277,7 @@ export default function SettingsPage() {
       setStaffDraft({ name: "", pin: "", role: "staff" });
       staff.reload();
     } catch (e) {
-      setStaffError(e instanceof Error ? e.message : "Gagal menambah staf — coba lagi ya.");
+      setStaffError(e instanceof Error ? e.message : t("Gagal menambah staf — coba lagi ya.", "Could not add staff — please try again."));
     } finally {
       setStaffBusy(false);
     }
@@ -270,7 +304,7 @@ export default function SettingsPage() {
       await mutate("/api/business", { till_device_lock: on }, "PATCH");
       business.reload();
     } catch (e) {
-      setLockError(e instanceof ApiError ? e.detail : "Tidak tersimpan — periksa koneksi lalu coba lagi.");
+      setLockError(e instanceof ApiError ? e.detail : t("Tidak tersimpan — periksa koneksi lalu coba lagi.", "Not saved — check your connection and try again."));
     } finally {
       setLockBusy(false);
     }
@@ -313,22 +347,22 @@ export default function SettingsPage() {
 
   return (
     <div className="animate-fade-up">
-      <h1 className="page-title mb-5 xl:mb-7">Pengaturan</h1>
+      <h1 className="page-title mb-5 xl:mb-7">{t("Pengaturan", "Settings")}</h1>
       {/* Sticky to the page itself, so it stays under the thumb all the way down. */}
       <div className="index-chips sticky top-0 z-20 -mx-4 px-4 py-2.5 md:-mx-6 md:px-6 xl:hidden">
-        <SectionIndex entries={SETTINGS_INDEX} />
+        <SectionIndex entries={settingsIndexFor(lang)} />
       </div>
       <div className="settings-flow mt-4 min-w-0 max-w-4xl xl:mt-0">
 
       {/* Business profile */}
       <section id="profil">
-        <h2 className="mb-2 section-title">Profil usaha</h2>
+        <h2 className="mb-2 section-title">{t("Profil usaha", "Business profile")}</h2>
         {business.loading && !business.data ? (
           <Skeleton className="h-40" />
         ) : (
           <Plate className="space-y-3 px-6 py-5">
             <label className="block">
-              <span className="ink-soft mb-1.5 block text-[13px] font-medium">Nama usaha</span>
+              <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nama usaha", "Business name")}</span>
               <input
                 className="field"
                 value={draft.name}
@@ -336,31 +370,60 @@ export default function SettingsPage() {
               />
             </label>
             <label className="block">
-              <span className="ink-soft mb-1.5 block text-[13px] font-medium">Jenis usaha</span>
+              <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Jenis usaha", "Business type")}</span>
               <input
                 className="field"
                 value={draft.business_type}
                 onChange={(e) => setProfileDraft({ ...draft, business_type: e.target.value })}
-                placeholder="cafe / warung / toko"
+                placeholder={t("cafe / warung / toko", "cafe / restaurant / shop")}
               />
             </label>
+            <div>
+              <span className="ink-soft mb-1.5 block text-[13px] font-medium">
+                {t("Bahasa aplikasi & asisten WhatsApp", "App & WhatsApp assistant language")}
+              </span>
+              <div className="segmented grid w-full max-w-sm grid-cols-2 gap-[3px]" role="group" aria-label={t("Bahasa", "Language")}>
+                {[
+                  { value: "id", label: "Bahasa Indonesia" },
+                  { value: "en", label: "English" },
+                ].map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setProfileDraft({ ...draft, language_preference: opt.value })}
+                    aria-pressed={normalizeLang(draft.language_preference) === opt.value}
+                    className="segmented-item min-h-[2.5rem] px-3 text-[13px]"
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <p className="ink-faint mt-1 text-xs">
+                {t(
+                  "Berlaku untuk dashboard, layar kasir, menu QR, struk, dan balasan WhatsApp usaha ini.",
+                  "Applies to the dashboard, POS terminal, QR menu, receipts, and WhatsApp replies for this business."
+                )}
+              </p>
+            </div>
             <label className="block">
               <span className="ink-soft mb-1.5 flex items-center gap-2 text-xs font-medium">
-                Hari usaha dimulai jam
-                <HelpTip title="Kalau tutup lewat tengah malam">
-                  Kalau warung tutup jam 23.30 dan struk terakhir baru selesai jam 00.15, penjualan
-                  itu masuk hitungan besok — padahal itu hasil semalam. Setel jam mulai hari ke 04.00
-                  dan semua laporan (hari ini, shift, laporan malam) menghitung dari jam 04.00 sampai
-                  jam 04.00 keesokan harinya. Pilih 00.00 kalau tutup sebelum tengah malam.
+                {t("Hari usaha dimulai jam", "Business day starts at")}
+                <HelpTip title={t("Kalau tutup lewat tengah malam", "If you close past midnight")}>
+                  {t(
+                    "Kalau warung tutup jam 23.30 dan struk terakhir baru selesai jam 00.15, penjualan itu masuk hitungan besok — padahal itu hasil semalam. Setel jam mulai hari ke 04.00 dan semua laporan (hari ini, shift, laporan malam) menghitung dari jam 04.00 sampai jam 04.00 keesokan harinya. Pilih 00.00 kalau tutup sebelum tengah malam.",
+                    "If you close at 23:30 and the last bill settles at 00:15, that sale would count toward tomorrow instead of last night. Set the day start to 04:00 so all reports (today, shifts, nightly summary) count from 04:00 to 04:00 the next morning. Pick 00:00 if you close before midnight."
+                  )}
                 </HelpTip>
               </span>
               <Select
                 variant="field"
                 allowEmpty={false}
-                ariaLabel="Hari usaha dimulai jam"
+                ariaLabel={t("Hari usaha dimulai jam", "Business day starts at")}
                 options={Array.from({ length: 24 }, (_, h) => ({
                   value: String(h),
-                  label: `${String(h).padStart(2, "0")}.00${h === 0 ? " (hari kalender)" : ""}`,
+                  label: isEn
+                    ? `${String(h).padStart(2, "0")}:00${h === 0 ? " (calendar day)" : ""}`
+                    : `${String(h).padStart(2, "0")}.00${h === 0 ? " (hari kalender)" : ""}`,
                 }))}
                 value={String(draft.day_start_hour)}
                 onChange={(value) => setProfileDraft({ ...draft, day_start_hour: Number(value) })}
@@ -374,21 +437,25 @@ export default function SettingsPage() {
                 onChange={(e) => setProfileDraft({ ...draft, require_shift: e.target.checked })}
               />
               <span>
-                <span className="block text-sm font-medium">Wajib buka shift sebelum menjual</span>
+                <span className="block text-sm font-medium">
+                  {t("Wajib buka shift sebelum menjual", "Require open shift before selling")}
+                </span>
                 <span className="ink-faint block text-xs">
-                  Kasir menghitung modal awal di laci dulu; sebelum itu layar kasir tidak bisa menerima pembayaran. Jadi
-                  setiap rupiah di laci masuk hitungan shift.
+                  {t(
+                    "Kasir menghitung modal awal di laci dulu; sebelum itu layar kasir tidak bisa menerima pembayaran. Jadi setiap rupiah di laci masuk hitungan shift.",
+                    "Cashiers count the opening float first; until then the POS cannot accept payments, ensuring every rupiah in the drawer is accounted for."
+                  )}
                 </span>
               </span>
             </label>
             <div className="ink-soft flex flex-wrap gap-x-6 gap-y-1 pt-1 text-xs">
               <span>WhatsApp: +{b?.owner_phone}</span>
-              <span>Zona waktu: {b?.timezone}</span>
+              <span>{t("Zona waktu", "Timezone")}: {b?.timezone}</span>
             </div>
             {profileDraft && (
               <div>
                 <button onClick={saveProfile} disabled={savingProfile || !!profileMissing} className="btn-accent px-5 py-2.5 text-sm">
-                  {savingProfile ? "Menyimpan…" : "Simpan perubahan"}
+                  {savingProfile ? t("Menyimpan…", "Saving…") : t("Simpan perubahan", "Save changes")}
                 </button>
                 <FormHint className="!text-left" missing={profileMissing} />
               </div>
@@ -406,12 +473,12 @@ export default function SettingsPage() {
       {/* Pricing (M7-T4): tax, service charge, rounding, discount gate */}
       <section id="pajak">
         <h2 className="mb-2 flex items-center gap-2 section-title">
-          Pajak, service &amp; pembulatan
-          <HelpTip title="Cara struk dihitung">
-            Pajak bisa sudah termasuk di harga menu (harga yang tertulis = yang dibayar) atau
-            ditambahkan di struk. Service charge bisa ikut kena pajak atau tidak. Pembulatan
-            berlaku pada total akhir. Semua berlaku untuk transaksi berikutnya — yang sudah
-            tercatat tidak berubah.
+          {t("Pajak, service & pembulatan", "Tax, service & rounding")}
+          <HelpTip title={t("Cara struk dihitung", "How bills are calculated")}>
+            {t(
+              "Pajak bisa sudah termasuk di harga menu (harga yang tertulis = yang dibayar) atau ditambahkan di struk. Service charge bisa ikut kena pajak atau tidak. Pembulatan berlaku pada total akhir. Semua berlaku untuk transaksi berikutnya — yang sudah tercatat tidak berubah.",
+              "Tax can be included in menu prices (listed price = price paid) or added on top. Service charge can be taxed or untaxed. Rounding applies to the final total. Changes affect future transactions only — past records stay untouched."
+            )}
           </HelpTip>
         </h2>
         {pricing.loading && !pricing.data ? (
@@ -420,7 +487,7 @@ export default function SettingsPage() {
           <Plate className="space-y-4 px-6 py-5">
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="block">
-                <span className="ink-soft mb-1.5 block text-[13px] font-medium">Pajak (%)</span>
+                <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Pajak (%)", "Tax (%)")}</span>
                 <input
                   className="field"
                   inputMode="decimal"
@@ -430,7 +497,10 @@ export default function SettingsPage() {
                 />
                 {Number(pricingForm.tax_percent || 0) === 0 && (
                   <span className="mt-1 block text-xs" style={{ color: "var(--warn)" }}>
-                    Belum diisi — struk belum mencantumkan pajak. Isi tarif yang sudah dipastikan ke Bapenda, mis. 10.
+                    {t(
+                      "Belum diisi — struk belum mencantumkan pajak. Isi tarif yang sudah dipastikan ke Bapenda, mis. 10.",
+                      "Not set — receipts will not show tax. Enter your local F&B tax rate, e.g. 10."
+                    )}
                   </span>
                 )}
               </label>
@@ -446,18 +516,19 @@ export default function SettingsPage() {
               </label>
             </div>
             <label className="block sm:w-1/2">
-              <span className="ink-soft mb-1.5 block text-[13px] font-medium">Nama pajak di struk</span>
+              <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nama pajak di struk", "Tax label on receipt")}</span>
               <input
                 className="field"
                 maxLength={20}
                 value={pricingForm.tax_label}
                 onChange={(e) => setPricingDraft({ ...pricingForm, tax_label: e.target.value })}
-                placeholder="PB1"
+                placeholder={isEn ? "Tax" : "PB1"}
               />
               <span className="ink-faint mt-1 block text-xs">
-                Pajak restoran adalah pajak daerah — namanya kini PBJT, dulu Pajak Restoran / PB1 — maksimal 10%,
-                bukan PPN. Tarifnya ditetapkan per kabupaten/kota; tanyakan ke Bapenda. Di struk tertulis mis.
-                &ldquo;PB1 10%&rdquo; di bawah Subtotal, lalu Total sudah termasuk pajak.
+                {t(
+                  'Pajak restoran adalah pajak daerah — namanya kini PBJT, dulu Pajak Restoran / PB1 — maksimal 10%, bukan PPN. Tarifnya ditetapkan per kabupaten/kota; tanyakan ke Bapenda. Di struk tertulis mis. "PB1 10%" di bawah Subtotal, lalu Total sudah termasuk pajak.',
+                  'Restaurant tax is a regional tax (PBJT / PB1, up to 10%). Shown on receipts as e.g. "Tax 10%" below Subtotal, with Total including tax.'
+                )}
               </span>
             </label>
             <label className="flex items-start gap-3">
@@ -468,10 +539,12 @@ export default function SettingsPage() {
                 onChange={(e) => setPricingDraft({ ...pricingForm, tax_inclusive: e.target.checked })}
               />
               <span>
-                <span className="block text-sm font-medium">Harga menu sudah termasuk pajak</span>
+                <span className="block text-sm font-medium">{t("Harga menu sudah termasuk pajak", "Menu prices include tax")}</span>
                 <span className="ink-faint block text-xs">
-                  Dicentang: pelanggan bayar sesuai harga menu, pajak dipisahkan di pembukuan. Tidak
-                  dicentang: pajak ditambahkan di struk.
+                  {t(
+                    "Dicentang: pelanggan bayar sesuai harga menu, pajak dipisahkan di pembukuan. Tidak dicentang: pajak ditambahkan di struk.",
+                    "Checked: customers pay the menu price and tax is split out in the ledger. Unchecked: tax is added on top at checkout."
+                  )}
                 </span>
               </span>
             </label>
@@ -483,16 +556,20 @@ export default function SettingsPage() {
                 onChange={(e) => setPricingDraft({ ...pricingForm, service_before_tax: e.target.checked })}
               />
               <span>
-                <span className="block text-sm font-medium">Service charge ikut kena pajak</span>
+                <span className="block text-sm font-medium">{t("Service charge ikut kena pajak", "Apply tax to service charge")}</span>
                 <span className="ink-faint block text-xs">
-                  Dicentang: pajak dihitung dari harga + service. Tidak dicentang: service dihitung
-                  setelah pajak dan tidak dipajaki.
+                  {t(
+                    "Dicentang: pajak dihitung dari harga + service. Tidak dicentang: service dihitung setelah pajak dan tidak dipajaki.",
+                    "Checked: tax is calculated on items + service. Unchecked: service is added after tax and is not taxed."
+                  )}
                 </span>
               </span>
             </label>
             {/* Order type routing (M11-T3) */}
             <div>
-              <span className="ink-soft mb-1.5 block text-[13px] font-medium">Service charge berlaku untuk</span>
+              <span className="ink-soft mb-1.5 block text-[13px] font-medium">
+                {t("Service charge berlaku untuk", "Service charge applies to")}
+              </span>
               <div className="flex flex-wrap gap-2">
                 {(Object.keys(ORDER_TYPE_LABEL) as OrderType[]).map((kind) => {
                   const on = pricingForm.service_types.includes(kind);
@@ -512,18 +589,22 @@ export default function SettingsPage() {
                       className="choice-chip"
                     >
                       {on && <IconCheck className="h-3.5 w-3.5" />}
-                      {ORDER_TYPE_LABEL[kind]}
+                      {orderTypeLabel(kind, lang)}
                     </button>
                   );
                 })}
               </div>
               <span className="ink-faint mt-1 block text-xs">
-                Kafe biasanya hanya memungut service charge untuk makan di tempat. Bawa pulang dan
-                antar tidak kena.
+                {t(
+                  "Kafe biasanya hanya memungut service charge untuk makan di tempat. Bawa pulang dan antar tidak kena.",
+                  "Cafes typically apply service charge to dine-in only, excluding takeaway and delivery."
+                )}
               </span>
             </div>
             <label className="block sm:w-1/2">
-              <span className="ink-soft mb-1.5 block text-[13px] font-medium">Ongkos kirim pesanan antar (Rp)</span>
+              <span className="ink-soft mb-1.5 block text-[13px] font-medium">
+                {t("Ongkos kirim pesanan antar (Rp)", "Delivery fee (Rp)")}
+              </span>
               <MoneyInput
                 className="field"
                 value={pricingForm.delivery_fee}
@@ -531,37 +612,40 @@ export default function SettingsPage() {
                 placeholder="0"
               />
               <span className="ink-faint mt-1 block text-xs">
-                Ditambahkan otomatis ke pesanan antar dan dicatat sebagai pendapatan ongkir.
+                {t(
+                  "Ditambahkan otomatis ke pesanan antar dan dicatat sebagai pendapatan ongkir.",
+                  "Added automatically to delivery orders and recorded as delivery fee revenue."
+                )}
               </span>
             </label>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="block">
-                <span className="ink-soft mb-1.5 block text-[13px] font-medium">Pembulatan total (Rp)</span>
+                <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Pembulatan total (Rp)", "Total rounding (Rp)")}</span>
                 <Select
                   variant="field"
                   allowEmpty={false}
-                  ariaLabel="Pembulatan total"
+                  ariaLabel={t("Pembulatan total", "Total rounding")}
                   options={[
-                    { value: "0", label: "Tidak dibulatkan" },
-                    { value: "50", label: "Ke Rp 50" },
-                    { value: "100", label: "Ke Rp 100" },
-                    { value: "500", label: "Ke Rp 500" },
-                    { value: "1000", label: "Ke Rp 1.000" },
+                    { value: "0", label: t("Tidak dibulatkan", "No rounding") },
+                    { value: "50", label: t("Ke Rp 50", "To Rp 50") },
+                    { value: "100", label: t("Ke Rp 100", "To Rp 100") },
+                    { value: "500", label: t("Ke Rp 500", "To Rp 500") },
+                    { value: "1000", label: t("Ke Rp 1.000", "To Rp 1,000") },
                   ]}
                   value={pricingForm.rounding_unit}
                   onChange={(value) => setPricingDraft({ ...pricingForm, rounding_unit: value })}
                 />
               </label>
               <label className="block">
-                <span className="ink-soft mb-1.5 block text-[13px] font-medium">Arah pembulatan</span>
+                <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Arah pembulatan", "Rounding direction")}</span>
                 <Select
                   variant="field"
                   allowEmpty={false}
-                  ariaLabel="Arah pembulatan"
+                  ariaLabel={t("Arah pembulatan", "Rounding direction")}
                   options={[
-                    { value: "nearest", label: "Terdekat" },
-                    { value: "up", label: "Selalu ke atas" },
-                    { value: "down", label: "Selalu ke bawah" },
+                    { value: "nearest", label: t("Terdekat", "Nearest") },
+                    { value: "up", label: t("Selalu ke atas", "Always up") },
+                    { value: "down", label: t("Selalu ke bawah", "Always down") },
                   ]}
                   value={pricingForm.rounding_mode}
                   onChange={(value) =>
@@ -578,10 +662,14 @@ export default function SettingsPage() {
                 onChange={(e) => setPricingDraft({ ...pricingForm, discount_requires_pin: e.target.checked })}
               />
               <span>
-                <span className="block text-sm font-medium">Diskon perlu PIN pemilik atau manajer</span>
+                <span className="block text-sm font-medium">
+                  {t("Diskon perlu PIN pemilik atau manajer", "Discounts require owner or manager PIN")}
+                </span>
                 <span className="ink-faint block text-xs">
-                  Kasir harus minta PIN kamu — atau PIN manajer — sebelum memberi diskon per barang
-                  atau per struk. Setiap persetujuan tercatat di halaman Keuangan.
+                  {t(
+                    "Kasir harus minta PIN kamu — atau PIN manajer — sebelum memberi diskon per barang atau per struk. Setiap persetujuan tercatat di halaman Keuangan.",
+                    "Cashiers must enter your PIN — or a manager's PIN — before applying line or bill discounts. Every approval is logged in Finances."
+                  )}
                 </span>
               </span>
             </label>
@@ -589,7 +677,7 @@ export default function SettingsPage() {
             {pricingDraft && (
               <div>
                 <button onClick={savePricing} disabled={pricingBusy || !!pricingMissing} className="btn-accent px-5 py-2.5 text-sm">
-                  {pricingBusy ? "Menyimpan…" : "Simpan perubahan"}
+                  {pricingBusy ? t("Menyimpan…", "Saving…") : t("Simpan perubahan", "Save changes")}
                 </button>
                 <FormHint className="!text-left" missing={pricingMissing} />
               </div>
@@ -601,11 +689,12 @@ export default function SettingsPage() {
       {/* Points programme (M8-T2) */}
       <section id="poin">
         <h2 className="mb-2 flex items-center gap-2 section-title">
-          Program poin
-          <HelpTip title="Cara poin bekerja">
-            Pelanggan yang dikaitkan di kasir dapat poin dari bagian yang dibayar uang (bukan dari poin).
-            Poin bisa dipakai bayar di kasir senilai &ldquo;nilai satu poin&rdquo;. Biaya poin masuk
-            pembukuan sebagai beban pemasaran dan liabilitas poin, jadi laporan tetap jujur.
+          {t("Program poin", "Loyalty points")}
+          <HelpTip title={t("Cara poin bekerja", "How points work")}>
+            {t(
+              'Pelanggan yang dikaitkan di kasir dapat poin dari bagian yang dibayar uang (bukan dari poin). Poin bisa dipakai bayar di kasir senilai "nilai satu poin". Biaya poin masuk pembukuan sebagai beban pemasaran dan liabilitas poin, jadi laporan tetap jujur.',
+              'Customers linked at the till earn points on the amount paid in cash/digital (not points). Points can be redeemed at checkout at the "value per point". Point cost posts to marketing expense and point liability so your books stay accurate.'
+            )}
           </HelpTip>
         </h2>
         {loyalty.loading && !loyalty.data ? (
@@ -620,13 +709,15 @@ export default function SettingsPage() {
                 onChange={(e) => setLoyaltyDraft({ ...loyaltyForm, is_active: e.target.checked })}
               />
               <span>
-                <span className="block text-sm font-medium">Aktifkan program poin</span>
-                <span className="ink-faint block text-xs">Mati: tidak ada poin baru dan poin tidak bisa dipakai bayar.</span>
+                <span className="block text-sm font-medium">{t("Aktifkan program poin", "Enable loyalty points")}</span>
+                <span className="ink-faint block text-xs">
+                  {t("Mati: tidak ada poin baru dan poin tidak bisa dipakai bayar.", "Off: no new points are earned and points cannot be redeemed.")}
+                </span>
               </span>
             </label>
             <div className="grid gap-3 sm:grid-cols-3">
               <label className="block">
-                <span className="ink-soft mb-1.5 block text-[13px] font-medium">Belanja per 1 poin (Rp)</span>
+                <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Belanja per 1 poin (Rp)", "Spend per 1 point (Rp)")}</span>
                 <MoneyInput
                   className="field"
                   value={loyaltyForm.rupiah_per_point}
@@ -634,7 +725,7 @@ export default function SettingsPage() {
                 />
               </label>
               <label className="block">
-                <span className="ink-soft mb-1.5 block text-[13px] font-medium">Nilai 1 poin saat dipakai (Rp)</span>
+                <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nilai 1 poin saat dipakai (Rp)", "Value per redeemed point (Rp)")}</span>
                 <MoneyInput
                   className="field"
                   value={loyaltyForm.point_value}
@@ -642,7 +733,7 @@ export default function SettingsPage() {
                 />
               </label>
               <label className="block">
-                <span className="ink-soft mb-1.5 block text-[13px] font-medium">Minimal tukar (poin)</span>
+                <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Minimal tukar (poin)", "Minimum redeem (points)")}</span>
                 <input
                   className="field"
                   inputMode="numeric"
@@ -652,14 +743,15 @@ export default function SettingsPage() {
               </label>
             </div>
             <p className="ink-faint text-xs">
-              Contoh: belanja Rp {Number(loyaltyForm.rupiah_per_point || 0).toLocaleString("id-ID")} = 1 poin; 100 poin = Rp{" "}
-              {(100 * Number(loyaltyForm.point_value || 0)).toLocaleString("id-ID")} potongan.
+              {isEn
+                ? `Example: spend Rp ${Number(loyaltyForm.rupiah_per_point || 0).toLocaleString(locale)} = 1 point; 100 points = Rp ${(100 * Number(loyaltyForm.point_value || 0)).toLocaleString(locale)} off.`
+                : `Contoh: belanja Rp ${Number(loyaltyForm.rupiah_per_point || 0).toLocaleString(locale)} = 1 poin; 100 poin = Rp ${(100 * Number(loyaltyForm.point_value || 0)).toLocaleString(locale)} potongan.`}
             </p>
             {loyaltyError && <p className="notice notice-bad">{loyaltyError}</p>}
             {loyaltyDraft && (
               <div>
                 <button onClick={saveLoyalty} disabled={loyaltyBusy || !!loyaltyMissing} className="btn-accent px-5 py-2.5 text-sm">
-                  {loyaltyBusy ? "Menyimpan…" : "Simpan perubahan"}
+                  {loyaltyBusy ? t("Menyimpan…", "Saving…") : t("Simpan perubahan", "Save changes")}
                 </button>
                 <FormHint className="!text-left" missing={loyaltyMissing} />
               </div>
@@ -672,16 +764,16 @@ export default function SettingsPage() {
       <section id="staf">
         <div className="mb-3 flex items-center justify-between">
           <h2 className="flex items-center gap-2 section-title">
-            Staf kasir
-            <HelpTip title="Manajer">
-              Batal transaksi, refund dan diskon perlu PIN manajer. Kalau kamu tidak selalu di
-              tempat, jadikan satu staf yang kamu percaya sebagai manajer — dia bisa menyetujui
-              ketiganya di kasir, tapi tidak bisa membuka laporan atau pengaturan. Setiap
-              persetujuan tercatat: siapa yang menyetujui, siapa yang minta, dan berapa nilainya.
+            {t("Staf kasir", "Cashier staff")}
+            <HelpTip title={t("Manajer", "Managers")}>
+              {t(
+                "Batal transaksi, refund dan diskon perlu PIN manajer. Kalau kamu tidak selalu di tempat, jadikan satu staf yang kamu percaya sebagai manajer — dia bisa menyetujui ketiganya di kasir, tapi tidak bisa membuka laporan atau pengaturan. Setiap persetujuan tercatat: siapa yang menyetujui, siapa yang minta, dan berapa nilainya.",
+                "Voids, refunds, and discounts need a manager PIN. If you are not always on site, promote a trusted staff member to manager — they can approve those actions at the till without seeing reports or settings. Every approval is logged."
+              )}
             </HelpTip>
           </h2>
           <button onClick={() => setStaffSheet(true)} className="btn-quiet px-3.5 py-2 text-sm">
-            <IconPlus className="h-4 w-4" /> Tambah staf
+            <IconPlus className="h-4 w-4" /> {t("Tambah staf", "Add staff")}
           </button>
         </div>
         {staff.loading && !staff.data ? (
@@ -703,8 +795,8 @@ export default function SettingsPage() {
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-semibold">{member.name}</p>
                   <p className="ink-faint text-xs">
-                    {ROLE_LABEL[member.role] ?? member.role}
-                    {!member.is_active && " · nonaktif"}
+                    {roleLabel[member.role] ?? member.role}
+                    {!member.is_active && t(" · nonaktif", " · inactive")}
                   </p>
                 </div>
                 {member.role === "owner" && (
@@ -715,7 +807,7 @@ export default function SettingsPage() {
                     }}
                     className="chip-btn shrink-0"
                   >
-                    ganti PIN
+                    {t("ganti PIN", "change PIN")}
                   </button>
                 )}
                 {member.role !== "owner" && member.is_active && (
@@ -731,7 +823,7 @@ export default function SettingsPage() {
                       }}
                       className="chip-btn"
                     >
-                      {member.role === "manager" ? "cabut manajer" : "jadikan manajer"}
+                      {member.role === "manager" ? t("cabut manajer", "remove manager") : t("jadikan manajer", "make manager")}
                     </button>
                     <button
                       onClick={() => {
@@ -740,7 +832,7 @@ export default function SettingsPage() {
                       }}
                       className="chip-btn"
                     >
-                      ganti PIN
+                      {t("ganti PIN", "change PIN")}
                     </button>
                     <button
                       onClick={async () => {
@@ -749,7 +841,7 @@ export default function SettingsPage() {
                       }}
                       className="chip-btn hover:!text-[color:var(--bad)]"
                     >
-                      nonaktifkan
+                      {t("nonaktifkan", "deactivate")}
                     </button>
                   </div>
                 )}
@@ -765,18 +857,36 @@ export default function SettingsPage() {
       {/* POS pairing */}
       <section id="kasir">
         <h2 className="mb-2 flex items-center gap-2 section-title">
-          Layar kasir (POS)
-          <HelpTip title="Layar kasir">
-            Buka tautan ini sekali di browser tablet kasir. Setelah itu kasir selalu ada di alamat
-            pendek <b>/kasir</b> di tablet itu (bisa ditambahkan ke layar utama) — staf tinggal pilih
-            nama dan masukkan PIN.
+          {t("Layar kasir (POS)", "POS terminal")}
+          <HelpTip title={t("Layar kasir", "POS terminal")}>
+            {isEn ? (
+              <>
+                Open this link once on the cashier tablet browser. After that, the till always lives at{" "}
+                <b>/kasir</b> on that tablet (and can be added to the home screen) — staff just pick their name and
+                enter their PIN.
+              </>
+            ) : (
+              <>
+                Buka tautan ini sekali di browser tablet kasir. Setelah itu kasir selalu ada di alamat
+                pendek <b>/kasir</b> di tablet itu (bisa ditambahkan ke layar utama) — staf tinggal pilih
+                nama dan masukkan PIN.
+              </>
+            )}
           </HelpTip>
         </h2>
         <Plate className="space-y-3 px-6 py-5">
           <p className="ink-soft text-sm">
-            Di tablet kasir, buka alamat <span className="font-medium text-[color:var(--ink)]">/kasir</span> lalu isi nomor HP
-            dan PIN pemilik, sekali saja. Tidak perlu tautan. Kalau lebih suka mengirim tautan, buat di bawah: tautan berlaku
-            terus (sampai kamu memutuskannya) dan hanya membuka layar kasir — bukan dashboard ini.
+            {isEn ? (
+              <>
+                On the cashier tablet, open <span className="font-medium text-[color:var(--ink)]">/kasir</span> and enter the owner phone and PIN once. No link needed. If you prefer sending a pairing link, generate one below — it stays valid until revoked and only opens the POS, not this dashboard.
+              </>
+            ) : (
+              <>
+                Di tablet kasir, buka alamat <span className="font-medium text-[color:var(--ink)]">/kasir</span> lalu isi nomor HP
+                dan PIN pemilik, sekali saja. Tidak perlu tautan. Kalau lebih suka mengirim tautan, buat di bawah: tautan berlaku
+                terus (sampai kamu memutuskannya) dan hanya membuka layar kasir — bukan dashboard ini.
+              </>
+            )}
           </p>
           {pairing ? (
             <div className="space-y-2">
@@ -786,7 +896,7 @@ export default function SettingsPage() {
             </div>
           ) : (
             <button onClick={generatePairing} disabled={pairingBusy} className="btn-accent px-5 py-2.5 text-sm">
-              {pairingBusy ? "Membuat…" : "Buat tautan kasir"}
+              {pairingBusy ? t("Membuat…", "Creating…") : t("Buat tautan kasir", "Generate POS link")}
             </button>
           )}
 
@@ -802,16 +912,29 @@ export default function SettingsPage() {
                   onChange={(e) => void setTillLock(e.target.checked)}
                 />
                 <span className="min-w-0">
-                  <span className="block text-sm font-medium">Kasir hanya di satu perangkat</span>
+                  <span className="block text-sm font-medium">{t("Kasir hanya di satu perangkat", "Lock POS to a single device")}</span>
                   <span className="ink-soft mt-0.5 block text-xs leading-relaxed">
                     {b.till_device_lock
                       ? b.till_device_bound_at
-                        ? `Terkunci ke tablet yang masuk pada ${new Date(b.till_device_bound_at).toLocaleString("id-ID", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: b.timezone })}. Perangkat lain ditolak, walaupun tahu tautan dan PIN.`
-                        : "Aktif. Perangkat pertama yang masuk dengan PIN yang benar menjadi kasir; setelah itu perangkat lain ditolak."
-                      : "Kalau dinyalakan, kasir hanya bisa dibuka di satu tablet. Staf yang tahu tautan dan PIN tidak bisa membukanya di HP sendiri."}
+                        ? isEn
+                          ? `Locked to the tablet that signed in on ${new Date(b.till_device_bound_at).toLocaleString("en-US", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: b.timezone })}. Other devices are blocked even with the link and PIN.`
+                          : `Terkunci ke tablet yang masuk pada ${new Date(b.till_device_bound_at).toLocaleString("id-ID", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: b.timezone })}. Perangkat lain ditolak, walaupun tahu tautan dan PIN.`
+                        : t(
+                            "Aktif. Perangkat pertama yang masuk dengan PIN yang benar menjadi kasir; setelah itu perangkat lain ditolak.",
+                            "Enabled. The first device to sign in with a valid PIN becomes the till; other devices will be blocked."
+                          )
+                      : t(
+                          "Kalau dinyalakan, kasir hanya bisa dibuka di satu tablet. Staf yang tahu tautan dan PIN tidak bisa membukanya di HP sendiri.",
+                          "When enabled, the POS only opens on one tablet. Staff who know the link and PIN cannot open it on their own phones."
+                        )}
                   </span>
                   {b.till_device_lock && (
-                    <span className="ink-faint mt-0.5 block text-xs">Ganti tablet? Pakai “Tablet hilang?” di bawah, lalu buka tautan baru di tablet pengganti.</span>
+                    <span className="ink-faint mt-0.5 block text-xs">
+                      {t(
+                        'Ganti tablet? Pakai "Tablet hilang?" di bawah, lalu buka tautan baru di tablet pengganti.',
+                        'Switching tablets? Use "Lost tablet?" below, then open the new link on the replacement tablet.'
+                      )}
+                    </span>
                   )}
                 </span>
               </label>
@@ -823,12 +946,12 @@ export default function SettingsPage() {
           <div className="hairline-t pt-3">
             {confirmRepair ? (
               <div className="space-y-2">
-                <p className="text-sm font-medium">Putuskan semua perangkat?</p>
+                <p className="text-sm font-medium">{t("Putuskan semua perangkat?", "Disconnect all devices?")}</p>
                 <p className="ink-soft text-xs">
-                  Semua tautan kasir lama berhenti berlaku, dan kasir yang sedang terbuka — termasuk
-                  tablet yang masih bagus — langsung keluar. Pakai ini kalau tablet hilang atau
-                  dicuri. Setelah itu buka tautan baru di perangkat pengganti, kasir tinggal masuk
-                  lagi dengan PIN. Transaksi yang sudah tercatat tidak berubah.
+                  {t(
+                    "Semua tautan kasir lama berhenti berlaku, dan kasir yang sedang terbuka — termasuk tablet yang masih bagus — langsung keluar. Pakai ini kalau tablet hilang atau dicuri. Setelah itu buka tautan baru di perangkat pengganti, kasir tinggal masuk lagi dengan PIN. Transaksi yang sudah tercatat tidak berubah.",
+                    "All old POS links stop working and any active till sessions — including working tablets — are signed out immediately. Use this if a tablet is lost or stolen, then open the new link on the replacement device. Past transactions are unaffected."
+                  )}
                 </p>
                 <div className="flex gap-2">
                   <button
@@ -836,10 +959,10 @@ export default function SettingsPage() {
                     disabled={pairingBusy}
                     className="btn-danger px-4 py-2 text-sm"
                   >
-                    {pairingBusy ? "Memutuskan…" : "Ya, putuskan semua"}
+                    {pairingBusy ? t("Memutuskan…", "Disconnecting…") : t("Ya, putuskan semua", "Yes, disconnect all")}
                   </button>
                   <button onClick={() => setConfirmRepair(false)} className="btn-quiet px-4 py-2 text-sm">
-                    Batal
+                    {t("Batal", "Cancel")}
                   </button>
                 </div>
               </div>
@@ -848,7 +971,7 @@ export default function SettingsPage() {
                 onClick={() => setConfirmRepair(true)}
                 className="ink-faint text-xs hover:text-[color:var(--bad)]"
               >
-                Tablet hilang? Putuskan perangkat lama &amp; buat tautan baru
+                {t("Tablet hilang? Putuskan perangkat lama & buat tautan baru", "Lost tablet? Disconnect old devices & create a new link")}
               </button>
             )}
           </div>
@@ -868,33 +991,36 @@ export default function SettingsPage() {
       {/* QR e-menu (M11-T1) */}
       <section id="menu-qr">
         <h2 className="mb-2 flex items-center gap-2 section-title">
-          Menu QR untuk meja
-          <HelpTip title="Menu QR">
-            Cetak kode QR ini dan tempel di tiap meja. Tamu memindai, memilih pesanan, lalu mendapat
-            kode singkat untuk dibayar di kasir. Pesanan langsung muncul di layar kasir sebagai
-            antrean — stok dan pembukuan baru bergerak saat kasir menerima pembayaran.
+          {t("Menu QR untuk meja", "Table QR menu")}
+          <HelpTip title={t("Menu QR", "QR menu")}>
+            {t(
+              "Cetak kode QR ini dan tempel di tiap meja. Tamu memindai, memilih pesanan, lalu mendapat kode singkat untuk dibayar di kasir. Pesanan langsung muncul di layar kasir sebagai antrean — stok dan pembukuan baru bergerak saat kasir menerima pembayaran.",
+              "Print this QR code and place it on tables. Guests scan, pick items, and receive a short order code to pay at the counter. Orders queue straight on the POS — stock and books update once paid."
+            )}
           </HelpTip>
         </h2>
         <Plate className="space-y-3 px-6 py-5">
           <p className="ink-soft text-sm">
-            Satu tautan untuk semua meja, berlaku terus tanpa batas waktu. Tautan ini hanya membuka menu dan
-            mengirim pesanan — tidak bisa melihat stok, harga modal, atau dashboard.
+            {t(
+              "Satu tautan untuk semua meja, berlaku terus tanpa batas waktu. Tautan ini hanya membuka menu dan mengirim pesanan — tidak bisa melihat stok, harga modal, atau dashboard.",
+              "One link for every table, valid indefinitely. It only shows the menu and submits orders — guests cannot see stock, cost prices, or the dashboard."
+            )}
           </p>
           {menuLink ? (
             <div className="space-y-3">
               <CopyField value={menuLink} />
               {menuQr && (
                 <div className="flex flex-wrap items-center gap-4">
-                  <img src={menuQr} alt="Kode QR menu" className="h-40 w-40 rounded-2xl bg-white p-2" />
+                  <img src={menuQr} alt={t("Kode QR menu", "Menu QR code")} className="h-40 w-40 rounded-2xl bg-white p-2" />
                   <a href={menuQr} download="menu-qr.png" className="btn-quiet px-4 py-2 text-sm">
-                    Unduh QR (PNG)
+                    {t("Unduh QR (PNG)", "Download QR (PNG)")}
                   </a>
                 </div>
               )}
             </div>
           ) : (
             <button onClick={generateMenuLink} disabled={menuBusy} className="btn-accent px-5 py-2.5 text-sm">
-              {menuBusy ? "Membuat…" : "Buat tautan menu QR"}
+              {menuBusy ? t("Membuat…", "Creating…") : t("Buat tautan menu QR", "Generate QR menu link")}
             </button>
           )}
         </Plate>
@@ -902,10 +1028,12 @@ export default function SettingsPage() {
 
       {/* Stock template */}
       <section id="template">
-        <h2 className="mb-2 section-title">Template stok</h2>
+        <h2 className="mb-2 section-title">{t("Template stok", "Stock template")}</h2>
         <p className="ink-soft mb-3 max-w-lg text-sm">
-          Isi template Excel ini lalu kirim ke asisten WhatsApp untuk mengisi stok awal sekaligus.
-          Bisa juga langsung foto buku stok — nanti dibaca otomatis.
+          {t(
+            "Isi template Excel ini lalu kirim ke asisten WhatsApp untuk mengisi stok awal sekaligus. Bisa juga langsung foto buku stok — nanti dibaca otomatis.",
+            "Fill in this Excel template and send it to the WhatsApp assistant to import opening stock in bulk, or snap a photo of your stock sheet for automatic reading."
+          )}
         </p>
         <a
           href={`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"}/api/stock-template`}
@@ -920,23 +1048,25 @@ export default function SettingsPage() {
                 const url = URL.createObjectURL(blob);
                 const link = document.createElement("a");
                 link.href = url;
-                link.download = "template-stok.xlsx";
+                link.download = isEn ? "stock-template.xlsx" : "template-stok.xlsx";
                 link.click();
                 URL.revokeObjectURL(url);
               });
           }}
           className="btn-quiet inline-flex px-4 py-2.5 text-sm"
         >
-          <IconDownload className="h-4 w-4" /> Unduh template-stok.xlsx
+          <IconDownload className="h-4 w-4" /> {t("Unduh template-stok.xlsx", "Download stock-template.xlsx")}
         </a>
       </section>
 
       {/* Catalogue import (M4-T6) */}
       <section id="impor">
-        <h2 className="mb-2 section-title">Impor katalog</h2>
+        <h2 className="mb-2 section-title">{t("Impor katalog", "Catalog import")}</h2>
         <p className="ink-soft mb-3 max-w-lg text-sm">
-          Satu berkas Excel untuk barang, ukuran (varian), pilihan tambahan, satuan, konversi, dan resep.
-          Semua baris diperiksa dulu — kalau ada yang salah, tidak ada yang disimpan dan setiap baris bermasalah disebutkan.
+          {t(
+            "Satu berkas Excel untuk barang, ukuran (varian), pilihan tambahan, satuan, konversi, dan resep. Semua baris diperiksa dulu — kalau ada yang salah, tidak ada yang disimpan dan setiap baris bermasalah disebutkan.",
+            "One Excel workbook for items, sizes (variants), modifiers, units, conversions, and recipes. Every row is validated first — if anything fails, nothing is saved and each issue is listed."
+          )}
         </p>
         <div className="flex flex-wrap items-center gap-3">
           <button
@@ -950,19 +1080,19 @@ export default function SettingsPage() {
                   const url = URL.createObjectURL(blob);
                   const link = document.createElement("a");
                   link.href = url;
-                  link.download = "template-katalog.xlsx";
+                  link.download = isEn ? "catalog-template.xlsx" : "template-katalog.xlsx";
                   link.click();
                   URL.revokeObjectURL(url);
                 });
             }}
             className="btn-quiet px-4 py-2.5 text-sm"
           >
-            <IconDownload className="h-4 w-4" /> Unduh template-katalog.xlsx
+            <IconDownload className="h-4 w-4" /> {t("Unduh template-katalog.xlsx", "Download catalog-template.xlsx")}
           </button>
           <label className="btn-accent cursor-pointer px-4 py-2.5 text-sm focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[color:var(--accent)]">
-            {importBusy ? "Memeriksa…" : (
+            {importBusy ? t("Memeriksa…", "Checking…") : (
               <>
-                <IconUpload className="h-4 w-4" /> Impor berkas Excel
+                <IconUpload className="h-4 w-4" /> {t("Impor berkas Excel", "Import Excel file")}
               </>
             )}
             <input
@@ -987,14 +1117,16 @@ export default function SettingsPage() {
 
       </div>
 
-      <Sheet open={pinFor !== null} onClose={() => setPinFor(null)} title={`Ganti PIN ${pinFor?.name ?? ""}`}>
+      <Sheet open={pinFor !== null} onClose={() => setPinFor(null)} title={t(`Ganti PIN ${pinFor?.name ?? ""}`, `Change PIN for ${pinFor?.name ?? ""}`)}>
         <div className="space-y-3">
           <p className="ink-soft text-sm">
-            PIN lama langsung berhenti berlaku. Yang sudah tercatat atas nama {pinFor?.name} tidak
-            berubah — PIN cuma kunci, bukan identitas.
+            {t(
+              `PIN lama langsung berhenti berlaku. Yang sudah tercatat atas nama ${pinFor?.name} tidak berubah — PIN cuma kunci, bukan identitas.`,
+              `The old PIN stops working immediately. Past records under ${pinFor?.name} stay unchanged — a PIN is only a key, not an identity.`
+            )}
           </p>
           <label className="block">
-            <span className="ink-soft mb-1.5 block text-[13px] font-medium">PIN baru (4 angka)</span>
+            <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("PIN baru (4 angka)", "New PIN (4 digits)")}</span>
             <input
               className="field tabular-nums"
               inputMode="numeric"
@@ -1009,25 +1141,25 @@ export default function SettingsPage() {
             disabled={pinBusy || pinDraft.length !== 4}
             className="btn-accent w-full py-3.5"
           >
-            {pinBusy ? "Menyimpan…" : "Simpan PIN baru"}
+            {pinBusy ? t("Menyimpan…", "Saving…") : t("Simpan PIN baru", "Save new PIN")}
           </button>
-          <FormHint missing={pinDraft.length !== 4 ? "PIN baru harus 4 angka" : null} />
+          <FormHint missing={pinDraft.length !== 4 ? t("PIN baru harus 4 angka", "New PIN must be 4 digits") : null} />
         </div>
       </Sheet>
 
-      <Sheet open={staffSheet} onClose={() => setStaffSheet(false)} title="Staf baru">
+      <Sheet open={staffSheet} onClose={() => setStaffSheet(false)} title={t("Staf baru", "New staff member")}>
         <div className="space-y-3">
           <label className="block">
-            <span className="ink-soft mb-1.5 block text-[13px] font-medium">Nama</span>
+            <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nama", "Name")}</span>
             <input
               className="field"
               value={staffDraft.name}
               onChange={(e) => setStaffDraft({ ...staffDraft, name: e.target.value })}
-              placeholder="cth. Sari" aria-required="true"
+              placeholder={t("cth. Sari", "e.g. Hannah")} aria-required="true"
             />
           </label>
           <label className="block">
-            <span className="ink-soft mb-1.5 block text-[13px] font-medium">PIN kasir (4 angka)</span>
+            <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("PIN kasir (4 angka)", "Cashier PIN (4 digits)")}</span>
             <input
               className="field tabular-nums"
               inputMode="numeric"
@@ -1038,14 +1170,14 @@ export default function SettingsPage() {
             />
           </label>
           <label className="block">
-            <span className="ink-soft mb-1.5 block text-[13px] font-medium">Peran</span>
+            <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Peran", "Role")}</span>
             <Select
               variant="field"
               allowEmpty={false}
-              ariaLabel="Peran"
+              ariaLabel={t("Peran", "Role")}
               options={[
-                { value: "staff", label: "Staf kasir — jual, tutup shift" },
-                { value: "manager", label: "Manajer — bisa setujui batal, refund & diskon" },
+                { value: "staff", label: t("Staf kasir — jual, tutup shift", "Cashier staff — sell, close shifts") },
+                { value: "manager", label: t("Manajer — bisa setujui batal, refund & diskon", "Manager — can approve voids, refunds & discounts") },
               ]}
               value={staffDraft.role}
               onChange={(value) => setStaffDraft({ ...staffDraft, role: value as "staff" | "manager" })}
@@ -1063,7 +1195,7 @@ export default function SettingsPage() {
             disabled={staffBusy || !staffDraft.name.trim() || staffDraft.pin.length !== 4}
             className="btn-accent w-full py-3.5"
           >
-            {staffBusy ? "Menyimpan…" : "Tambah staf"}
+            {staffBusy ? t("Menyimpan…", "Saving…") : t("Tambah staf", "Add staff")}
           </button>
           <FormHint missing={staffMissing} />
         </div>
@@ -1073,7 +1205,7 @@ export default function SettingsPage() {
 }
 
 
-const DETAIL_FIELDS: { key: "address" | "contact_phone" | "instagram" | "receipt_footer"; label: string; hint: string; max: number }[] = [
+const DETAIL_FIELDS_ID: { key: "address" | "contact_phone" | "instagram" | "receipt_footer"; label: string; hint: string; max: number }[] = [
   { key: "address", label: "Alamat", hint: "mis. Jl. Merdeka 12, Bandung", max: 120 },
   { key: "contact_phone", label: "Nomor telepon / WhatsApp", hint: "mis. 0811-2233-4455", max: 40 },
   { key: "instagram", label: "Instagram", hint: "mis. @namakafe", max: 60 },
@@ -1081,9 +1213,17 @@ const DETAIL_FIELDS: { key: "address" | "contact_phone" | "instagram" | "receipt
   { key: "receipt_footer", label: "Catatan di bawah struk (opsional)", hint: "mis. WiFi: Poernama · sandi: kopienak", max: 200 },
 ];
 
+const DETAIL_FIELDS_EN: { key: "address" | "contact_phone" | "instagram" | "receipt_footer"; label: string; hint: string; max: number }[] = [
+  { key: "address", label: "Address", hint: "e.g. 12 Merdeka Street, Bandung", max: 120 },
+  { key: "contact_phone", label: "Phone / WhatsApp number", hint: "e.g. 0811-2233-4455", max: 40 },
+  { key: "instagram", label: "Instagram", hint: "e.g. @sunbrewcafe", max: 60 },
+  { key: "receipt_footer", label: "Receipt footer note (optional)", hint: "e.g. WiFi: Sunbrew · pass: freshbeans", max: 200 },
+];
+
 // wa-gw-4: the WhatsApp assistant answers the owner's number and these, and
 // nobody else. Login codes and the nightly report still go to the owner only.
 function AssistantNumbers({ business, loading, onSaved }: { business: Business | null; loading: boolean; onSaved: () => void }) {
+  const { t } = useLang();
   const mutate = useOwnerMutation();
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -1100,7 +1240,7 @@ function AssistantNumbers({ business, loading, onSaved }: { business: Business |
       setPhone("");
       onSaved();
     } catch (e) {
-      setError(e instanceof ApiError ? e.detail : "Gagal menambah nomor — coba lagi ya.");
+      setError(e instanceof ApiError ? e.detail : t("Gagal menambah nomor — coba lagi ya.", "Could not add number — please try again."));
     } finally {
       setBusy(null);
     }
@@ -1113,7 +1253,7 @@ function AssistantNumbers({ business, loading, onSaved }: { business: Business |
       await mutate(`/api/business/owner-numbers/${number}`, undefined, "DELETE");
       onSaved();
     } catch (e) {
-      setError(e instanceof ApiError ? e.detail : "Gagal menghapus nomor — coba lagi ya.");
+      setError(e instanceof ApiError ? e.detail : t("Gagal menghapus nomor — coba lagi ya.", "Could not remove number — please try again."));
     } finally {
       setBusy(null);
     }
@@ -1122,11 +1262,12 @@ function AssistantNumbers({ business, loading, onSaved }: { business: Business |
   return (
     <section>
       <h2 className="mb-2 flex items-center gap-2 section-title">
-        WhatsApp asisten
-        <HelpTip title="Siapa yang dijawab asisten">
-          Asisten WhatsApp hanya menjawab nomor pemilik dan nomor yang kamu tambahkan di sini. Mereka bisa
-          memakai semua fitur asisten: tanya penjualan, stok, kirim foto nota. Kode masuk dan laporan malam
-          tetap hanya ke nomor pemilik. Nomor lain tidak dibalas sama sekali.
+        {t("WhatsApp asisten", "WhatsApp assistant")}
+        <HelpTip title={t("Siapa yang dijawab asisten", "Who the assistant answers")}>
+          {t(
+            "Asisten WhatsApp hanya menjawab nomor pemilik dan nomor yang kamu tambahkan di sini. Mereka bisa memakai semua fitur asisten: tanya penjualan, stok, kirim foto nota. Kode masuk dan laporan malam tetap hanya ke nomor pemilik. Nomor lain tidak dibalas sama sekali.",
+            "The WhatsApp assistant only answers the owner's number and numbers added here. They can use all assistant features: ask about sales, stock, or send receipt photos. Login codes and nightly summaries still go to the owner only."
+          )}
         </HelpTip>
       </h2>
       {loading && !business ? (
@@ -1136,7 +1277,7 @@ function AssistantNumbers({ business, loading, onSaved }: { business: Business |
           <ul className="group-body">
             <li className="list-row">
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold">Pemilik</p>
+                <p className="truncate text-sm font-semibold">{t("Pemilik", "Owner")}</p>
                 <p className="ink-faint text-xs">+{business?.owner_phone}</p>
               </div>
             </li>
@@ -1150,9 +1291,9 @@ function AssistantNumbers({ business, loading, onSaved }: { business: Business |
                   onClick={() => remove(n.phone)}
                   disabled={busy !== null}
                   className="chip-btn shrink-0 hover:!text-[color:var(--bad)]"
-                  aria-label={`Hapus nomor ${n.name}`}
+                  aria-label={t(`Hapus nomor ${n.name}`, `Remove number ${n.name}`)}
                 >
-                  {busy === n.phone ? "menghapus…" : "hapus"}
+                  {busy === n.phone ? t("menghapus…", "removing…") : t("hapus", "remove")}
                 </button>
               </li>
             ))}
@@ -1166,11 +1307,11 @@ function AssistantNumbers({ business, loading, onSaved }: { business: Business |
             }}
           >
             <label className="block">
-              <span className="ink-soft mb-1.5 block text-[13px] font-medium">Nama</span>
-              <input className="field" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} placeholder="mis. Firaz" />
+              <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nama", "Name")}</span>
+              <input className="field" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} placeholder={t("mis. Firaz", "e.g. Alex")} />
             </label>
             <label className="block">
-              <span className="ink-soft mb-1.5 block text-[13px] font-medium">Nomor WhatsApp</span>
+              <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nomor WhatsApp", "WhatsApp number")}</span>
               <input
                 className="field"
                 type="tel"
@@ -1179,7 +1320,7 @@ function AssistantNumbers({ business, loading, onSaved }: { business: Business |
                 value={phone}
                 maxLength={40}
                 onChange={(e) => setPhone(e.target.value)}
-                placeholder="0812… atau +60 12…"
+                placeholder={t("0812… atau +60 12…", "0812… or +60 12…")}
               />
             </label>
             <button
@@ -1187,7 +1328,7 @@ function AssistantNumbers({ business, loading, onSaved }: { business: Business |
               disabled={busy !== null || !name.trim() || !phone.trim()}
               className="btn-quiet px-3.5 py-2.5 text-sm"
             >
-              <IconPlus className="h-4 w-4" /> {busy === "add" ? "Menambah…" : "Tambah nomor"}
+              <IconPlus className="h-4 w-4" /> {busy === "add" ? t("Menambah…", "Adding…") : t("Tambah nomor", "Add number")}
             </button>
           </form>
           {error && <p className="px-5 pb-4 text-xs text-[color:var(--bad)]" role="alert">{error}</p>}
@@ -1199,17 +1340,22 @@ function AssistantNumbers({ business, loading, onSaved }: { business: Business |
 
 /** What is wrong with a receipt detail the owner has typed, or null. Empty is
  *  never an error: an empty detail is simply left off the receipt. */
-function detailProblem(key: string, raw: string): string | null {
+function detailProblem(key: string, raw: string, lang: Lang): string | null {
+  const en = lang === "en";
   const v = raw.trim();
   if (!v) return null;
   if (key === "contact_phone") {
     const digits = v.replace(/\D/g, "").length;
     if (!/^\+?[\d\s().-]+$/.test(v) || digits < 8 || digits > 15) {
-      return "Nomor telepon tidak valid — pakai angka saja, mis. 0811-2233-4455.";
+      return en
+        ? "Invalid phone number — use digits only, e.g. 0811-2233-4455."
+        : "Nomor telepon tidak valid — pakai angka saja, mis. 0811-2233-4455.";
     }
   }
   if (key === "instagram" && !/^@?[A-Za-z0-9._]{1,30}$/.test(v)) {
-    return "Instagram tidak valid — huruf, angka, titik atau garis bawah, mis. @namakafe.";
+    return en
+      ? "Invalid Instagram handle — letters, numbers, dots, or underscores, e.g. @sunbrewcafe."
+      : "Instagram tidak valid — huruf, angka, titik atau garis bawah, mis. @namakafe.";
   }
   return null;
 }
@@ -1218,6 +1364,8 @@ function detailProblem(key: string, raw: string): string | null {
  *  (till-5a). A new café starts with all three empty, the example is a grey
  *  placeholder, and an empty one is left off the receipt. */
 function ReceiptDetails({ business, loading, onSaved }: { business: Business | null; loading: boolean; onSaved: () => void }) {
+  const { lang, isEn, t } = useLang();
+  const detailFields = isEn ? DETAIL_FIELDS_EN : DETAIL_FIELDS_ID;
   const mutate = useOwnerMutation();
   const [draft, setDraft] = useState<Record<string, string> | null>(null);
   const [busy, setBusy] = useState(false);
@@ -1230,10 +1378,10 @@ function ReceiptDetails({ business, loading, onSaved }: { business: Business | n
   };
   // The receipt needs an address and a number; Instagram is a bonus.
   const missing = [
-    !current.address.trim() && "alamat",
-    !current.contact_phone.trim() && "nomor telepon",
+    !current.address.trim() && t("alamat", "address"),
+    !current.contact_phone.trim() && t("nomor telepon", "phone number"),
   ].filter(Boolean);
-  const problems = DETAIL_FIELDS.map((f) => [f.key, detailProblem(f.key, current[f.key])] as const);
+  const problems = detailFields.map((f) => [f.key, detailProblem(f.key, current[f.key], lang)] as const);
   const hasProblem = problems.some(([, p]) => p);
 
   async function save() {
@@ -1249,7 +1397,7 @@ function ReceiptDetails({ business, loading, onSaved }: { business: Business | n
       setDraft(null);
       onSaved();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Gagal menyimpan — coba lagi.");
+      setError(e instanceof Error ? e.message : t("Gagal menyimpan — coba lagi.", "Could not save — please try again."));
     } finally {
       setBusy(false);
     }
@@ -1258,10 +1406,12 @@ function ReceiptDetails({ business, loading, onSaved }: { business: Business | n
   return (
     <section>
       <h2 className="mb-2 flex items-center gap-2 section-title">
-        Data di struk
-        <HelpTip title="Data di struk">
-          Dicetak di bawah nama usaha pada setiap struk pelanggan, dan tampil di struk digital. Kosongkan yang tidak
-          ingin dicetak.
+        {t("Data di struk", "Receipt details")}
+        <HelpTip title={t("Data di struk", "Receipt details")}>
+          {t(
+            "Dicetak di bawah nama usaha pada setiap struk pelanggan, dan tampil di struk digital. Kosongkan yang tidak ingin dicetak.",
+            "Printed below the business name on every customer receipt and shown on digital receipts. Leave any field blank to omit it."
+          )}
         </HelpTip>
       </h2>
       {loading ? (
@@ -1270,7 +1420,9 @@ function ReceiptDetails({ business, loading, onSaved }: { business: Business | n
         <Plate className="space-y-3 px-6 py-5">
           {missing.length > 0 && (
             <p className="surface-inset ink-soft rounded-2xl px-4 py-3 text-sm" role="status">
-              Isi {missing.join(" dan ")} sebelum struk pertama dicetak — yang kosong tidak dicetak.
+              {isEn
+                ? `Fill in ${missing.join(" and ")} before printing your first receipt — blank fields are omitted.`
+                : `Isi ${missing.join(" dan ")} sebelum struk pertama dicetak — yang kosong tidak dicetak.`}
             </p>
           )}
           {/* till-12: the signage lettering at the top of every receipt */}
@@ -1287,24 +1439,28 @@ function ReceiptDetails({ business, loading, onSaved }: { business: Business | n
                   await mutate("/api/business", { receipt_logo: e.target.checked }, "PATCH");
                   onSaved();
                 } catch (err) {
-                  setError(err instanceof Error ? err.message : "Gagal menyimpan — coba lagi.");
+                  setError(err instanceof Error ? err.message : t("Gagal menyimpan — coba lagi.", "Could not save — please try again."));
                 } finally {
                   setBusy(false);
                 }
               }}
             />
             <span className="min-w-0 flex-1">
-              <span className="block text-sm font-medium">Cetak logo di atas struk</span>
+              <span className="block text-sm font-medium">{t("Cetak logo di atas struk", "Print logo at top of receipt")}</span>
               <span className="ink-faint block text-xs">
-                Huruf papan nama Poernama, dicetak hitam-putih selebar dua pertiga kertas. Tidak dicentang: nama usaha
-                dalam huruf biasa.
+                {t(
+                  "Huruf papan nama Poernama, dicetak hitam-putih selebar dua pertiga kertas. Tidak dicentang: nama usaha dalam huruf biasa.",
+                  "Prints the shop wordmark in black and white across two-thirds of the paper width. Unchecked: prints the business name in plain text."
+                )}
               </span>
-              <span className="mt-2 block w-48 rounded-lg bg-white px-3 py-2 text-black ring-1 ring-[color:var(--border)]">
-                <Wordmark className="w-full" title="Pratinjau logo struk" />
-              </span>
+              {(!business?.name || business.name === "Poernama") && (
+                <span className="mt-2 block w-48 rounded-lg bg-white px-3 py-2 text-black ring-1 ring-[color:var(--border)]">
+                  <Wordmark className="w-full" title={t("Pratinjau logo struk", "Receipt logo preview")} />
+                </span>
+              )}
             </span>
           </label>
-          {DETAIL_FIELDS.map((f) => {
+          {detailFields.map((f) => {
             const problem = problems.find(([k]) => k === f.key)?.[1] ?? null;
             return (
               <label key={f.key} className="block">
@@ -1329,7 +1485,7 @@ function ReceiptDetails({ business, loading, onSaved }: { business: Business | n
           {error && <p className="notice notice-bad">{error}</p>}
           {draft && (
             <button onClick={save} disabled={busy || hasProblem} className="btn-accent px-5 py-2.5 text-sm">
-              {busy ? "Menyimpan…" : "Simpan data struk"}
+              {busy ? t("Menyimpan…", "Saving…") : t("Simpan data struk", "Save receipt details")}
             </button>
           )}
           <label className="hairline-t flex items-start gap-3 pt-3">
@@ -1345,17 +1501,21 @@ function ReceiptDetails({ business, loading, onSaved }: { business: Business | n
                   await mutate("/api/business", { receipt_mode: e.target.checked ? "ask" : "always" }, "PATCH");
                   onSaved();
                 } catch (err) {
-                  setError(err instanceof Error ? err.message : "Gagal menyimpan — coba lagi.");
+                  setError(err instanceof Error ? err.message : t("Gagal menyimpan — coba lagi.", "Could not save — please try again."));
                 } finally {
                   setBusy(false);
                 }
               }}
             />
             <span>
-              <span className="block text-sm font-medium">Tanya dulu sebelum mencetak struk pelanggan</span>
+              <span className="block text-sm font-medium">
+                {t("Tanya dulu sebelum mencetak struk pelanggan", "Ask before printing customer receipt")}
+              </span>
               <span className="ink-faint block text-xs">
-                Setelah bayar, kasir memilih Kertas, QR, WhatsApp, atau Tidak perlu. Slip dapur dan bar tetap selalu
-                dicetak. Menghemat kertas struk; setiap pilihan tercatat.
+                {t(
+                  "Setelah bayar, kasir memilih Kertas, QR, WhatsApp, atau Tidak perlu. Slip dapur dan bar tetap selalu dicetak. Menghemat kertas struk; setiap pilihan tercatat.",
+                  "After payment, the cashier chooses Paper, QR, WhatsApp, or None. Kitchen and bar tickets always print. Saves paper and logs every choice."
+                )}
               </span>
             </span>
           </label>

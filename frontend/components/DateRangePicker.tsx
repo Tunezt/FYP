@@ -3,26 +3,17 @@
 import { useEffect, useRef, useState } from "react";
 import { IconCalendar, IconChevronLeft, IconChevronRight } from "@/components/icons";
 import { Portal } from "@/components/ui";
+import { useLang } from "@/lib/i18n";
 
-/** A date range picked on one calendar, with the span drawn as one band.
- *
- * The native date input shows `mm/dd/yyyy` in the browser's own locale and
- * opens the OS calendar — American order in an Indonesian café, and two
- * separate widgets for what is really one question ("which days?").
- *
- * One click sets the start, the second sets the end; clicking again starts
- * over. Between them the days are tinted and the ends are capped, so the
- * range reads as a single continuous band rather than two circled dates.
- * Today is always marked, even in another month, so "how far back is this?"
- * never needs counting.
- *
- * Values are `YYYY-MM-DD` strings in the business's own days — no timezone
- * conversion happens here, because the backend already means business days. */
-
-const DAY_NAMES = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
-const MONTHS = [
+const DAY_NAMES_ID = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
+const DAY_NAMES_EN = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS_ID = [
   "Januari", "Februari", "Maret", "April", "Mei", "Juni",
   "Juli", "Agustus", "September", "Oktober", "November", "Desember",
+];
+const MONTHS_EN = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
 ];
 
 const iso = (d: Date) =>
@@ -31,9 +22,9 @@ const parse = (s: string) => {
   const [y, m, d] = s.split("-").map(Number);
   return new Date(y, (m ?? 1) - 1, d ?? 1);
 };
-const short = (s: string) => {
+const short = (s: string, months: string[]) => {
   const d = parse(s);
-  return `${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)}`;
+  return `${d.getDate()} ${months[d.getMonth()].slice(0, 3)}`;
 };
 
 export function DateRangePicker({
@@ -58,6 +49,9 @@ export function DateRangePicker({
    *  tomorrow. Later days show but cannot be chosen. */
   max?: string;
 }) {
+  const { isEn, t } = useLang();
+  const dayNames = isEn ? DAY_NAMES_EN : DAY_NAMES_ID;
+  const months = isEn ? MONTHS_EN : MONTHS_ID;
   const [open, setOpen] = useState(false);
   const [month, setMonth] = useState(() => {
     const base = since ? parse(since) : new Date();
@@ -144,15 +138,15 @@ export function DateRangePicker({
     setOpen(false);
   };
 
-  const empty = placeholder ?? (single ? "Pilih tanggal" : "Semua tanggal");
+  const empty = placeholder ?? (single ? t("Pilih tanggal", "Select date") : t("Semua tanggal", "All dates"));
   const label = single
     ? since
-      ? `${parse(since).getDate()} ${MONTHS[parse(since).getMonth()]} ${parse(since).getFullYear()}`
+      ? `${parse(since).getDate()} ${months[parse(since).getMonth()]} ${parse(since).getFullYear()}`
       : empty
     : since && until
-      ? `${short(since)} – ${short(until)}`
+      ? `${short(since, months)} – ${short(until, months)}`
       : since
-        ? `${short(since)} – …`
+        ? `${short(since, months)} – …`
         : empty;
 
   // Leading blanks so the 1st lands under its weekday.
@@ -196,25 +190,25 @@ export function DateRangePicker({
         <div
           ref={panelRef}
           role="dialog"
-          aria-label="Pilih rentang tanggal"
+          aria-label={t("Pilih rentang tanggal", "Choose date range")}
           className="popover-panel max-h-none p-3"
           style={{ left: pos.left, top: pos.top, width: PANEL_W }}
         >
           <div className="mb-2 flex items-center justify-between">
             <button
               type="button"
-              aria-label="Bulan sebelumnya"
+              aria-label={t("Bulan sebelumnya", "Previous month")}
               onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1))}
               className="icon-btn"
             >
               <IconChevronLeft className="h-4 w-4" aria-hidden />
             </button>
             <p className="text-sm font-bold">
-              {MONTHS[month.getMonth()]} {month.getFullYear()}
+              {months[month.getMonth()]} {month.getFullYear()}
             </p>
             <button
               type="button"
-              aria-label="Bulan berikutnya"
+              aria-label={t("Bulan berikutnya", "Next month")}
               onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1))}
               className="icon-btn"
             >
@@ -223,7 +217,7 @@ export function DateRangePicker({
           </div>
 
           <div className="grid grid-cols-7 gap-y-0.5">
-            {DAY_NAMES.map((d) => (
+            {dayNames.map((d) => (
               <span key={d} className="ink-faint pb-1 text-center text-[0.68rem] font-semibold">
                 {d}
               </span>
@@ -257,15 +251,15 @@ export function DateRangePicker({
 
           <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t pt-3" style={{ borderColor: "var(--hairline)" }}>
             <button type="button" className="chip-btn" onClick={() => preset(1)}>
-              Hari ini
+              {t("Hari ini", "Today")}
             </button>
             {!single && (
               <>
                 <button type="button" className="chip-btn" onClick={() => preset(7)}>
-                  7 hari
+                  {t("7 hari", "7 days")}
                 </button>
                 <button type="button" className="chip-btn" onClick={() => preset(30)}>
-                  30 hari
+                  {t("30 hari", "30 days")}
                 </button>
               </>
             )}
@@ -279,7 +273,7 @@ export function DateRangePicker({
                   setOpen(false);
                 }}
               >
-                Hapus
+                {t("Hapus", "Clear")}
               </button>
             )}
           </div>

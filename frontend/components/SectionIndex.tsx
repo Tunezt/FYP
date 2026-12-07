@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { SlideIndicator } from "@/components/motion";
+import { useLang } from "@/lib/i18n";
 
 export type IndexEntry = { id: string; label: string };
 
@@ -95,6 +96,7 @@ export function useHashLanding() {
  * (SettingsSubnav). It follows the reading: the section in view is the one
  * marked (one pill that travels), and a tap goes straight there. */
 export function SectionIndex({ entries }: { entries: IndexEntry[] }) {
+  const { t } = useLang();
   const { current, go } = useSectionSpy(entries);
   const rowRef = useRef<HTMLDivElement>(null);
 
@@ -108,7 +110,7 @@ export function SectionIndex({ entries }: { entries: IndexEntry[] }) {
   }, [current]);
 
   return (
-    <nav aria-label="Isi halaman">
+    <nav aria-label={t("Isi halaman", "Page sections")}>
       <div ref={rowRef} className="chip-row has-slide flex gap-1.5 overflow-x-auto">
         <SlideIndicator className="index-chip-mark" watch={current} />
         {entries.map((e) => (

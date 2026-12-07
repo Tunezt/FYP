@@ -16,17 +16,22 @@
 import { useEffect, useState } from "react";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { timeLabel } from "@/lib/dates";
+import { useLang, type Lang } from "@/lib/i18n";
 import type { PinLockoutRow } from "@/lib/types";
 import { HelpTip } from "@/components/HelpTip";
 import { Plate, Skeleton } from "@/components/ui";
 
-const SCOPE_LABEL: Record<string, string> = {
+const SCOPE_LABEL_ID: Record<string, string> = {
   pos_login: "PIN kasir",
   pos_device: "Perangkat kasir",
   manager_pin: "PIN manajer",
 };
+const SCOPE_LABEL_EN: Record<string, string> = {
+  pos_login: "Cashier PIN",
+  pos_device: "POS device",
+  manager_pin: "Manager PIN",
+};
 
-/** Counts down without a second request: the server said when it ends. */
 function useNow(active: boolean) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -37,14 +42,17 @@ function useNow(active: boolean) {
   return now;
 }
 
-function waitLabel(until: string, now: number): string {
+function waitLabel(until: string, now: number, lang: Lang): string {
   const seconds = Math.max(0, Math.ceil((new Date(until).getTime() - now) / 1000));
-  if (seconds === 0) return "selesai";
-  if (seconds < 60) return `${seconds} detik lagi`;
-  return `${Math.ceil(seconds / 60)} menit lagi`;
+  if (seconds === 0) return lang === "en" ? "done" : "selesai";
+  if (seconds < 60) return lang === "en" ? `${seconds}s left` : `${seconds} detik lagi`;
+  const mins = Math.ceil(seconds / 60);
+  return lang === "en" ? `${mins} min left` : `${mins} menit lagi`;
 }
 
 export function PinLockouts({ tz }: { tz?: string }) {
+  const { lang, isEn, t } = useLang();
+  const scopeLabel = isEn ? SCOPE_LABEL_EN : SCOPE_LABEL_ID;
   const lockouts = useOwnerData<PinLockoutRow[]>("/api/pin-lockouts");
   const mutate = useOwnerMutation();
   const [clearing, setClearing] = useState<string | null>(null);
@@ -61,20 +69,17 @@ export function PinLockouts({ tz }: { tz?: string }) {
     }
   }
 
-  // Nothing being counted is the normal state, and an empty box every day
-  // trains the owner to stop looking at this part of the page.
   if (!lockouts.loading && rows.length === 0) return null;
 
   return (
     <section>
       <h2 className="mb-3 flex items-center gap-2 section-title">
-        Percobaan PIN
-        <HelpTip title="Kenapa ada daftar ini">
-          Kalau PIN salah berkali-kali, kasir diminta menunggu sebentar sebelum boleh mencoba lagi —
-          30 detik, lalu 2 menit, lalu 15 menit. Ini supaya PIN 4 angka tidak bisa ditebak satu per
-          satu oleh orang yang memegang tablet seharian. Kasir tetap bisa jualan; yang ditahan cuma
-          percobaan PIN-nya. Kalau memang cuma lupa, buka blokirnya di sini. Kalau yang muncul
-          adalah PIN manajer atau nama yang tidak kamu duga, tanyakan hari itu juga.
+        {t("Percobaan PIN", "PIN attempts")}
+        <HelpTip title={t("Kenapa ada daftar ini", "Why this list exists")}>
+          {t(
+            "Kalau PIN salah berkali-kali, kasir diminta menunggu sebentar sebelum boleh mencoba lagi — 30 detik, lalu 2 menit, lalu 15 menit. Ini supaya PIN 4 angka tidak bisa ditebak satu per satu oleh orang yang memegang tablet seharian. Kasir tetap bisa jualan; yang ditahan cuma percobaan PIN-nya. Kalau memang cuma lupa, buka blokirnya di sini. Kalau yang muncul adalah PIN manajer atau nama yang tidak kamu duga, tanyakan hari itu juga.",
+            "Repeated wrong PINs trigger a short cooldown — 30 seconds, then 2 minutes, then 15 minutes — so a 4-digit PIN cannot be guessed on the counter tablet. Staff can still sell; only PIN retries pause. If someone simply forgot, unblock them here. If you see unexpected manager PIN attempts, check in right away."
+          )}
         </HelpTip>
       </h2>
       {lockouts.loading && !lockouts.data ? (
@@ -87,13 +92,14 @@ export function PinLockouts({ tz }: { tz?: string }) {
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-semibold">
                     {row.who}
-                    <span className="ink-faint font-normal"> · {SCOPE_LABEL[row.scope] ?? row.scope}</span>
+                    <span className="ink-faint font-normal"> · {scopeLabel[row.scope] ?? row.scope}</span>
                   </p>
                   <p className="ink-faint text-xs">
-                    {row.failures}× salah · terakhir {timeLabel(new Date(row.last_failed_at), tz)}
+                    {row.failures}× {t("salah", "failed")} · {t("terakhir", "last")}{" "}
+                    {timeLabel(new Date(row.last_failed_at), tz, lang)}
                     {row.locked_now && row.locked_until
-                      ? ` · tunggu ${waitLabel(row.locked_until, now)}`
-                      : " · belum ditahan"}
+                      ? ` · ${t("tunggu", "wait")} ${waitLabel(row.locked_until, now, lang)}`
+                      : ` · ${t("belum ditahan", "not locked")}`}
                   </p>
                 </div>
                 <button
@@ -101,7 +107,7 @@ export function PinLockouts({ tz }: { tz?: string }) {
                   disabled={clearing === row.id}
                   className="btn-quiet shrink-0 px-3 py-1.5 text-xs"
                 >
-                  {clearing === row.id ? "…" : "Buka blokir"}
+                  {clearing === row.id ? "…" : t("Buka blokir", "Unblock")}
                 </button>
               </li>
             ))}

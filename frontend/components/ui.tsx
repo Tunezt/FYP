@@ -3,6 +3,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { categorize, type ItemCategory } from "@/lib/itemCategory";
+import { useLang } from "@/lib/i18n";
 import { Wordmark } from "@/components/Wordmark";
 import { SlideIndicator } from "@/components/motion";
 import {
@@ -296,7 +297,18 @@ export function AlertIcon({ type, severity }: { type: string; severity: string }
 }
 
 export function SeverityBadge({ severity }: { severity: string }) {
-  const label = severity === "high" ? "penting" : severity === "medium" ? "sedang" : "info";
+  const { isEn } = useLang();
+  const label = isEn
+    ? severity === "high"
+      ? "high"
+      : severity === "medium"
+        ? "medium"
+        : "info"
+    : severity === "high"
+      ? "penting"
+      : severity === "medium"
+        ? "sedang"
+        : "info";
   const cls = severity === "high" ? "pill-bad" : severity === "medium" ? "pill-warn" : "pill-quiet";
   return <span className={cls}>{label}</span>;
 }
@@ -338,24 +350,29 @@ export function Skeleton({ className = "" }: { className?: string }) {
  * connection never looks like an endless load. Offers an explicit retry. */
 export function ErrorState({
   onRetry,
-  title = "Gagal memuat data",
+  title,
   children,
 }: {
   onRetry: () => void;
   title?: string;
   children?: React.ReactNode;
 }) {
+  const { t } = useLang();
   return (
     <EmptyState
       icon={<IconAlert className="h-5 w-5" />}
-      title={title}
+      title={title ?? t("Gagal memuat data", "Failed to load data")}
       action={
         <button onClick={onRetry} className="btn-quiet px-4 py-2 text-sm">
-          Coba lagi
+          {t("Coba lagi", "Try again")}
         </button>
       }
     >
-      {children ?? "Sambungan ke server sedang bermasalah. Coba lagi sebentar ya."}
+      {children ??
+        t(
+          "Sambungan ke server sedang bermasalah. Coba lagi sebentar ya.",
+          "Having trouble reaching the server. Please try again in a moment."
+        )}
     </EmptyState>
   );
 }
@@ -519,7 +536,7 @@ export function Sheet({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Tutup"
+              aria-label="Close"
               className="icon-btn rounded-full bg-[color:var(--row-hover)]"
             >
               <IconClose className="h-4 w-4" />
@@ -535,6 +552,7 @@ export function Sheet({
 }
 
 export function CopyField({ value }: { value: string }) {
+  const { t } = useLang();
   const [copied, setCopied] = useState(false);
   return (
     <button
@@ -550,10 +568,10 @@ export function CopyField({ value }: { value: string }) {
       <span className="flex shrink-0 items-center gap-1 text-xs font-semibold text-[color:var(--accent)]">
         {copied ? (
           <>
-            <IconCheck className="h-3.5 w-3.5" /> tersalin
+            <IconCheck className="h-3.5 w-3.5" /> {t("tersalin", "copied")}
           </>
         ) : (
-          "salin"
+          t("salin", "copy")
         )}
       </span>
     </button>
@@ -561,10 +579,8 @@ export function CopyField({ value }: { value: string }) {
 }
 
 /** A rupiah amount typed as digits and shown grouped while it is typed
- * ("150000" reads "150.000"), so a zero too many or too few is seen before it
- * is saved, not after. `value` and `onValue` carry the bare digits, the way
- * every caller already stores them. The caret stays where the typing is, and
- * Backspace over a group dot removes the digit before it. */
+ * ("150000" reads "150.000" in ID or "150,000" in EN). `value` and `onValue`
+ * carry the bare digits. */
 export function MoneyInput({
   value,
   onValue,
@@ -576,10 +592,12 @@ export function MoneyInput({
   onValue: (digits: string) => void;
   maxDigits?: number;
 }) {
+  const { isEn } = useLang();
+  const sep = isEn ? "," : ".";
   const ref = useRef<HTMLInputElement>(null);
   const caret = useRef<number | null>(null);
   const clean = value.replace(/\D/g, "");
-  const shown = clean ? Number(clean).toLocaleString("id-ID") : "";
+  const shown = clean ? Number(clean).toLocaleString(isEn ? "en-US" : "id-ID") : "";
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -608,8 +626,8 @@ export function MoneyInput({
         const el = e.currentTarget;
         const at = el.selectionStart ?? 0;
         if (el.selectionEnd === at) {
-          if (e.key === "Backspace" && at > 0 && shown[at - 1] === ".") el.setSelectionRange(at - 1, at - 1);
-          if (e.key === "Delete" && shown[at] === ".") el.setSelectionRange(at + 1, at + 1);
+          if (e.key === "Backspace" && at > 0 && shown[at - 1] === sep) el.setSelectionRange(at - 1, at - 1);
+          if (e.key === "Delete" && shown[at] === sep) el.setSelectionRange(at + 1, at + 1);
         }
         rest.onKeyDown?.(e);
       }}
@@ -663,19 +681,33 @@ export function TimeField({
   );
 }
 
-/** The brand mark: the Poernama wordmark at one of three set widths. It takes
- * the surrounding text colour, so it is ink on porcelain and porcelain on the
- * ink shell without separate artwork. */
+/** The brand mark: the Poernama signage wordmark for Poernama, or a clean
+ * typographic business mark for any other business name (such as English demos). */
 export function BrandMark({
   size = "md",
   lit = false,
   className = "",
+  name,
+  showWordmark,
 }: {
   size?: "sm" | "md" | "lg";
   /** The illuminated sign treatment — only on the charcoal shell. */
   lit?: boolean;
   className?: string;
+  name?: string | null;
+  showWordmark?: boolean | null;
 }) {
+  const customBusiness = !!name && showWordmark !== true && name.trim().toLowerCase() !== "poernama";
+  if (customBusiness) {
+    const textSize = size === "sm" ? "text-[1.25rem]" : size === "lg" ? "text-[1.875rem]" : "text-[1.45rem]";
+    return (
+      <span
+        className={`display-voice inline-block truncate font-semibold tracking-[-0.025em] leading-none ${textSize} ${className}`}
+      >
+        {name}
+      </span>
+    );
+  }
   const width = size === "sm" ? "w-[176px]" : size === "lg" ? "w-[232px]" : "w-[184px]";
   return <Wordmark className={`${width} ${lit ? "wordmark-lit" : ""} ${className}`} />;
 }

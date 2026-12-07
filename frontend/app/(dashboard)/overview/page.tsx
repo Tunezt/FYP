@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useOwnerData } from "@/lib/hooks";
 import { formatQty } from "@/lib/format";
+import { useLang, type Lang } from "@/lib/i18n";
 import { runsOutBeforeDelivery, type AlertRow, type InventoryItem, type Overview, type PnlMonth, type StaffMember, type TrendPoint } from "@/lib/types";
 import { AlertIcon, EmptyState, ErrorState, Glass, ItemIcon, RowChevron, Segmented, SeverityBadge, Skeleton } from "@/components/ui";
 import {
@@ -23,26 +24,33 @@ import { StatCard } from "@/components/StatCard";
 import { Figure, MoonPhase } from "@/components/motion";
 import { TrendChart } from "@/components/charts";
 
-/** Reporting period for the "Tren penjualan" pane — the segmented control in
- * that pane's header, beside the chart it drives. */
-const PERIODS = [
-  // p2-2: these are rolling windows ending today, not calendar weeks or months
-  // (the WhatsApp bot's "minggu ini" is the calendar week, Sen-Min), so they say so.
+const PERIODS_ID = [
   { value: "today", label: "Hari Ini", days: 1, prior: "kemarin" },
   { value: "week", label: "7 Hari", days: 7, prior: "7 hari sebelumnya" },
   { value: "month", label: "30 Hari", days: 30, prior: "30 hari sebelumnya" },
   { value: "year", label: "365 Hari", days: 365, prior: "365 hari sebelumnya" },
 ] as const;
-type PeriodValue = (typeof PERIODS)[number]["value"];
+const PERIODS_EN = [
+  { value: "today", label: "Today", days: 1, prior: "yesterday" },
+  { value: "week", label: "7 Days", days: 7, prior: "previous 7 days" },
+  { value: "month", label: "30 Days", days: 30, prior: "previous 30 days" },
+  { value: "year", label: "365 Days", days: 365, prior: "previous 365 days" },
+] as const;
+type PeriodValue = (typeof PERIODS_ID)[number]["value"];
 
-function stockPill(item: InventoryItem): { text: string; cls: string } {
+function stockPill(item: InventoryItem, lang: Lang): { text: string; cls: string } {
   const stock = Number(item.current_stock);
   if (stock <= 0) return { text: `0 ${item.unit}`, cls: "pill-bad" };
-  return { text: `${formatQty(stock)} ${item.unit}`, cls: "pill-warn" };
+  return { text: `${formatQty(stock, lang)} ${item.unit}`, cls: "pill-warn" };
 }
 
-function greeting(): string {
+function greeting(lang: Lang): string {
   const h = new Date().getHours();
+  if (lang === "en") {
+    if (h < 12) return "Good morning";
+    if (h < 18) return "Good afternoon";
+    return "Good evening";
+  }
   if (h < 11) return "Selamat pagi";
   if (h < 15) return "Selamat siang";
   if (h < 19) return "Selamat sore";
@@ -52,25 +60,19 @@ function greeting(): string {
 const pane = (i: number) => ({ ["--i" as string]: i }) as React.CSSProperties;
 
 export default function OverviewPage() {
+  const { lang, isEn, t } = useLang();
+  const periods = isEn ? PERIODS_EN : PERIODS_ID;
   const [period, setPeriod] = useState<PeriodValue>("week");
-  // All fetches fire in parallel on mount — no waterfall. Trend fetches twice
-  // the visible window so "vs periode sebelumnya" is computable client-side.
   const overview = useOwnerData<Overview>("/api/overview");
-  const asked = PERIODS.find((p) => p.value === period) ?? PERIODS[0];
+  const asked = periods.find((p) => p.value === period) ?? periods[0];
   const trend = useOwnerData<TrendPoint[]>(`/api/sales-trend?days=${asked.days * 2}`);
-  // The period the trend data on screen belongs to, read off the data itself
-  // (it holds twice the period's days). While another period loads, the old
-  // one stays up under its own name: a figure is never shown under the name
-  // of a period it was not counted for.
   const periodDef =
-    PERIODS.find((p) => trend.data && p.days * 2 === trend.data.length) ?? asked;
+    periods.find((p) => trend.data && p.days * 2 === trend.data.length) ?? asked;
   const shownPeriod = periodDef.value;
   const window = periodDef.days;
   const trendStale = trend.loading && trend.data !== null;
-  // The fortnight under today's figure: fixed, whatever period the chart shows.
   const fortnight = useOwnerData<TrendPoint[]>("/api/sales-trend?days=14");
   const items = useOwnerData<InventoryItem[]>("/api/items");
-  // Same window as the Peringatan page, so the count in the heading matches it.
   const alerts = useOwnerData<AlertRow[]>("/api/alerts?limit=100");
   const pnl = useOwnerData<PnlMonth[]>("/api/pnl?months=6");
   const staff = useOwnerData<StaffMember[]>("/auth/staff");
@@ -83,7 +85,6 @@ export default function OverviewPage() {
   const visibleTotal = visible.reduce((s, p) => s + p.revenue, 0);
   const previousTotal = previous.reduce((s, p) => s + p.revenue, 0);
   const trendDelta = previousTotal > 0 ? ((visibleTotal - previousTotal) / previousTotal) * 100 : null;
-  // A single day can't draw an area path — show the number without a chart.
   const chartReady = visible.length >= 2;
 
   const months = pnl.data ?? [];
@@ -109,7 +110,6 @@ export default function OverviewPage() {
     pnl.reload();
   };
 
-  // Primary fetch failed with nothing to show — a dead connection, not a load.
   if (overview.error && !overview.data) {
     return (
       <div className="animate-fade-up">
@@ -127,7 +127,7 @@ export default function OverviewPage() {
       <header className="pane-in flex flex-wrap items-end justify-between gap-x-8 gap-y-4" style={pane(0)}>
         <div className="min-w-0">
           <h1 className="page-title">
-            {greeting()}
+            {greeting(lang)}
             {ownerName ? `, ${ownerName}` : ""}
           </h1>
           <OperationalSummary
@@ -139,57 +139,60 @@ export default function OverviewPage() {
         </div>
         <p className="ink-soft flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
           <span className="inline-flex items-center gap-2 tabular-nums">
-            {/* Poernama is the full moon: tonight's real phase keeps the date company. */}
             <MoonPhase date={new Date()} className="text-[15px] text-[color:var(--ink)]" />
-            {new Date().toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "long" })}
+            {new Date().toLocaleDateString(isEn ? "en-GB" : "id-ID", { weekday: "long", day: "numeric", month: "long" })}
           </span>
           <span
             className="inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-[13px] font-medium"
             style={{ background: "var(--good-bg)", color: "var(--good)" }}
           >
             <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden />
-            Asisten WhatsApp aktif
+            {t("Asisten WhatsApp aktif", "WhatsApp assistant active")}
           </span>
         </p>
       </header>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-6 xl:grid-cols-12 xl:gap-5">
-        {/* Key figures — one surface, three statements */}
         <div className="pane-in md:col-span-6 xl:col-span-12" style={pane(1)} data-tour="today">
           {o ? (
             <div className="glass-card grid divide-y divide-[color:var(--hairline)] lg:grid-cols-3 lg:divide-x lg:divide-y-0">
               <StatCard
                 label={
                   <>
-                    Penjualan hari ini <span className="ink-faint font-normal">· sebelum pajak</span>
+                    {t("Penjualan hari ini", "Today's sales")}{" "}
+                    <span className="ink-faint font-normal">· {t("sebelum pajak", "before tax")}</span>
                   </>
                 }
                 help={
-                  <HelpTip title="Penjualan hari ini">
-                    Semua transaksi dari layar kasir sejak tengah malam, sebelum pajak (PB1). Riwayat
-                    transaksi di halaman Penjualan menampilkan yang dibayar pelanggan, sudah termasuk
-                    pajak, jadi angkanya bisa lebih besar. Pembandingnya penjualan kemarin sampai jam
-                    yang sama, jadi angkanya adil di jam berapa pun dibuka.
+                  <HelpTip title={t("Penjualan hari ini", "Today's sales")}>
+                    {t(
+                      "Semua transaksi dari layar kasir sejak tengah malam, sebelum pajak (PB1). Riwayat transaksi di halaman Penjualan menampilkan yang dibayar pelanggan, sudah termasuk pajak, jadi angkanya bisa lebih besar. Pembandingnya penjualan kemarin sampai jam yang sama, jadi angkanya adil di jam berapa pun dibuka.",
+                      "All POS sales since the start of the business day, before tax. Transaction history on the Sales page shows tax-inclusive customer totals. Compared against yesterday up to the same hour for a fair comparison at any time of day."
+                    )}
                   </HelpTip>
                 }
                 value={<Figure value={o.today_revenue} />}
                 deltaPct={o.today_delta_pct}
-                deltaLabel="vs kemarin jam yang sama"
+                deltaLabel={t("vs kemarin jam yang sama", "vs same time yesterday")}
                 spark={days.map((d) => d.revenue)}
               />
               <StatCard
-                label="Stok menipis"
+                label={t("Stok menipis", "Low stock")}
                 help={
-                  <HelpTip title="Stok menipis">
-                    Barang di bawah batas minimum, yang habis dalam ±3 hari, atau yang habis
-                    sebelum kiriman berikutnya, kalau laju penjualan 14 hari terakhir bertahan.
+                  <HelpTip title={t("Stok menipis", "Low stock")}>
+                    {t(
+                      "Barang di bawah batas minimum, yang habis dalam ±3 hari, atau yang habis sebelum kiriman berikutnya, kalau laju penjualan 14 hari terakhir bertahan.",
+                      "Items below reorder threshold, running out within ~3 days, or projected to run out before the next supplier delivery based on 14-day usage."
+                    )}
                   </HelpTip>
                 }
                 value={
                   items.loading ? "…" : (
                     <>
                       <Figure value={atRisk.length} kind="plain" />{" "}
-                      <span className="ink-soft font-sans text-base font-medium tracking-normal">item</span>
+                      <span className="ink-soft font-sans text-base font-medium tracking-normal">
+                        {t("item", atRisk.length === 1 ? "item" : "items")}
+                      </span>
                     </>
                   )
                 }
@@ -198,23 +201,24 @@ export default function OverviewPage() {
                     href="/inventory"
                     className="inline-flex items-center gap-0.5 text-[13px] font-semibold text-[color:var(--accent)] hover:underline"
                   >
-                    Lihat detail <IconChevronRight className="h-3.5 w-3.5" />
+                    {t("Lihat detail", "View details")} <IconChevronRight className="h-3.5 w-3.5" />
                   </Link>
                 }
               />
               <div data-tour="month" className="min-w-0">
                 <StatCard
-                  label="Untung bulan ini"
+                  label={t("Untung bulan ini", "Profit this month")}
                   help={
-                    <HelpTip title="Untung bulan ini">
-                      Semua penjualan dikurangi pengeluaran yang tercatat (manual + dari foto
-                      nota). Dibandingkan dengan tanggal yang sama bulan lalu (misal 1-24 Nov
-                      lawan 1-24 Okt). Makin rajin catat, makin akurat.
+                    <HelpTip title={t("Untung bulan ini", "Profit this month")}>
+                      {t(
+                        "Semua penjualan dikurangi pengeluaran yang tercatat (manual + dari foto nota). Dibandingkan dengan tanggal yang sama bulan lalu (misal 1-24 Nov lawan 1-24 Okt). Makin rajin catat, makin akurat.",
+                        "Total sales minus recorded expenses (manual entries and scanned supplier receipts), compared against the same calendar stretch of last month."
+                      )}
                     </HelpTip>
                   }
                   value={<Figure value={o.month_net} />}
                   deltaPct={o.month_net_delta_pct}
-                  deltaLabel="vs periode sama bulan lalu"
+                  deltaLabel={t("vs periode sama bulan lalu", "vs same days last month")}
                   spark={months.map((m) => m.net)}
                 />
               </div>
@@ -224,11 +228,10 @@ export default function OverviewPage() {
           )}
         </div>
 
-        {/* Sales trend */}
         <Glass className="pane-in flex flex-col overflow-hidden md:col-span-6 xl:col-span-8" style={pane(4)}>
           <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 px-5 pt-5 md:px-6 md:pt-6 lg:flex-nowrap">
             <div className="min-w-0 flex-1">
-              <h2 className="section-title">Tren penjualan</h2>
+              <h2 className="section-title">{t("Tren penjualan", "Sales trend")}</h2>
               {trend.data ? (
                 <div className="refetch mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1" data-stale={trendStale}>
                   <p className="figure text-[2rem] md:text-[2.375rem]">
@@ -240,7 +243,7 @@ export default function OverviewPage() {
                 <Skeleton className="mt-2 h-10 w-52" />
               )}
             </div>
-            <Segmented options={[...PERIODS]} value={period} onChange={setPeriod} className="shrink-0 max-sm:w-full [&>button]:max-sm:px-1.5 [&>button]:max-sm:text-[13px]" />
+            <Segmented options={[...periods]} value={period} onChange={setPeriod} className="shrink-0 max-sm:w-full [&>button]:max-sm:px-1.5 [&>button]:max-sm:text-[13px]" />
           </div>
           <div
             className={`refetch ${chartReady || !trend.data ? "mt-2 h-56 w-full shrink-0 md:h-72 xl:h-auto xl:min-h-[18rem] xl:flex-1" : "w-full"}`}
@@ -255,12 +258,20 @@ export default function OverviewPage() {
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium">
-                    {shownPeriod === "today" ? "Tren muncul mulai rentang 2 hari" : "Riwayat penjualan belum cukup"}
+                    {shownPeriod === "today"
+                      ? t("Tren muncul mulai rentang 2 hari", "Trend charts start at 2+ days")
+                      : t("Riwayat penjualan belum cukup", "Not enough sales history yet")}
                   </p>
                   <p className="ink-soft mt-0.5 text-[13px] leading-relaxed">
                     {shownPeriod === "today"
-                      ? "Angka hari ini sudah tercatat di atas. Grafik butuh setidaknya 2 hari untuk dibandingkan."
-                      : "Grafik muncul setelah ada penjualan di setidaknya 2 hari."}
+                      ? t(
+                          "Angka hari ini sudah tercatat di atas. Grafik butuh setidaknya 2 hari untuk dibandingkan.",
+                          "Today's total is shown above. The chart needs at least 2 days to plot a trend."
+                        )
+                      : t(
+                          "Grafik muncul setelah ada penjualan di setidaknya 2 hari.",
+                          "The chart appears once sales are recorded across at least 2 days."
+                        )}
                   </p>
                 </div>
                 {shownPeriod === "today" && (
@@ -269,36 +280,40 @@ export default function OverviewPage() {
                     onClick={() => setPeriod("week")}
                     className="btn-quiet shrink-0 px-4 py-2 text-sm"
                   >
-                    Lihat 7 hari
+                    {t("Lihat 7 hari", "View 7 days")}
                   </button>
                 )}
               </div>
             )}
-            {trend.data && chartReady && (
-              <TrendChart points={visible} />
-            )}
+            {trend.data && chartReady && <TrendChart points={visible} />}
           </div>
         </Glass>
 
-        {/* Low stock */}
         <Glass className="pane-in flex flex-col px-5 py-5 md:col-span-3 md:px-6 xl:col-span-4" style={pane(5)} data-tour="attention">
           <div className="mb-2 flex items-center justify-between gap-3">
-            <h2 className="section-title">Stok menipis</h2>
-            {atRisk.length > 0 && <span className="pill-warn tabular-nums">{atRisk.length} item</span>}
+            <h2 className="section-title">{t("Stok menipis", "Low stock")}</h2>
+            {atRisk.length > 0 && (
+              <span className="pill-warn tabular-nums">
+                {atRisk.length} {t("item", atRisk.length === 1 ? "item" : "items")}
+              </span>
+            )}
           </div>
           {items.loading && !items.data ? (
             <Skeleton className="mt-2 h-48" />
           ) : atRisk.length === 0 ? (
             <div className="flex flex-1 items-center justify-center">
-              <EmptyState icon={<IconLeaf className="h-5 w-5" />} title="Stok aman semua">
-                Tidak ada barang di bawah batas minimum. Sistem cek ulang tiap malam.
+              <EmptyState icon={<IconLeaf className="h-5 w-5" />} title={t("Stok aman semua", "All stock healthy")}>
+                {t(
+                  "Tidak ada barang di bawah batas minimum. Sistem cek ulang tiap malam.",
+                  "No items below reorder threshold. Checked automatically every night."
+                )}
               </EmptyState>
             </div>
           ) : (
             <>
               <ul>
                 {atRisk.slice(0, 5).map((item) => {
-                  const pill = stockPill(item);
+                  const pill = stockPill(item, lang);
                   return (
                     <li key={item.id}>
                       <Link href="/inventory" className="list-row list-row-action">
@@ -307,14 +322,17 @@ export default function OverviewPage() {
                           <p className="truncate text-sm font-medium">{item.name}</p>
                           <p className="ink-faint truncate text-xs">
                             {item.days_remaining !== null
-                              ? `±${item.days_remaining} hari lagi di laju sekarang`
-                              : "jarang terjual"}
+                              ? t(
+                                  `±${item.days_remaining} hari lagi di laju sekarang`,
+                                  `~${item.days_remaining} days left at current pace`
+                                )
+                              : t("jarang terjual", "low turnover")}
                           </p>
                         </div>
                         <div className="shrink-0 text-right">
                           <span className={pill.cls}>{pill.text}</span>
                           <p className="ink-faint mt-1 text-[11px] tabular-nums">
-                            Minimum {formatQty(item.reorder_threshold)} {item.unit}
+                            {t("Minimum", "Min.")} {formatQty(item.reorder_threshold, lang)} {item.unit}
                           </p>
                         </div>
                         <RowChevron />
@@ -324,19 +342,18 @@ export default function OverviewPage() {
                 })}
               </ul>
               <Link href="/inventory" className="btn-quiet mt-auto w-full px-4 py-2.5 text-sm">
-                Lihat semua stok
+                {t("Lihat semua stok", "View all inventory")}
               </Link>
             </>
           )}
         </Glass>
 
-        {/* Alerts */}
         <Glass className="pane-in flex flex-col px-5 py-5 md:col-span-3 md:px-6 xl:col-span-7" style={pane(6)}>
           <div className="mb-2 flex items-center justify-between gap-3">
-            <h2 className="section-title">Peringatan</h2>
+            <h2 className="section-title">{t("Peringatan", "Alerts")}</h2>
             {unacked.length > 0 && (
               <Link href="/alerts" className="text-[13px] font-semibold text-[color:var(--accent)] underline decoration-[color:var(--hairline-strong)] underline-offset-[3px] hover:decoration-[color:var(--ink)]">
-                Lihat semua ({unacked.length}
+                {t("Lihat semua", "View all")} ({unacked.length}
                 {(alerts.data?.length ?? 0) >= 100 ? "+" : ""})
               </Link>
             )}
@@ -345,9 +362,11 @@ export default function OverviewPage() {
             <Skeleton className="mt-2 h-40" />
           ) : unacked.length === 0 ? (
             <div className="flex flex-1 items-center justify-center">
-              <EmptyState icon={<IconBell className="h-5 w-5" />} title="Tidak ada peringatan">
-                Kalau ada penjualan yang aneh atau stok kritis, kabarnya muncul di sini dan di
-                WhatsApp.
+              <EmptyState icon={<IconBell className="h-5 w-5" />} title={t("Tidak ada peringatan", "No open alerts")}>
+                {t(
+                  "Kalau ada penjualan yang aneh atau stok kritis, kabarnya muncul di sini dan di WhatsApp.",
+                  "Unusual sales trends or critical stock warnings will appear here and on WhatsApp."
+                )}
               </EmptyState>
             </div>
           ) : (
@@ -358,7 +377,7 @@ export default function OverviewPage() {
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium leading-snug">{alert.message}</p>
                     <p className="ink-faint mt-0.5 text-xs">
-                      {new Date(alert.created_at).toLocaleDateString("id-ID", {
+                      {new Date(alert.created_at).toLocaleDateString(isEn ? "en-GB" : "id-ID", {
                         day: "numeric",
                         month: "short",
                       })}
@@ -371,16 +390,35 @@ export default function OverviewPage() {
           )}
         </Glass>
 
-        {/* Quick actions */}
         <nav
           className="pane-in grid grid-cols-2 gap-4 md:col-span-6 md:grid-cols-4 xl:col-span-5 xl:grid-cols-2 xl:gap-5"
           style={pane(7)}
-          aria-label="Aksi cepat"
+          aria-label={t("Aksi cepat", "Quick actions")}
         >
-          <QuickAction href="/inventory" icon={<IconPlus className="h-[18px] w-[18px]" />} label="Tambah barang" hint="Stok dan menu" />
-          <QuickAction href="/sales" icon={<IconChart className="h-[18px] w-[18px]" />} label="Lihat laporan" hint="Riwayat transaksi" />
-          <QuickAction href="/settings" icon={<IconGear className="h-[18px] w-[18px]" />} label="Tautan kasir" hint="Tablet dan staf" />
-          <QuickAction href="/alerts" icon={<IconBell className="h-[18px] w-[18px]" />} label="Peringatan" hint="Yang perlu ditindak" />
+          <QuickAction
+            href="/inventory"
+            icon={<IconPlus className="h-[18px] w-[18px]" />}
+            label={t("Tambah barang", "Add item")}
+            hint={t("Stok dan menu", "Stock & menu")}
+          />
+          <QuickAction
+            href="/sales"
+            icon={<IconChart className="h-[18px] w-[18px]" />}
+            label={t("Lihat laporan", "Sales report")}
+            hint={t("Riwayat transaksi", "Transaction history")}
+          />
+          <QuickAction
+            href="/settings"
+            icon={<IconGear className="h-[18px] w-[18px]" />}
+            label={t("Tautan kasir", "POS till link")}
+            hint={t("Tablet dan staf", "Tablet & staff")}
+          />
+          <QuickAction
+            href="/alerts"
+            icon={<IconBell className="h-[18px] w-[18px]" />}
+            label={t("Peringatan", "Alerts")}
+            hint={t("Yang perlu ditindak", "Needs attention")}
+          />
         </nav>
       </div>
     </div>
@@ -388,7 +426,9 @@ export default function OverviewPage() {
 }
 
 function Delta({ pct, label, empty }: { pct: number | null; label: string; empty?: string }) {
+  const { isEn } = useLang();
   if (pct === null) return empty ? <p className="ink-faint text-[13px]">{empty}</p> : null;
+  const formatted = isEn ? Math.abs(pct).toFixed(1) : Math.abs(pct).toFixed(1).replace(".", ",");
   return (
     <p className="flex items-center gap-1.5 text-[13px]">
       <span
@@ -397,7 +437,7 @@ function Delta({ pct, label, empty }: { pct: number | null; label: string; empty
         }`}
       >
         {pct >= 0 ? <IconArrowUp className="h-3 w-3" /> : <IconArrowDown className="h-3 w-3" />}
-        {Math.abs(pct).toFixed(1).replace(".", ",")}%
+        {formatted}%
       </span>
       <span className="ink-faint">{label}</span>
     </p>
@@ -419,9 +459,6 @@ function QuickAction({ href, icon, label, hint }: { href: string; icon: React.Re
   );
 }
 
-/** One sentence under the greeting: what needs the owner today, each part a
- * link to where it is handled. Counts come straight from the same data as the
- * panes below; zero reads as a calm fact, not an empty slot. */
 function OperationalSummary({
   loading,
   lowStock,
@@ -433,6 +470,7 @@ function OperationalSummary({
   openAlerts: number;
   alertsCapped: boolean;
 }) {
+  const { t } = useLang();
   if (loading) return <Skeleton className="mt-3 h-5 w-72 rounded-lg" />;
 
   const link =
@@ -448,10 +486,13 @@ function OperationalSummary({
         />
         {lowStock > 0 ? (
           <Link href="/inventory" className={link}>
-            {lowStock} barang stok menipis
+            {t(
+              `${lowStock} barang stok menipis`,
+              `${lowStock} ${lowStock === 1 ? "item" : "items"} low on stock`
+            )}
           </Link>
         ) : (
-          <span>Stok aman</span>
+          <span>{t("Stok aman", "Stock healthy")}</span>
         )}
       </span>
       <span aria-hidden className="ink-faint hidden sm:inline">·</span>
@@ -464,10 +505,11 @@ function OperationalSummary({
         {openAlerts > 0 ? (
           <Link href="/alerts" className={link}>
             {openAlerts}
-            {alertsCapped ? "+" : ""} peringatan perlu ditindak
+            {alertsCapped ? "+" : ""}{" "}
+            {t("peringatan perlu ditindak", openAlerts === 1 ? "alert needs attention" : "alerts need attention")}
           </Link>
         ) : (
-          <span>Tidak ada peringatan baru</span>
+          <span>{t("Tidak ada peringatan baru", "No new alerts")}</span>
         )}
       </span>
     </p>

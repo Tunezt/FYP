@@ -1,18 +1,17 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useSectionSpy } from "@/components/SectionIndex";
-import { SETTINGS_GROUPS, SETTINGS_INDEX } from "@/lib/settings-sections";
+import { useLang } from "@/lib/i18n";
+import { settingsGroupsFor, settingsIndexFor } from "@/lib/settings-sections";
 
-/** The Pengaturan sections, nested under "Pengaturan" in the sidebar while
- * that page is open: grouped, follows the reading, a click scrolls there.
- * Only shown where the sidebar is full width (xl); narrower screens get the
- * chip row at the top of the page instead. */
 export function SettingsSubnav() {
-  const { current, go } = useSectionSpy(SETTINGS_INDEX);
+  const { lang, t } = useLang();
+  const groups = useMemo(() => settingsGroupsFor(lang), [lang]);
+  const index = useMemo(() => settingsIndexFor(lang), [lang]);
+  const { current, go } = useSectionSpy(index);
   const ref = useRef<HTMLElement>(null);
 
-  // The sidebar scrolls on a short screen: keep the marked section in view.
   useEffect(() => {
     const link = ref.current?.querySelector<HTMLElement>(`[data-id="${current}"]`);
     const box = link?.closest<HTMLElement>(".shell-scroll");
@@ -23,8 +22,6 @@ export function SettingsSubnav() {
     }
   }, [current]);
 
-  // On a short screen the list can sit below the fold when the page opens:
-  // bring it up, but never past the Pengaturan link it hangs from.
   useEffect(() => {
     const nav = ref.current;
     const box = nav?.closest<HTMLElement>(".shell-scroll");
@@ -35,8 +32,8 @@ export function SettingsSubnav() {
   }, []);
 
   return (
-    <nav ref={ref} aria-label="Bagian Pengaturan" className="subnav hidden xl:block">
-      {SETTINGS_GROUPS.map((g) => (
+    <nav ref={ref} aria-label={t("Bagian Pengaturan", "Settings sections")} className="subnav hidden xl:block">
+      {groups.map((g) => (
         <div key={g.label} role="group" aria-labelledby={`subnav-${g.label}`}>
           <p id={`subnav-${g.label}`} className="subnav-label">
             {g.label}

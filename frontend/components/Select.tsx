@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { IconCheck, IconChevronDown } from "@/components/icons";
 import { Portal } from "@/components/ui";
+import { useLang } from "@/lib/i18n";
 
 /** A dropdown that belongs to this interface.
  *
@@ -21,7 +22,7 @@ export function Select({
   options,
   value,
   onChange,
-  placeholder = "Semua",
+  placeholder,
   className = "",
   ariaLabel,
   variant = "control",
@@ -35,9 +36,11 @@ export function Select({
   ariaLabel?: string;
   /** "control" is the compact filter-bar size; "field" matches .field inside forms. */
   variant?: "control" | "field";
-  /** A filter offers "Semua"; a form field that must have an answer does not. */
+  /** A filter offers "Semua"/"All"; a form field that must have an answer does not. */
   allowEmpty?: boolean;
 }) {
+  const { t } = useLang();
+  const effectivePlaceholder = placeholder ?? t("Semua", "All");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const [pos, setPos] = useState<{ left: number; top: number; width: number; above: boolean } | null>(null);
@@ -46,7 +49,7 @@ export function Select({
   const typed = useRef({ text: "", at: 0 });
   const listId = useId();
 
-  const all: SelectOption[] = allowEmpty ? [{ value: "", label: placeholder }, ...options] : options;
+  const all: SelectOption[] = allowEmpty ? [{ value: "", label: effectivePlaceholder }, ...options] : options;
   const selectedIndex = Math.max(0, all.findIndex((o) => o.value === value));
   const current = all[selectedIndex] ?? all[0];
 

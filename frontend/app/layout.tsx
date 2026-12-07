@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, Outfit } from "next/font/google";
+import { LangProvider } from "@/lib/i18n";
 import "./globals.css";
 
 // Outfit is the voice of the product: geometric and light, lighter still as
@@ -42,7 +43,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
-      <body className="font-sans">{children}</body>
+      <body className="font-sans">
+        <LangProvider>{children}</LangProvider>
+      </body>
     </html>
   );
 }

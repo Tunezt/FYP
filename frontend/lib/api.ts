@@ -1,3 +1,5 @@
+import { translateApiError } from "@/lib/i18n";
+
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 export const OWNER_TOKEN_KEY = "wp_owner_token";
@@ -61,7 +63,7 @@ export async function api<T>(
     } catch {
       /* non-JSON error body */
     }
-    throw new ApiError(res.status, detail, res.headers.get("X-Open-Bill-Id"));
+    throw new ApiError(res.status, translateApiError(detail), res.headers.get("X-Open-Bill-Id"));
   }
   return res.json() as Promise<T>;
 }

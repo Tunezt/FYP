@@ -1,17 +1,18 @@
 "use client";
 
 import * as Popover from "@radix-ui/react-popover";
+import { useLang } from "@/lib/i18n";
 
-/** Contextual "?" affordance for non-obvious concepts (anomali, stock velocity,
- * perkiraan laba). Headless Radix popover styled to the float material — tap to
- * open, plain-language Indonesian explanation. */
+/** Contextual "?" affordance for non-obvious concepts (anomaly, stock velocity,
+ * estimated profit). Headless Radix popover styled to the float material. */
 export function HelpTip({ title, children }: { title: string; children: React.ReactNode }) {
+  const { isEn } = useLang();
   return (
     <Popover.Root>
       <Popover.Trigger asChild>
         <button
           type="button"
-          aria-label={`Apa itu ${title}?`}
+          aria-label={isEn ? `What is ${title}?` : `Apa itu ${title}?`}
           className="ink-faint inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold normal-case leading-none tracking-normal transition-colors hover:text-[color:var(--accent)] data-[state=open]:text-[color:var(--accent)]"
           style={{ boxShadow: "inset 0 0 0 1.25px currentColor" }}
         >

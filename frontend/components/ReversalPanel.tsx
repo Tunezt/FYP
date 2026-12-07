@@ -18,18 +18,26 @@ import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { FormHint, missingText } from "@/components/FormHint";
 import { formatQty, formatRupiah } from "@/lib/format";
 import { dayLabel, timeLabel } from "@/lib/dates";
+import { translateApiError, useLang } from "@/lib/i18n";
 import type { OrderRow, OrdersPage, Receipt, ReversalResult } from "@/lib/types";
 import { EmptyState, Glass, Skeleton } from "@/components/ui";
 import { IconChevronDown, IconReceipt, IconSearch } from "@/components/icons";
 import { ApiError } from "@/lib/api";
 
-const STATUS_LABEL: Record<string, string> = {
+const STATUS_LABEL_ID: Record<string, string> = {
   completed: "",
   voided: "dibatalkan",
   refunded: "dikembalikan",
 };
+const STATUS_LABEL_EN: Record<string, string> = {
+  completed: "",
+  voided: "voided",
+  refunded: "refunded",
+};
 
 export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number }) {
+  const { lang, isEn, t } = useLang();
+  const statusMap = isEn ? STATUS_LABEL_EN : STATUS_LABEL_ID;
   const [query, setQuery] = useState("");
   const [debounced, setDebounced] = useState("");
   const mutate = useOwnerMutation();
@@ -52,9 +60,6 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
 
-  // A null path means "fetch nothing", so the receipt loads only for the row the
-  // owner actually opened — and goes through the same hook as every other read,
-  // which is what keeps demo mode working here.
   const opened = useOwnerData<Receipt>(openId ? `/api/orders/${openId}/receipt` : null);
   const receipt = openId ? opened.data : null;
 
@@ -82,12 +87,18 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
       if (mode === "refund") body.restock = restock;
       const result = await mutate<ReversalResult>(`/api/orders/${receipt.order_id}/${mode}`, body);
       setDone(
-        `#${receipt.number} ${result.status === "voided" ? "dibatalkan" : "dikembalikan"} — ${formatRupiah(receipt.total)}`
+        `#${receipt.number} ${
+          result.status === "voided" ? t("dibatalkan", "voided") : t("dikembalikan", "refunded")
+        } — ${formatRupiah(receipt.total, lang)}`
       );
       reset();
       orders.reload();
     } catch (e) {
-      setError(e instanceof ApiError ? e.detail : "Gagal memproses — coba lagi.");
+      setError(
+        e instanceof ApiError
+          ? translateApiError(e.detail, lang)
+          : t("Gagal memproses — coba lagi.", "Failed to process — please try again.")
+      );
     } finally {
       setBusy(false);
     }
@@ -97,16 +108,15 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
 
   return (
     <section>
-      <h2 className="section-title">Batalkan atau kembalikan transaksi</h2>
+      <h2 className="section-title">{t("Batalkan atau kembalikan transaksi", "Void or refund a sale")}</h2>
       <p className="ink-soft mt-1 text-sm">
-        Untuk kesalahan yang baru ketahuan setelah shift ditutup. Kasir bisa membatalkan transaksi
-        hari ini sendiri dari layar kasir. Perlu PIN pemilik atau manajer, dan setiap persetujuan
-        tercatat di Keuangan.
+        {t(
+          "Untuk kesalahan yang baru ketahuan setelah shift ditutup. Kasir bisa membatalkan transaksi hari ini sendiri dari layar kasir. Perlu PIN pemilik atau manajer, dan setiap persetujuan tercatat di Keuangan.",
+          "For mistakes caught after the shift has closed. Cashiers can reverse today's sales from the POS till. Requires an owner or manager PIN, and every approval is logged under Finances."
+        )}
       </p>
 
-      {done && (
-        <p className="notice notice-good mt-3">{done}</p>
-      )}
+      {done && <p className="notice notice-good mt-3">{done}</p>}
 
       <Glass className="mt-4 px-5 pb-2 pt-4 md:px-6">
         <div className="relative">
@@ -116,22 +126,24 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Cari nomor struk, mis. A1B2C3D4"
-            aria-label="Cari nomor struk"
+            placeholder={t("Cari nomor struk, mis. A1B2C3D4", "Search receipt reference, e.g. A1B2C3D4")}
+            aria-label={t("Cari nomor struk", "Search receipt reference")}
           />
         </div>
 
         {orders.loading && !orders.data ? (
           <Skeleton className="my-3 h-32" />
         ) : rows.length === 0 ? (
-          <EmptyState icon={<IconReceipt className="h-5 w-5" />} title="Tidak ada transaksi">
-            {query ? "Nomor struk itu tidak ditemukan." : "Belum ada transaksi yang tercatat."}
+          <EmptyState icon={<IconReceipt className="h-5 w-5" />} title={t("Tidak ada transaksi", "No transactions")}>
+            {query
+              ? t("Nomor struk itu tidak ditemukan.", "No receipt found matching that reference.")
+              : t("Belum ada transaksi yang tercatat.", "No recorded transactions yet.")}
           </EmptyState>
         ) : (
           <ul className="mt-2">
             {rows.map((row) => {
               const isOpen = openId === row.id;
-              const label = STATUS_LABEL[row.status] ?? row.status;
+              const label = statusMap[row.status] ?? row.status;
               return (
                 <li key={row.id} className="hairline-t first:border-t-0">
                   <button
@@ -140,10 +152,8 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
                     className="list-row list-row-action border-b-0"
                   >
                     <span className="ink-faint w-20 shrink-0 text-xs">
-                      {/* The owner's list spans the whole history, so a bare time
-                          would be ambiguous: name the business day too (M15-T4). */}
-                      {dayLabel(new Date(row.sold_at), tz, dayStart)}
-                      <span className="block tabular-nums">{timeLabel(new Date(row.sold_at), tz)}</span>
+                      {dayLabel(new Date(row.sold_at), tz, dayStart, new Date(), lang)}
+                      <span className="block tabular-nums">{timeLabel(new Date(row.sold_at), tz, lang)}</span>
                     </span>
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium">
@@ -151,16 +161,14 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
                         {label && <span className="ink-faint font-normal"> · {label}</span>}
                       </p>
                       <p className="ink-faint text-xs">
-                        {row.line_count} item
+                        {row.line_count} {t("item", row.line_count === 1 ? "item" : "items")}
                         {row.staff_name ? ` · ${row.staff_name}` : ""}
                         {row.customer_name ? ` · ${row.customer_name}` : ""}
-                        {/* M15-T10: a slip somebody typed in reads differently
-                            from one the till timestamped itself. */}
-                        {row.entry_source === "manual_backdated" && " · dari nota kertas"}
+                        {row.entry_source === "manual_backdated" && t(" · dari nota kertas", " · from paper slip")}
                       </p>
                     </div>
                     <span className="shrink-0 text-sm font-semibold tabular-nums">
-                      {formatRupiah(row.total)}
+                      {formatRupiah(row.total, lang)}
                     </span>
                     <IconChevronDown
                       className={`row-chevron h-4 w-4 shrink-0 ${isOpen ? "rotate-180" : ""}`}
@@ -180,17 +188,20 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
                               .map((l, i) => (
                                 <li key={i} className="flex justify-between gap-3">
                                   <span className="min-w-0 truncate">
-                                    {formatQty(l.quantity)}× {l.name}
+                                    {formatQty(l.quantity, lang)}× {l.name}
                                     {l.size ? ` · ${l.size}` : ""}
                                   </span>
-                                  <span className="tabular-nums">{formatRupiah(l.line_total)}</span>
+                                  <span className="tabular-nums">{formatRupiah(l.line_total, lang)}</span>
                                 </li>
                               ))}
                           </ul>
 
                           {row.status !== "completed" ? (
                             <p className="ink-soft text-sm">
-                              Transaksi ini sudah {label} — tidak bisa dibalik lagi.
+                              {t(
+                                `Transaksi ini sudah ${label} — tidak bisa dibalik lagi.`,
+                                `This sale has already been ${label} — it cannot be reversed again.`
+                              )}
                             </p>
                           ) : (
                             <div className="space-y-3">
@@ -201,9 +212,9 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
                                   aria-pressed={mode === "void"}
                                   className="choice-card"
                                 >
-                                  Batalkan
+                                  {t("Batalkan", "Void")}
                                   <span className="ink-faint block text-xs font-normal">
-                                    transaksinya tidak pernah terjadi
+                                    {t("transaksinya tidak pernah terjadi", "sale entered by mistake")}
                                   </span>
                                 </button>
                                 <button
@@ -212,9 +223,9 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
                                   aria-pressed={mode === "refund"}
                                   className="choice-card"
                                 >
-                                  Kembalikan
+                                  {t("Kembalikan", "Refund")}
                                   <span className="ink-faint block text-xs font-normal">
-                                    uang dikembalikan ke pembeli
+                                    {t("uang dikembalikan ke pembeli", "money returned to customer")}
                                   </span>
                                 </button>
                               </div>
@@ -224,9 +235,12 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
                                   {mode === "refund" && (
                                     <label className="flex cursor-pointer items-center justify-between gap-3 text-sm">
                                       <span>
-                                        Barang kembali ke stok
+                                        {t("Barang kembali ke stok", "Return items to stock")}
                                         <span className="ink-faint block text-xs">
-                                          matikan kalau barangnya sudah terpakai, tumpah, atau dibuang
+                                          {t(
+                                            "matikan kalau barangnya sudah terpakai, tumpah, atau dibuang",
+                                            "turn off if the item was consumed, spilled, or discarded"
+                                          )}
                                         </span>
                                       </span>
                                       <input
@@ -238,17 +252,20 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
                                   )}
                                   <div className="grid gap-2 sm:grid-cols-2">
                                     <label className="block">
-                                      <span className="ink-soft mb-1.5 block text-[13px] font-medium">Alasan</span>
+                                      <span className="ink-soft mb-1.5 block text-[13px] font-medium">
+                                        {t("Alasan", "Reason")}
+                                      </span>
                                       <input
                                         className="field"
                                         value={note}
                                         onChange={(e) => setNote(e.target.value.slice(0, 200))}
-                                        placeholder="cth. salah pencet menu" aria-required="true"
+                                        placeholder={t("cth. salah pencet menu", "e.g. wrong item tapped")}
+                                        aria-required="true"
                                       />
                                     </label>
                                     <label className="block">
                                       <span className="ink-soft mb-1.5 block text-[13px] font-medium">
-                                        PIN pemilik / manajer
+                                        {t("PIN pemilik / manajer", "Owner / manager PIN")}
                                       </span>
                                       <input
                                         className="field tabular-nums"
@@ -256,7 +273,8 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
                                         inputMode="numeric"
                                         value={pin}
                                         onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                                        placeholder="••••" aria-required="true"
+                                        placeholder="••••"
+                                        aria-required="true"
                                       />
                                     </label>
                                   </div>
@@ -266,14 +284,24 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
                                     className="btn-accent px-5 py-2.5 text-sm"
                                   >
                                     {busy
-                                      ? "Memproses…"
+                                      ? t("Memproses…", "Processing…")
                                       : mode === "void"
-                                        ? `Batalkan #${receipt.number}`
-                                        : `Kembalikan ${formatRupiah(receipt.total)}`}
+                                        ? t(`Batalkan #${receipt.number}`, `Void #${receipt.number}`)
+                                        : t(
+                                            `Kembalikan ${formatRupiah(receipt.total, lang)}`,
+                                            `Refund ${formatRupiah(receipt.total, lang)}`
+                                          )}
                                   </button>
                                   <FormHint
                                     className="!text-left"
-                                    missing={missingText("Isi", [!note.trim() && "alasan", pin.length < 4 && "PIN pemilik atau manajer"])}
+                                    missing={missingText(
+                                      t("Isi", "Enter"),
+                                      [
+                                        !note.trim() && t("alasan", "a reason"),
+                                        pin.length < 4 && t("PIN pemilik atau manajer", "owner or manager PIN"),
+                                      ],
+                                      lang
+                                    )}
                                   />
                                 </>
                               )}

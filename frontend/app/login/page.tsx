@@ -8,11 +8,13 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, ApiError, OWNER_TOKEN_KEY } from "@/lib/api";
 import { demoAllowed, disableDemo, enableDemo } from "@/lib/demo";
+import { useLang } from "@/lib/i18n";
 
 // Owner login is phone + owner PIN only. The WhatsApp code needs a Meta
 // Authentication template, which Meta gates behind business verification
 // (docs/whatsapp-templates.md); `/auth/request-otp` still exists for when it does.
 export default function LoginPage() {
+  const { lang, isEn, setLang, t } = useLang();
   const router = useRouter();
   const [showDemo, setShowDemo] = useState(false);
   const [phone, setPhone] = useState("");
@@ -58,7 +60,10 @@ export default function LoginPage() {
         setError(e.detail);
       } else {
         setError(
-          "Tidak bisa terhubung ke server. Pastikan backend berjalan di http://localhost:8000."
+          t(
+            "Tidak bisa terhubung ke server. Pastikan backend berjalan di http://localhost:8000.",
+            "Could not connect to the server. Make sure the backend is running at http://localhost:8000."
+          )
         );
       }
     } finally {
@@ -73,7 +78,7 @@ export default function LoginPage() {
         {/* The sign. On a phone it is the wordmark above the form; from a
             laptop up it gets its own ink pane, lit, the way it hangs in the
             café. */}
-        <h1 className="sr-only">Masuk ke Poernama</h1>
+        <h1 className="sr-only">{t("Masuk ke Poernama", "Sign in")}</h1>
         <div className="flex justify-center pb-2 pt-4 lg:hidden">
           <BrandMark size="lg" className="travel-sign" />
         </div>
@@ -86,14 +91,37 @@ export default function LoginPage() {
           </div>
           <div className="shell-divider mb-7 h-px w-10" aria-hidden />
           <p className="display-voice max-w-[19rem] text-[1.375rem] font-normal leading-[1.3] tracking-[-0.01em] [text-wrap:balance]">
-            Kasir, stok dan pembukuan Poernama, di satu tempat.
+            {t(
+              "Kasir, stok dan pembukuan Poernama, di satu tempat.",
+              "POS, inventory, and bookkeeping in one place."
+            )}
           </p>
         </section>
 
         <div className="glass-card flex flex-col justify-center px-6 pb-6 pt-6 sm:px-8 sm:py-9">
-          <h2 className="page-title mb-6 hidden !text-[1.75rem] lg:block">Masuk</h2>
+          <div className="mb-6 flex items-center justify-between gap-2">
+            <h2 className="page-title hidden !text-[1.75rem] lg:block">{t("Masuk", "Sign in")}</h2>
+            <div className="segmented ml-auto grid grid-cols-2 gap-[2px]" role="group" aria-label={t("Bahasa", "Language")}>
+              <button
+                type="button"
+                onClick={() => setLang("id")}
+                aria-pressed={!isEn}
+                className="segmented-item px-2.5 py-1 text-xs"
+              >
+                ID
+              </button>
+              <button
+                type="button"
+                onClick={() => setLang("en")}
+                aria-pressed={isEn}
+                className="segmented-item px-2.5 py-1 text-xs"
+              >
+                EN
+              </button>
+            </div>
+          </div>
           <label className="block">
-            <span className="ink-soft mb-1.5 block text-[13px] font-medium">Nomor HP pemilik</span>
+            <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nomor HP pemilik", "Owner phone number")}</span>
             <input
               className="field tabular-nums"
               inputMode="tel"
@@ -105,7 +133,7 @@ export default function LoginPage() {
             />
           </label>
           <label ref={pinRef} className="mt-4 block">
-            <span className="ink-soft mb-1.5 block text-[13px] font-medium">PIN pemilik</span>
+            <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("PIN pemilik", "Owner PIN")}</span>
             <input
               className="field py-3 text-center text-2xl font-semibold tabular-nums tracking-[0.45em]"
               inputMode="numeric"
@@ -120,7 +148,10 @@ export default function LoginPage() {
           </label>
           {error === null && (
             <p className="ink-faint mt-2 text-xs">
-              PIN yang sama seperti di layar kasir. Salah beberapa kali, harus tunggu sebentar.
+              {t(
+                "PIN yang sama seperti di layar kasir. Salah beberapa kali, harus tunggu sebentar.",
+                "Same PIN used on the POS terminal. Multiple wrong attempts trigger a short cooldown."
+              )}
             </p>
           )}
           <button
@@ -130,15 +161,19 @@ export default function LoginPage() {
           >
             {busy ? (
               <>
-                <MoonSpinner /> Memeriksa…
+                <MoonSpinner /> {t("Memeriksa…", "Checking…")}
               </>
             ) : (
-              "Masuk"
+              t("Masuk", "Sign in")
             )}
           </button>
           {!busy && (
             <FormHint
-              missing={missingText("Isi", [phone.replace(/\D/g, "").length < 8 && "nomor HP", pin.length < 4 && "PIN (4 angka)"])}
+              missing={missingText(
+                t("Isi", "Enter"),
+                [phone.replace(/\D/g, "").length < 8 && t("nomor HP", "phone number"), pin.length < 4 && t("PIN (4 angka)", "4-digit PIN")],
+                lang
+              )}
             />
           )}
 
@@ -147,17 +182,22 @@ export default function LoginPage() {
           {showDemo && (
             <div className="hairline-t mt-5 pt-5">
               <button onClick={startDemo} className="btn-quiet w-full py-3 text-sm">
-                Lihat mode demo (tanpa database)
+                {t("Lihat mode demo (tanpa database)", "Open demo mode (no database)")}
               </button>
               <p className="ink-faint mt-2 text-center text-xs leading-relaxed">
-                Menampilkan dashboard dengan data contoh — untuk melihat tampilan saat database
-                belum terhubung.
+                {t(
+                  "Menampilkan dashboard dengan data contoh — untuk melihat tampilan saat database belum terhubung.",
+                  "Shows the dashboard with sample data — useful for previewing without a connected database."
+                )}
               </p>
             </div>
           )}
 
           <p className="ink-faint mt-6 text-center text-[13px] leading-relaxed">
-            Belum punya akun? Hubungi Poernama untuk didaftarkan.
+            {t(
+              "Belum punya akun? Hubungi Poernama untuk didaftarkan.",
+              "Need an account? Contact your administrator to get registered."
+            )}
           </p>
           <OperatorLine className="mt-2" />
         </div>

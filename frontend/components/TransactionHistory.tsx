@@ -2,36 +2,24 @@
 
 import { useState } from "react";
 import { useOwnerData } from "@/lib/hooks";
-import { daySubLabel, groupByDay, timeLabel } from "@/lib/dates";
+import { daySubLabel, groupByDay, isRecentDayLabel, timeLabel } from "@/lib/dates";
 import { formatQty, formatRupiah } from "@/lib/format";
+import { useLang, type Lang } from "@/lib/i18n";
 import type { OrderRow, OrdersPage, Receipt } from "@/lib/types";
 import { DayGroup, EmptyState, ErrorState, Glass, ItemIcon, Skeleton } from "@/components/ui";
 import { IconChevronDown, IconReceipt } from "@/components/icons";
 
-/** Riwayat transaksi — one row per receipt, opening to what was ordered.
- *
- * A sale is a receipt, not a line: "2× Croissant" on its own cannot be matched
- * against the paper slip in the owner's hand, and three lines of one bill read
- * as three sales. Each row is therefore one transaction — number, time,
- * cashier, item count, total — and clicking it fetches that receipt and shows
- * the items underneath.
- *
- * The lines are fetched only when a row is opened (the list is 40 rows; forty
- * receipts up front would be forty requests for something nobody asked to see)
- * and the endpoint is the same one the till printed from, so the owner is
- * never reading a different document from the cashier. */
-
-function statusChip(order: OrderRow) {
-  if (order.status === "voided") return { text: "dibatalkan", cls: "pill-bad" };
-  if (order.status === "refunded") return { text: "dikembalikan", cls: "pill-warn" };
+function statusChip(order: OrderRow, lang: Lang) {
+  if (order.status === "voided") return { text: lang === "en" ? "voided" : "dibatalkan", cls: "pill-bad" };
+  if (order.status === "refunded") return { text: lang === "en" ? "refunded" : "dikembalikan", cls: "pill-warn" };
   return null;
 }
 
 function TransactionRow({ order, tz }: { order: OrderRow; tz?: string }) {
+  const { lang, t } = useLang();
   const [open, setOpen] = useState(false);
-  // `null` path = no request: the receipt is loaded the first time it is opened.
   const receipt = useOwnerData<Receipt>(open ? `/api/orders/${order.id}/receipt` : null);
-  const chip = statusChip(order);
+  const chip = statusChip(order, lang);
 
   return (
     <li>
@@ -43,13 +31,15 @@ function TransactionRow({ order, tz }: { order: OrderRow; tz?: string }) {
         style={{ ["--row-inset" as string]: "4.25rem" }}
       >
         <span className="ink-faint w-11 shrink-0 text-[13px] tabular-nums">
-          {timeLabel(new Date(order.sold_at), tz)}
+          {timeLabel(new Date(order.sold_at), tz, lang)}
         </span>
         <div className="min-w-0 flex-1">
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
             {order.order_no ? (
               <>
-                <span className="tabular-nums">Pesanan {order.order_no}</span>
+                <span className="tabular-nums">
+                  {t("Pesanan", "Order")} {order.order_no}
+                </span>
                 <span className="ink-faint tabular-nums">#{order.number}</span>
               </>
             ) : (
@@ -57,12 +47,12 @@ function TransactionRow({ order, tz }: { order: OrderRow; tz?: string }) {
             )}
             {chip && <span className={chip.cls}>{chip.text}</span>}
             {order.entry_source === "manual_backdated" && (
-              <span className="pill-quiet">dari nota kertas</span>
+              <span className="pill-quiet">{t("dari nota kertas", "from paper slip")}</span>
             )}
           </p>
           <p className="ink-faint truncate text-xs">
-            {order.line_count} item
-            {order.staff_name ? ` · oleh ${order.staff_name}` : ""}
+            {order.line_count} {t("item", order.line_count === 1 ? "item" : "items")}
+            {order.staff_name ? ` · ${t("oleh", "by")} ${order.staff_name}` : ""}
             {order.customer_name ? ` · ${order.customer_name}` : ""}
           </p>
         </div>
@@ -71,7 +61,7 @@ function TransactionRow({ order, tz }: { order: OrderRow; tz?: string }) {
             order.status === "voided" ? "ink-faint line-through" : ""
           }`}
         >
-          {formatRupiah(order.total)}
+          {formatRupiah(order.total, lang)}
         </span>
         <IconChevronDown
           className={`row-chevron h-4 w-4 shrink-0 transition-transform duration-200 ${
@@ -86,9 +76,9 @@ function TransactionRow({ order, tz }: { order: OrderRow; tz?: string }) {
           {receipt.loading && <Skeleton className="h-16" />}
           {!receipt.loading && receipt.error && (
             <p className="ink-soft py-2 text-xs">
-              Gagal memuat isi struk.{" "}
+              {t("Gagal memuat isi struk.", "Failed to load receipt items.")}{" "}
               <button onClick={receipt.reload} className="font-semibold underline">
-                Coba lagi
+                {t("Coba lagi", "Try again")}
               </button>
             </p>
           )}
@@ -99,7 +89,7 @@ function TransactionRow({ order, tz }: { order: OrderRow; tz?: string }) {
                   <ItemIcon name={line.name} className="h-7 w-7 rounded-lg text-[10px]" />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm">
-                      {formatQty(line.quantity)}× {line.name}
+                      {formatQty(line.quantity, lang)}× {line.name}
                       {line.size ? ` · ${line.size}` : ""}
                     </p>
                     {line.modifiers.length > 0 && (
@@ -110,7 +100,7 @@ function TransactionRow({ order, tz }: { order: OrderRow; tz?: string }) {
                     {line.notes && <p className="ink-faint truncate text-xs">“{line.notes}”</p>}
                   </div>
                   <span className="ink-soft shrink-0 text-xs tabular-nums">
-                    {formatRupiah(line.line_total)}
+                    {formatRupiah(line.line_total, lang)}
                   </span>
                 </li>
               ))}
@@ -119,7 +109,7 @@ function TransactionRow({ order, tz }: { order: OrderRow; tz?: string }) {
                 style={{ borderColor: "var(--hairline)" }}
               >
                 <span>Total</span>
-                <span className="tabular-nums">{formatRupiah(receipt.data.total)}</span>
+                <span className="tabular-nums">{formatRupiah(receipt.data.total, lang)}</span>
               </li>
             </ul>
           )}
@@ -140,7 +130,6 @@ export function TransactionHistory({
   dayStart,
 }: {
   orders: OrderRow[];
-  /** Whole-day figures from the server; the loaded rows are only one page. */
   days?: OrdersPage["days"];
   loading: boolean;
   error: string | null;
@@ -149,12 +138,12 @@ export function TransactionHistory({
   tz?: string;
   dayStart: number;
 }) {
+  const { lang, t } = useLang();
   const [openDays, setOpenDays] = useState<Record<string, boolean>>({});
-  const groups = groupByDay(orders, (o) => new Date(o.sold_at), tz, dayStart);
-  const openByDefault = (label: string) => label === "Hari ini" || label === "Kemarin";
-  const isOpen = (key: string, label: string) => openDays[key] ?? openByDefault(label);
+  const groups = groupByDay(orders, (o) => new Date(o.sold_at), tz, dayStart, lang);
+  const isOpen = (key: string, label: string) => openDays[key] ?? isRecentDayLabel(label);
   const toggle = (key: string, label: string) =>
-    setOpenDays((o) => ({ ...o, [key]: !(o[key] ?? openByDefault(label)) }));
+    setOpenDays((o) => ({ ...o, [key]: !(o[key] ?? isRecentDayLabel(label)) }));
 
   if (loading) return <Skeleton className="mt-3 h-64" />;
   if (error && orders.length === 0) {
@@ -169,11 +158,18 @@ export function TransactionHistory({
       <Glass className="mt-3">
         <EmptyState
           icon={<IconReceipt className="h-5 w-5" />}
-          title={filtered ? "Tidak ada transaksi yang cocok" : "Belum ada transaksi"}
+          title={
+            filtered
+              ? t("Tidak ada transaksi yang cocok", "No matching transactions")
+              : t("Belum ada transaksi", "No transactions yet")
+          }
         >
           {filtered
-            ? "Coba ubah tanggal atau pilih kasir lain."
-            : "Transaksi dari layar kasir akan muncul di sini begitu staf mencatat penjualan pertama."}
+            ? t("Coba ubah tanggal atau pilih kasir lain.", "Try changing the dates or selecting another cashier.")
+            : t(
+                "Transaksi dari layar kasir akan muncul di sini begitu staf mencatat penjualan pertama.",
+                "Sales from the POS till will appear here as soon as staff ring up the first order."
+              )}
         </EmptyState>
       </Glass>
     );
@@ -182,8 +178,6 @@ export function TransactionHistory({
   return (
     <div className="mt-4">
       {groups.map((group) => {
-        // Voided bills stay in the list (nothing is deleted) but must not be
-        // counted into the day's takings.
         const whole = days?.[group.key];
         const dayCount = whole?.count ?? group.rows.length;
         const dayTotal =
@@ -194,12 +188,14 @@ export function TransactionHistory({
           <DayGroup
             key={group.key}
             label={group.label}
-            sub={daySubLabel(group.date, tz, dayStart)}
+            sub={daySubLabel(group.date, tz, dayStart, new Date(), lang)}
             meta={
               <>
-                <span className="ink-faint font-normal">{dayCount} transaksi</span>
+                <span className="ink-faint font-normal">
+                  {dayCount} {t("transaksi", dayCount === 1 ? "sale" : "sales")}
+                </span>
                 <span className="ink-faint mx-1.5" aria-hidden>·</span>
-                {formatRupiah(dayTotal)}
+                {formatRupiah(dayTotal, lang)}
               </>
             }
             open={isOpen(group.key, group.label)}

@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { useOwnerData } from "@/lib/hooks";
 import { formatRupiah } from "@/lib/format";
-import { dayLabel, daySubLabel, groupByDay, timeLabel } from "@/lib/dates";
+import { dayLabel, daySubLabel, groupByDay, isRecentDayLabel, timeLabel } from "@/lib/dates";
+import { useLang } from "@/lib/i18n";
 import type {
   ApprovalRow,
   Business,
@@ -18,7 +19,7 @@ import { DayGroup, EmptyState, ErrorState, Glass, Plate, Skeleton } from "@/comp
 import { HistoryFilters } from "@/components/HistoryFilters";
 import { HelpTip } from "@/components/HelpTip";
 import { IconCamera, IconChevronLeft, IconChevronRight, IconNote, IconPlus, IconReceipt, IconShield } from "@/components/icons";
-import { AddExpenseSheet, EXPENSE_CATEGORIES, NotaScanButton } from "@/components/ExpenseSheets";
+import { AddExpenseSheet, expenseCategoriesFor, expenseCategoryLabel, NotaScanButton } from "@/components/ExpenseSheets";
 import type { Photo } from "@/lib/photo";
 import { Figure } from "@/components/motion";
 import { PnlBars } from "@/components/charts";
@@ -29,11 +30,20 @@ const CASH_KIND_LABEL: Record<CashMovementRow["kind"], string> = {
   supplier_payment: "Bayar pemasok",
   bank_drop: "Setor bank",
 };
+const CASH_KIND_LABEL_EN: Record<CashMovementRow["kind"], string> = {
+  cash_in: "Cash in",
+  petty_cash: "Petty cash",
+  supplier_payment: "Supplier payment",
+  bank_drop: "Bank drop",
+};
 
 const APPROVAL_LABEL: Record<string, string> = { discount: "diskon", void: "batal", refund: "refund" };
+const APPROVAL_LABEL_EN: Record<string, string> = { discount: "discount", void: "void", refund: "refund" };
 const ROLE_LABEL: Record<string, string> = { owner: "pemilik", manager: "manajer", staff: "staf" };
+const ROLE_LABEL_EN: Record<string, string> = { owner: "owner", manager: "manager", staff: "staff" };
 
 export default function MoneyPage() {
+  const { lang, isEn, t } = useLang();
   const [expensePage, setExpensePage] = useState(1);
   const [category, setCategory] = useState("");
   const [since, setSince] = useState("");
@@ -76,16 +86,19 @@ export default function MoneyPage() {
   const expenseTotalPages = expenses.data
     ? Math.max(1, Math.ceil(expenses.data.total / expenses.data.page_size))
     : 1;
-  const expenseGroups = groupByDay(expenses.data?.rows ?? [], (e) => new Date(e.occurred_at), tz, dayStart);
-  const openByDefault = (label: string) => label === "Hari ini" || label === "Kemarin";
+  const expenseGroups = groupByDay(expenses.data?.rows ?? [], (e) => new Date(e.occurred_at), tz, dayStart, lang);
+  const openByDefault = (label: string) => isRecentDayLabel(label);
   const expenseDayOpen = (key: string, label: string) => openExpenseDays[key] ?? openByDefault(label);
   const toggleExpenseDay = (key: string, label: string) =>
     setOpenExpenseDays((o) => ({ ...o, [key]: !(o[key] ?? openByDefault(label)) }));
+  const cashKindLabel = isEn ? CASH_KIND_LABEL_EN : CASH_KIND_LABEL;
+  const approvalLabel = isEn ? APPROVAL_LABEL_EN : APPROVAL_LABEL;
+  const roleLabel = isEn ? ROLE_LABEL_EN : ROLE_LABEL;
 
   return (
     <div className="animate-fade-up space-y-7">
       <header className="flex flex-wrap items-end justify-between gap-3">
-        <h1 className="page-title">Keuangan</h1>
+        <h1 className="page-title">{t("Keuangan", "Finances")}</h1>
         <div className="flex flex-wrap gap-2">
           <button
             onClick={() => {
@@ -94,7 +107,7 @@ export default function MoneyPage() {
             }}
             className="btn-quiet px-4 py-2.5 text-sm"
           >
-            <IconPlus className="h-4 w-4" /> Tambah pengeluaran
+            <IconPlus className="h-4 w-4" /> {t("Tambah pengeluaran", "Add expense")}
           </button>
           <NotaScanButton
             onSaved={afterSave}
@@ -115,7 +128,7 @@ export default function MoneyPage() {
       <div className="grid gap-4 xl:grid-cols-12 xl:gap-5">
       {/* This month, on the page's one ink pane */}
       <section className="ink-card flex flex-col p-5 md:p-6 xl:col-span-4">
-        <h2 className="ink-soft text-sm font-medium">Untung bulan ini</h2>
+        <h2 className="ink-soft text-sm font-medium">{t("Untung bulan ini", "Profit this month")}</h2>
         {current ? (
           <>
             <p className="figure mt-4 text-[2.5rem] sm:text-[3rem] xl:text-[2.5rem] 2xl:text-[3rem]">
@@ -126,14 +139,14 @@ export default function MoneyPage() {
               <div className="flex items-baseline justify-between gap-3 py-2.5">
                 <dt className="ink-soft flex items-center gap-2">
                   <span className="h-2 w-2 rounded-full" style={{ background: "var(--glow)" }} aria-hidden />
-                  Masuk
+                  {t("Masuk", "Revenue")}
                 </dt>
                 <dd className="font-semibold tabular-nums">{formatRupiah(current.revenue)}</dd>
               </div>
               <div className="hairline-t flex items-baseline justify-between gap-3 py-2.5">
                 <dt className="ink-soft flex items-center gap-2">
                   <span className="h-2 w-2 rounded-full bg-white/40" aria-hidden />
-                  Keluar
+                  {t("Keluar", "Expenses")}
                 </dt>
                 <dd className="font-semibold tabular-nums">{formatRupiah(current.expenses)}</dd>
               </div>
@@ -151,21 +164,23 @@ export default function MoneyPage() {
       <Glass className="px-5 pb-5 pt-5 md:px-6 md:pt-6 xl:col-span-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="flex items-center gap-2 section-title">
-            Untung / rugi 6 bulan
-            <HelpTip title="Untung / rugi per bulan">
-              Batang gelap = penjualan; abu-abu = pengeluaran tercatat (manual + hasil foto nota). Angka
-              di bawah tiap bulan = selisihnya. Makin lengkap nota difoto, makin akurat.
+            {t("Untung / rugi 6 bulan", "6-month profit & loss")}
+            <HelpTip title={t("Untung / rugi per bulan", "Monthly profit & loss")}>
+              {t(
+                "Batang gelap = penjualan; abu-abu = pengeluaran tercatat (manual + hasil foto nota). Angka di bawah tiap bulan = selisihnya. Makin lengkap nota difoto, makin akurat.",
+                "Dark bars = sales; grey = recorded expenses (manual + receipt photos). Numbers below each month = net difference. The more receipts you scan, the sharper the picture."
+              )}
             </HelpTip>
           </h2>
           {/* Legend — identity never by color alone (labels beside marks) */}
           <div className="ink-soft flex items-center gap-4 text-xs font-medium">
             <span className="flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-full" style={{ background: "var(--chart-1)" }} />
-              Masuk
+              {t("Masuk", "Revenue")}
             </span>
             <span className="flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-full" style={{ background: "var(--chart-2)" }} />
-              Keluar
+              {t("Keluar", "Expenses")}
             </span>
           </div>
         </div>
@@ -183,11 +198,12 @@ export default function MoneyPage() {
           checked against, and the cash that moved through it. */}
       <section>
         <h2 className="flex items-center gap-2 section-title">
-          Shift &amp; kas laci
-          <HelpTip title="Kas seharusnya">
-            Modal awal + penjualan tunai − refund tunai + kas masuk − kas keluar. Selisihnya
-            (uang dihitung − kas seharusnya) langsung masuk pembukuan, jadi laporan untung/rugi
-            ikut menghitung kas yang hilang atau lebih.
+          {t("Shift & kas laci", "Shifts & cash drawer")}
+          <HelpTip title={t("Kas seharusnya", "Expected cash")}>
+            {t(
+              "Modal awal + penjualan tunai − refund tunai + kas masuk − kas keluar. Selisihnya (uang dihitung − kas seharusnya) langsung masuk pembukuan, jadi laporan untung/rugi ikut menghitung kas yang hilang atau lebih.",
+              "Opening float + cash sales − cash refunds + cash in − cash out. Any variance (counted − expected) posts straight to the ledger so profit & loss reflects missing or extra cash."
+            )}
           </HelpTip>
         </h2>
         {shifts.loading && !shifts.data ? (
@@ -198,9 +214,11 @@ export default function MoneyPage() {
           </Plate>
         ) : !shifts.data || shifts.data.length === 0 ? (
           <Plate className="mt-3">
-            <EmptyState icon={<IconReceipt className="h-5 w-5" />} title="Belum ada shift">
-              Kasir membuka shift dari kios POS dengan modal awal, lalu menghitung uang laci saat
-              tutup. Hasilnya muncul di sini.
+            <EmptyState icon={<IconReceipt className="h-5 w-5" />} title={t("Belum ada shift", "No shifts yet")}>
+              {t(
+                "Kasir membuka shift dari kios POS dengan modal awal, lalu menghitung uang laci saat tutup. Hasilnya muncul di sini.",
+                "Cashiers open a shift on the POS tablet with an opening float and count the drawer at close. Results appear here."
+              )}
             </EmptyState>
           </Plate>
         ) : (
@@ -214,58 +232,58 @@ export default function MoneyPage() {
                   <div className="flex items-baseline justify-between gap-3">
                     <p className="truncate text-sm font-semibold">{shift.staff_name}</p>
                     <p className="ink-faint shrink-0 text-xs">
-                      {dayLabel(new Date(shift.opened_at), tz, dayStart)} · {timeLabel(new Date(shift.opened_at), tz)}
-                      {shift.closed_at ? `–${timeLabel(new Date(shift.closed_at), tz)}` : ""}
+                      {dayLabel(new Date(shift.opened_at), tz, dayStart, new Date(), lang)} · {timeLabel(new Date(shift.opened_at), tz, lang)}
+                      {shift.closed_at ? `–${timeLabel(new Date(shift.closed_at), tz, lang)}` : ""}
                     </p>
                   </div>
                   <dl className="mt-3 space-y-1 text-sm">
                     <div className="flex justify-between">
-                      <dt className="ink-soft">Modal awal</dt>
+                      <dt className="ink-soft">{t("Modal awal", "Opening float")}</dt>
                       <dd className="tabular-nums">{formatRupiah(shift.opening_float)}</dd>
                     </div>
                     <div className="flex justify-between">
-                      <dt className="ink-soft">Penjualan tunai</dt>
+                      <dt className="ink-soft">{t("Penjualan tunai", "Cash sales")}</dt>
                       <dd className="tabular-nums">+ {formatRupiah(shift.cash_sales)}</dd>
                     </div>
                     {Number(shift.cash_refunds) > 0 && (
                       <div className="flex justify-between">
-                        <dt className="ink-soft">Refund tunai</dt>
+                        <dt className="ink-soft">{t("Refund tunai", "Cash refunds")}</dt>
                         <dd className="tabular-nums">− {formatRupiah(shift.cash_refunds)}</dd>
                       </div>
                     )}
                     {Number(shift.cash_in) > 0 && (
                       <div className="flex justify-between">
-                        <dt className="ink-soft">Kas masuk</dt>
+                        <dt className="ink-soft">{t("Kas masuk", "Cash in")}</dt>
                         <dd className="tabular-nums">+ {formatRupiah(shift.cash_in)}</dd>
                       </div>
                     )}
                     {Number(shift.cash_out) > 0 && (
                       <div className="flex justify-between">
-                        <dt className="ink-soft">Kas keluar</dt>
+                        <dt className="ink-soft">{t("Kas keluar", "Cash out")}</dt>
                         <dd className="tabular-nums">− {formatRupiah(shift.cash_out)}</dd>
                       </div>
                     )}
                     <div className="hairline-t flex justify-between pt-1">
-                      <dt className="font-medium">Kas seharusnya</dt>
+                      <dt className="font-medium">{t("Kas seharusnya", "Expected cash")}</dt>
                       <dd className="font-semibold tabular-nums">{formatRupiah(shift.expected_cash ?? 0)}</dd>
                     </div>
                     {open ? (
-                      <p className="ink-faint pt-1 text-xs">Masih buka — belum dihitung.</p>
+                      <p className="ink-faint pt-1 text-xs">{t("Masih buka — belum dihitung.", "Still open — not counted yet.")}</p>
                     ) : (
                       <>
                         <div className="flex justify-between">
-                          <dt className="ink-soft">Uang dihitung</dt>
+                          <dt className="ink-soft">{t("Uang dihitung", "Counted cash")}</dt>
                           <dd className="tabular-nums">{formatRupiah(shift.counted_cash ?? 0)}</dd>
                         </div>
                         <div className="flex justify-between">
-                          <dt className="font-medium">Selisih</dt>
+                          <dt className="font-medium">{t("Selisih", "Variance")}</dt>
                           <dd
                             className={`font-bold tabular-nums ${
                               variance < 0 ? "text-[color:var(--bad)]" : variance > 0 ? "text-[color:var(--warn)]" : "ink-soft"
                             }`}
                           >
                             {variance === 0
-                              ? "pas"
+                              ? t("pas", "exact")
                               : `${variance > 0 ? "+ " : "− "}${formatRupiah(Math.abs(variance))}`}
                           </dd>
                         </div>
@@ -278,7 +296,7 @@ export default function MoneyPage() {
                       {movements.map((m) => (
                         <li key={m.id} className="flex justify-between gap-2 text-xs">
                           <span className="ink-soft truncate">
-                            {CASH_KIND_LABEL[m.kind]}
+                            {cashKindLabel[m.kind]}
                             {m.supplier_name ? ` · ${m.supplier_name}` : ""} — {m.reason}
                           </span>
                           <span className="shrink-0 tabular-nums">
@@ -299,20 +317,23 @@ export default function MoneyPage() {
       {/* Manager overrides (M15-T7) — who authorised what, and for how much */}
       <section>
         <h2 className="flex items-center gap-2 section-title">
-          Otorisasi manajer
-          <HelpTip title="Kenapa ini dicatat">
-            Batal transaksi, refund dan diskon perlu PIN pemilik atau manajer. Setiap persetujuan
-            dicatat di sini: siapa yang menyetujui, peran dia saat itu, siapa yang minta, dan berapa
-            nilainya. Kalau ada yang tidak kamu kenali, tanyakan hari itu juga.
+          {t("Otorisasi manajer", "Manager overrides")}
+          <HelpTip title={t("Kenapa ini dicatat", "Why this is logged")}>
+            {t(
+              "Batal transaksi, refund dan diskon perlu PIN pemilik atau manajer. Setiap persetujuan dicatat di sini: siapa yang menyetujui, peran dia saat itu, siapa yang minta, dan berapa nilainya. Kalau ada yang tidak kamu kenali, tanyakan hari itu juga.",
+              "Voids, refunds, and discounts require an owner or manager PIN. Every approval is logged here: who approved, their role at the time, who requested it, and the amount. If anything looks unfamiliar, ask the same day."
+            )}
           </HelpTip>
         </h2>
         {approvals.loading && !approvals.data ? (
           <Skeleton className="mt-3 h-32" />
         ) : (approvals.data ?? []).length === 0 ? (
           <Plate className="mt-3">
-            <EmptyState icon={<IconShield className="h-5 w-5" />} title="Belum ada otorisasi">
-              Belum ada transaksi yang dibatalkan, direfund, atau didiskon dengan PIN. Kalau nanti
-              ada, semuanya muncul di sini.
+            <EmptyState icon={<IconShield className="h-5 w-5" />} title={t("Belum ada otorisasi", "No overrides yet")}>
+              {t(
+                "Belum ada transaksi yang dibatalkan, direfund, atau didiskon dengan PIN. Kalau nanti ada, semuanya muncul di sini.",
+                "No transactions have been voided, refunded, or discounted with a PIN yet. Any future approvals will appear here."
+              )}
             </EmptyState>
           </Plate>
         ) : (
@@ -320,18 +341,18 @@ export default function MoneyPage() {
             {(approvals.data ?? []).map((a) => (
               <li key={a.id} className="list-row" style={{ ["--row-inset" as string]: "5.25rem" }}>
                 <span
-                  className={`w-14 shrink-0 justify-center ${a.action === "discount" ? "pill-warn" : "pill-bad"}`}
+                  className={`w-16 shrink-0 justify-center ${a.action === "discount" ? "pill-warn" : "pill-bad"}`}
                 >
-                  {APPROVAL_LABEL[a.action]}
+                  {approvalLabel[a.action] ?? a.action}
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-semibold">
                     {a.approver_name}
-                    <span className="ink-faint font-normal"> ({ROLE_LABEL[a.approver_role] ?? a.approver_role})</span>
+                    <span className="ink-faint font-normal"> ({roleLabel[a.approver_role] ?? a.approver_role})</span>
                   </p>
                   <p className="ink-faint truncate text-xs">
-                    {a.requested_by_name ? `diminta ${a.requested_by_name} · ` : ""}
-                    {dayLabel(new Date(a.created_at), tz, dayStart)} {timeLabel(new Date(a.created_at), tz)}
+                    {a.requested_by_name ? t(`diminta ${a.requested_by_name} · `, `requested by ${a.requested_by_name} · `) : ""}
+                    {dayLabel(new Date(a.created_at), tz, dayStart, new Date(), lang)} {timeLabel(new Date(a.created_at), tz, lang)}
                     {a.note ? ` · “${a.note}”` : ""}
                   </p>
                 </div>
@@ -348,17 +369,17 @@ export default function MoneyPage() {
         {/* Expenses — day-grouped open rows */}
         <section className="lg:col-span-3">
           <h2 className="section-title">
-            Pengeluaran
+            {t("Pengeluaran", "Expenses")}
             {expensesFiltered && expenses.data && (
               <span className="ink-soft ml-2 text-sm font-medium tabular-nums">
-                {expenses.data.total} hasil
+                {t(`${expenses.data.total} hasil`, `${expenses.data.total} ${expenses.data.total === 1 ? "result" : "results"}`)}
               </span>
             )}
           </h2>
           <HistoryFilters
             className="mt-3"
-            optionLabel="Jenis"
-            options={EXPENSE_CATEGORIES}
+            optionLabel={t("Jenis", "Category")}
+            options={expenseCategoriesFor(lang)}
             value={category}
             onValue={onExpenseFilter(setCategory)}
             since={since}
@@ -385,10 +406,20 @@ export default function MoneyPage() {
             <Plate className="mt-3">
               <EmptyState
                 icon={<IconNote className="h-5 w-5" />}
-                title={expensesFiltered ? "Tidak ada pengeluaran yang cocok" : "Belum ada pengeluaran"}
+                title={
+                  expensesFiltered
+                    ? t("Tidak ada pengeluaran yang cocok", "No matching expenses")
+                    : t("Belum ada pengeluaran", "No expenses yet")
+                }
               >
                 {expensesFiltered ? (
-                  "Coba ubah tanggal atau pilih jenis lain."
+                  t("Coba ubah tanggal atau pilih jenis lain.", "Try changing the dates or picking another category.")
+                ) : isEn ? (
+                  <>
+                    Tap <span className="font-semibold">Scan receipt</span> to read a supplier bill, or{" "}
+                    <span className="font-semibold">Add expense</span> to enter one manually. Everything posts to your
+                    books.
+                  </>
                 ) : (
                   <>
                     Tekan <span className="font-semibold">Foto nota</span> untuk membaca nota belanja, atau{" "}
@@ -406,7 +437,7 @@ export default function MoneyPage() {
                   <DayGroup
                     key={group.key}
                     label={group.label}
-                    sub={daySubLabel(group.date, tz, dayStart)}
+                    sub={daySubLabel(group.date, tz, dayStart, new Date(), lang)}
                     meta={`− ${formatRupiah(dayTotal)}`}
                     open={expenseDayOpen(group.key, group.label)}
                     onToggle={() => toggleExpenseDay(group.key, group.label)}
@@ -416,11 +447,15 @@ export default function MoneyPage() {
                         <li key={expense.id} className="list-row">
                           <div className="min-w-0 flex-1">
                             <p className="truncate text-sm font-medium">
-                              {expense.description || expense.category || "Pengeluaran"}
+                              {expense.description || expenseCategoryLabel(expense.category, lang) || t("Pengeluaran", "Expense")}
                             </p>
                             <p className="ink-faint text-xs">
-                              {EXPENSE_CATEGORIES.find((c) => c.value === expense.category)?.label ?? expense.category ?? "Lainnya"}
-                              {expense.source === "receipt" ? " · dari foto nota" : expense.receipt_id ? " · ada foto" : ""}
+                              {expenseCategoryLabel(expense.category, lang)}
+                              {expense.source === "receipt"
+                                ? t(" · dari foto nota", " · from receipt photo")
+                                : expense.receipt_id
+                                  ? t(" · ada foto", " · has photo")
+                                  : ""}
                             </p>
                           </div>
                           <span className="shrink-0 text-sm font-semibold tabular-nums">
@@ -438,7 +473,7 @@ export default function MoneyPage() {
                     disabled={expensePage <= 1}
                     onClick={() => setExpensePage((p) => p - 1)}
                   >
-                    <IconChevronLeft className="h-4 w-4" /> Lebih baru
+                    <IconChevronLeft className="h-4 w-4" /> {t("Lebih baru", "Newer")}
                   </button>
                   <span className="ink-soft text-sm tabular-nums">
                     {expensePage} / {expenseTotalPages}
@@ -448,7 +483,7 @@ export default function MoneyPage() {
                     disabled={expensePage >= expenseTotalPages}
                     onClick={() => setExpensePage((p) => p + 1)}
                   >
-                    Lebih lama <IconChevronRight className="h-4 w-4" />
+                    {t("Lebih lama", "Older")} <IconChevronRight className="h-4 w-4" />
                   </button>
                 </div>
               )}
@@ -458,7 +493,7 @@ export default function MoneyPage() {
 
         {/* Receipts */}
         <section className="lg:col-span-2">
-          <h2 className="section-title">Nota terakhir</h2>
+          <h2 className="section-title">{t("Nota terakhir", "Recent receipts")}</h2>
           {receipts.loading && !receipts.data ? (
             <Skeleton className="mt-3 h-56" />
           ) : receipts.error && !receipts.data ? (
@@ -467,8 +502,11 @@ export default function MoneyPage() {
             </Plate>
           ) : !receipts.data || receipts.data.rows.length === 0 ? (
             <Plate className="mt-3">
-              <EmptyState icon={<IconCamera className="h-5 w-5" />} title="Belum ada nota">
-                Nota yang difoto di sini atau lewat WhatsApp tampil di sini lengkap dengan hasil bacaannya.
+              <EmptyState icon={<IconCamera className="h-5 w-5" />} title={t("Belum ada nota", "No receipts yet")}>
+                {t(
+                  "Nota yang difoto di sini atau lewat WhatsApp tampil di sini lengkap dengan hasil bacaannya.",
+                  "Supplier bills photographed here or sent via WhatsApp appear here with their extracted details."
+                )}
               </EmptyState>
             </Plate>
           ) : (
@@ -492,12 +530,12 @@ export default function MoneyPage() {
                   )}
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium">
-                      {receipt.supplier || "Tanpa nama supplier"}
+                      {receipt.supplier || t("Tanpa nama supplier", "Unknown supplier")}
                     </p>
                     <p className="ink-faint text-xs">
-                      {receipt.item_count} item
+                      {receipt.item_count} {isEn ? (receipt.item_count === 1 ? "item" : "items") : "item"}
                       {receipt.occurred_at &&
-                        ` · ${new Date(receipt.occurred_at).toLocaleDateString("id-ID", { day: "numeric", month: "short" })}`}
+                        ` · ${new Date(receipt.occurred_at).toLocaleDateString(isEn ? "en-US" : "id-ID", { day: "numeric", month: "short" })}`}
                     </p>
                   </div>
                   {receipt.total_amount && (

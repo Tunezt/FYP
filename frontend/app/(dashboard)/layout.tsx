@@ -7,35 +7,36 @@ import { getOwnerToken, OWNER_TOKEN_KEY } from "@/lib/api";
 import { disableDemo, isDemo } from "@/lib/demo";
 import { useOwnerData } from "@/lib/hooks";
 import { initials } from "@/lib/format";
-import type { AlertRow, StaffMember } from "@/lib/types";
+import { useLang } from "@/lib/i18n";
+import type { AlertRow, Business, StaffMember } from "@/lib/types";
 import { IconBell, IconBox, IconChart, IconChevronRight, IconGear, IconHome, IconLogout, IconMore, IconSpark, IconUsers, IconWallet } from "@/components/icons";
 import { SettingsSubnav } from "@/components/SettingsSubnav";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { BrandMark, Sheet } from "@/components/ui";
-import { Monogram, Wordmark } from "@/components/Wordmark";
+import { Monogram } from "@/components/Wordmark";
 import { GlassLight, SlideIndicator, travel, travelArrived } from "@/components/motion";
 
 /** Two groups, the way the owner uses them: what she looks at every day, and
- * what she sets up now and then. */
+ * what she sets up now and then. Keep `href` + `label` adjacent for the backend
+ * contract test (`test_bot_points_to_real_pages.py`). */
 const NAV_DAILY = [
-  { href: "/overview", label: "Ringkasan", Icon: IconHome },
-  { href: "/sales", label: "Penjualan", Icon: IconChart },
-  { href: "/inventory", label: "Stok", Icon: IconBox },
-  { href: "/money", label: "Keuangan", Icon: IconWallet },
+  { href: "/overview", label: "Ringkasan", labelEn: "Overview", Icon: IconHome },
+  { href: "/sales", label: "Penjualan", labelEn: "Sales", Icon: IconChart },
+  { href: "/inventory", label: "Stok", labelEn: "Inventory", Icon: IconBox },
+  { href: "/money", label: "Keuangan", labelEn: "Finances", Icon: IconWallet },
 ];
 const NAV_MANAGE = [
-  { href: "/customers", label: "Pelanggan", Icon: IconUsers },
-  { href: "/promos", label: "Promo", Icon: IconSpark },
-  { href: "/alerts", label: "Peringatan", Icon: IconBell },
-  { href: "/settings", label: "Pengaturan", Icon: IconGear },
+  { href: "/customers", label: "Pelanggan", labelEn: "Customers", Icon: IconUsers },
+  { href: "/promos", label: "Promo", labelEn: "Promos", Icon: IconSpark },
+  { href: "/alerts", label: "Peringatan", labelEn: "Alerts", Icon: IconBell },
+  { href: "/settings", label: "Pengaturan", labelEn: "Settings", Icon: IconGear },
 ];
 
-/** Phones get the four daily destinations as tabs; the rest live one tap away
- * under "Lainnya" — eight labels never fit a 390px bar legibly. */
 const PRIMARY_MOBILE = NAV_DAILY;
 const SECONDARY_MOBILE = NAV_MANAGE;
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
+  const { isEn, syncLang, t } = useLang();
   const pathname = usePathname();
   const router = useRouter();
   const [ready, setReady] = useState(false);
@@ -51,20 +52,24 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }
   }, [router]);
 
-  // The shell is on screen: a login that travelled here can let go.
   useEffect(() => {
     if (ready) travelArrived();
   }, [ready]);
 
-  // Close the "Lainnya" sheet once a destination is chosen.
   useEffect(() => setMoreOpen(false), [pathname]);
 
-  // Owner identity for the sidebar (fetched once; layout persists).
+  const business = useOwnerData<Business>(ready ? "/api/business" : null);
+  useEffect(() => {
+    if (business.data?.language_preference) {
+      syncLang(business.data.language_preference);
+    }
+    if (business.data?.name) {
+      document.title = business.data.name;
+    }
+  }, [business.data?.language_preference, business.data?.name, syncLang]);
+
   const staff = useOwnerData<StaffMember[]>(ready ? "/auth/staff" : null);
   const owner = (staff.data ?? []).find((s) => s.role === "owner");
-  // The same window the Peringatan page reads, so the count beside its name
-  // is the count the owner finds when she opens it. Refetched on navigation:
-  // marking one "beres" there should be gone from here on the next page.
   const alerts = useOwnerData<AlertRow[]>(ready ? "/api/alerts?limit=100" : null);
   const reloadAlerts = alerts.reload;
   useEffect(() => reloadAlerts(), [pathname, reloadAlerts]);
@@ -79,8 +84,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   }
 
   const secondaryActive = SECONDARY_MOBILE.some(({ href }) => pathname.startsWith(href));
+  const bizName = business.data?.name ?? "Poernama";
+  const isCustomBiz = bizName.trim().toLowerCase() !== "poernama" && business.data?.receipt_logo !== true;
 
-  const navLink = ({ href, label, Icon }: (typeof NAV_DAILY)[number]) => {
+  const navLink = ({ href, label, labelEn, Icon }: (typeof NAV_DAILY)[number]) => {
+    const shown = isEn ? labelEn : label;
     const active = pathname.startsWith(href);
     const count = href === "/alerts" && openAlerts > 0 ? openAlerts : 0;
     return (
@@ -89,14 +97,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         href={href}
         aria-current={active ? "page" : undefined}
         data-slide-active={active}
-        title={label}
+        title={shown}
         className="nav-item max-xl:w-11 max-xl:justify-center max-xl:px-0"
       >
         <Icon className="nav-icon h-[19px] w-[19px] shrink-0" />
-        <span className="max-xl:sr-only">{label}</span>
+        <span className="max-xl:sr-only">{shown}</span>
         {count > 0 && (
           <>
-            <span className="nav-count max-xl:hidden" aria-label={`${count} belum dibaca`}>
+            <span className="nav-count max-xl:hidden" aria-label={t(`${count} belum dibaca`, `${count} unread`)}>
               {count > 99 ? "99+" : count}
             </span>
             <span className="glow-dot absolute right-2 top-2 xl:hidden" aria-hidden />
@@ -109,30 +117,37 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   return (
     <div className="mx-auto flex min-h-screen w-full max-w-[1800px]">
       <GlassLight />
-      {/* The shell: one floating ink panel holding the sign, the way around
-          and the account. A full panel on a laptop or wider; a narrow rail of
-          icons on a tablet, so the page keeps its room. */}
       <aside className="shell-aside sticky top-0 hidden h-screen w-[84px] shrink-0 py-4 pl-4 md:block xl:w-[276px] xl:py-5 xl:pl-5">
         <div className="shell-panel flex h-full flex-col rounded-[1.75rem] px-2.5 pb-2.5 pt-3 xl:px-3 xl:pb-3">
-          {/* Brand zone. The SVG's box is exactly its artwork bounds, so the
-              artwork centres on the panel; the heavy P pulls the visual mass
-              left, and a 2px nudge right settles it optically. The zone's
-              padding is the room the halo needs to fade without clipping. */}
           <Link
             href="/overview"
-            aria-label="Poernama — ke Ringkasan"
+            aria-label={t(`${bizName} — ke Ringkasan`, `${bizName} — go to Overview`)}
             className="flex items-center justify-center rounded-2xl px-1 pb-5 pt-5 xl:px-4 xl:pb-7 xl:pt-8"
           >
-            <BrandMark size="sm" lit className="travel-sign hidden translate-x-[2px] xl:block" />
-            <Monogram className="wordmark-lit travel-sign w-[30px] xl:hidden" />
+            <BrandMark
+              size="sm"
+              lit
+              name={business.data?.name}
+              showWordmark={business.data?.receipt_logo}
+              className={`travel-sign hidden xl:block ${isCustomBiz ? "" : "translate-x-[2px]"}`}
+            />
+            {isCustomBiz ? (
+              <span className="display-voice travel-sign text-lg font-semibold tracking-[-0.02em] xl:hidden">
+                {initials(bizName)}
+              </span>
+            ) : (
+              <Monogram className="wordmark-lit travel-sign w-[30px] xl:hidden" />
+            )}
           </Link>
 
           <div className="shell-divider mx-3 mb-3 h-px" aria-hidden />
 
-          {/* Scrolls on a short screen, so the Pengaturan sections nested
-              under their link never push the account area off the panel. */}
           <div className="shell-scroll -mx-1 min-h-0 flex-1 overflow-y-auto px-1">
-            <nav className="has-slide flex flex-col gap-1 max-xl:items-center" data-tour="nav" aria-label="Menu utama">
+            <nav
+              className="has-slide flex flex-col gap-1 max-xl:items-center"
+              data-tour="nav"
+              aria-label={t("Menu utama", "Main menu")}
+            >
               <SlideIndicator className="nav-pill" watch={pathname} />
               {NAV_DAILY.map(navLink)}
               <div className="shell-divider mx-3 my-2 h-px self-stretch" aria-hidden />
@@ -145,21 +160,21 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             <span
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold"
               style={{ background: "var(--shell-ink)", color: "var(--shell-bg)" }}
-              title={owner?.name ?? "Pemilik"}
+              title={owner?.name ?? t("Pemilik", "Owner")}
             >
               {owner ? initials(owner.name) : "…"}
             </span>
             <span className="min-w-0 flex-1 max-xl:hidden">
               <span className="block truncate text-sm font-semibold leading-tight">
-                {owner?.name ?? "Pemilik"}
+                {owner?.name ?? t("Pemilik", "Owner")}
               </span>
-              <span className="ink-faint block text-xs">Pemilik</span>
+              <span className="ink-faint block text-xs">{t("Pemilik", "Owner")}</span>
             </span>
             <ThemeToggle />
             <button
               onClick={logout}
-              title="Keluar"
-              aria-label="Keluar"
+              title={t("Keluar", "Sign out")}
+              aria-label={t("Keluar", "Sign out")}
               className="icon-btn"
             >
               <IconLogout className="h-[18px] w-[18px]" />
@@ -168,14 +183,19 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </div>
       </aside>
 
-      {/* Content */}
       <main className="min-w-0 flex-1 px-4 pb-32 pt-3 md:px-6 md:pb-12 md:pt-6 xl:px-9 xl:pt-8 2xl:px-12">
-        {/* Phone: the sidebar is gone, so the sign moves to the top of the
-            page. Ink on porcelain here — the lit version belongs to the
-            charcoal shell. It scrolls away with the page; the tab bar stays. */}
         <div className="mb-4 flex items-center justify-between md:hidden">
-          <Link href="/overview" aria-label="Poernama — ke Ringkasan" className="rounded-lg py-1.5">
-            <Wordmark className="travel-sign w-[124px]" />
+          <Link
+            href="/overview"
+            aria-label={t(`${bizName} — ke Ringkasan`, `${bizName} — go to Overview`)}
+            className="rounded-lg py-1.5"
+          >
+            <BrandMark
+              size="sm"
+              name={business.data?.name}
+              showWordmark={business.data?.receipt_logo}
+              className={isCustomBiz ? "travel-sign" : "travel-sign !w-[124px]"}
+            />
           </Link>
           <ThemeToggle className="h-10 w-10" />
         </div>
@@ -187,23 +207,25 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           >
             <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" aria-hidden />
             <p className="min-w-0 flex-1 font-medium">
-              Mode demo — semua angka di bawah ini data contoh, bukan data usaha asli.
+              {t(
+                "Mode demo — semua angka di bawah ini data contoh, bukan data usaha asli.",
+                "Demo mode — all figures below are sample data, not live business data."
+              )}
             </p>
             <button onClick={logout} className="font-semibold underline decoration-1 underline-offset-[3px]">
-              Keluar mode demo
+              {t("Keluar mode demo", "Exit demo mode")}
             </button>
           </div>
         )}
         {children}
       </main>
 
-      {/* Mobile tab bar — the one floating bar; content scrolls beneath it */}
       <nav
         className="float-bar has-slide !fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-30 grid grid-cols-5 gap-0.5 rounded-[1.5rem] px-1.5 py-1.5 md:hidden"
-        aria-label="Menu utama"
+        aria-label={t("Menu utama", "Main menu")}
       >
         <SlideIndicator className="tab-pill" watch={`${pathname}:${secondaryActive}`} />
-        {PRIMARY_MOBILE.map(({ href, label, Icon }) => {
+        {PRIMARY_MOBILE.map(({ href, label, labelEn, Icon }) => {
           const active = pathname.startsWith(href);
           return (
             <Link
@@ -214,7 +236,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               className="tab-item"
             >
               <Icon className="h-[22px] w-[22px]" />
-              {label}
+              {isEn ? labelEn : label}
             </Link>
           );
         })}
@@ -227,14 +249,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           className="tab-item"
         >
           <IconMore className="h-[22px] w-[22px]" />
-          Lainnya
+          {t("Lainnya", "More")}
           {openAlerts > 0 && <span className="glow-dot absolute right-[calc(50%-1.1rem)] top-1.5" aria-hidden />}
         </button>
       </nav>
 
-      <Sheet open={moreOpen} onClose={() => setMoreOpen(false)} title="Lainnya">
+      <Sheet open={moreOpen} onClose={() => setMoreOpen(false)} title={t("Lainnya", "More")}>
         <ul className="group-card group-body">
-          {SECONDARY_MOBILE.map(({ href, label, Icon }) => {
+          {SECONDARY_MOBILE.map(({ href, label, labelEn, Icon }) => {
             const active = pathname.startsWith(href);
             const count = href === "/alerts" ? openAlerts : 0;
             return (
@@ -252,7 +274,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                   >
                     <Icon className="h-[18px] w-[18px]" />
                   </span>
-                  <span className={`flex-1 text-[15px] ${active ? "font-semibold" : "font-medium"}`}>{label}</span>
+                  <span className={`flex-1 text-[15px] ${active ? "font-semibold" : "font-medium"}`}>
+                    {isEn ? labelEn : label}
+                  </span>
                   {count > 0 && <span className="glow-pill">{count > 99 ? "99+" : count}</span>}
                   <IconChevronRight className="row-chevron h-4 w-4" aria-hidden />
                 </Link>
@@ -270,12 +294,17 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </span>
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[15px] font-semibold leading-tight">
-              {owner?.name ?? "Pemilik"}
+              {owner?.name ?? t("Pemilik", "Owner")}
             </span>
-            <span className="ink-faint block text-xs">Pemilik</span>
+            <span className="ink-faint block text-xs">{t("Pemilik", "Owner")}</span>
           </span>
           <ThemeToggle />
-          <button onClick={logout} aria-label="Keluar" title="Keluar" className="icon-btn hover:text-[color:var(--bad)]">
+          <button
+            onClick={logout}
+            aria-label={t("Keluar", "Sign out")}
+            title={t("Keluar", "Sign out")}
+            className="icon-btn hover:text-[color:var(--bad)]"
+          >
             <IconLogout className="h-[18px] w-[18px]" />
           </button>
         </div>

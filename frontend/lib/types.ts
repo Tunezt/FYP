@@ -68,6 +68,14 @@ export const PREP_STATION_LABEL: Record<PrepStation, string> = {
   kitchen: "Dapur",
   none: "Tanpa persiapan",
 };
+export const PREP_STATION_LABEL_EN: Record<PrepStation, string> = {
+  bar: "Bar (front)",
+  kitchen: "Kitchen",
+  none: "No prep",
+};
+export function prepStationLabel(station: PrepStation, lang: "id" | "en" = "id"): string {
+  return lang === "en" ? PREP_STATION_LABEL_EN[station] : PREP_STATION_LABEL[station];
+}
 
 export type ExpenseRow = {
   id: string;
@@ -279,6 +287,16 @@ export const ORDER_TYPE_LABEL: Record<OrderType, string> = {
   delivery: "Antar kurir kafe",
   pickup: "Ojol (GoFood/Grab)",   // till-9: an online-delivery app's driver collects it
 };
+export const ORDER_TYPE_LABEL_EN: Record<OrderType, string> = {
+  dine_in: "Dine-in",
+  takeaway: "Takeaway",
+  delivery: "Cafe delivery",
+  pickup: "Delivery app",
+};
+export function orderTypeLabel(kind: string, lang: "id" | "en" = "id"): string {
+  const map = lang === "en" ? ORDER_TYPE_LABEL_EN : ORDER_TYPE_LABEL;
+  return map[kind as OrderType] ?? kind;
+}
 
 // Customers (M8-T1). History is derived from orders by the API.
 export type CustomerRow = {

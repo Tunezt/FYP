@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { IconMoon, IconSun } from "@/components/icons";
+import { useLang } from "@/lib/i18n";
 
 /** The till keeps its own choice (a tablet on a counter and the owner's phone
  * rarely want the same thing), under its own key. */
@@ -59,7 +60,8 @@ export function ThemeToggle({ className = "", scope = "app" }: { className?: str
     transition.finished.finally(() => root.classList.remove("theme-vt"));
   }
 
-  const label = dark ? "Mode terang" : "Mode gelap";
+  const { t } = useLang();
+  const label = dark ? t("Mode terang", "Light mode") : t("Mode gelap", "Dark mode");
 
   return (
     <button

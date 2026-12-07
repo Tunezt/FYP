@@ -2,6 +2,7 @@
 
 import { Spark } from "@/components/charts";
 import { IconArrowDown, IconArrowUp } from "@/components/icons";
+import { useLang } from "@/lib/i18n";
 
 /** One figure in the overview's key-figures strip: label (+ help) → the number
  * → how it moved → a quiet trend line. No card of its own: the strip is one
@@ -24,10 +25,17 @@ export function StatCard({
   spark?: number[];
   footer?: React.ReactNode;
 }) {
+  const { isEn, t } = useLang();
   // A line with no movement in it (all zero, or one value repeated) draws a
   // flat rule that says nothing; leave the space quiet instead.
   const moves = !!spark && spark.length > 1 && spark.some((v) => v !== spark[0]);
   const noDelta = deltaPct === undefined || deltaPct === null;
+  const pctStr =
+    deltaPct !== undefined && deltaPct !== null
+      ? isEn
+        ? Math.abs(deltaPct).toFixed(1)
+        : Math.abs(deltaPct).toFixed(1).replace(".", ",")
+      : "";
   return (
     <div className="flex min-h-[140px] min-w-0 flex-col px-5 py-5 md:px-7 md:py-6">
       <p className="ink-soft flex items-center gap-1.5 text-[13px] font-medium">
@@ -53,12 +61,14 @@ export function StatCard({
               }`}
             >
               {deltaPct >= 0 ? <IconArrowUp className="h-3 w-3" /> : <IconArrowDown className="h-3 w-3" />}
-              {Math.abs(deltaPct).toFixed(1).replace(".", ",")}%
+              {pctStr}%
             </span>
             {deltaLabel && <span className="ink-faint">{deltaLabel}</span>}
           </p>
         )}
-        {noDelta && deltaLabel && !footer && <p className="ink-faint text-[13px]">Belum ada pembanding</p>}
+        {noDelta && deltaLabel && !footer && (
+          <p className="ink-faint text-[13px]">{t("Belum ada pembanding", "No comparison yet")}</p>
+        )}
         {footer}
       </div>
     </div>

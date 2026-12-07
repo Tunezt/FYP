@@ -2,28 +2,14 @@
 
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { Select, type SelectOption } from "@/components/Select";
+import { useLang } from "@/lib/i18n";
 
-/** Filter bar for the history lists — one dropdown and one date range.
- *
- * The same control on every list, because "which days, and whose/what kind" is
- * the same question everywhere: cashier on Penjualan, jenis on Keuangan,
- * tingkat on Peringatan.
- *
- * Both controls are ours rather than the browser's: the native select opens the
- * OS listbox and the native date input shows the browser's locale order, which
- * is how a warm Indonesian dashboard ends up with `mm/dd/yyyy` in it. Dates are
- * inclusive and counted in business days — the same boundary as the day headers
- * and the metrics (M15-T4) — and the filtering happens in SQL, so a count
- * describes the whole result rather than the page on screen.
- *
- * "Reset" appears only once something is filtered, so the quiet state stays
- * quiet. */
 export function HistoryFilters({
   options,
   optionLabel,
   value,
   onValue,
-  allLabel = "Semua",
+  allLabel,
   since,
   until,
   onRange,
@@ -41,6 +27,7 @@ export function HistoryFilters({
   onReset: () => void;
   className?: string;
 }) {
+  const { t } = useLang();
   const active = Boolean(value || since || until);
 
   return (
@@ -52,7 +39,7 @@ export function HistoryFilters({
             options={options}
             value={value ?? ""}
             onChange={onValue}
-            placeholder={allLabel}
+            placeholder={allLabel ?? t("Semua", "All")}
             ariaLabel={optionLabel}
             className="w-44"
           />
@@ -60,13 +47,13 @@ export function HistoryFilters({
       )}
 
       <label className="flex flex-col gap-1.5">
-        <span className="ink-faint text-xs font-semibold">Tanggal</span>
+        <span className="ink-faint text-xs font-semibold">{t("Tanggal", "Date")}</span>
         <DateRangePicker since={since} until={until} onChange={onRange} className="w-52" />
       </label>
 
       {active && (
         <button type="button" onClick={onReset} className="btn-quiet h-10 px-4 py-0 text-sm">
-          Reset
+          {t("Reset", "Reset")}
         </button>
       )}
     </div>

@@ -5,6 +5,7 @@ import { DateRangePicker } from "@/components/DateRangePicker";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { formatRupiah } from "@/lib/format";
 import { dayLabel } from "@/lib/dates";
+import { useLang } from "@/lib/i18n";
 import type { Business, CustomerRow, Page, PointsMovementRow } from "@/lib/types";
 import { EmptyState, ErrorState, Glass, Sheet, Skeleton } from "@/components/ui";
 import { HelpTip } from "@/components/HelpTip";
@@ -23,6 +24,7 @@ function prettyPhone(p: string | null): string {
 }
 
 export default function CustomersPage() {
+  const { lang, isEn, t } = useLang();
   const [q, setQ] = useState("");
   const [page, setPage] = useState(1);
   const [showInactive, setShowInactive] = useState(false);
@@ -54,7 +56,11 @@ export default function CustomersPage() {
       history.reload();
       customers.reload();
     } catch (e: unknown) {
-      setError(e instanceof Error && "detail" in e ? String((e as { detail: string }).detail) : "Gagal menyimpan poin.");
+      setError(
+        e instanceof Error && "detail" in e
+          ? String((e as { detail: string }).detail)
+          : t("Gagal menyimpan poin.", "Could not save points.")
+      );
     } finally {
       setAdjustBusy(false);
     }
@@ -72,7 +78,7 @@ export default function CustomersPage() {
 
   async function save() {
     if (!draft.name.trim()) {
-      setError("Nama tidak boleh kosong.");
+      setError(t("Nama tidak boleh kosong.", "Name cannot be empty."));
       return;
     }
     setBusy(true);
@@ -90,7 +96,11 @@ export default function CustomersPage() {
       setEditing(null);
       customers.reload();
     } catch (e: unknown) {
-      setError(e instanceof Error && "detail" in e ? String((e as { detail: string }).detail) : "Gagal menyimpan — coba lagi.");
+      setError(
+        e instanceof Error && "detail" in e
+          ? String((e as { detail: string }).detail)
+          : t("Gagal menyimpan — coba lagi.", "Could not save — please try again.")
+      );
     } finally {
       setBusy(false);
     }
@@ -102,22 +112,31 @@ export default function CustomersPage() {
   }
 
   const totalPages = customers.data ? Math.max(1, Math.ceil(customers.data.total / customers.data.page_size)) : 1;
+  const pointReasonLabel: Record<PointsMovementRow["reason"], string> = isEn
+    ? { earn: "earned", redeem: "redeemed", adjust: "adjustment", reversal: "reversed", expire: "expired" }
+    : { earn: "dapat", redeem: "dipakai", adjust: "penyesuaian", reversal: "dibatalkan", expire: "kedaluwarsa" };
 
   return (
     <div className="animate-fade-up space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-2 page-title">
-            Pelanggan
-            <HelpTip title="Pelanggan">
-              Nomor HP adalah kuncinya — satu nomor satu pelanggan, dan nanti jadi tujuan poin dan promo
-              lewat WhatsApp. Kunjungan dan belanja dihitung dari transaksi yang dikaitkan di kasir.
+            {t("Pelanggan", "Customers")}
+            <HelpTip title={t("Pelanggan", "Customers")}>
+              {t(
+                "Nomor HP adalah kuncinya — satu nomor satu pelanggan, dan nanti jadi tujuan poin dan promo lewat WhatsApp. Kunjungan dan belanja dihitung dari transaksi yang dikaitkan di kasir.",
+                "Phone number is the key — one number per customer, used for loyalty points and WhatsApp promos. Visits and spend come from transactions linked at the till."
+              )}
             </HelpTip>
           </h1>
-          {customers.data && <p className="ink-soft mt-1 text-sm">{customers.data.total} pelanggan</p>}
+          {customers.data && (
+            <p className="ink-soft mt-1 text-sm">
+              {customers.data.total} {isEn ? (customers.data.total === 1 ? "customer" : "customers") : "pelanggan"}
+            </p>
+          )}
         </div>
         <button onClick={() => open("new")} className="btn-accent px-4 py-2.5 text-sm">
-          <IconPlus className="h-4 w-4" /> Tambah pelanggan
+          <IconPlus className="h-4 w-4" /> {t("Tambah pelanggan", "Add customer")}
         </button>
       </header>
 
@@ -127,8 +146,8 @@ export default function CustomersPage() {
           <input
           className="control-field cursor-text pl-10"
           type="search"
-          aria-label="Cari pelanggan"
-          placeholder="Cari nama atau nomor HP"
+          aria-label={t("Cari pelanggan", "Search customers")}
+          placeholder={t("Cari nama atau nomor HP", "Search name or phone")}
           value={q}
           onChange={(e) => {
             setQ(e.target.value);
@@ -138,7 +157,7 @@ export default function CustomersPage() {
         </div>
         <label className="ink-soft flex cursor-pointer items-center gap-2 text-sm">
           <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
-          Tampilkan yang nonaktif
+          {t("Tampilkan yang nonaktif", "Show inactive")}
         </label>
       </div>
 
@@ -150,10 +169,16 @@ export default function CustomersPage() {
         </Glass>
       ) : !customers.data || customers.data.rows.length === 0 ? (
         <Glass>
-          <EmptyState icon={<IconUsers className="h-5 w-5" />} title={q ? "Tidak ketemu" : "Belum ada pelanggan"}>
+          <EmptyState
+            icon={<IconUsers className="h-5 w-5" />}
+            title={q ? t("Tidak ketemu", "No matches") : t("Belum ada pelanggan", "No customers yet")}
+          >
             {q
-              ? "Coba nama lain atau sebagian nomor HP."
-              : "Kasir bisa mengaitkan pelanggan saat bayar, atau tambahkan di sini."}
+              ? t("Coba nama lain atau sebagian nomor HP.", "Try another name or part of the phone number.")
+              : t(
+                  "Kasir bisa mengaitkan pelanggan saat bayar, atau tambahkan di sini.",
+                  "Cashiers can attach a customer at checkout, or add one here."
+                )}
           </EmptyState>
         </Glass>
       ) : (
@@ -172,37 +197,46 @@ export default function CustomersPage() {
                     <div className="min-w-0 flex-1">
                       <p className={`flex items-center gap-2 truncate text-[15px] font-semibold ${c.is_active ? "" : "ink-soft"}`}>
                         {c.name}
-                        {!c.is_active && <span className="pill-quiet">nonaktif</span>}
+                        {!c.is_active && <span className="pill-quiet">{t("nonaktif", "inactive")}</span>}
                       </p>
                       <p className="ink-soft text-xs tabular-nums">{prettyPhone(c.phone)}</p>
                     </div>
                     <button onClick={() => open(c)} className="chip-btn shrink-0">
-                      Ubah
+                      {t("Ubah", "Edit")}
                     </button>
                   </div>
                   <dl className="hairline-t mt-4 grid grid-cols-2 gap-x-4 gap-y-2.5 pt-3 text-xs">
                     <div>
-                      <dt className="ink-faint">Poin</dt>
+                      <dt className="ink-faint">{t("Poin", "Points")}</dt>
                       <dd className="mt-0.5 text-sm font-semibold tabular-nums" style={c.points_balance < 0 ? { color: "var(--bad)" } : undefined}>
                         {c.points_balance}
                       </dd>
                     </div>
                     <div>
-                      <dt className="ink-faint">Kunjungan</dt>
+                      <dt className="ink-faint">{t("Kunjungan", "Visits")}</dt>
                       <dd className="mt-0.5 text-sm font-semibold tabular-nums">{c.visits}×</dd>
                     </div>
                     <div>
-                      <dt className="ink-faint">Belanja</dt>
+                      <dt className="ink-faint">{t("Belanja", "Total spent")}</dt>
                       <dd className="mt-0.5 text-sm font-semibold tabular-nums">{formatRupiah(c.total_spent)}</dd>
                     </div>
                     <div>
-                      <dt className="ink-faint">Terakhir</dt>
-                      <dd className="mt-0.5 text-sm font-semibold">{c.last_visit ? dayLabel(new Date(c.last_visit), tz, dayStart) : "—"}</dd>
+                      <dt className="ink-faint">{t("Terakhir", "Last visit")}</dt>
+                      <dd className="mt-0.5 text-sm font-semibold">{c.last_visit ? dayLabel(new Date(c.last_visit), tz, dayStart, new Date(), lang) : "—"}</dd>
                     </div>
                   </dl>
                   {(c.address || c.birthday || c.notes) && (
                     <p className="ink-faint mt-2 line-clamp-2 text-xs">
-                      {[c.address, c.birthday ? `ulang tahun ${c.birthday.slice(5).split("-").reverse().join("/")}` : null, c.notes]
+                      {[
+                        c.address,
+                        c.birthday
+                          ? t(
+                              `ulang tahun ${c.birthday.slice(5).split("-").reverse().join("/")}`,
+                              `birthday ${c.birthday.slice(5).split("-").reverse().join("/")}`
+                            )
+                          : null,
+                        c.notes,
+                      ]
                         .filter(Boolean)
                         .join(" · ")}
                     </p>
@@ -214,13 +248,13 @@ export default function CustomersPage() {
           {totalPages > 1 && (
             <div className="flex items-center justify-between">
               <button className="btn-quiet gap-1 px-3.5 py-2 text-sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
-                <IconChevronLeft className="h-4 w-4" /> Sebelumnya
+                <IconChevronLeft className="h-4 w-4" /> {t("Sebelumnya", "Previous")}
               </button>
               <span className="ink-soft text-sm tabular-nums">
                 {page} / {totalPages}
               </span>
               <button className="btn-quiet gap-1 px-3.5 py-2 text-sm" disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)}>
-                Berikutnya <IconChevronRight className="h-4 w-4" />
+                {t("Berikutnya", "Next")} <IconChevronRight className="h-4 w-4" />
               </button>
             </div>
           )}
@@ -229,17 +263,17 @@ export default function CustomersPage() {
 
       <Sheet
         open={editing !== null}
-        title={editing === "new" ? "Pelanggan baru" : "Ubah pelanggan"}
+        title={editing === "new" ? t("Pelanggan baru", "New customer") : t("Ubah pelanggan", "Edit customer")}
         onClose={() => !busy && setEditing(null)}
       >
         {editing && (
           <div className="space-y-3">
             <label className="block">
-              <span className="ink-soft mb-1.5 block text-[13px] font-medium">Nama</span>
+              <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nama", "Name")}</span>
               <input className="field" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} autoFocus />
             </label>
             <label className="block">
-              <span className="ink-soft mb-1.5 block text-[13px] font-medium">Nomor HP (WhatsApp)</span>
+              <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nomor HP (WhatsApp)", "Phone number (WhatsApp)")}</span>
               <input
                 className="field"
                 inputMode="tel"
@@ -249,28 +283,28 @@ export default function CustomersPage() {
               />
             </label>
             <label className="block">
-              <span className="ink-soft mb-1.5 block text-[13px] font-medium">Alamat</span>
+              <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Alamat", "Address")}</span>
               <input className="field" value={draft.address} onChange={(e) => setDraft({ ...draft, address: e.target.value })} />
             </label>
             <label className="block">
-              <span className="ink-soft mb-1.5 block text-[13px] font-medium">Tanggal lahir</span>
+              <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Tanggal lahir", "Birthday")}</span>
               <DateRangePicker
                 single
                 variant="field"
-                placeholder="Belum diisi"
+                placeholder={t("Belum diisi", "Not set")}
                 since={draft.birthday}
                 until={draft.birthday}
                 onChange={(day) => setDraft({ ...draft, birthday: day })}
               />
             </label>
             <label className="block">
-              <span className="ink-soft mb-1.5 block text-[13px] font-medium">Catatan</span>
+              <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Catatan", "Notes")}</span>
               <input className="field" value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} />
             </label>
             {editingId && (
               <div className="hairline-t pt-3">
                 <p className="text-sm font-semibold">
-                  Poin: <span className="tabular-nums">{editing !== "new" ? editing.points_balance : 0}</span>
+                  {t("Poin", "Points")}: <span className="tabular-nums">{editing !== "new" ? editing.points_balance : 0}</span>
                 </p>
                 <div className="mt-2 grid grid-cols-[6rem_1fr_auto] gap-2">
                   <input
@@ -282,22 +316,25 @@ export default function CustomersPage() {
                   />
                   <input
                     className="field"
-                    placeholder="Alasan (mis. kompensasi)"
+                    placeholder={t("Alasan (mis. kompensasi)", "Reason (e.g. compensation)")}
                     value={adjust.notes}
                     onChange={(e) => setAdjust({ ...adjust, notes: e.target.value })}
                   />
                   <button onClick={saveAdjust} disabled={adjustBusy || !Number(adjust.delta)} className="btn-quiet px-3 text-sm">
-                    Sesuaikan
+                    {t("Sesuaikan", "Adjust")}
                   </button>
                 </div>
-                <FormHint className="!text-left" missing={!Number(adjust.delta) ? "Isi jumlah poin, mis. +10 atau -5" : null} />
+                <FormHint
+                  className="!text-left"
+                  missing={!Number(adjust.delta) ? t("Isi jumlah poin, mis. +10 atau -5", "Enter point amount, e.g. +10 or -5") : null}
+                />
                 {history.data && history.data.length > 0 && (
                   <ul className="surface-inset mt-3 max-h-40 space-y-1 overflow-auto rounded-xl px-3 py-2 text-xs">
                     {history.data.map((m) => (
                       <li key={m.id} className="flex justify-between gap-2">
                         <span className="ink-soft truncate">
-                          {{ earn: "dapat", redeem: "dipakai", adjust: "penyesuaian", reversal: "dibatalkan", expire: "kedaluwarsa" }[m.reason]}
-                          {m.notes ? ` — ${m.notes}` : ""} · {dayLabel(new Date(m.created_at), tz, dayStart)}
+                          {pointReasonLabel[m.reason]}
+                          {m.notes ? ` — ${m.notes}` : ""} · {dayLabel(new Date(m.created_at), tz, dayStart, new Date(), lang)}
                         </span>
                         <span className={`shrink-0 tabular-nums ${m.points_delta < 0 ? "" : "font-semibold"}`}>
                           {m.points_delta > 0 ? "+" : ""}
@@ -310,14 +347,14 @@ export default function CustomersPage() {
               </div>
             )}
             {error && <p className="notice notice-bad">{error}</p>}
-            <FormHint missing={!draft.name.trim() ? "Isi nama pelanggan" : null} />
+            <FormHint missing={!draft.name.trim() ? t("Isi nama pelanggan", "Enter customer name") : null} />
             <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row">
               <button onClick={save} disabled={busy || !draft.name.trim()} className="btn-accent flex-1 py-3">
-                {busy ? "Menyimpan…" : "Simpan"}
+                {busy ? t("Menyimpan…", "Saving…") : t("Simpan", "Save")}
               </button>
               {editing !== "new" && (
                 <button onClick={() => toggleActive(editing)} className="btn-quiet px-4 py-3">
-                  {editing.is_active ? "Nonaktifkan" : "Aktifkan lagi"}
+                  {editing.is_active ? t("Nonaktifkan", "Deactivate") : t("Aktifkan lagi", "Reactivate")}
                 </button>
               )}
             </div>

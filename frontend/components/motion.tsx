@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import NumberFlow from "@number-flow/react";
+import { useLang } from "@/lib/i18n";
 
 /* Motion primitives. The product's motion says four things and nothing else:
  *   - where you are moved        (SlideIndicator: one pill that travels)
@@ -38,6 +39,7 @@ export function Figure({
   /** For the till and the order bar: the figure settles almost at once. */
   quick?: boolean;
 }) {
+  const { isEn } = useLang();
   // A quick figure is simply there when it mounts; only changes turn.
   const [shown, setShown] = useState(quick && Number.isFinite(value) ? value : 0);
   useEffect(() => {
@@ -46,8 +48,9 @@ export function Figure({
   return (
     <NumberFlow
       value={shown}
-      locales="id-ID"
-      format={kind === "rupiah" ? RUPIAH : PLAIN}
+      locales={isEn ? "en-US" : "id-ID"}
+      prefix={isEn && kind === "rupiah" ? "Rp " : undefined}
+      format={kind === "rupiah" && !isEn ? RUPIAH : PLAIN}
       transformTiming={quick ? ROLL_QUICK : ROLL}
       spinTiming={quick ? ROLL_QUICK : ROLL}
       opacityTiming={quick ? FADE_QUICK : FADE}
@@ -239,7 +242,7 @@ function litPath(phase: number): string {
   return `M ${top} ${limb} ${terminator} Z`;
 }
 
-const PHASE_NAMES = [
+const PHASE_NAMES_ID = [
   "bulan baru",
   "sabit muda",
   "paruh awal",
@@ -249,17 +252,33 @@ const PHASE_NAMES = [
   "paruh akhir",
   "sabit tua",
 ];
+const PHASE_NAMES_EN = [
+  "new moon",
+  "waxing crescent",
+  "first quarter",
+  "waxing gibbous",
+  "full moon",
+  "waning gibbous",
+  "last quarter",
+  "waning crescent",
+];
 
 /** Tonight's moon, drawn as it is. The sentence it carries (as a tooltip and
  * for screen readers) says the phase and how far the next full moon is. */
 export function MoonPhase({ date, className = "" }: { date: Date; className?: string }) {
+  const { isEn } = useLang();
   const phase = moonAge(date);
-  const name = PHASE_NAMES[Math.round(phase * 8) % 8];
+  const idx = Math.round(phase * 8) % 8;
+  const name = (isEn ? PHASE_NAMES_EN : PHASE_NAMES_ID)[idx];
   const toFull = Math.round((((0.5 - phase + 1) % 1) * SYNODIC));
-  const isFull = name === "purnama";
-  const label = isFull
-    ? "Malam ini purnama"
-    : `Bulan malam ini: ${name}. Purnama ${toFull <= 1 ? "besok" : `${toFull} hari lagi`}.`;
+  const isFull = idx === 4;
+  const label = isEn
+    ? isFull
+      ? "Full moon tonight"
+      : `Tonight's moon: ${name}. Full moon ${toFull <= 1 ? "tomorrow" : `in ${toFull} days`}.`
+    : isFull
+      ? "Malam ini purnama"
+      : `Bulan malam ini: ${name}. Purnama ${toFull <= 1 ? "besok" : `${toFull} hari lagi`}.`;
   return (
     <span className={`moon-phase ${className}`} role="img" aria-label={label} title={label} data-full={isFull}>
       <svg viewBox="0 0 24 24" aria-hidden>

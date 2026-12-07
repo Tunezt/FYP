@@ -18,6 +18,7 @@ import { DateRangePicker } from "@/components/DateRangePicker";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { FormHint, missingText } from "@/components/FormHint";
 import { formatRupiah } from "@/lib/format";
+import { translateApiError, useLang } from "@/lib/i18n";
 import { ApiError } from "@/lib/api";
 import type { InventoryItem, OrderRow, StaffMember } from "@/lib/types";
 import { EmptyState, Sheet, Skeleton } from "@/components/ui";
@@ -26,15 +27,17 @@ import { IconBox, IconClose, IconPlus } from "@/components/icons";
 
 type Draft = { itemId: string; quantity: string };
 
-const METHODS = [
+const METHODS_ID = [
   { value: "cash", label: "Tunai" },
   { value: "qris", label: "QRIS" },
   { value: "transfer", label: "Transfer" },
 ] as const;
+const METHODS_EN = [
+  { value: "cash", label: "Cash" },
+  { value: "qris", label: "QRIS" },
+  { value: "transfer", label: "Bank transfer" },
+] as const;
 
-/** `datetime-local` wants "YYYY-MM-DDTHH:mm" in *local* time, which is what the
- *  owner is reading off the slip. Default to yesterday at 7pm: a plausible
- *  trading hour, and never in the future, which the server refuses. */
 function defaultWhen(): string {
   const d = new Date(Date.now() - 86_400_000);
   d.setHours(19, 0, 0, 0);
@@ -43,17 +46,17 @@ function defaultWhen(): string {
 }
 
 export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
+  const { lang, isEn, t } = useLang();
+  const methods = isEn ? METHODS_EN : METHODS_ID;
   const items = useOwnerData<InventoryItem[]>("/api/items");
   const staff = useOwnerData<StaffMember[]>("/auth/staff");
   const mutate = useOwnerMutation();
 
   const [open, setOpen] = useState(false);
   const [when, setWhen] = useState(defaultWhen);
-  // Typed as HH.MM / HH:MM in 24-hour time — the native time input follows the
-  // browser's locale and shows "07:00 PM" on an English Chrome.
   const [timeText, setTimeText] = useState(() => defaultWhen().slice(11, 16));
   const [staffId, setStaffId] = useState("");
-  const [method, setMethod] = useState<(typeof METHODS)[number]["value"]>("cash");
+  const [method, setMethod] = useState<"cash" | "qris" | "transfer">("cash");
   const [note, setNote] = useState("");
   const [lines, setLines] = useState<Draft[]>([{ itemId: "", quantity: "1" }]);
   const [busy, setBusy] = useState(false);
@@ -61,12 +64,8 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
   const [done, setDone] = useState<string | null>(null);
 
   const active = (staff.data ?? []).filter((s) => s.is_active);
-  // Only things the café actually sells: /api/items is the whole inventory and
-  // includes raw materials priced at zero, which are not a paper sale.
   const catalogue = (items.data ?? []).filter((i) => Number(i.sell_price) > 0);
 
-  /** What the till would have charged. The server prices it again and is the
-   *  authority; this is so the owner can check the slip before saving. */
   const estimate = useMemo(
     () =>
       lines.reduce((sum, l) => {
@@ -93,8 +92,6 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
     setError(null);
     try {
       const row = await mutate<OrderRow>("/api/backdated-sales", {
-        // `datetime-local` has no zone; it is the owner's wall clock, which is
-        // the café's. Let the browser attach the offset rather than guessing.
         sold_at: new Date(when).toISOString(),
         staff_id: staffId,
         payment_method: method,
@@ -103,12 +100,16 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
           .filter((l) => l.itemId && Number(l.quantity) > 0)
           .map((l) => ({ item_id: l.itemId, quantity: l.quantity })),
       });
-      setDone(`#${row.number} · ${formatRupiah(row.total)} tercatat`);
+      setDone(`#${row.number} · ${formatRupiah(row.total, lang)} ${t("tercatat", "recorded")}`);
       setOpen(false);
       reset();
       onRecorded?.();
     } catch (e) {
-      setError(e instanceof ApiError ? e.detail : "Gagal menyimpan — coba lagi.");
+      setError(
+        e instanceof ApiError
+          ? translateApiError(e.detail, lang)
+          : t("Gagal menyimpan — coba lagi.", "Failed to save — please try again.")
+      );
     } finally {
       setBusy(false);
     }
@@ -118,12 +119,12 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
     <section>
       <div className="flex items-center justify-between gap-3">
         <h2 className="flex items-center gap-2 section-title">
-          Catat penjualan dari nota kertas
-          <HelpTip title="Kalau tablet mati">
-            Kalau kasir sempat jualan pakai kertas — tablet mati, layar pecah, atau internet putus
-            lama — catat tiap nota di sini dengan tanggal dan jamnya yang asli. Stok, pembukuan dan
-            poin ikut bergerak persis seperti kalau dulu dicatat di kasir, dan barisnya ditandai
-            “dari nota kertas” supaya kelihatan bedanya di daftar transaksi.
+          {t("Catat penjualan dari nota kertas", "Record sale from paper slip")}
+          <HelpTip title={t("Kalau tablet mati", "When the tablet goes offline")}>
+            {t(
+              "Kalau kasir sempat jualan pakai kertas — tablet mati, layar pecah, atau internet putus lama — catat tiap nota di sini dengan tanggal dan jamnya yang asli. Stok, pembukuan dan poin ikut bergerak persis seperti kalau dulu dicatat di kasir, dan barisnya ditandai “dari nota kertas” supaya kelihatan bedanya di daftar transaksi.",
+              "If staff had to ring up orders on paper during a tablet outage, record each slip here with its original date and time. Stock, ledger, and loyalty points update just like a live POS sale, marked 'from paper slip' in transaction history."
+            )}
           </HelpTip>
         </h2>
         <button
@@ -135,31 +136,41 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
           }}
           className="btn-quiet shrink-0 px-3.5 py-2 text-sm"
         >
-          <IconPlus className="h-4 w-4" /> Catat nota
+          <IconPlus className="h-4 w-4" /> {t("Catat nota", "Add slip")}
         </button>
       </div>
       <p className="ink-soft mt-1 max-w-2xl text-sm">
-        Untuk penjualan yang sempat dicatat di kertas. Masuk ke pembukuan dengan tanggal dan jam
-        aslinya, dan ditandai <span className="font-medium text-[color:var(--ink)]">dari nota kertas</span> di daftar
-        transaksi.
+        {t(
+          "Untuk penjualan yang sempat dicatat di kertas. Masuk ke pembukuan dengan tanggal dan jam aslinya, dan ditandai ",
+          "For sales written on paper. Posted to the books with their original timestamp and labeled "
+        )}
+        <span className="font-medium text-[color:var(--ink)]">{t("dari nota kertas", "from paper slip")}</span>
+        {t(" di daftar transaksi.", " in transaction history.")}
       </p>
 
-      {done && (
-        <p className="notice notice-good mt-3">{done}</p>
-      )}
+      {done && <p className="notice notice-good mt-3">{done}</p>}
 
-      <Sheet open={open} onClose={() => !busy && setOpen(false)} title="Penjualan dari nota kertas">
+      <Sheet
+        open={open}
+        onClose={() => !busy && setOpen(false)}
+        title={t("Penjualan dari nota kertas", "Sale from paper slip")}
+      >
         {items.loading || staff.loading ? (
           <Skeleton className="h-64" />
         ) : catalogue.length === 0 || active.length === 0 ? (
-          <EmptyState icon={<IconBox className="h-5 w-5" />} title="Belum bisa mencatat">
-            Perlu minimal satu barang di Stok dan satu staf aktif di Pengaturan.
+          <EmptyState icon={<IconBox className="h-5 w-5" />} title={t("Belum bisa mencatat", "Cannot record yet")}>
+            {t(
+              "Perlu minimal satu barang di Stok dan satu staf aktif di Pengaturan.",
+              "Add at least one sellable item in Inventory and one active staff member in Settings."
+            )}
           </EmptyState>
         ) : (
           <div className="space-y-4">
             <div className="grid grid-cols-[1fr_6rem] gap-3">
               <div>
-                <span className="ink-soft mb-1.5 block text-[13px] font-medium">Tanggal asli</span>
+                <span className="ink-soft mb-1.5 block text-[13px] font-medium">
+                  {t("Tanggal asli", "Original date")}
+                </span>
                 <DateRangePicker
                   single
                   variant="field"
@@ -170,7 +181,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
                 />
               </div>
               <label className="block">
-                <span className="ink-soft mb-1.5 block text-[13px] font-medium">Jam</span>
+                <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Jam", "Time")}</span>
                 <input
                   className="field text-center tabular-nums"
                   inputMode="numeric"
@@ -188,11 +199,13 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
             </div>
             <div>
               <label className="block">
-                <span className="ink-soft mb-1.5 block text-[13px] font-medium">Kasir yang melayani</span>
+                <span className="ink-soft mb-1.5 block text-[13px] font-medium">
+                  {t("Kasir yang melayani", "Cashier on duty")}
+                </span>
                 <Select
                   variant="field"
                   allowEmpty={false}
-                  ariaLabel="Kasir yang melayani"
+                  ariaLabel={t("Kasir yang melayani", "Cashier on duty")}
                   options={active.map((s) => ({ value: s.id, label: s.name }))}
                   value={staffId}
                   onChange={setStaffId}
@@ -201,17 +214,17 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
             </div>
 
             <div className="space-y-2">
-              <span className="ink-soft block text-[13px] font-medium">Barang</span>
+              <span className="ink-soft block text-[13px] font-medium">{t("Barang", "Items")}</span>
               {lines.map((line, i) => (
                 <div key={i} className="flex gap-2">
                   <Select
                     variant="field"
                     className="flex-1"
-                    placeholder="— pilih barang —"
-                    ariaLabel="Barang"
+                    placeholder={t("— pilih barang —", "— select item —")}
+                    ariaLabel={t("Barang", "Item")}
                     options={catalogue.map((item) => ({
                       value: item.id,
-                      label: `${item.name} · ${formatRupiah(item.sell_price)}`,
+                      label: `${item.name} · ${formatRupiah(item.sell_price, lang)}`,
                     }))}
                     value={line.itemId}
                     onChange={(value) =>
@@ -221,7 +234,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
                   <input
                     className="field w-16 shrink-0 text-center tabular-nums"
                     inputMode="decimal"
-                    aria-label="Jumlah"
+                    aria-label={t("Jumlah", "Quantity")}
                     value={line.quantity}
                     onChange={(e) =>
                       setLines(
@@ -236,8 +249,8 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
                       type="button"
                       onClick={() => setLines(lines.filter((_, j) => j !== i))}
                       className="icon-btn h-11 w-9 shrink-0 hover:text-[color:var(--bad)]"
-                      aria-label="Hapus baris"
-                      title="Hapus baris"
+                      aria-label={t("Hapus baris", "Remove line")}
+                      title={t("Hapus baris", "Remove line")}
                     >
                       <IconClose className="h-4 w-4" />
                     </button>
@@ -249,54 +262,63 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
                 onClick={() => setLines([...lines, { itemId: "", quantity: "1" }])}
                 className="inline-flex items-center gap-1 rounded-lg py-1 text-[13px] font-semibold text-[color:var(--accent)] hover:underline"
               >
-                <IconPlus className="h-3.5 w-3.5" /> Tambah barang
+                <IconPlus className="h-3.5 w-3.5" /> {t("Tambah barang", "Add item")}
               </button>
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="block">
-                <span className="ink-soft mb-1.5 block text-[13px] font-medium">Dibayar dengan</span>
+                <span className="ink-soft mb-1.5 block text-[13px] font-medium">
+                  {t("Dibayar dengan", "Paid via")}
+                </span>
                 <Select
                   variant="field"
                   allowEmpty={false}
-                  ariaLabel="Dibayar dengan"
-                  options={METHODS.map((m) => ({ value: m.value, label: m.label }))}
+                  ariaLabel={t("Dibayar dengan", "Paid via")}
+                  options={methods.map((m) => ({ value: m.value, label: m.label }))}
                   value={method}
-                  onChange={(value) => setMethod(value as (typeof METHODS)[number]["value"])}
+                  onChange={(value) => setMethod(value as "cash" | "qris" | "transfer")}
                 />
               </label>
               <label className="block">
-                <span className="ink-soft mb-1.5 block text-[13px] font-medium">Catatan</span>
+                <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Catatan", "Note")}</span>
                 <input
                   className="field"
                   value={note}
                   onChange={(e) => setNote(e.target.value.slice(0, 200))}
-                  placeholder="cth. tablet mati, nota no. 12"
+                  placeholder={t("cth. tablet mati, nota no. 12", "e.g. tablet battery died, slip #12")}
                 />
               </label>
             </div>
 
             <p className="ink-soft surface-inset rounded-2xl px-4 py-3 text-sm">
-              Perkiraan total <span className="font-semibold tabular-nums">{formatRupiah(estimate)}</span> —
-              harga dan pajak dihitung ulang oleh sistem saat disimpan, sama seperti di kasir.
+              {t("Perkiraan total ", "Estimated total ")}
+              <span className="font-semibold tabular-nums">{formatRupiah(estimate, lang)}</span>
+              {t(
+                " — harga dan pajak dihitung ulang oleh sistem saat disimpan, sama seperti di kasir.",
+                " — prices and tax are recalculated by the server when saved, just like at the till."
+              )}
             </p>
 
             {error && <p className="notice notice-bad">{error}</p>}
 
             <button onClick={save} disabled={busy || !ready} className="btn-accent w-full py-3.5">
-              {busy ? "Menyimpan…" : "Catat penjualan ini"}
+              {busy ? t("Menyimpan…", "Saving…") : t("Catat penjualan ini", "Record this sale")}
             </button>
             <FormHint
-              missing={missingText("Isi", [
-                (when === "" || !timeValid) && "tanggal dan jam",
-                staffId === "" && "kasir",
-                !lines.some((l) => l.itemId && Number(l.quantity) > 0) && "minimal satu barang",
-              ])}
+              missing={missingText(
+                t("Isi", "Enter"),
+                [
+                  (when === "" || !timeValid) && t("tanggal dan jam", "date and time"),
+                  staffId === "" && t("kasir", "cashier"),
+                  !lines.some((l) => l.itemId && Number(l.quantity) > 0) && t("minimal satu barang", "at least one item"),
+                ],
+                lang
+              )}
             />
           </div>
         )}
       </Sheet>
-
     </section>
   );
 }

@@ -9,12 +9,19 @@ import { api, ApiError, OWNER_TOKEN_KEY } from "@/lib/api";
 import { BrandMark, CopyField } from "@/components/ui";
 import { IconCamera, IconChat, IconCheck, IconNote, IconPlus } from "@/components/icons";
 import { initials } from "@/lib/format";
+import { normalizeLang, useLang } from "@/lib/i18n";
 
-const BUSINESS_TYPES = [
+const BUSINESS_TYPES_ID = [
   { value: "cafe", label: "Kafe" },
   { value: "warung", label: "Warung" },
   { value: "toko", label: "Toko" },
   { value: "lainnya", label: "Lainnya" },
+];
+const BUSINESS_TYPES_EN = [
+  { value: "cafe", label: "Cafe" },
+  { value: "warung", label: "Eatery" },
+  { value: "toko", label: "Shop" },
+  { value: "lainnya", label: "Other" },
 ];
 
 const LANGUAGES = [
@@ -36,6 +43,8 @@ function ErrorNote({ children }: { children: React.ReactNode }) {
 }
 
 export default function RegisterPage() {
+  const { lang, isEn, setLang, t } = useLang();
+  const businessTypes = isEn ? BUSINESS_TYPES_EN : BUSINESS_TYPES_ID;
   const router = useRouter();
   const [regToken, setRegToken] = useState<string | null | "missing">(null);
   const [step, setStep] = useState<Step>(1);
@@ -47,7 +56,7 @@ export default function RegisterPage() {
   const [businessType, setBusinessType] = useState("cafe");
   const [ownerName, setOwnerName] = useState("");
   const [ownerPin, setOwnerPin] = useState("");
-  const [language, setLanguage] = useState("id");
+  const [language, setLanguage] = useState<string>(lang);
 
   // Step 2 — staff + kiosk
   const [staffName, setStaffName] = useState("");
@@ -68,16 +77,18 @@ export default function RegisterPage() {
           <span className="flex justify-center">
             <BrandMark size="md" />
           </span>
-          <h1 className="mt-5 text-xl font-semibold tracking-[-0.015em]">Daftar ke Poernama</h1>
+          <h1 className="mt-5 text-xl font-semibold tracking-[-0.015em]">{t("Daftar ke Poernama", "Register your business")}</h1>
           {/* Sign-up by WhatsApp code waits on Meta's business verification;
               until then a café is registered by Poernama, as the login page
               says. This screen only says the same, and points back there. */}
           <p className="ink-soft mx-auto mt-2 max-w-xs text-sm leading-relaxed">
-            Akun usaha baru dibuat oleh tim Poernama. Hubungi Poernama untuk didaftarkan, lalu masuk dengan
-            nomor HP dan PIN pemilik.
+            {t(
+              "Akun usaha baru dibuat oleh tim Poernama. Hubungi Poernama untuk didaftarkan, lalu masuk dengan nomor HP dan PIN pemilik.",
+              "New business accounts are set up by our onboarding team. Contact your administrator to register, then sign in with your owner phone number and PIN."
+            )}
           </p>
           <Link href="/login" className="btn-accent mt-6 inline-flex px-6 py-3">
-            Ke halaman masuk
+            {t("Ke halaman masuk", "Go to sign in")}
           </Link>
         </div>
       </main>
@@ -99,11 +110,12 @@ export default function RegisterPage() {
         },
       });
       disableDemo();   // till-17: the new café is real from here on
+      setLang(normalizeLang(language));
       localStorage.setItem(OWNER_TOKEN_KEY, res.token);
       sessionStorage.removeItem("wp_registration_token");
       setStep(2);
     } catch (e) {
-      setError(e instanceof ApiError ? e.detail : "Pendaftaran gagal — coba lagi ya.");
+      setError(e instanceof ApiError ? e.detail : t("Pendaftaran gagal — coba lagi ya.", "Registration failed — please try again."));
     } finally {
       setBusy(false);
     }
@@ -122,7 +134,7 @@ export default function RegisterPage() {
       setStaffName("");
       setStaffPin("");
     } catch (e) {
-      setError(e instanceof ApiError ? e.detail : "Gagal menambah staf — coba lagi ya.");
+      setError(e instanceof ApiError ? e.detail : t("Gagal menambah staf — coba lagi ya.", "Could not add staff — please try again."));
     } finally {
       setBusy(false);
     }
@@ -138,7 +150,7 @@ export default function RegisterPage() {
       });
       setPairing(`${window.location.origin}${res.pos_path}`);
     } catch (e) {
-      setError(e instanceof ApiError ? e.detail : "Tautan kasir belum bisa dibuat — coba lagi ya.");
+      setError(e instanceof ApiError ? e.detail : t("Tautan kasir belum bisa dibuat — coba lagi ya.", "Could not create POS link — please try again."));
     } finally {
       setBusy(false);
     }
@@ -164,35 +176,35 @@ export default function RegisterPage() {
 
       {step === 1 && (
         <div className="glass-card animate-fade-up px-6 py-7 sm:px-8">
-          <h1 className="text-xl font-semibold tracking-[-0.015em]">Cerita dikit soal usahamu</h1>
+          <h1 className="text-xl font-semibold tracking-[-0.015em]">{t("Cerita dikit soal usahamu", "Tell us about your business")}</h1>
           <p className="mt-1 flex items-center gap-1.5 text-sm text-[color:var(--good)]">
-            <IconCheck className="h-4 w-4" /> Nomor WhatsApp sudah terverifikasi
+            <IconCheck className="h-4 w-4" /> {t("Nomor WhatsApp sudah terverifikasi", "WhatsApp number verified")}
           </p>
 
           <div className="mt-5 space-y-4">
             <label className="block">
-              <span className="ink-soft mb-1.5 block text-[13px] font-medium">Nama usaha</span>
+              <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nama usaha", "Business name")}</span>
               <input
                 className="field"
                 value={businessName}
                 onChange={(e) => setBusinessName(e.target.value)}
-                placeholder="cth. Poernama" aria-required="true"
+                placeholder={t("cth. Poernama", "e.g. Sunbrew Cafe")} aria-required="true"
                 autoFocus
               />
             </label>
 
             <div>
-              <span className="ink-soft mb-1.5 block text-[13px] font-medium">Jenis usaha</span>
+              <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Jenis usaha", "Business type")}</span>
               <div className="flex flex-wrap gap-2">
-                {BUSINESS_TYPES.map((t) => (
+                {businessTypes.map((bt) => (
                   <button
-                    key={t.value}
+                    key={bt.value}
                     type="button"
-                    onClick={() => setBusinessType(t.value)}
-                    aria-pressed={businessType === t.value}
+                    onClick={() => setBusinessType(bt.value)}
+                    aria-pressed={businessType === bt.value}
                     className="choice-chip px-4 py-2 text-sm"
                   >
-                    {t.label}
+                    {bt.label}
                   </button>
                 ))}
               </div>
@@ -200,17 +212,17 @@ export default function RegisterPage() {
 
             <div className="grid grid-cols-2 gap-3">
               <label className="block">
-                <span className="ink-soft mb-1.5 block text-[13px] font-medium">Nama kamu</span>
+                <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nama kamu", "Your name")}</span>
                 <input
                   className="field"
                   value={ownerName}
                   onChange={(e) => setOwnerName(e.target.value)}
-                  placeholder="cth. Ibu Diah" aria-required="true"
+                  placeholder={t("cth. Ibu Diah", "e.g. Maya")} aria-required="true"
                 />
               </label>
               <label className="block">
                 <span className="ink-soft mb-1.5 block text-[13px] font-medium">
-                  PIN kasir kamu (4 angka)
+                  {t("PIN kasir kamu (4 angka)", "Your POS PIN (4 digits)")}
                 </span>
                 <input
                   className="field tabular-nums"
@@ -225,14 +237,17 @@ export default function RegisterPage() {
 
             <div>
               <span className="ink-soft mb-1.5 block text-[13px] font-medium">
-                Bahasa asisten WhatsApp
+                {t("Bahasa aplikasi & asisten WhatsApp", "App & WhatsApp assistant language")}
               </span>
               <div className="flex flex-wrap gap-2">
                 {LANGUAGES.map((l) => (
                   <button
                     key={l.value}
                     type="button"
-                    onClick={() => setLanguage(l.value)}
+                    onClick={() => {
+                      setLanguage(l.value);
+                      setLang(normalizeLang(l.value));
+                    }}
                     aria-pressed={language === l.value}
                     className="choice-chip px-4 py-2 text-sm"
                   >
@@ -240,7 +255,9 @@ export default function RegisterPage() {
                   </button>
                 ))}
               </div>
-              <p className="ink-faint mt-1.5 text-xs">Campur-campur juga dimengerti kok.</p>
+              <p className="ink-faint mt-1.5 text-xs">
+                {t("Campur-campur juga dimengerti kok.", "Mixed languages are understood too.")}
+              </p>
             </div>
 
             {error && <ErrorNote>{error}</ErrorNote>}
@@ -250,10 +267,18 @@ export default function RegisterPage() {
               disabled={busy || !businessName.trim() || !ownerName.trim() || ownerPin.length !== 4}
               className="btn-accent w-full py-3.5"
             >
-              {busy ? "Menyiapkan…" : "Buat usaha"}
+              {busy ? t("Menyiapkan…", "Setting up…") : t("Buat usaha", "Create business")}
             </button>
             <FormHint
-              missing={missingText("Isi", [!businessName.trim() && "nama usaha", !ownerName.trim() && "nama pemilik", ownerPin.length !== 4 && "PIN 4 angka"])}
+              missing={missingText(
+                t("Isi", "Enter"),
+                [
+                  !businessName.trim() && t("nama usaha", "business name"),
+                  !ownerName.trim() && t("nama pemilik", "owner name"),
+                  ownerPin.length !== 4 && t("PIN 4 angka", "4-digit PIN"),
+                ],
+                lang
+              )}
             />
           </div>
         </div>
@@ -261,9 +286,12 @@ export default function RegisterPage() {
 
       {step === 2 && (
         <div className="glass-card animate-fade-up px-6 py-7 sm:px-8">
-          <h1 className="text-xl font-semibold tracking-[-0.015em]">Siapa yang jaga kasir?</h1>
+          <h1 className="text-xl font-semibold tracking-[-0.015em]">{t("Siapa yang jaga kasir?", "Who runs the counter?")}</h1>
           <p className="ink-soft mt-1 text-sm">
-            Staf masuk ke layar kasir pakai nama + PIN — tanpa akun, tanpa email.
+            {t(
+              "Staf masuk ke layar kasir pakai nama + PIN — tanpa akun, tanpa email.",
+              "Staff sign into the POS with their name and PIN — no accounts or emails needed."
+            )}
           </p>
 
           <div className="mt-5 space-y-4">
@@ -286,14 +314,14 @@ export default function RegisterPage() {
             <div className="flex gap-2">
               <input
                 className="field flex-1"
-                placeholder="Nama staf"
+                placeholder={t("Nama staf", "Staff name")}
                 value={staffName}
                 onChange={(e) => setStaffName(e.target.value)}
               />
               <input
                 className="field w-24 text-center tabular-nums"
                 placeholder="PIN"
-                aria-label="PIN staf (4 angka)"
+                aria-label={t("PIN staf (4 angka)", "Staff PIN (4 digits)")}
                 inputMode="numeric"
                 maxLength={4}
                 value={staffPin}
@@ -303,7 +331,7 @@ export default function RegisterPage() {
                 onClick={addStaff}
                 disabled={busy || !staffName.trim() || staffPin.length !== 4}
                 className="btn-quiet px-3.5"
-                aria-label="Tambah staf"
+                aria-label={t("Tambah staf", "Add staff")}
               >
                 <IconPlus className="h-5 w-5" />
               </button>
@@ -312,15 +340,18 @@ export default function RegisterPage() {
             <div className="hairline-b" />
 
             <div>
-              <p className="text-sm font-semibold">Layar kasir</p>
+              <p className="text-sm font-semibold">{t("Layar kasir", "POS terminal")}</p>
               <p className="ink-soft mb-2 mt-0.5 text-xs">
-                Buka tautan ini sekali di tablet/HP kasir — selanjutnya otomatis.
+                {t(
+                  "Buka tautan ini sekali di tablet/HP kasir — selanjutnya otomatis.",
+                  "Open this link once on the cashier tablet or phone — it stays paired after that."
+                )}
               </p>
               {pairing ? (
                 <CopyField value={pairing} />
               ) : (
                 <button onClick={makePairing} disabled={busy} className="btn-quiet px-4 py-2.5 text-sm">
-                  Buat tautan kasir
+                  {t("Buat tautan kasir", "Generate POS link")}
                 </button>
               )}
             </div>
@@ -329,10 +360,10 @@ export default function RegisterPage() {
 
             <div className="flex gap-3">
               <button onClick={() => setStep(3)} className="btn-accent flex-1 py-3.5">
-                Lanjut
+                {t("Lanjut", "Continue")}
               </button>
             </div>
-            <p className="ink-faint text-center text-xs">Bisa ditambah kapan saja di Pengaturan.</p>
+            <p className="ink-faint text-center text-xs">{t("Bisa ditambah kapan saja di Pengaturan.", "You can add more anytime in Settings.")}</p>
           </div>
         </div>
       )}
@@ -342,26 +373,40 @@ export default function RegisterPage() {
           <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl text-[color:var(--accent)]" style={{ background: "var(--accent-soft)" }}>
             <IconChat className="h-7 w-7" />
           </span>
-          <h1 className="mt-4 text-xl font-semibold tracking-[-0.015em]">Terakhir: isi stok lewat WhatsApp</h1>
+          <h1 className="mt-4 text-xl font-semibold tracking-[-0.015em]">
+            {t("Terakhir: isi stok lewat WhatsApp", "Last step: add stock via WhatsApp")}
+          </h1>
           <p className="ink-soft mx-auto mt-2 max-w-sm text-sm leading-relaxed">
-            Mulai sekarang semuanya lewat chat. Kirim ke nomor WhatsApp usaha:
+            {t(
+              "Mulai sekarang semuanya lewat chat. Kirim ke nomor WhatsApp usaha:",
+              "From here on, everything works via chat. Send to your business WhatsApp number:"
+            )}
           </p>
           <ul className="surface-inset mx-auto mt-5 max-w-sm divide-y divide-[color:var(--hairline)] rounded-2xl text-left text-sm">
             <li className="flex items-start gap-3 px-4 py-3">
               <IconCamera className="ink-soft mt-0.5 h-[18px] w-[18px] shrink-0" />
-              <span><span className="font-medium">Foto buku stok</span><span className="ink-soft"> — dibaca otomatis, kamu tinggal konfirmasi</span></span>
+              <span>
+                <span className="font-medium">{t("Foto buku stok", "Stock-sheet photo")}</span>
+                <span className="ink-soft">{t(" — dibaca otomatis, kamu tinggal konfirmasi", " — read automatically, just confirm")}</span>
+              </span>
             </li>
             <li className="flex items-start gap-3 px-4 py-3">
               <IconNote className="ink-soft mt-0.5 h-[18px] w-[18px] shrink-0" />
-              <span><span className="font-medium">File Excel</span><span className="ink-soft"> — template bisa diunduh di Pengaturan</span></span>
+              <span>
+                <span className="font-medium">{t("File Excel", "Excel file")}</span>
+                <span className="ink-soft">{t(" — template bisa diunduh di Pengaturan", " — download the template in Settings")}</span>
+              </span>
             </li>
             <li className="flex items-start gap-3 px-4 py-3">
               <IconChat className="ink-soft mt-0.5 h-[18px] w-[18px] shrink-0" />
-              <span><span className="font-medium">Atau tanya apa saja</span><span className="ink-soft"> — &ldquo;stok arabica berapa?&rdquo;</span></span>
+              <span>
+                <span className="font-medium">{t("Atau tanya apa saja", "Or ask anything")}</span>
+                <span className="ink-soft">{t(' — "stok arabica berapa?"', ' — "how much arabica left?"')}</span>
+              </span>
             </li>
           </ul>
           <button onClick={() => router.replace("/overview")} className="btn-accent mt-6 w-full py-3.5">
-            Buka dashboard
+            {t("Buka dashboard", "Open dashboard")}
           </button>
         </div>
       )}

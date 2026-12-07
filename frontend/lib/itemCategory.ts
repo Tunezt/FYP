@@ -27,26 +27,26 @@ export type ItemCategory =
   | "bakery";
 
 const RULES: { category: ItemCategory; keywords: string[] }[] = [
-  { category: "coffee", keywords: ["kopi", "espresso", "cappuccino", "latte", "americano", "macchiato", "mocha"] },
-  { category: "tea", keywords: ["teh", "tea"] },
-  { category: "oil", keywords: ["minyak", "bimoli", "sania", "filma"] },
-  { category: "rice", keywords: ["beras", "nasi"] },
-  { category: "noodle", keywords: ["mie", "indomie", "bihun", "kwetiau", "spaghetti", "pasta"] },
-  { category: "milk", keywords: ["susu", "skm", "kental manis", "frisian", "ultra", "milk"] },
-  { category: "sugar", keywords: ["gula", "sugar"] },
-  { category: "egg", keywords: ["telur", "telor"] },
+  { category: "tea", keywords: ["matcha", "teh", "tea"] },
+  { category: "coffee", keywords: ["kopi", "coffee", "arabica", "espresso", "cappuccino", "latte", "americano", "macchiato", "mocha", "beans"] },
+  { category: "oil", keywords: ["minyak", "oil", "bimoli", "sania", "filma"] },
+  { category: "rice", keywords: ["beras", "nasi", "rice"] },
+  { category: "noodle", keywords: ["mie", "noodle", "indomie", "bihun", "kwetiau", "spaghetti", "pasta"] },
+  { category: "milk", keywords: ["susu", "skm", "kental manis", "frisian", "ultra", "milk", "dairy", "uht"] },
+  { category: "sugar", keywords: ["gula", "sugar", "palm"] },
+  { category: "egg", keywords: ["telur", "telor", "egg"] },
   { category: "gas", keywords: ["gas", "elpiji", "lpg", "melon"] },
   {
     category: "cleaning",
-    keywords: ["sabun", "deterjen", "detergen", "rinso", "sunlight", "pembersih", "pewangi", "pasta gigi", "odol", "shampo", "sampo", "pantene"],
+    keywords: ["sabun", "soap", "deterjen", "detergen", "rinso", "sunlight", "pembersih", "pewangi", "pasta gigi", "odol", "shampo", "sampo", "pantene"],
   },
   { category: "cigarette", keywords: ["rokok", "surya", "sampoerna", "gudang garam", "marlboro", "djarum", "magnum"] },
-  { category: "flour", keywords: ["tepung", "terigu", "maizena"] },
-  { category: "water", keywords: ["aqua", "galon", "air mineral", "le minerale", "cleo", "air minum"] },
-  { category: "sauce", keywords: ["kecap", "saus", "saos", "sambal", "cuka", "sasa", "royco", "masako"] },
-  { category: "snack", keywords: ["kerupuk", "keripik", "biskuit", "wafer", "chiki", "snack", "permen", "coklat", "cokelat", "chitato", "roma"] },
-  { category: "produce", keywords: ["sayur", "buah", "cabai", "cabe", "bawang", "tomat", "kentang", "wortel", "pisang", "jeruk"] },
-  { category: "bakery", keywords: ["roti", "croissant", "kue", "donat", "donut", "pastry", "sandwich", "bolu", "muffin"] },
+  { category: "flour", keywords: ["tepung", "flour", "terigu", "maizena"] },
+  { category: "water", keywords: ["aqua", "galon", "water", "air mineral", "le minerale", "cleo", "air minum"] },
+  { category: "sauce", keywords: ["kecap", "saus", "sauce", "saos", "sambal", "cuka", "sasa", "royco", "masako"] },
+  { category: "bakery", keywords: ["roti", "toast", "croissant", "bread", "kue", "cake", "donat", "donut", "pastry", "sandwich", "bolu", "muffin"] },
+  { category: "produce", keywords: ["sayur", "buah", "cabai", "cabe", "bawang", "tomat", "kentang", "wortel", "pisang", "banana", "jeruk"] },
+  { category: "snack", keywords: ["kerupuk", "keripik", "biskuit", "wafer", "chiki", "snack", "permen", "coklat", "cokelat", "chocolate", "chitato", "roma", "cup"] },
 ];
 
 export function categorize(name: string): ItemCategory | null {
