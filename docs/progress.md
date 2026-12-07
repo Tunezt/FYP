@@ -3256,3 +3256,16 @@ Entries below follow roadmap §6. One task per commit, `[<task-id>] <description
 - Updated `bills.table_key()` to strip both `meja` and `table` prefixes so EN dine-in tables (`Table 3` vs `3`) match reliably on POS and QR menus.
 - Fixed negative Rupiah sign placement (`-Rp 50,000`) in `jobs/rules.py` and `services/anomaly.py`, fixed reversing-line spacing on `Receipts.tsx`, synced hydrated `language` state on `/register`, and added remaining `translateApiError` entries (`tidak keluar lewat cetak browser`, QR menu unavailable modifier, stale print attempt, open-order reversal).
 **Deviation:** none. **Next:** Complete blind Proof #1 sign-off and proceed to Part B high-DPI v3 English captures.
+
+
+### [en-mode-8] Fix WhatsApp dine-in table prefix deduplication and register language chip preservation
+**Date:** 2026-12-08
+**Status:** done
+**Changed:** backend/app/whatsapp/receipts.py, backend/tests/test_english_seed.py, frontend/app/register/page.tsx, frontend/components/PrinterTokens.tsx
+**Gates:** alembic up / down -1 / up ok (0053); seed ok (5 alerts); pytest 1043 passed, 0 failed, 0 skipped; frontend `npm run build` ok (18/18 pages); `impeccable detect --json` 0 findings on all 2 changed UI files; blind non-maker Proof #1 code audit: PASS (0 blockers).
+**Notes:**
+- Unified `whatsapp/receipts.py` dine-in heading table stripping via `bills.table_key()` so neither Indonesian (`*MEJA 7 · PESANAN 042*`) nor English (`*TABLE 7 · ORDER 042*`) duplicates table prefixes.
+- Preserved `"ms"` (`Bahasa Malaysia`) selection in `/register` when switching from English mode without clobbering `language` back to `"id"`.
+- Aligned `PrinterTokens.tsx` EN copy with `printing.py`'s actual `"STATION NOT SET"` banner.
+- Locked dine-in WhatsApp receipt table heading formatting in both `"id"` and `"en"` in `test_english_seed.py`.
+**Deviation:** none. **Next:** Part B — Capture high-DPI v3 English product screenshots on seeded `Sunbrew Cafe` and run Proof #2 blind visual audit.

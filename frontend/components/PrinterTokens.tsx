@@ -264,7 +264,7 @@ function Routing({ routing, onAssign }: { routing: Routing | null; onAssign: (id
           <p className="text-xs" style={{ color: "var(--warn)" }}>
             {t(
               `${routing.unmapped.length} produk belum punya tujuan. Sementara ini slipnya keluar di printer depan dengan tanda “TUJUAN BELUM DIATUR”, jadi tidak ada yang hilang — tapi dapur tidak akan menerimanya.`,
-              `${routing.unmapped.length} item(s) have no station yet. Their slips print at the front printer marked “STATION UNASSIGNED” so nothing is lost, but the kitchen will not receive them.`
+              `${routing.unmapped.length} item(s) have no station yet. Their slips print at the front printer marked “STATION NOT SET” so nothing is lost, but the kitchen will not receive them.`
             )}
           </p>
           <ul className="space-y-1">

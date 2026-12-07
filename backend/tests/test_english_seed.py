@@ -243,3 +243,22 @@ def test_en_negative_rupiah_and_unknown_sheet_warning():
     assert table_key("Meja 3") == "3"
     assert rules_rp(-50000, "en") == "-Rp 50,000"
     assert rules_rp(-50000, "id") == "-Rp 50.000"
+
+    from types import SimpleNamespace
+    from app.whatsapp.receipts import receipt_text
+
+    dummy_view = SimpleNamespace(
+        business_name="Poernama", business_address="", business_phone="", business_instagram="",
+        order_type="dine_in", table_label="Meja 7", order_no="042", batch_no=None,
+        sold_at=datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc), timezone="Asia/Jakarta",
+        cashier="Sari", customer_name=None, status="completed", lines=[],
+        subtotal=0, discount_total=0, promo_total=0, voucher_total=0,
+        service_charge=0, delivery_fee=0, tax_total=0, tax_label="PB1", tax_rate=0, tax_inclusive=False,
+        rounding=0, total=0, payments=[], points_earned=0, points_redeemed=0,
+        receipt_footer="", number="0042",
+    )
+    id_receipt = receipt_text(dummy_view, None, lang="id")
+    assert "*MEJA 7 · PESANAN 042*" in id_receipt
+    assert "MEJA MEJA" not in id_receipt
+    en_receipt = receipt_text(dummy_view, None, lang="en")
+    assert "*TABLE 7 · ORDER 042*" in en_receipt

@@ -76,16 +76,13 @@ def _rp(amount, lang: str = "id") -> str:
 def receipt_text(view, web_url: str | None, lang: str = "id") -> str:
     """The receipt for a chat window: short lines, WhatsApp's own *bold* and
     _italic_, no column alignment (the 48-column layout is for paper)."""
+    from app.services.bills import table_key
     from app.services.business_profile import tax_line_label
     from app.services.printing import payment_label
 
     en = lang == "en"
-    table_raw = (view.table_label or "").strip()
-    if en and table_raw.lower().startswith("meja"):
-        table_raw = table_raw[4:].strip()
-    elif en and table_raw.lower().startswith("table"):
-        table_raw = table_raw[5:].strip()
-    head = (f"{'TABLE' if en else 'MEJA'} {table_raw.upper()} · ") if view.order_type == "dine_in" and table_raw else ""
+    table_num = table_key(view.table_label)
+    head = (f"{'TABLE' if en else 'MEJA'} {table_num.upper()} · ") if view.order_type == "dine_in" and table_num else ""
     out: list[str] = [f"*{view.business_name.upper()}*"]
     if view.business_address:
         out.append(view.business_address)
