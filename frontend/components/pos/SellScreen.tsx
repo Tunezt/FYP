@@ -1246,7 +1246,10 @@ export function SellScreen({
               <IconPrinter className="h-[18px] w-[18px]" />
               <span className="tabular-nums">
                 {printQueue.attention > 0
-                  ? t(`${printQueue.attention} perlu dicek`, `${printQueue.attention} issue`)
+                  ? t(
+                      `${printQueue.attention} perlu dicek`,
+                      `${printQueue.attention} ${printQueue.attention === 1 ? "issue" : "issues"}`
+                    )
                   : printQueue.waiting > 0
                     ? t(`${printQueue.waiting} antre`, `${printQueue.waiting} queued`)
                     : ""}

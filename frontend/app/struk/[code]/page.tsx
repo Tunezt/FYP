@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { formatQty, formatRupiah } from "@/lib/format";
-import { normalizeLang, useLang } from "@/lib/i18n";
+import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
 import { orderHeading, paymentLabel, serviceDateLabel, taxLineLabel } from "@/lib/pos";
 import { orderTypeLabel, type OrderType } from "@/lib/types";
 import type { Receipt } from "@/components/pos/Receipts";
@@ -54,10 +54,12 @@ export default function ReceiptPage() {
         setError(
           e instanceof ApiError
             ? e.detail
-            : t("Struk belum bisa dimuat — periksa koneksi, lalu muat ulang.", "Could not load receipt — check your connection and reload.")
+            : getActiveLang() === "en"
+              ? "Could not load receipt — check your connection and reload."
+              : "Struk belum bisa dimuat — periksa koneksi, lalu muat ulang."
         )
       );
-  }, [code, syncLang, t]);
+  }, [code, syncLang]);
 
   if (error) {
     return (

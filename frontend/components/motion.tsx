@@ -45,11 +45,12 @@ export function Figure({
   useEffect(() => {
     setShown(Number.isFinite(value) ? value : 0);
   }, [value]);
+  const isNegEnRp = isEn && kind === "rupiah" && shown < 0;
   return (
     <NumberFlow
-      value={shown}
+      value={isNegEnRp ? Math.abs(shown) : shown}
       locales={isEn ? "en-US" : "id-ID"}
-      prefix={isEn && kind === "rupiah" ? "Rp " : undefined}
+      prefix={isEn && kind === "rupiah" ? (isNegEnRp ? "-Rp " : "Rp ") : undefined}
       format={kind === "rupiah" && !isEn ? RUPIAH : PLAIN}
       transformTiming={quick ? ROLL_QUICK : ROLL}
       spinTiming={quick ? ROLL_QUICK : ROLL}

@@ -443,11 +443,22 @@ def alert_rule_key(result: BackupResult, business: Business) -> str:
 def alert_message(result: BackupResult, business: Business) -> str:
     tz = ZoneInfo(business.timezone or "Asia/Jakarta")
     when = result.started_at.astimezone(tz).strftime("%d/%m %H:%M")
+    en = getattr(business, "language_preference", "id") == "en"
     if result.last_success_before:
         previous = datetime.fromisoformat(result.last_success_before).astimezone(tz)
-        tail = f"Backup terakhir yang berhasil: {previous.strftime('%d/%m %H:%M')}."
+        tail = (
+            f"Last successful backup: {previous.strftime('%d/%m %H:%M')}."
+            if en else
+            f"Backup terakhir yang berhasil: {previous.strftime('%d/%m %H:%M')}."
+        )
     else:
-        tail = "Belum pernah ada backup yang berhasil."
+        tail = "No successful backup has completed yet." if en else "Belum pernah ada backup yang berhasil."
+    if en:
+        return (
+            f"Automatic database backup FAILED at {when}. {tail} "
+            "Business data has not been copied off-server, so if the server fails today "
+            "recent data cannot be recovered. Please contact support."
+        )
     return (
         f"Backup otomatis database GAGAL pada {when}. {tail} "
         "Data usaha belum tersalin ke luar server, jadi kalau server bermasalah hari ini "

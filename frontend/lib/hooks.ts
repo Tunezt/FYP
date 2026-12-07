@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, ApiError, getOwnerToken, OWNER_TOKEN_KEY } from "@/lib/api";
 import { demoData, isDemo } from "@/lib/demo";
+import { getActiveLang } from "@/lib/i18n";
 
 /** Owner-scoped GET with auth redirect. Multiple hooks on one page fetch in
  * parallel (each fires its own request immediately on mount — no waterfall). */
@@ -19,8 +20,15 @@ export function useOwnerData<T>(path: string | null) {
     if (isDemo()) {
       // Short-circuit before any request: demo mode never touches the API.
       const fixture = demoData(path);
+      const en = getActiveLang() === "en";
       setData(fixture as T);
-      setError(fixture === null ? "Mode demo: data contoh belum tersedia di sini" : null);
+      setError(
+        fixture === null
+          ? en
+            ? "Demo mode: sample data is not available here yet"
+            : "Mode demo: data contoh belum tersedia di sini"
+          : null
+      );
       setLoading(false);
       return;
     }
@@ -45,7 +53,13 @@ export function useOwnerData<T>(path: string | null) {
           router.replace("/login");
           return;
         }
-        setError(e instanceof ApiError ? e.detail : "Gagal memuat data");
+        setError(
+          e instanceof ApiError
+            ? e.detail
+            : getActiveLang() === "en"
+              ? "Failed to load data"
+              : "Gagal memuat data"
+        );
       })
       .finally(() => {
         if (generation.current === current) setLoading(false);

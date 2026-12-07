@@ -13,9 +13,9 @@ from app.models import Business
 _EN = {"the", "is", "are", "what", "what's", "how", "much", "many", "did", "do", "does", "i", "my", "me", "we", "our",
        "today", "yesterday", "week", "month", "sell", "sold", "sales", "stock", "left", "best", "selling", "item",
        "show", "tell", "profit", "this", "last", "of", "and", "to", "for", "have", "has", "was", "were", "can", "you",
-       "which", "who", "when", "any", "low", "need", "much", "give", "total", "revenue", "how's", "it", "in", "on"}
+       "which", "who", "when", "any", "low", "need", "give", "total", "revenue", "how's", "it", "in", "on"}
 _ID = {"yang", "apa", "berapa", "ga", "gak", "nggak", "tidak", "bisa", "hari", "ini", "itu", "kemarin", "minggu",
-       "bulan", "stok", "stock", "untung", "laku", "jual", "jualan", "dan", "di", "ke", "dari", "sama", "aku", "saya",
+       "bulan", "stok", "untung", "laku", "jual", "jualan", "dan", "di", "ke", "dari", "sama", "aku", "saya",
        "kita", "dong", "ya", "kah", "mau", "tolong", "sisa", "habis", "gimana", "bagaimana", "pernah", "beli", "semalam",
        "tinggal", "ada", "udah", "sudah", "belum", "kopi", "toko", "boleh"}
 

@@ -49,6 +49,10 @@ function SetUpTill({ onPaired }: { onPaired: (token: string) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    document.title = isEn ? "POS Setup" : "Kasir Poernama";
+  }, [isEn]);
+
   const ready = phone.replace(/\D/g, "").length >= 8 && pin.length >= 4;
 
   async function pair() {

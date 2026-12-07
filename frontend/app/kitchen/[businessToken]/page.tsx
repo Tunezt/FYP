@@ -6,7 +6,7 @@ import { api, ApiError } from "@/lib/api";
 import { PinPad, StaffPicker, type PosBusiness, type StaffLite } from "@/components/pos/StaffDoor";
 import { IconAlert, IconCheck, IconLock, IconNote, IconPlugOff } from "@/components/icons";
 import { formatQty } from "@/lib/format";
-import { normalizeLang, useLang } from "@/lib/i18n";
+import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
 import { clockTime, minutesSince, orderHeading, orderLabel, serviceLabel, waitLabel, type KitchenBoard, type KitchenLine, type KitchenTicket, type PrepState } from "@/lib/pos";
 
 // Kitchen display (M11-T2, svc-4/7). Same pairing link as the till, a
@@ -53,8 +53,16 @@ export default function KitchenPage() {
         document.title = en ? `${b.business_name} Kitchen` : `Dapur ${b.business_name}`;
         setBusiness(b);
       })
-      .catch((e: unknown) => setBootError(e instanceof ApiError ? e.detail : t("Tidak bisa terhubung ke server.", "Could not connect to the server.")));
-  }, [pairingToken, syncLang, t]);
+      .catch((e: unknown) =>
+        setBootError(
+          e instanceof ApiError
+            ? e.detail
+            : getActiveLang() === "en"
+              ? "Could not connect to the server."
+              : "Tidak bisa terhubung ke server."
+        )
+      );
+  }, [pairingToken, syncLang]);
 
   async function login(who: StaffLite, entered: string) {
     try {

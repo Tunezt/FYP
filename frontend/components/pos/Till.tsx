@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, POS_PAIRING_KEY, POS_TOKEN_KEY } from "@/lib/api";
-import { normalizeLang, useLang } from "@/lib/i18n";
+import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
 import { IconPlugOff } from "@/components/icons";
 import { SellScreen } from "@/components/pos/SellScreen";
 import { Center, PinPad, StaffPicker, type PosBusiness, type StaffLite } from "@/components/pos/StaffDoor";
@@ -36,10 +36,15 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
       .catch((e: unknown) =>
         setScreen({
           kind: "error",
-          message: e instanceof ApiError ? e.detail : t("Tidak bisa terhubung ke server.", "Could not connect to the server."),
+          message:
+            e instanceof ApiError
+              ? e.detail
+              : getActiveLang() === "en"
+                ? "Could not connect to the server."
+                : "Tidak bisa terhubung ke server.",
         })
       );
-  }, [pairingToken, syncLang, t]);
+  }, [pairingToken, syncLang]);
 
   const tryPin = useCallback(
     async (staff: StaffLite, business: PosBusiness, pin: string) => {

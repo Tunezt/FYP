@@ -1197,7 +1197,8 @@ async def scan_nota(payload: NotaScanIn, ctx: OwnerCtx):
     raw = _photo_bytes(payload.image_base64)
     path = await storage.upload_receipt_image(ctx.business_id, raw, payload.mime_type)
     try:
-        parsed = await vision.parse_business_document(raw, payload.mime_type)
+        en = business.language_preference == "en"
+        parsed = await vision.parse_business_document(raw, payload.mime_type, lang="en") if en else await vision.parse_business_document(raw, payload.mime_type)
     except Exception as exc:  # the model's own errors: quota, network, refusal
         raise _vision_failure(exc)
     if parsed.get("document_type") == "stock_ledger":
@@ -1795,31 +1796,62 @@ async def catalog_template(ctx: OwnerCtx):
     """Downloadable multi-sheet starter for the catalogue import (M4-T6)."""
     import pandas as pd
 
-    sheets = {
-        "Barang": pd.DataFrame({
-            "Nama Barang": ["Es Kopi Susu", "Biji Arabica", "Susu UHT"],
-            "Jumlah": [0, 8, 24], "Satuan": ["cup", "kg", "liter"],
-            "Harga Modal": [8000, 145000, 17000], "Harga Jual": [22000, 0, 0], "Batas Minimum": [0, 3, 10],
-        }),
-        "Varian": pd.DataFrame({
-            "Barang": ["Es Kopi Susu"], "Varian": ["Large"], "Harga Jual": [27000], "Harga Modal": [10000],
-            "SKU": [""], "Utama": ["tidak"],
-        }),
-        "Pilihan": pd.DataFrame({
-            "Barang": ["Es Kopi Susu"] * 4, "Kelompok": ["Gula", "Gula", "Tambahan", "Tambahan"],
-            "Jenis": ["single", "single", "multi", "multi"], "Wajib": ["ya", "ya", "tidak", "tidak"],
-            "Pilihan": ["Normal", "Sedikit gula", "Extra shot", "Susu oat"],
-            "Tambahan Harga": [0, 0, 5000, 6000], "Default": ["ya", "", "", ""],
-        }),
-        "Satuan": pd.DataFrame({"Kode": ["karung"], "Nama": ["karung 25 kg"]}),
-        "Konversi": pd.DataFrame({"Dari": ["karung"], "Ke": ["kg"], "Faktor": [25]}),
-        "Resep": pd.DataFrame({
-            "Barang": ["Es Kopi Susu", "Es Kopi Susu", "Es Kopi Susu", "Es Kopi Susu"],
-            "Varian": ["Standar", "Standar", "Large", "Large"],
-            "Bahan": ["Biji Arabica", "Susu UHT", "Biji Arabica", "Susu UHT"],
-            "Jumlah": [18, 120, 24, 180], "Satuan": ["g", "ml", "g", "ml"],
-        }),
-    }
+    business = await _business(ctx)
+    en = business.language_preference == "en"
+    if en:
+        sheets = {
+            "Items": pd.DataFrame({
+                "Item Name": ["Iced Latte", "Arabica Beans", "Fresh UHT Milk"],
+                "Quantity": [0, 8, 24], "Unit": ["cup", "kg", "liter"],
+                "Cost Price": [8000, 145000, 17000], "Sell Price": [28000, 0, 0], "Min Stock": [0, 3, 10],
+            }),
+            "Variants": pd.DataFrame({
+                "Item Name": ["Iced Latte"], "Variant": ["Large"], "Sell Price": [34000], "Cost Price": [10500],
+                "SKU": [""], "Default": ["no"],
+            }),
+            "Modifiers": pd.DataFrame({
+                "Item Name": ["Iced Latte"] * 4, "Option Group": ["Sugar", "Sugar", "Add-ons", "Add-ons"],
+                "Type": ["single", "single", "multi", "multi"], "Required": ["yes", "yes", "no", "no"],
+                "Option": ["Regular", "Less sugar", "Extra shot", "Oat milk"],
+                "Extra Price": [0, 0, 5000, 6000], "Default": ["yes", "", "", ""],
+            }),
+            "Units": pd.DataFrame({"Code": ["sack"], "Name": ["25 kg sack"]}),
+            "Conversions": pd.DataFrame({"From": ["sack"], "To": ["kg"], "Factor": [25]}),
+            "Recipes": pd.DataFrame({
+                "Item Name": ["Iced Latte", "Iced Latte", "Iced Latte", "Iced Latte"],
+                "Variant": ["Regular", "Regular", "Large", "Large"],
+                "Ingredient": ["Arabica Beans", "Fresh UHT Milk", "Arabica Beans", "Fresh UHT Milk"],
+                "Quantity": [18, 120, 24, 180], "Unit": ["g", "ml", "g", "ml"],
+            }),
+        }
+        fname = "catalog-template.xlsx"
+    else:
+        sheets = {
+            "Barang": pd.DataFrame({
+                "Nama Barang": ["Es Kopi Susu", "Biji Arabica", "Susu UHT"],
+                "Jumlah": [0, 8, 24], "Satuan": ["cup", "kg", "liter"],
+                "Harga Modal": [8000, 145000, 17000], "Harga Jual": [22000, 0, 0], "Batas Minimum": [0, 3, 10],
+            }),
+            "Varian": pd.DataFrame({
+                "Barang": ["Es Kopi Susu"], "Varian": ["Large"], "Harga Jual": [27000], "Harga Modal": [10000],
+                "SKU": [""], "Utama": ["tidak"],
+            }),
+            "Pilihan": pd.DataFrame({
+                "Barang": ["Es Kopi Susu"] * 4, "Kelompok": ["Gula", "Gula", "Tambahan", "Tambahan"],
+                "Jenis": ["single", "single", "multi", "multi"], "Wajib": ["ya", "ya", "tidak", "tidak"],
+                "Pilihan": ["Normal", "Sedikit gula", "Extra shot", "Susu oat"],
+                "Tambahan Harga": [0, 0, 5000, 6000], "Default": ["ya", "", "", ""],
+            }),
+            "Satuan": pd.DataFrame({"Kode": ["karung"], "Nama": ["karung 25 kg"]}),
+            "Konversi": pd.DataFrame({"Dari": ["karung"], "Ke": ["kg"], "Faktor": [25]}),
+            "Resep": pd.DataFrame({
+                "Barang": ["Es Kopi Susu", "Es Kopi Susu", "Es Kopi Susu", "Es Kopi Susu"],
+                "Varian": ["Standar", "Standar", "Large", "Large"],
+                "Bahan": ["Biji Arabica", "Susu UHT", "Biji Arabica", "Susu UHT"],
+                "Jumlah": [18, 120, 24, 180], "Satuan": ["g", "ml", "g", "ml"],
+            }),
+        }
+        fname = "template-katalog.xlsx"
     buffer = io.BytesIO()
     with pd.ExcelWriter(buffer, engine="openpyxl") as xw:
         for name, df in sheets.items():
@@ -1828,7 +1860,7 @@ async def catalog_template(ctx: OwnerCtx):
     return StreamingResponse(
         buffer,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": 'attachment; filename="template-katalog.xlsx"'},
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
     )
 
 
@@ -1993,7 +2025,7 @@ _SCOPE_LABEL = {
 }
 
 
-async def _lockout_who(ctx: OwnerCtx, row) -> str:
+async def _lockout_who(ctx: OwnerCtx, row, *, en: bool = False) -> str:
     """The subject as a person, not a key. `staff:<uuid>` in a list the owner is
     supposed to act on is not information."""
     kind, _, value = row.subject.partition(":")
@@ -2002,14 +2034,14 @@ async def _lockout_who(ctx: OwnerCtx, row) -> str:
             staff = await ctx.session.get(Staff, uuid.UUID(value))
         except ValueError:
             staff = None
-        name = staff.name if staff is not None else "staf yang sudah dihapus"
-        return name if kind == "staff" else f"diminta oleh {name}"
+        name = staff.name if staff is not None else ("deleted staff" if en else "staf yang sudah dihapus")
+        return name if kind == "staff" else (f"requested by {name}" if en else f"diminta oleh {name}")
     if kind == "phone":
         # A dashboard PIN attempt (0043). The number is masked: the owner needs
         # to recognise their own, not to read a stranger's off the screen.
         tail = value[-4:] if len(value) > 4 else value
-        return f"masuk dashboard dari nomor ••••{tail}"
-    return "perangkat kasir ini"
+        return f"dashboard sign-in from ••••{tail}" if en else f"masuk dashboard dari nomor ••••{tail}"
+    return "this POS device" if en else "perangkat kasir ini"
 
 
 @router.get("/pin-lockouts", response_model=list[PinLockoutRow])
@@ -2021,11 +2053,13 @@ async def list_pin_lockouts(ctx: OwnerCtx):
     single failure is recorded whether or not it ever reached a threshold."""
     from app.services.pin_guard import active
 
+    business = await _business(ctx)
+    en = business.language_preference == "en"
     now = datetime.now(timezone.utc)
     rows = await active(ctx.session, now=now)
     return [
         PinLockoutRow(
-            id=row.id, scope=row.scope, who=await _lockout_who(ctx, row), failures=row.failures,
+            id=row.id, scope=row.scope, who=await _lockout_who(ctx, row, en=en), failures=row.failures,
             first_failed_at=row.first_failed_at, last_failed_at=row.last_failed_at,
             locked_until=row.locked_until,
             locked_now=row.locked_until is not None and row.locked_until > now,

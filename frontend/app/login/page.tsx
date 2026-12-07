@@ -14,7 +14,7 @@ import { useLang } from "@/lib/i18n";
 // Authentication template, which Meta gates behind business verification
 // (docs/whatsapp-templates.md); `/auth/request-otp` still exists for when it does.
 export default function LoginPage() {
-  const { lang, isEn, setLang, t } = useLang();
+  const { lang, isEn, setLang, syncLang, t } = useLang();
   const router = useRouter();
   const [showDemo, setShowDemo] = useState(false);
   const [phone, setPhone] = useState("");
@@ -35,6 +35,10 @@ export default function LoginPage() {
     }
   }, [router]);
 
+  useEffect(() => {
+    document.title = isEn ? "Sign in" : "Masuk · Poernama";
+  }, [isEn]);
+
   function startDemo() {
     enableDemo();
     travel(() => router.replace("/overview"));
@@ -46,11 +50,15 @@ export default function LoginPage() {
     setBusy(true);
     setError(null);
     try {
-      const res = await api<{ registered: boolean; token: string | null }>("/auth/login-pin", {
-        body: { phone, pin },
-      });
+      const res = await api<{ registered: boolean; token: string | null; business?: { language_preference?: string | null } }>(
+        "/auth/login-pin",
+        {
+          body: { phone, pin },
+        }
+      );
       if (res.token) {
         disableDemo();   // till-17: a real login ends the demo, or every save is silently faked
+        syncLang(res.business?.language_preference);
         localStorage.setItem(OWNER_TOKEN_KEY, res.token);
         travel(() => router.replace("/overview"));
       }
@@ -80,14 +88,14 @@ export default function LoginPage() {
             café. */}
         <h1 className="sr-only">{t("Masuk ke Poernama", "Sign in")}</h1>
         <div className="flex justify-center pb-2 pt-4 lg:hidden">
-          <BrandMark size="lg" className="travel-sign" />
+          <BrandMark size="lg" showWordmark={!isEn} name={isEn ? "Cafe Hub" : "Poernama"} className="travel-sign" />
         </div>
         {/* One centred composition: the sign hangs in the middle of the pane
             with its light pooled on the wall behind it, and the line of copy
             sits under it on the same axis. */}
         <section className="ink-card ink-card-lit hidden min-h-[30rem] flex-col items-center px-9 pb-10 pt-9 text-center lg:flex">
           <div className="flex w-full flex-1 items-center justify-center">
-            <BrandMark size="lg" lit className="travel-sign !w-[17rem] translate-x-[3px]" />
+            <BrandMark size="lg" lit showWordmark={!isEn} name={isEn ? "Cafe Hub" : "Poernama"} className="travel-sign !w-[17rem] translate-x-[3px]" />
           </div>
           <div className="shell-divider mb-7 h-px w-10" aria-hidden />
           <p className="display-voice max-w-[19rem] text-[1.375rem] font-normal leading-[1.3] tracking-[-0.01em] [text-wrap:balance]">

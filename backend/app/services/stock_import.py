@@ -22,12 +22,12 @@ from app.services.stock import open_item_stock, set_absolute_stock
 logger = logging.getLogger("stock_import")
 
 HEADER_SYNONYMS = {
-    "name": {"nama", "nama barang", "nama item", "item", "barang", "produk", "name", "product"},
+    "name": {"nama", "nama barang", "nama item", "item", "item name", "barang", "produk", "name", "product", "product name"},
     "quantity": {"jumlah", "stok", "stock", "qty", "quantity", "banyak", "jml", "kuantiti"},
     "unit": {"satuan", "unit", "uom"},
     "cost_price": {"harga modal", "modal", "cost", "harga beli", "cost price", "kos"},
     "sell_price": {"harga jual", "jual", "price", "sell price", "harga", "sale price"},
-    "reorder_threshold": {"batas", "minimum", "min", "reorder", "batas minimum", "min stok"},
+    "reorder_threshold": {"batas", "minimum", "min", "reorder", "batas minimum", "min stok", "min stock", "min. stock", "minimum stock", "reorder threshold"},
 }
 
 
@@ -127,7 +127,8 @@ async def apply_stock_template(
             await open_item_stock(
                 session, item, reason="opname", source_type="stock_import", unit_cost=known_cost
             )
-            await ensure_default_variant(session, item)  # M4-T1
+            default_vname = "Regular" if getattr(business, "language_preference", "id") == "en" else "Standar"
+            await ensure_default_variant(session, item, default_name=default_vname)  # M4-T1
             created.append(row["name"])
         else:
             await set_absolute_stock(

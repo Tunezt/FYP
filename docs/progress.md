@@ -3222,3 +3222,14 @@ Entries below follow roadmap §6. One task per commit, `[<task-id>] <description
 - Synced `business.language_preference` automatically on POS pairing, `/pos/config`, kitchen board, QR menu, and digital receipt loads; updated `document.title` per surface and used `BrandMark` so non-Poernama cafes never display the Poernama wordmark.
 - Left `/print/agent/*` transport (`backend/app/api/printing.py`) and `bridge/` untouched per owner rule, mapping print job labels client-side in `PrintQueue`.
 **Deviation:** none. **Next:** en-mode-5 (Address all findings from blind non-maker English mode audit).
+
+
+### [en-mode-5] Resolve blind-audit findings across EN importers, vision, alerts, lockouts, and API errors
+**Date:** 2026-12-08
+**Status:** done
+**Changed:** backend/app/core/config.py, backend/app/jobs/delivery.py, backend/app/jobs/summary.py, backend/app/jobs/backup.py, backend/app/services/stock_import.py, backend/app/services/catalog_import.py, backend/app/services/receipts.py, backend/app/services/menu_draft.py, backend/app/services/receipt_delivery.py, backend/app/services/printing.py, backend/app/ai/vision.py, backend/app/ai/composer.py, backend/app/whatsapp/processor.py, backend/app/api/dashboard.py, backend/tests/test_english_seed.py, frontend/lib/i18n.tsx, frontend/lib/hooks.ts, frontend/components/motion.tsx, frontend/components/ui.tsx, frontend/components/PinLockouts.tsx, frontend/components/pos/PrintQueue.tsx, frontend/components/pos/SellScreen.tsx, frontend/components/pos/Till.tsx, frontend/app/(dashboard)/alerts/page.tsx, frontend/app/(dashboard)/settings/page.tsx, frontend/app/login/page.tsx, frontend/app/kasir/page.tsx, frontend/app/kitchen/[businessToken]/page.tsx, frontend/app/menu/[token]/page.tsx, frontend/app/struk/[code]/page.tsx
+**Gates:** alembic up / down -1 / up ok (0053); seed ok (5 alerts); pytest 1042 passed, 0 failed, 0 skipped; frontend `npm run build` ok (18/18 pages); `impeccable detect --json` 0 findings on all 13 changed UI files.
+**Notes:**
+- Fixed all 11 blockers from the blind non-maker Round-1 code audit: EN stock & catalog Excel templates round-tripping with `Item Name`/`Min Stock`/`Regular` variants, `DEMO_OWNER_PHONES` outbound guard covering `628120002222`, EN `backup_failed` alert messages & dashboard label, EN vision arithmetic ambiguities & menu/receipt default `"Regular"` variants, EN `pin-lockouts` who/scope strings, EN `useOwnerData` fallbacks, negative EN Rupiah (`-Rp 25,000`) in `<Figure>`, client-side translation of `PrintQueue` fallback errors and expanded `translateApiError`, and Indonesian `Sheet` close `aria-label` regression fix.
+- Added 2 regression tests in `test_english_seed.py` locking EN stock/catalog template round-trips, EN vision ambiguities, EN backup alert formatting, and `DEMO_OWNER_PHONES` guards.
+**Deviation:** none. **Next:** en-mode-6 (Resolve the 7 remaining edge-case findings from the blind re-audit before Part B captures).

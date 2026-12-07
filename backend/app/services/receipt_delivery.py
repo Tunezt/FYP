@@ -68,8 +68,9 @@ def whatsapp_live() -> bool:
     return len(whatsapp_number()) >= 8
 
 
-def whatsapp_link(code: str) -> str:
-    return f"https://wa.me/{whatsapp_number()}?text={quote(f'STRUK {code}')}"
+def whatsapp_link(code: str, lang: str = "id") -> str:
+    keyword = "RECEIPT" if lang == "en" else "STRUK"
+    return f"https://wa.me/{whatsapp_number()}?text={quote(f'{keyword} {code}')}"
 
 
 def web_path(code: str) -> str:
@@ -101,7 +102,9 @@ async def choose_receipt(session: AsyncSession, order: Order, choice: str, *, st
         code = await ensure_receipt_code(session, order)
         out["receipt_code"], out["web_path"] = code, web_path(code)
         if choice == "whatsapp":
-            out["whatsapp_link"] = whatsapp_link(code)
+            biz = await session.get(Business, order.business_id)
+            lang = "en" if biz is not None and getattr(biz, "language_preference", "id") == "en" else "id"
+            out["whatsapp_link"] = whatsapp_link(code, lang=lang) if lang == "en" else whatsapp_link(code)
     order.receipt_choice = choice
     order.receipt_choice_at = datetime.now(timezone.utc)
     await session.flush()

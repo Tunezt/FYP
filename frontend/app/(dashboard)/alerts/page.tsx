@@ -17,6 +17,7 @@ const ALERT_LABEL_ID: Record<string, string> = {
   stockout_risk: "stok habis sebelum kiriman",
   void_rate: "pembatalan kasir",
   supplier_price: "harga supplier berubah",
+  backup_failed: "backup gagal",
 };
 const ALERT_LABEL_EN: Record<string, string> = {
   anomaly: "sales anomaly",
@@ -25,6 +26,7 @@ const ALERT_LABEL_EN: Record<string, string> = {
   stockout_risk: "stockout risk",
   void_rate: "cashier void rate",
   supplier_price: "supplier price change",
+  backup_failed: "backup failed",
 };
 
 const SEVERITIES_ID = [

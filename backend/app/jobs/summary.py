@@ -19,7 +19,7 @@ from decimal import Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.periods import business_day, period_range
-from app.core.config import DEMO_OWNER_PHONE, get_settings
+from app.core.config import DEMO_OWNER_PHONES, get_settings
 from app.metrics import compare_with_previous, compute
 from app.models import Business
 from app.whatsapp.client import send_template, send_text
@@ -147,7 +147,7 @@ async def build_summary(session: AsyncSession, business: Business, now: datetime
 
 async def send_summary(session: AsyncSession, business: Business, now: datetime | None = None) -> bool:
     """Builds and sends. True when a message went out."""
-    if business.owner_phone == DEMO_OWNER_PHONE:
+    if business.owner_phone in DEMO_OWNER_PHONES:
         return False
     text = await build_summary(session, business, now)
     if text is None:

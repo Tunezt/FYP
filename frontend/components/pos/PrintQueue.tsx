@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { IconClose, IconPrinter } from "@/components/icons";
-import { getActiveLang, useLang, type Lang } from "@/lib/i18n";
+import { getActiveLang, translateApiError, useLang, type Lang } from "@/lib/i18n";
 import { clockTime, printKindLabel } from "@/lib/pos";
 import { PrintDocument, type PrintDoc } from "@/components/pos/PrintDocument";
 
@@ -340,7 +340,7 @@ export function PrintQueueSheet({
                       </p>
                       {j.error && (
                         <p className="text-[13px]" style={{ color: j.status === "pending" ? "var(--ink-soft)" : "var(--bad)" }}>
-                          {j.error}
+                          {translateApiError(j.error, lang)}
                         </p>
                       )}
                       {j.status === "held" && (

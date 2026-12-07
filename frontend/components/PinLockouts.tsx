@@ -22,11 +22,13 @@ import { HelpTip } from "@/components/HelpTip";
 import { Plate, Skeleton } from "@/components/ui";
 
 const SCOPE_LABEL_ID: Record<string, string> = {
+  owner_login: "PIN pemilik",
   pos_login: "PIN kasir",
   pos_device: "Perangkat kasir",
   manager_pin: "PIN manajer",
 };
 const SCOPE_LABEL_EN: Record<string, string> = {
+  owner_login: "Owner PIN",
   pos_login: "Cashier PIN",
   pos_device: "POS device",
   manager_pin: "Manager PIN",

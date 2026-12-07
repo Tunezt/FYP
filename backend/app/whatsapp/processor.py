@@ -186,13 +186,19 @@ async def _process_message(message: dict, held_since: float | None = None) -> No
         phone = normalize_phone(sender)
         if msg_type == "image":
             _held_photos[phone] = (held_since if held_since is not None else time.monotonic(), message)
+            all_en = pick_reply.startswith("Which cafe") or pick_reply.startswith("Switched") or pick_reply.startswith("Reply")
             if held_since is not None:
                 return  # still no cafe after a reply: the list was just sent, keep waiting quietly
             pick_reply += (
+                "\n\n📷 I kept your photo and will read it as soon as you pick."
+                if all_en else
                 "\n\n📷 Fotonya kusimpan dulu, kubaca begitu kamu pilih.\n"
                 "_(I kept your photo and will read it as soon as you pick.)_"
             )
-        await send_text(sender, pick_reply)
+        if pick_reply.startswith(("Which cafe", "Switched", "Reply")):
+            await send_text(sender, pick_reply, lang="en")
+        else:
+            await send_text(sender, pick_reply)
         logger.info("Asked %s which cafe to use (type=%s)", sender, msg_type)
         if msg_type == "text" and (held := _take_held_photo(phone)) is not None:
             # A real pick reads the photo now; an unclear reply parks it again, same clock.
@@ -404,7 +410,7 @@ async def _handle_text(business: Business, text: str, phone: str | None = None) 
                 )
 
             # Anything else: maybe a correction, maybe an unrelated question.
-            revision = await revise_parse(payload["parsed"], text)
+            revision = await revise_parse(payload["parsed"], text, lang="en") if lang == "en" else await revise_parse(payload["parsed"], text)
             if not revision["unrelated"]:
                 if payload["parsed"].get("image_sha256"):
                     revision["parsed"] = {**revision["parsed"], "image_sha256": payload["parsed"]["image_sha256"]}
@@ -478,7 +484,8 @@ async def _handle_image(business: Business, message: dict) -> tuple[str, str | N
 
     from app.services.receipts import image_hash, with_duplicate_note
 
-    parsed = {**await parse_business_document(image_bytes, mime_type), "image_sha256": image_hash(image_bytes)}
+    parsed_doc = await parse_business_document(image_bytes, mime_type, lang="en") if en else await parse_business_document(image_bytes, mime_type)
+    parsed = {**parsed_doc, "image_sha256": image_hash(image_bytes)}
 
     if parsed.get("document_type") == "other" or not parsed.get("items"):
         return (
@@ -534,7 +541,7 @@ async def _handle_menu_photo(business: Business, image_bytes: bytes, mime_type: 
 
     lang = _lang(business)
     en = lang == "en"
-    parsed = await parse_menu_photo(image_bytes, mime_type)
+    parsed = await parse_menu_photo(image_bytes, mime_type, lang="en") if en else await parse_menu_photo(image_bytes, mime_type)
     if not parsed.get("is_menu") or not parsed.get("products"):
         return (
             "vision_menu",

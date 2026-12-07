@@ -6,7 +6,7 @@ import QRCode from "qrcode";
 import { Select } from "@/components/Select";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { ApiError } from "@/lib/api";
-import { normalizeLang, useLang, type Lang } from "@/lib/i18n";
+import { normalizeLang, translateApiError, useLang, type Lang } from "@/lib/i18n";
 import { ORDER_TYPE_LABEL, orderTypeLabel, type Business, type LoyaltySettings, type OrderType, type PricingSettings, type StaffMember } from "@/lib/types";
 import { CopyField, MoneyInput, Plate, Sheet, Skeleton } from "@/components/ui";
 import { SectionIndex, useHashLanding } from "@/components/SectionIndex";
@@ -136,7 +136,10 @@ export default function SettingsPage() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setImportResult({ ok: false, message: typeof data.detail === "string" ? data.detail : t("Impor gagal.", "Import failed.") });
+        setImportResult({
+          ok: false,
+          message: typeof data.detail === "string" ? translateApiError(data.detail, lang) : t("Impor gagal.", "Import failed."),
+        });
         return;
       }
       setImportResult({
@@ -1425,41 +1428,41 @@ function ReceiptDetails({ business, loading, onSaved }: { business: Business | n
                 : `Isi ${missing.join(" dan ")} sebelum struk pertama dicetak — yang kosong tidak dicetak.`}
             </p>
           )}
-          {/* till-12: the signage lettering at the top of every receipt */}
-          <label className="flex items-start gap-3 pb-1">
-            <input
-              type="checkbox"
-              className="mt-1"
-              checked={!!business?.receipt_logo}
-              disabled={busy}
-              onChange={async (e) => {
-                setBusy(true);
-                setError(null);
-                try {
-                  await mutate("/api/business", { receipt_logo: e.target.checked }, "PATCH");
-                  onSaved();
-                } catch (err) {
-                  setError(err instanceof Error ? err.message : t("Gagal menyimpan — coba lagi.", "Could not save — please try again."));
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            />
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm font-medium">{t("Cetak logo di atas struk", "Print logo at top of receipt")}</span>
-              <span className="ink-faint block text-xs">
-                {t(
-                  "Huruf papan nama Poernama, dicetak hitam-putih selebar dua pertiga kertas. Tidak dicentang: nama usaha dalam huruf biasa.",
-                  "Prints the shop wordmark in black and white across two-thirds of the paper width. Unchecked: prints the business name in plain text."
-                )}
-              </span>
-              {(!business?.name || business.name === "Poernama") && (
+          {/* till-12: the signage lettering at the top of every receipt (Poernama wordmark only) */}
+          {(!business?.name || business.name === "Poernama") && (
+            <label className="flex items-start gap-3 pb-1">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={!!business?.receipt_logo}
+                disabled={busy}
+                onChange={async (e) => {
+                  setBusy(true);
+                  setError(null);
+                  try {
+                    await mutate("/api/business", { receipt_logo: e.target.checked }, "PATCH");
+                    onSaved();
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : t("Gagal menyimpan — coba lagi.", "Could not save — please try again."));
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-medium">{t("Cetak logo di atas struk", "Print logo at top of receipt")}</span>
+                <span className="ink-faint block text-xs">
+                  {t(
+                    "Huruf papan nama Poernama, dicetak hitam-putih selebar dua pertiga kertas. Tidak dicentang: nama usaha dalam huruf biasa.",
+                    "Prints the Poernama wordmark in black and white across two-thirds of the paper width. Unchecked: prints the business name in plain text."
+                  )}
+                </span>
                 <span className="mt-2 block w-48 rounded-lg bg-white px-3 py-2 text-black ring-1 ring-[color:var(--border)]">
                   <Wordmark className="w-full" title={t("Pratinjau logo struk", "Receipt logo preview")} />
                 </span>
-              )}
-            </span>
-          </label>
+              </span>
+            </label>
+          )}
           {detailFields.map((f) => {
             const problem = problems.find(([k]) => k === f.key)?.[1] ?? null;
             return (

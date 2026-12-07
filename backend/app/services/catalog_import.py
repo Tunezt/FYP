@@ -45,20 +45,20 @@ SHEETS = {
 
 COLUMNS = {
     "variants": {
-        "item": {"barang", "item", "nama barang", "produk", "product"},
+        "item": {"barang", "item", "item name", "nama barang", "produk", "product", "product name"},
         "name": {"varian", "nama varian", "variant", "ukuran", "size"},
         "sell_price": HEADER_SYNONYMS["sell_price"],
         "cost_price": HEADER_SYNONYMS["cost_price"],
         "sku": {"sku", "kode"},
-        "is_default": {"utama", "default", "standar"},
+        "is_default": {"utama", "default", "standar", "regular"},
     },
     "modifiers": {
-        "item": {"barang", "item", "nama barang", "produk", "product"},
-        "group": {"kelompok", "grup", "group", "pertanyaan"},
+        "item": {"barang", "item", "item name", "nama barang", "produk", "product", "product name"},
+        "group": {"kelompok", "grup", "group", "option group", "pertanyaan"},
         "selection": {"jenis", "tipe", "selection", "type"},
         "is_required": {"wajib", "required"},
         "name": {"pilihan", "nama pilihan", "modifier", "option", "choice"},
-        "price_delta": {"tambahan harga", "harga tambahan", "tambahan", "price", "harga", "delta"},
+        "price_delta": {"tambahan harga", "harga tambahan", "tambahan", "price", "harga", "delta", "extra price", "price add-on", "surcharge"},
         "is_default": {"default", "bawaan", "utama"},
     },
     "uoms": {"code": {"kode", "code", "satuan", "unit", "uom"}, "name": {"nama", "name", "keterangan"}},
@@ -68,8 +68,8 @@ COLUMNS = {
         "factor": {"faktor", "factor", "nilai", "isi"},
     },
     "recipes": {
-        "item": {"barang", "item", "nama barang", "produk", "product"},
-        "variant": {"varian", "variant", "ukuran"},
+        "item": {"barang", "item", "item name", "nama barang", "produk", "product", "product name"},
+        "variant": {"varian", "variant", "ukuran", "size"},
         "component": {"bahan", "komponen", "component", "ingredient", "bahan baku"},
         "quantity": {"jumlah", "qty", "quantity", "takaran", "banyak"},
         "uom": {"satuan", "unit", "uom"},
@@ -232,25 +232,32 @@ async def load_existing(session: AsyncSession) -> Existing:
     return Existing(items=items, variants=variants, uoms=uoms, groups=groups)
 
 
-def validate_catalog_workbook(wb: Workbook, existing: Existing) -> list[str]:
+def validate_catalog_workbook(wb: Workbook, existing: Existing, *, lang: str = "id") -> list[str]:
+    en = lang == "en"
+    default_vnames = {catalog.DEFAULT_VARIANT_NAME.lower(), "regular"}
     errors: list[str] = []
     S = wb.sheet_names
 
     def err(kind: str, row: int, message: str) -> None:
-        errors.append(f"Sheet '{S.get(kind, kind)}' baris {row}: {message}")
+        errors.append(f"Sheet '{S.get(kind, kind)}' {'row' if en else 'baris'} {row}: {message}")
 
     sheet_items: dict[str, dict] = {}
     for r in wb.items:
         key = r["name"].lower()
         if key in sheet_items:
-            err("items", r["row"], f"barang '{r['name']}' ditulis dua kali")
+            err("items", r["row"], f"item '{r['name']}' is listed twice" if en else f"barang '{r['name']}' ditulis dua kali")
             continue
         sheet_items[key] = r
         if r["quantity"] is None or r["quantity"] < 0:
-            err("items", r["row"], f"jumlah stok '{r['name']}' harus angka nol atau lebih")
-        for f, label in (("cost_price", "harga modal"), ("sell_price", "harga jual"), ("reorder_threshold", "batas minimum")):
+            err("items", r["row"], f"stock quantity for '{r['name']}' must be zero or more" if en else f"jumlah stok '{r['name']}' harus angka nol atau lebih")
+        item_fields = (
+            (("cost_price", "cost price"), ("sell_price", "sell price"), ("reorder_threshold", "min stock"))
+            if en else
+            (("cost_price", "harga modal"), ("sell_price", "harga jual"), ("reorder_threshold", "batas minimum"))
+        )
+        for f, label in item_fields:
             if r[f] is None or r[f] < 0:
-                err("items", r["row"], f"{label} '{r['name']}' harus angka nol atau lebih")
+                err("items", r["row"], f"{label} for '{r['name']}' must be zero or more" if en else f"{label} '{r['name']}' harus angka nol atau lebih")
 
     def known_item(name: str) -> bool:
         return name.lower() in sheet_items or name.lower() in existing.items
@@ -259,52 +266,53 @@ def validate_catalog_workbook(wb: Workbook, existing: Existing) -> list[str]:
     for r in wb.variants:
         item, name = _norm(r["item"]), _norm(r["name"])
         if not item or not known_item(item):
-            err("variants", r["row"], f"barang '{item or '?'}' tidak dikenal")
+            err("variants", r["row"], f"unknown item '{item or '?'}'" if en else f"barang '{item or '?'}' tidak dikenal")
             continue
         if not name:
-            err("variants", r["row"], f"nama varian untuk '{item}' kosong")
+            err("variants", r["row"], f"variant name for '{item}' is empty" if en else f"nama varian untuk '{item}' kosong")
             continue
         key = (item.lower(), name.lower())
         if key in sheet_variants:
-            err("variants", r["row"], f"varian '{name}' untuk '{item}' ditulis dua kali")
+            err("variants", r["row"], f"variant '{name}' for '{item}' is listed twice" if en else f"varian '{name}' untuk '{item}' ditulis dua kali")
         sheet_variants.add(key)
-        for f, label in (("sell_price", "harga jual"), ("cost_price", "harga modal")):
+        variant_fields = (("sell_price", "sell price"), ("cost_price", "cost price")) if en else (("sell_price", "harga jual"), ("cost_price", "harga modal"))
+        for f, label in variant_fields:
             v = _num(r[f])
             if _norm(r[f]) and (v is None or v < 0):
-                err("variants", r["row"], f"{label} varian '{name}' harus angka nol atau lebih")
+                err("variants", r["row"], f"{label} for variant '{name}' must be zero or more" if en else f"{label} varian '{name}' harus angka nol atau lebih")
 
     def known_variant(item: str, variant: str) -> bool:
         key = (item.lower(), variant.lower())
-        return key in sheet_variants or key in existing.variants or variant.lower() == catalog.DEFAULT_VARIANT_NAME.lower()
+        return key in sheet_variants or key in existing.variants or variant.lower() in default_vnames
 
     seen_mod: set[tuple[str, str, str]] = set()
     for r in wb.modifiers:
         item, group, name = _norm(r["item"]), _norm(r["group"]), _norm(r["name"])
         if not item or not known_item(item):
-            err("modifiers", r["row"], f"barang '{item or '?'}' tidak dikenal")
+            err("modifiers", r["row"], f"unknown item '{item or '?'}'" if en else f"barang '{item or '?'}' tidak dikenal")
             continue
         if not group or not name:
-            err("modifiers", r["row"], f"kelompok atau nama pilihan untuk '{item}' kosong")
+            err("modifiers", r["row"], f"option group or choice name for '{item}' is empty" if en else f"kelompok atau nama pilihan untuk '{item}' kosong")
             continue
         sel = _lower(r["selection"])
         if sel and sel not in SINGLE | MULTI:
-            err("modifiers", r["row"], f"jenis '{_norm(r['selection'])}' tidak dikenal (pakai single atau multi)")
+            err("modifiers", r["row"], f"unknown selection type '{_norm(r['selection'])}' (use single or multi)" if en else f"jenis '{_norm(r['selection'])}' tidak dikenal (pakai single atau multi)")
         delta = _num(r["price_delta"])
         if _norm(r["price_delta"]) and (delta is None or delta < 0):
-            err("modifiers", r["row"], f"tambahan harga '{name}' harus angka nol atau lebih")
+            err("modifiers", r["row"], f"extra price for '{name}' must be zero or more" if en else f"tambahan harga '{name}' harus angka nol atau lebih")
         key = (item.lower(), group.lower(), name.lower())
         if key in seen_mod:
-            err("modifiers", r["row"], f"pilihan '{name}' di kelompok '{group}' ditulis dua kali")
+            err("modifiers", r["row"], f"option '{name}' in group '{group}' is listed twice" if en else f"pilihan '{name}' di kelompok '{group}' ditulis dua kali")
         seen_mod.add(key)
 
     sheet_uoms: set[str] = set()
     for r in wb.uoms:
         code = _norm(r["code"])
         if not code:
-            err("uoms", r["row"], "kode satuan kosong")
+            err("uoms", r["row"], "unit code is empty" if en else "kode satuan kosong")
             continue
         if code.lower() in sheet_uoms:
-            err("uoms", r["row"], f"satuan '{code}' ditulis dua kali")
+            err("uoms", r["row"], f"unit '{code}' is listed twice" if en else f"satuan '{code}' ditulis dua kali")
         sheet_uoms.add(code.lower())
 
     def known_uom(code: str) -> bool:
@@ -316,33 +324,34 @@ def validate_catalog_workbook(wb: Workbook, existing: Existing) -> list[str]:
         factor = _num(r["factor"])
         for code in (f, t):
             if not code or not known_uom(code):
-                err("conversions", r["row"], f"satuan '{code or '?'}' tidak dikenal")
+                err("conversions", r["row"], f"unknown unit '{code or '?'}'" if en else f"satuan '{code or '?'}' tidak dikenal")
         if f and t and f.lower() == t.lower():
-            err("conversions", r["row"], f"satuan asal dan tujuan sama ('{f}')")
+            err("conversions", r["row"], f"source and target units are the same ('{f}')" if en else f"satuan asal dan tujuan sama ('{f}')")
         if factor is None or factor <= 0:
-            err("conversions", r["row"], f"faktor konversi {f or '?'}→{t or '?'} harus lebih dari nol")
+            err("conversions", r["row"], f"conversion factor {f or '?'}→{t or '?'} must be greater than zero" if en else f"faktor konversi {f or '?'}→{t or '?'} harus lebih dari nol")
 
+    default_recipe_variant = "Regular" if en else catalog.DEFAULT_VARIANT_NAME
     seen_recipe: set[tuple[str, str, str]] = set()
     for r in wb.recipes:
         item, comp = _norm(r["item"]), _norm(r["component"])
-        variant = _norm(r["variant"]) or catalog.DEFAULT_VARIANT_NAME
+        variant = _norm(r["variant"]) or default_recipe_variant
         qty, uom = _num(r["quantity"]), _norm(r["uom"])
         if not item or not known_item(item):
-            err("recipes", r["row"], f"barang '{item or '?'}' tidak dikenal")
+            err("recipes", r["row"], f"unknown item '{item or '?'}'" if en else f"barang '{item or '?'}' tidak dikenal")
             continue
         if not known_variant(item, variant):
-            err("recipes", r["row"], f"varian '{variant}' untuk '{item}' tidak dikenal")
+            err("recipes", r["row"], f"unknown variant '{variant}' for '{item}'" if en else f"varian '{variant}' untuk '{item}' tidak dikenal")
         if not comp or not known_item(comp):
-            err("recipes", r["row"], f"bahan '{comp or '?'}' tidak dikenal")
+            err("recipes", r["row"], f"unknown ingredient '{comp or '?'}'" if en else f"bahan '{comp or '?'}' tidak dikenal")
         elif comp.lower() == item.lower():
-            err("recipes", r["row"], f"bahan '{comp}' tidak boleh barang itu sendiri")
+            err("recipes", r["row"], f"ingredient '{comp}' cannot be the item itself" if en else f"bahan '{comp}' tidak boleh barang itu sendiri")
         if qty is None or qty <= 0:
-            err("recipes", r["row"], f"jumlah bahan '{comp or '?'}' harus lebih dari nol")
+            err("recipes", r["row"], f"ingredient quantity for '{comp or '?'}' must be greater than zero" if en else f"jumlah bahan '{comp or '?'}' harus lebih dari nol")
         if uom and not known_uom(uom):
-            err("recipes", r["row"], f"satuan '{uom}' tidak dikenal")
+            err("recipes", r["row"], f"unknown unit '{uom}'" if en else f"satuan '{uom}' tidak dikenal")
         key = (item.lower(), variant.lower(), comp.lower())
         if key in seen_recipe:
-            err("recipes", r["row"], f"bahan '{comp}' untuk '{item} / {variant}' ditulis dua kali")
+            err("recipes", r["row"], f"ingredient '{comp}' for '{item} / {variant}' is listed twice" if en else f"bahan '{comp}' untuk '{item} / {variant}' ditulis dua kali")
         seen_recipe.add(key)
 
     return errors
@@ -370,7 +379,11 @@ async def apply_catalog_workbook(session: AsyncSession, business: Business, wb: 
         except units.UomInvalid as exc:
             if exc.code != "duplicate":
                 raise
-            wb.warnings.append(f"Konversi {f.code}→{t.code} sudah ada, dilewati")
+            is_en = getattr(business, "language_preference", "id") == "en"
+            wb.warnings.append(
+                f"Conversion {f.code}→{t.code} already exists, skipped"
+                if is_en else f"Konversi {f.code}→{t.code} sudah ada, dilewati"
+            )
 
     # 2. Items (the existing stock-template semantics: absolute counts, upsert by name).
     if wb.items:
@@ -436,9 +449,17 @@ async def apply_catalog_workbook(session: AsyncSession, business: Business, wb: 
         counts["modifiers"] += 1
 
     # 5. Recipes, keyed on the variant.
+    default_vname = "Regular" if getattr(business, "language_preference", "id") == "en" else catalog.DEFAULT_VARIANT_NAME
     for r in wb.recipes:
         item = await _item_by_name(session, _norm(r["item"]))
-        variant = await _variant_by_name(session, item.id, _norm(r["variant"]) or catalog.DEFAULT_VARIANT_NAME)
+        vname = _norm(r["variant"]) or default_vname
+        variant = await _variant_by_name(session, item.id, vname)
+        if variant is None and vname.lower() in (catalog.DEFAULT_VARIANT_NAME.lower(), "regular"):
+            variant = (
+                await session.execute(
+                    select(ItemVariant).where(ItemVariant.item_id == item.id, ItemVariant.is_default.is_(True))
+                )
+            ).scalar_one_or_none()
         component = await _item_by_name(session, _norm(r["component"]))
         uom_code = _norm(r["uom"])
         uom = await units.uom_by_code(session, uom_code) if uom_code else None
@@ -472,8 +493,9 @@ async def _group_by_name(session: AsyncSession, item_id: uuid.UUID, name: str) -
 async def import_catalog(session: AsyncSession, business: Business, data: bytes) -> dict:
     """parse → validate → apply. Raises StockTemplateError (file/structure) or
     CatalogImportInvalid (row errors) BEFORE anything is written."""
+    lang = "en" if getattr(business, "language_preference", "id") == "en" else "id"
     wb = parse_catalog_workbook(data)
-    errors = validate_catalog_workbook(wb, await load_existing(session))
+    errors = validate_catalog_workbook(wb, await load_existing(session), lang=lang)
     if errors:
         raise CatalogImportInvalid(errors)
     return await apply_catalog_workbook(session, business, wb)

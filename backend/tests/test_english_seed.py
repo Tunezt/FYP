@@ -113,3 +113,99 @@ async def test_english_seed_fills_every_surface_without_indonesian_leaks(session
         if row:
             await s.delete(row)
         await s.commit()
+
+
+def test_en_stock_and_catalog_templates_parse_and_validate_cleanly():
+    import io
+    import pandas as pd
+    from app.services.catalog_import import Existing, parse_catalog_workbook, validate_catalog_workbook
+    from app.services.stock_import import parse_stock_template
+
+    # Stock template headers emitted for EN businesses must parse cleanly with min stock preserved.
+    stock_df = pd.DataFrame(
+        {
+            "Item Name": ["Arabica Beans", "Palm Sugar"],
+            "Quantity": [8, 5],
+            "Unit": ["kg", "kg"],
+            "Cost Price": [145000, 38000],
+            "Sell Price": [0, 0],
+            "Min Stock": [3, 2],
+        }
+    )
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as xw:
+        stock_df.to_excel(xw, index=False, sheet_name="Stock")
+    rows, warnings = parse_stock_template(buf.getvalue())
+    assert not warnings
+    assert len(rows) == 2
+    assert rows[0]["name"] == "Arabica Beans"
+    assert rows[0]["reorder_threshold"] == 3
+
+    # EN multi-sheet catalog template with Regular default variant validates cleanly with 0 errors.
+    sheets = {
+        "Items": pd.DataFrame({
+            "Item Name": ["Iced Latte", "Arabica Beans", "Fresh UHT Milk"],
+            "Quantity": [0, 8, 24], "Unit": ["cup", "kg", "liter"],
+            "Cost Price": [8000, 145000, 17000], "Sell Price": [28000, 0, 0], "Min Stock": [0, 3, 10],
+        }),
+        "Variants": pd.DataFrame({
+            "Item Name": ["Iced Latte"], "Variant": ["Large"], "Sell Price": [34000], "Cost Price": [10500],
+            "SKU": [""], "Default": ["no"],
+        }),
+        "Modifiers": pd.DataFrame({
+            "Item Name": ["Iced Latte"] * 2, "Option Group": ["Sugar", "Sugar"],
+            "Type": ["single", "single"], "Required": ["yes", "yes"],
+            "Option": ["Regular", "Less sugar"], "Extra Price": [0, 0], "Default": ["yes", ""],
+        }),
+        "Units": pd.DataFrame({"Code": ["sack"], "Name": ["25 kg sack"]}),
+        "Conversions": pd.DataFrame({"From": ["sack"], "To": ["kg"], "Factor": [25]}),
+        "Recipes": pd.DataFrame({
+            "Item Name": ["Iced Latte", "Iced Latte"],
+            "Variant": ["Regular", "Large"],
+            "Ingredient": ["Arabica Beans", "Fresh UHT Milk"],
+            "Quantity": [18, 180], "Unit": ["g", "ml"],
+        }),
+    }
+    cbuf = io.BytesIO()
+    with pd.ExcelWriter(cbuf, engine="openpyxl") as xw:
+        for sname, sdf in sheets.items():
+            sdf.to_excel(xw, index=False, sheet_name=sname)
+    wb = parse_catalog_workbook(cbuf.getvalue())
+    errors = validate_catalog_workbook(wb, Existing(items={}, variants=set(), uoms={}, groups=set()), lang="en")
+    assert errors == []
+
+
+def test_en_vision_backup_and_demo_phone_guards():
+    from app.ai.vision import normalize_parse
+    from app.core.config import DEMO_OWNER_PHONE, DEMO_OWNER_PHONE_EN, DEMO_OWNER_PHONES
+    from app.jobs.backup import BackupResult, alert_message
+    from app.seed_data_en import DEMO_OWNER_PHONE_EN as SEED_EN_PHONE
+
+    assert DEMO_OWNER_PHONE in DEMO_OWNER_PHONES
+    assert DEMO_OWNER_PHONE_EN == SEED_EN_PHONE
+    assert DEMO_OWNER_PHONE_EN in DEMO_OWNER_PHONES
+
+    bad_parse = {
+        "document_type": "receipt",
+        "items": [{"name": "Arabica Beans", "quantity": 2, "unit": "kg", "unit_price": 100000, "line_total": 180000}],
+        "total_amount": 200000,
+    }
+    en_out = normalize_parse(dict(bad_parse, items=[dict(bad_parse["items"][0])]), lang="en")
+    assert any("does not match line total" in a for a in en_out["ambiguities"])
+    assert any("Sum of lines" in a for a in en_out["ambiguities"])
+    id_out = normalize_parse(dict(bad_parse, items=[dict(bad_parse["items"][0])]), lang="id")
+    assert any("tidak sama dengan total baris" in a for a in id_out["ambiguities"])
+
+    res = BackupResult(
+        ok=False,
+        started_at=datetime(2026, 12, 7, 19, 0, tzinfo=timezone.utc),
+        finished_at=datetime(2026, 12, 7, 19, 1, tzinfo=timezone.utc),
+        error="disk full",
+        last_success_before=None,
+    )
+    en_biz = Business(name="Sunbrew Cafe", owner_phone=DEMO_OWNER_PHONE_EN, language_preference="en")
+    id_biz = Business(name="Poernama", owner_phone=DEMO_OWNER_PHONE, language_preference="id")
+    en_msg = alert_message(res, en_biz)
+    id_msg = alert_message(res, id_biz)
+    assert "Automatic database backup FAILED" in en_msg
+    assert "Backup otomatis database GAGAL" in id_msg

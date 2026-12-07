@@ -49,6 +49,8 @@ async def build_menu_draft(session: AsyncSession, business: Business, parsed: di
         variants = []
         for v in product.get("variants") or []:
             vname = str(v.get("name") or default_size).strip() or default_size
+            if en and vname.lower() == "standar":
+                vname = default_size
             price = _dec(v.get("price")) if v.get("price_written", True) else Decimal(0)
             variants.append({"name": vname, "price": str(price), "price_written": bool(v.get("price_written", True)) and price > 0})
         if not variants:

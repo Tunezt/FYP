@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { formatRupiah } from "@/lib/format";
-import { normalizeLang, useLang } from "@/lib/i18n";
+import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
 import { Figure } from "@/components/motion";
 import { ProductPicker } from "@/components/ProductPicker";
 import { IconCheck, IconClose, IconNote, IconSearch } from "@/components/icons";
@@ -142,10 +142,16 @@ export default function MenuPage() {
       setLoadError(null);
       return m;
     } catch (e: unknown) {
-      setLoadError(e instanceof ApiError ? e.detail : t("Menu belum bisa dimuat — periksa sinyal, lalu coba lagi.", "Could not load menu — check your signal and try again."));
+      setLoadError(
+        e instanceof ApiError
+          ? e.detail
+          : getActiveLang() === "en"
+            ? "Could not load menu — check your signal and try again."
+            : "Menu belum bisa dimuat — periksa sinyal, lalu coba lagi."
+      );
       return null;
     }
-  }, [token, syncLang, t]);
+  }, [token, syncLang]);
   useEffect(() => {
     void loadMenu();
     setPlaced(recall<{ id: string; key: string | null }>(ORDER_KEY));

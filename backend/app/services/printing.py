@@ -281,7 +281,7 @@ async def render_receipt(session: AsyncSession, order: Order) -> dict:
     if whatsapp_live():
         code = await ensure_receipt_code(session, order)
         blocks += [
-            {"t": "qr", "data": whatsapp_link(code)},
+            {"t": "qr", "data": whatsapp_link(code, lang="en") if en else whatsapp_link(code)},
             {"t": "text", "text": "Save receipt on WhatsApp: scan, then send the message" if en else "Simpan struk di WhatsApp: pindai, lalu kirim pesannya", "align": "center"},
         ]
     blocks.append({"t": "text", "text": f"Ref {order_number(order.id)}", "align": "center"})

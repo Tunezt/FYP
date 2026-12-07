@@ -99,10 +99,11 @@ def _num(value) -> float:
         return 0.0
 
 
-def normalize_parse(parsed: dict) -> dict:
+def normalize_parse(parsed: dict, lang: str = "id") -> dict:
     """Apply the guards above in place and return the parse. Idempotent, and
     tolerant of parses produced before the *_written flags existed (a pending
     confirmation payload, a revision): a missing flag means 'written'."""
+    en = lang == "en"
     parsed.setdefault("items", [])
     parsed.setdefault("ambiguities", [])
     parsed.setdefault("confidence", "low")
@@ -127,6 +128,8 @@ def normalize_parse(parsed: dict) -> dict:
             unit_price = 0.0
         if unit_price > 0 and line_total > 0 and qty > 0 and abs(unit_price * qty - line_total) > _TOLERANCE:
             ambiguities.append(
+                f"Line '{name}': {qty:g} × {unit_price:,.0f} does not match line total {line_total:,.0f}"
+                if en else
                 f"Baris '{name}': {qty:g} × {unit_price:,.0f} tidak sama dengan total baris {line_total:,.0f}"
             )
         if line_total > 0:
@@ -136,6 +139,8 @@ def normalize_parse(parsed: dict) -> dict:
     total = _num(parsed.get("total_amount"))
     if total > 0 and any_line_total and abs(lines_sum - total) > _TOLERANCE:
         ambiguities.append(
+            f"Sum of lines ({lines_sum:,.0f}) does not match written total ({total:,.0f})"
+            if en else
             f"Jumlah semua baris ({lines_sum:,.0f}) tidak sama dengan total yang tertulis ({total:,.0f})"
         )
 
@@ -145,7 +150,7 @@ def normalize_parse(parsed: dict) -> dict:
     return parsed
 
 
-async def parse_business_document(image_bytes: bytes, mime_type: str) -> dict:
+async def parse_business_document(image_bytes: bytes, mime_type: str, lang: str = "id") -> dict:
     parsed = await generate_json_from_image(
         system=_SYSTEM,
         prompt="Extract this document.",
@@ -153,7 +158,7 @@ async def parse_business_document(image_bytes: bytes, mime_type: str) -> dict:
         mime_type=mime_type,
         response_schema=RECEIPT_SCHEMA,
     )
-    return normalize_parse(parsed)
+    return normalize_parse(parsed, lang=lang)
 
 
 # ── Menu photo → draft catalogue (roadmap M5-T5) ─────────────────────────────
@@ -209,7 +214,8 @@ Rules:
   doubtful reading in ambiguities."""
 
 
-async def parse_menu_photo(image_bytes: bytes, mime_type: str) -> dict:
+async def parse_menu_photo(image_bytes: bytes, mime_type: str, lang: str = "id") -> dict:
+    default_vname = "Regular" if lang == "en" else "Standar"
     parsed = await generate_json_from_image(
         system=_MENU_SYSTEM,
         prompt="Extract this menu.",
@@ -223,8 +229,10 @@ async def parse_menu_photo(image_bytes: bytes, mime_type: str) -> dict:
     parsed.setdefault("ambiguities", [])
     for product in parsed["products"]:
         if not product.get("variants"):
-            product["variants"] = [{"name": "Standar", "price": 0, "price_written": False}]
+            product["variants"] = [{"name": default_vname, "price": 0, "price_written": False}]
         for v in product["variants"]:
+            if lang == "en" and str(v.get("name") or "").strip().lower() == "standar":
+                v["name"] = default_vname
             if v.get("price_written") is False:
                 v["price"] = 0
     return parsed
@@ -252,7 +260,7 @@ def _lines_sum(parsed: dict) -> float:
     return total
 
 
-def _total_from_lines(before: dict, revised: dict) -> dict:
+def _total_from_lines(before: dict, revised: dict, lang: str = "id") -> dict:
     """After an owner correction the total is the sum of the lines, never the
     model's carried-over number (audit P0-6: gula 5 kg -> 3 kg left the old
     Rp 645.500 as the expense). A first parse whose lines already disagreed with
@@ -260,21 +268,29 @@ def _total_from_lines(before: dict, revised: dict) -> dict:
     new_sum = _lines_sum(revised)
     if new_sum <= 0:
         return revised
+    en = lang == "en"
     old_total = _num(before.get("total_amount"))
     old_sum = _lines_sum(before)
     revised["total_amount"] = round(new_sum, 2)
     revised["ambiguities"] = [
-        a for a in (revised.get("ambiguities") or []) if not str(a).startswith("Jumlah semua baris")
+        a for a in (revised.get("ambiguities") or [])
+        if not str(a).startswith(("Jumlah semua baris", "Sum of lines"))
     ]
     if old_total > 0 and old_sum > 0 and abs(old_total - old_sum) > _TOLERANCE:
         revised["ambiguities"].append(
-            f"Total dihitung ulang dari baris ({new_sum:,.0f}); total di nota tadi {old_total:,.0f} "
-            "tidak sama dengan jumlah barisnya"
+            (
+                f"Total recalculated from lines ({new_sum:,.0f}); receipt total {old_total:,.0f} "
+                "did not match the line sum"
+            )
+            if en else (
+                f"Total dihitung ulang dari baris ({new_sum:,.0f}); total di nota tadi {old_total:,.0f} "
+                "tidak sama dengan jumlah barisnya"
+            )
         )
     return revised
 
 
-async def revise_parse(parsed: dict, owner_message: str) -> dict:
+async def revise_parse(parsed: dict, owner_message: str, lang: str = "id") -> dict:
     """Returns {"unrelated": bool, "parsed": dict}."""
     import json
 
@@ -293,8 +309,8 @@ async def revise_parse(parsed: dict, owner_message: str) -> dict:
         revised = data.get("parsed", parsed)
         if isinstance(revised, dict):
             if not data.get("unrelated", False):
-                revised = _total_from_lines(parsed, revised)
-            revised = normalize_parse(revised)
+                revised = _total_from_lines(parsed, revised, lang=lang)
+            revised = normalize_parse(revised, lang=lang)
         return {
             "unrelated": bool(data.get("unrelated", False)),
             "parsed": revised,

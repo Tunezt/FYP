@@ -101,9 +101,11 @@ class ProductionRefusal(RuntimeError):
     """
 
 
-# The demo café's owner number (`app.seed`). It is invented, which means it may
-# well be a stranger's real phone: nothing is ever sent to it (demo-1).
+# The demo café's owner numbers (`app.seed` ID & EN). They are invented, which
+# means they may belong to a stranger's real phone: nothing is ever sent to them (demo-1).
 DEMO_OWNER_PHONE = "628120001111"
+DEMO_OWNER_PHONE_EN = "628120002222"
+DEMO_OWNER_PHONES = frozenset({DEMO_OWNER_PHONE, DEMO_OWNER_PHONE_EN})
 
 
 def refuse_in_production(entrypoint: str) -> None:

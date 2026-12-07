@@ -425,6 +425,7 @@ export function Sheet({
   title: string;
   children: React.ReactNode;
 }) {
+  const { t } = useLang();
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const onCloseRef = useRef(onClose);
@@ -536,7 +537,7 @@ export function Sheet({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close"
+              aria-label={t("Tutup", "Close")}
               className="icon-btn rounded-full bg-[color:var(--row-hover)]"
             >
               <IconClose className="h-4 w-4" />

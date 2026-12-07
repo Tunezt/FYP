@@ -176,7 +176,8 @@ async def commit_parse(
                 reason="opname" if doc_type == "stock_ledger" else "purchase",
                 source_type="receipt", source_id=receipt.id, unit_cost=known_cost,
             )
-            await ensure_default_variant(session, item)  # M4-T1
+            default_vname = "Regular" if getattr(business, "language_preference", "id") == "en" else "Standar"
+            await ensure_default_variant(session, item, default_name=default_vname)  # M4-T1
             if doc_type != "stock_ledger" and known_cost is not None:
                 capitalised += qty * known_cost
             stock_effects.append({"item": name, "action": "created", "stock": float(qty), "unit": unit})
@@ -212,17 +213,19 @@ async def commit_parse(
         # Books (M6-T6): what went into stock at a written price is inventory
         # (GoodsReceived, as a goods receipt posts); only the remainder of the
         # total is expensed, so a purchase is never inventory and expense both.
+        is_en = getattr(business, "language_preference", "id") == "en"
+        supplier_label = parsed.get("supplier") or ("purchase" if is_en else "pembelian")
         capitalised = capitalised.quantize(Decimal("0.01"))
         if capitalised > 0:
             await post_event(
                 session, business.id, "GoodsReceived", {"inventory": capitalised},
                 source_type="receipt", source_id=receipt.id,
-                memo=f"nota {parsed.get('supplier') or 'pembelian'}", posted_at=occurred_at,
+                memo=f"{'receipt' if is_en else 'nota'} {supplier_label}", posted_at=occurred_at,
             )
         if expense_amount > 0:
             await record_expense(
                 session, business.id, amount=expense_amount, category="bahan baku",
-                description=f"Nota {parsed.get('supplier') or 'pembelian'}", source="receipt",
+                description=f"{'Receipt — ' if is_en else 'Nota '}{supplier_label}", source="receipt",
                 receipt_id=receipt.id, occurred_at=occurred_at,
                 ledger_amount=max(expense_amount - capitalised, Decimal(0)),
             )
