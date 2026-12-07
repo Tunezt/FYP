@@ -63,7 +63,7 @@ def day_bounds(day: date, tz_name: str, day_start_hour: int = 0) -> tuple[dateti
 
 
 def period_range(
-    period: str, tz_name: str, now: datetime | None = None, day_start_hour: int = 0
+    period: str, tz_name: str, now: datetime | None = None, day_start_hour: int = 0, lang: str = "id"
 ) -> tuple[datetime, datetime, str]:
     """Returns (start_utc_inclusive, end_utc_exclusive, human_label)."""
     tz = _zone(tz_name)
@@ -71,33 +71,34 @@ def period_range(
     moment = now or datetime.now(timezone.utc)
     today_date = business_day(moment, tz_name, start_hour)
     today = datetime.combine(today_date, time(hour=start_hour), tzinfo=tz)
+    en = lang == "en"
 
     if period == "today":
-        start, end, label = today, today + timedelta(days=1), "hari ini"
+        start, end, label = today, today + timedelta(days=1), ("today" if en else "hari ini")
     elif period == "yesterday":
-        start, end, label = today - timedelta(days=1), today, "kemarin"
+        start, end, label = today - timedelta(days=1), today, ("yesterday" if en else "kemarin")
     elif period == "this_week":  # Monday-based, on the business day
         start = today - timedelta(days=today_date.weekday())
-        start, end, label = start, start + timedelta(days=7), "minggu ini (Sen-Min)"
+        start, end, label = start, start + timedelta(days=7), ("this week (Mon-Sun)" if en else "minggu ini (Sen-Min)")
     elif period == "last_week":
         this_monday = today - timedelta(days=today_date.weekday())
-        start, end, label = this_monday - timedelta(days=7), this_monday, "minggu lalu"
+        start, end, label = this_monday - timedelta(days=7), this_monday, ("last week" if en else "minggu lalu")
     elif period == "this_month":
         start = today.replace(day=1)
         end = (start + timedelta(days=32)).replace(day=1)
-        label = "bulan ini"
+        label = "this month" if en else "bulan ini"
     elif period == "last_month":
         this_first = today.replace(day=1)
         start = (this_first - timedelta(days=1)).replace(day=1)
-        start, end, label = start, this_first, "bulan lalu"
+        start, end, label = start, this_first, ("last month" if en else "bulan lalu")
     elif period == "last_7_days":
-        start, end, label = today - timedelta(days=6), today + timedelta(days=1), "7 hari terakhir"
+        start, end, label = today - timedelta(days=6), today + timedelta(days=1), ("last 7 days" if en else "7 hari terakhir")
     elif period == "last_30_days":
-        start, end, label = today - timedelta(days=29), today + timedelta(days=1), "30 hari terakhir"
+        start, end, label = today - timedelta(days=29), today + timedelta(days=1), ("last 30 days" if en else "30 hari terakhir")
     else:
         # Unknown period string from the model — default to today rather than
         # erroring the whole conversation; the label makes the fallback visible.
-        start, end, label = today, today + timedelta(days=1), "hari ini"
+        start, end, label = today, today + timedelta(days=1), ("today" if en else "hari ini")
 
     return start.astimezone(timezone.utc), end.astimezone(timezone.utc), label
 
@@ -108,7 +109,7 @@ def _month_start(first_of_month: datetime) -> datetime:
 
 
 def previous_range(
-    period: str, tz_name: str, now: datetime | None = None, day_start_hour: int = 0
+    period: str, tz_name: str, now: datetime | None = None, day_start_hour: int = 0, lang: str = "id"
 ) -> tuple[datetime, datetime, str]:
     """The window a period should be compared against: (start_utc, end_utc, label).
 
@@ -119,24 +120,25 @@ def previous_range(
     period is compared with the whole period before it, equal length."""
     tz = _zone(tz_name)
     moment = now or datetime.now(timezone.utc)
-    start, end, _ = period_range(period, tz_name, moment, day_start_hour)
+    start, end, _ = period_range(period, tz_name, moment, day_start_hour, lang=lang)
     start_l, end_l = start.astimezone(tz), end.astimezone(tz)
     elapsed = min(max(moment - start, timedelta(0)), end - start)
+    en = lang == "en"
 
     if period == "today":
         prev = start_l - timedelta(days=1)
-        return prev.astimezone(timezone.utc), (prev + elapsed).astimezone(timezone.utc), "kemarin sampai jam yang sama"
+        return prev.astimezone(timezone.utc), (prev + elapsed).astimezone(timezone.utc), ("yesterday (same time)" if en else "kemarin sampai jam yang sama")
     if period == "this_week":
         prev = start_l - timedelta(days=7)
-        return prev.astimezone(timezone.utc), (prev + elapsed).astimezone(timezone.utc), "periode sama minggu lalu"
+        return prev.astimezone(timezone.utc), (prev + elapsed).astimezone(timezone.utc), ("same period last week" if en else "periode sama minggu lalu")
     if period == "this_month":
         prev = _month_start(start_l)
-        return prev.astimezone(timezone.utc), min(prev + elapsed, start_l).astimezone(timezone.utc), "periode sama bulan lalu"
+        return prev.astimezone(timezone.utc), min(prev + elapsed, start_l).astimezone(timezone.utc), ("same period last month" if en else "periode sama bulan lalu")
     if period == "last_month":
         prev = _month_start(start_l)
-        return prev.astimezone(timezone.utc), start, "dua bulan lalu"
+        return prev.astimezone(timezone.utc), start, ("two months ago" if en else "dua bulan lalu")
     length = end - start
-    return start - length, start, "periode sebelumnya"
+    return start - length, start, ("previous period" if en else "periode sebelumnya")
 
 
 def pct_change(current, previous) -> float | None:

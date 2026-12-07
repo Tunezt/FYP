@@ -29,6 +29,11 @@ ALERT_KIND_LABEL = {
     "stockout_risk": "stok habis sebelum kiriman", "void_rate": "pembatalan kasir", "supplier_price": "harga supplier berubah",
     "backup_failed": "backup gagal",
 }
+ALERT_KIND_LABEL_EN = {
+    "anomaly": "sales anomaly", "low_stock": "low stock", "margin_drop": "margin drop",
+    "stockout_risk": "stockout risk", "void_rate": "cashier void rate", "supplier_price": "supplier price change",
+    "backup_failed": "backup failed",
+}
 
 
 async def deliver_unsent(session: AsyncSession, business: Business) -> int:
@@ -54,12 +59,17 @@ async def deliver_unsent(session: AsyncSession, business: Business) -> int:
         return 0
 
     # One template send per run: {{1}} kind, {{2}} business, {{3}} detail.
-    kinds = sorted({ALERT_KIND_LABEL.get(a.type, a.type) for a in unsent})
+    en = getattr(business, "language_preference", "id") == "en"
+    labels = ALERT_KIND_LABEL_EN if en else ALERT_KIND_LABEL
+    kinds = sorted({labels.get(a.type, a.type) for a in unsent})
     detail_lines: list[str] = []
     for alert in unsent:
         line = alert.message
         if sum(len(x) + 2 for x in detail_lines) + len(line) > MAX_DETAIL_CHARS:
-            detail_lines.append(f"(+{len(unsent) - len(detail_lines)} peringatan lain)")
+            rem = len(unsent) - len(detail_lines)
+            detail_lines.append(
+                f"(+{rem} more {'alert' if rem == 1 else 'alerts'})" if en else f"(+{rem} peringatan lain)"
+            )
             break
         detail_lines.append(line)
 

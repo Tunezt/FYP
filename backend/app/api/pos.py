@@ -189,6 +189,7 @@ async def pos_business(pairing_token: str, x_till_device: str | None = Header(de
         return PosBusinessOut(
             business_name=business.name,
             staff=[PosStaffOut.model_validate(s) for s in staff],
+            language_preference=business.language_preference or "id",
         )
 
 
@@ -310,6 +311,7 @@ async def pos_config(ctx: PosCtx):
         require_shift=bool(business and business.require_shift),
         receipt_mode=business.receipt_mode if business else "always",
         whatsapp_receipts=whatsapp_live(),
+        language_preference=(business.language_preference if business else "id") or "id",
     )
 
 
@@ -1198,6 +1200,7 @@ async def receipt_view(session, business_id: uuid.UUID, order_id: uuid.UUID) -> 
         business_instagram=business.instagram if business else None,
         business_logo=bool(business and business.receipt_logo),
         receipt_footer=business.receipt_footer if business else None,
+        language_preference=(business.language_preference if business else "id") or "id",
         parent_number=order_number(order.parent_order_id) if order.parent_order_id else None,
         order_no=service_label(order), service_date=order.service_date, batch_no=order.batch_no or 0,
         external_ref=order.external_ref,
@@ -1514,8 +1517,10 @@ async def pos_kitchen_board(ctx: PosCtx):
     from app.services.kitchen import board, cancellations, history
 
     now = datetime.now(timezone.utc)
+    business = await ctx.session.get(Business, ctx.business_id)
     return KitchenBoardOut(
         server_time=now,
+        language_preference=(business.language_preference if business else "id") or "id",
         tickets=[_kitchen_out(t) for t in await board(ctx.session, now=now)],
         cancellations=[_kitchen_out(t) for t in await cancellations(ctx.session, now=now)],
         history=[_kitchen_out(t) for t in await history(ctx.session, now=now)],

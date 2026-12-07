@@ -48,23 +48,24 @@ def _no_nickname(m: re.Match) -> str:
     return (m["word"] or "") + (", " if m["word"] and m["comma"] else "")
 
 
-def _rupiah_number(n: str) -> str:
-    """'1250000' / '1,250,000' / '1.250.000,00' -> '1.250.000'. Anything else (a
-    decimal like '1,5' in "Rp 1,5 juta") is left as written."""
+def _rupiah_number(n: str, lang: str = "id") -> str:
+    """'1250000' / '1,250,000' / '1.250.000,00' -> '1.250.000' (id) or '1,250,000' (en).
+    Anything else (a decimal like '1,5' in 'Rp 1,5 juta') is left as written."""
+    sep, dec = (",", ".") if lang == "en" else (".", ",")
     if m := re.fullmatch(r"(\d{1,3}(?:\.\d{3})+)(?:,(\d{1,2}))?", n):
-        whole, cents = m[1], m[2]
+        whole, cents = m[1].replace(".", sep), m[2]
     elif m := re.fullmatch(r"(\d{1,3}(?:,\d{3})+)(?:\.(\d{1,2}))?", n):
-        whole, cents = m[1].replace(",", "."), m[2]
+        whole, cents = m[1].replace(",", sep), m[2]
     elif re.fullmatch(r"\d+", n):
-        whole, cents = f"{int(n):,}".replace(",", "."), None
+        whole, cents = f"{int(n):,}".replace(",", sep), None
     else:
         return n
     if cents and int(cents):
-        return f"{whole},{cents}"
+        return f"{whole}{dec}{cents}"
     return whole
 
 
-def _line(line: str) -> str:
+def _line(line: str, lang: str = "id") -> str | None:
     if _TABLE_ROW.match(line):
         if _TABLE_RULE.match(line):
             return None
@@ -82,12 +83,12 @@ def _line(line: str) -> str:
         line = f"*{title}*"
     line = _BULLET.sub("- ", line, count=1)
     line = _NUMBERED.sub(r"\1. ", line, count=1)
-    line = _RUPIAH.sub(lambda m: "Rp " + _rupiah_number(m[1]), line)
+    line = _RUPIAH.sub(lambda m: "Rp " + _rupiah_number(m[1], lang=lang), line)
     return line.rstrip()
 
 
-def _segment(text: str) -> str:
-    return "\n".join(x for x in (_line(l) for l in text.split("\n")) if x is not None)
+def _segment(text: str, lang: str = "id") -> str:
+    return "\n".join(x for x in (_line(l, lang=lang) for l in text.split("\n")) if x is not None)
 
 
 def _one_emoji(text: str) -> str:
@@ -116,13 +117,13 @@ def _one_emoji(text: str) -> str:
     return "\n".join(out)
 
 
-def to_whatsapp(text: str) -> str:
+def to_whatsapp(text: str, lang: str = "id") -> str:
     """The text as WhatsApp should show it. Code fences are left untouched."""
     if not text:
         return text
     pieces = _FENCE.split(text)
     fences = _FENCE.findall(text)
-    out = _segment(pieces[0])
+    out = _segment(pieces[0], lang=lang)
     for fence, piece in zip(fences, pieces[1:]):
-        out += fence + _segment(piece)
+        out += fence + _segment(piece, lang=lang)
     return _one_emoji(_NICKNAME.sub(_no_nickname, re.sub(r"\n{3,}", "\n\n", out).strip("\n")))

@@ -16,6 +16,7 @@ class PosStaffOut(BaseModel):
 class PosBusinessOut(BaseModel):
     business_name: str
     staff: list[PosStaffOut]
+    language_preference: str = "id"
 
 
 class PosLoginIn(BaseModel):
@@ -317,6 +318,7 @@ class ReceiptOut(BaseModel):
     business_instagram: str | None = None
     business_logo: bool = False        # till-12: the café prints its wordmark; screens draw the same lettering
     receipt_footer: str | None = None  # till-12: the café's own closing line
+    language_preference: str = "id"
     parent_number: str | None = None   # svc-3: printed as "Tambahan untuk #..."
     order_no: str = ""                 # prt-1: "042"
     service_date: date | None = None
@@ -397,6 +399,7 @@ class PosConfigOut(BaseModel):
     require_shift: bool = False      # no payment without the cashier's open shift
     receipt_mode: str = "always"     # till-5b: 'ask' = Kertas / QR / WhatsApp / Tidak perlu after payment
     whatsapp_receipts: bool = False  # till-5b/7: the bot's number is live; until then "Belum aktif"
+    language_preference: str = "id"
 
 
 class ReceiptChoiceIn(BaseModel):
@@ -519,6 +522,7 @@ class KitchenBoardOut(BaseModel):
     server's clock so waiting times do not drift with a tablet's."""
 
     server_time: datetime
+    language_preference: str = "id"
     tickets: list[KitchenTicketOut]
     cancellations: list[KitchenTicketOut]
     history: list[KitchenTicketOut]

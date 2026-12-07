@@ -72,27 +72,39 @@ async def match_item(session: AsyncSession, read_name: str, items: list[Item] | 
     return best, []
 
 
-async def _resolve_unit(session: AsyncSession, item: Item, unit_text: str) -> tuple[uuid.UUID | None, str | None]:
+async def _resolve_unit(session: AsyncSession, item: Item, unit_text: str, *, lang: str = "id") -> tuple[uuid.UUID | None, str | None]:
     """(uom_id to receive in, problem). uom_id None = the item's own unit."""
     text = (unit_text or "").strip()
     if not text or _norm(text) == _norm(item.unit):
         return None, None
+    en = lang == "en"
     uom = await units.uom_by_code(session, text)
     if uom is None:
-        return None, f"satuan '{text}' tidak dikenal untuk {item.name} (stok dalam {item.unit})"
+        return None, (
+            f"unit '{text}' is unknown for {item.name} (stocked in {item.unit})"
+            if en else f"satuan '{text}' tidak dikenal untuk {item.name} (stok dalam {item.unit})"
+        )
     if item.uom_id is None or uom.id == item.uom_id:
         if item.uom_id is None and _norm(text) != _norm(item.unit):
-            return None, f"satuan '{text}' beda dengan satuan stok {item.name} ({item.unit}) dan barangnya belum punya satuan resmi"
+            return None, (
+                f"unit '{text}' differs from {item.name}'s stock unit ({item.unit}) and the item has no formal unit yet"
+                if en else f"satuan '{text}' beda dengan satuan stok {item.name} ({item.unit}) dan barangnya belum punya satuan resmi"
+            )
         return None, None
     try:
         await units.convert_quantity(session, Decimal(1), uom.id, item.uom_id)
     except units.UnitConversionMissing:
-        return None, f"tidak ada konversi {uom.code} → {item.unit} untuk {item.name}"
+        return None, (
+            f"no conversion from {uom.code} → {item.unit} for {item.name}"
+            if en else f"tidak ada konversi {uom.code} → {item.unit} untuk {item.name}"
+        )
     return uom.id, None
 
 
 async def build_draft(session: AsyncSession, business: Business, parsed: dict) -> dict:
     """Match a parsed invoice to the catalogue. Pure read; writes nothing."""
+    lang = "en" if getattr(business, "language_preference", "id") == "en" else "id"
+    en = lang == "en"
     supplier_text = (parsed.get("supplier") or "").strip()
     supplier = await supplier_by_name(session, supplier_text, active_only=True) if supplier_text else None
     items = (await session.execute(select(Item).order_by(Item.name))).scalars().all()
@@ -110,7 +122,7 @@ async def build_draft(session: AsyncSession, business: Business, parsed: dict) -
         base = {"name_read": read_name, "quantity": str(quantity), "unit_read": unit_text,
                 "unit_price": str(unit_price), "line_total": str(line_total)}
         if not read_name or quantity <= 0:
-            questions.append({**base, "reason": "nama atau jumlah tidak terbaca", "candidates": []})
+            questions.append({**base, "reason": "name or quantity unreadable" if en else "nama atau jumlah tidak terbaca", "candidates": []})
             continue
         chosen = entry.get("item_id")
         if chosen:
@@ -120,15 +132,18 @@ async def build_draft(session: AsyncSession, business: Business, parsed: dict) -
             item = next((i for i in items if str(i.id) == str(chosen)), None)
             candidates = []
             if item is None:
-                questions.append({**base, "reason": "barang yang dipilih tidak ditemukan", "candidates": []})
+                questions.append({**base, "reason": "selected item not found" if en else "barang yang dipilih tidak ditemukan", "candidates": []})
                 continue
         else:
             item, candidates = await match_item(session, read_name, items)
         if item is None:
-            reason = "mirip dengan: " + ", ".join(candidates) if candidates else "belum ada di daftar barang"
+            if en:
+                reason = "similar to: " + ", ".join(candidates) if candidates else "not in your item list yet"
+            else:
+                reason = "mirip dengan: " + ", ".join(candidates) if candidates else "belum ada di daftar barang"
             questions.append({**base, "reason": reason, "candidates": candidates})
             continue
-        uom_id, problem = await _resolve_unit(session, item, unit_text)
+        uom_id, problem = await _resolve_unit(session, item, unit_text, lang=lang)
         if problem:
             questions.append({**base, "reason": problem, "candidates": [item.name], "item_id": str(item.id)})
             continue
@@ -149,36 +164,49 @@ async def build_draft(session: AsyncSession, business: Business, parsed: dict) -
     }
 
 
-def _rp(value) -> str:
-    return f"Rp {Decimal(str(value)):,.0f}".replace(",", ".")
+def _rp(value, lang: str = "id") -> str:
+    formatted = f"Rp {Decimal(str(value)):,.0f}"
+    return formatted if lang == "en" else formatted.replace(",", ".")
 
 
-def draft_summary(draft: dict) -> str:
-    """What the owner sees before replying YA. Every question is explicit."""
+def draft_summary(draft: dict, lang: str = "id") -> str:
+    """What the owner sees before replying YA / YES. Every question is explicit."""
+    en = lang == "en"
     lines: list[str] = []
     for m in draft["matched"]:
         unit = m["unit_read"] or m["item_unit"]
         arrow = "" if _norm(m["name_read"]) == _norm(m["item_name"]) else f" → {m['item_name']}"
-        money = f" — {_rp(m['line_total'])}" if Decimal(m["line_total"]) > 0 else ""
+        money = f" — {_rp(m['line_total'], lang=lang)}" if Decimal(m["line_total"]) > 0 else ""
         lines.append(f"✅ {Decimal(m['quantity']):g} {unit} {m['name_read']}{arrow}{money}")
     for q in draft["questions"]:
         unit = q["unit_read"]
-        lines.append(f"❓ {Decimal(q['quantity']):g} {unit} {q['name_read']} — {q['reason']}. Akan dilewati kecuali kamu koreksi.")
+        skip_note = "Will be skipped unless you correct it." if en else "Akan dilewati kecuali kamu koreksi."
+        lines.append(f"❓ {Decimal(q['quantity']):g} {unit} {q['name_read']} — {q['reason']}. {skip_note}")
     if lines and (draft["supplier_name"] or draft["supplier_text"] or Decimal(draft["total_amount"]) > 0):
         lines.append("")
     if draft["supplier_name"]:
         lines.append(f"Supplier: {draft['supplier_name']}")
     elif draft["supplier_text"]:
-        lines.append(f"Supplier: {draft['supplier_text']} (belum ada di daftar supplier — penerimaan tetap dicatat tanpa supplier)")
+        unlisted = (
+            "(not in your supplier list yet — receipt will still be saved without a supplier)"
+            if en else "(belum ada di daftar supplier — penerimaan tetap dicatat tanpa supplier)"
+        )
+        lines.append(f"Supplier: {draft['supplier_text']} {unlisted}")
     if Decimal(draft["total_amount"]) > 0:
-        lines.append(f"*Total: {_rp(draft['total_amount'])}*")
+        lines.append(f"*Total: {_rp(draft['total_amount'], lang=lang)}*")
     for a in draft.get("ambiguities") or []:
         lines.append(f"⚠️ {a}")
     n = len(draft["matched"])
-    tail = (
-        f"Balas *YA* untuk mencatat penerimaan {n} baris barang (stok bertambah), atau tulis koreksinya."
-        if n else "Belum ada baris yang bisa dicatat — koreksi nama barangnya, atau balas *TIDAK* untuk batal."
-    )
+    if en:
+        tail = (
+            f"Reply *YES* to record {n} item {'line' if n == 1 else 'lines'} into stock, or type any correction."
+            if n else "No matched lines to record yet — type the item names to fix them, or reply *NO* to cancel."
+        )
+    else:
+        tail = (
+            f"Balas *YA* untuk mencatat penerimaan {n} baris barang (stok bertambah), atau tulis koreksinya."
+            if n else "Belum ada baris yang bisa dicatat — koreksi nama barangnya, atau balas *TIDAK* untuk batal."
+        )
     return "\n".join(lines) + "\n\n" + tail
 
 
@@ -209,11 +237,12 @@ async def confirm_draft(
     facts: dict = {"saved": True, "document_type": "receipt", "receipt_id": str(receipt.id),
                    "supplier": draft.get("supplier_name") or draft.get("supplier_text"),
                    "skipped": [q["name_read"] for q in draft["questions"]], "stock_effects": []}
+    en = getattr(business, "language_preference", "id") == "en"
     capitalised = Decimal(0)
     if draft["matched"]:
         received = await receive_goods(
             session, business.id, supplier_id=supplier_id, received_by=received_by,
-            notes=f"dari foto nota {image_path}", received_at=occurred_at,
+            notes=f"{'from receipt photo' if en else 'dari foto nota'} {image_path}", received_at=occurred_at,
             lines=[
                 GrLineSpec(item_id=uuid.UUID(m["item_id"]), quantity=Decimal(m["quantity"]),
                            unit_cost=Decimal(m["unit_price"]), uom_id=uuid.UUID(m["uom_id"]) if m.get("uom_id") else None)
@@ -235,9 +264,13 @@ async def confirm_draft(
     if total > 0:
         # Books (M6-T6): the matched lines are already inventory (GoodsReceived);
         # only the remainder of the total — unmatched lines, rounding — is expensed.
+        desc = (
+            f"Receipt {draft.get('supplier_name') or draft.get('supplier_text') or 'purchase'}"
+            if en else f"Nota {draft.get('supplier_name') or draft.get('supplier_text') or 'pembelian'}"
+        )
         await record_expense(
             session, business.id, amount=total, category="bahan baku",
-            description=f"Nota {draft.get('supplier_name') or draft.get('supplier_text') or 'pembelian'}",
+            description=desc,
             source="receipt", receipt_id=receipt.id, occurred_at=occurred_at, created_by=received_by,
             ledger_amount=max(total - capitalised, Decimal(0)),
         )

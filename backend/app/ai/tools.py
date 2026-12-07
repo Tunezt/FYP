@@ -60,13 +60,18 @@ async def _match_items(session: AsyncSession, name_query: str) -> list[Item]:
 # ── get_stock ────────────────────────────────────────────────────────────────
 
 
-def _stock_fact(r: dict) -> dict:
+def _stock_fact(r: dict, lang: str = "id") -> dict:
     if r.get("made_to_order"):
         # Its own stock number never moves; the ingredients do (audit P0-4).
+        note = (
+            "made to order: no finished-item stock, counted from its ingredients"
+            if lang == "en"
+            else "dibuat saat dipesan: tidak ada stok jadi, yang dihitung bahan-bahannya"
+        )
         return {
             "name": r["name"],
             "made_to_order": True,
-            "note": "dibuat saat dipesan: tidak ada stok jadi, yang dihitung bahan-bahannya",
+            "note": note,
             "servings_left": r["servings_left"],
             "limiting_ingredient": r["limiting_ingredient"],
         }
@@ -110,9 +115,10 @@ async def get_stock(session: AsyncSession, business: Business, args: dict) -> di
                 "query": name_query,
                 "known_items": [r["name"] for r in stock.rows][:25],
             }
+    lang = getattr(business, "language_preference", "id") or "id"
     return {
         "found": True,
-        "items": [_stock_fact(r) for r in rows],
+        "items": [_stock_fact(r, lang=lang) for r in rows],
     }
 
 
@@ -189,11 +195,12 @@ _FAIR_PAIRS = {("today", "yesterday"), ("this_week", "last_week"), ("this_month"
 )
 async def compare_periods(session: AsyncSession, business: Business, args: dict) -> dict:
     pa, pb = args.get("period_a", "this_week"), args.get("period_b", "last_week")
+    lang = getattr(business, "language_preference", "id") or "id"
     window_a = window_b = None
     if (pa, pb) in _FAIR_PAIRS:
-        window_b = previous_range(pa, business.timezone, None, business.day_start_hour)
+        window_b = previous_range(pa, business.timezone, None, business.day_start_hour, lang=lang)
     elif (pb, pa) in _FAIR_PAIRS:
-        window_a = previous_range(pb, business.timezone, None, business.day_start_hour)
+        window_a = previous_range(pb, business.timezone, None, business.day_start_hour, lang=lang)
     # A day that has only just begun has no earlier stretch to cut to: use the whole period.
     window_a = window_a if window_a and window_a[1] > window_a[0] else None
     window_b = window_b if window_b and window_b[1] > window_b[0] else None
@@ -716,9 +723,10 @@ async def draft_purchase_order(session: AsyncSession, business: Business, args: 
     if not specs:
         return {"drafted": False, "reason": "no_valid_lines", "unknown_items": unknown,
                 "known_items": [i.name for i in await _match_items(session, "")][:25]}
+    en = getattr(business, "language_preference", "id") == "en"
     try:
         po = await create_purchase_order(session, business.id, supplier_id=supplier.id, lines=specs,
-                                         notes="dibuat dari asisten WhatsApp")
+                                         notes="drafted from WhatsApp assistant" if en else "dibuat dari asisten WhatsApp")
     except PurchaseOrderInvalid as exc:
         return {"drafted": False, "reason": exc.code}
     lines = await lines_of(session, po.id)
@@ -726,5 +734,9 @@ async def draft_purchase_order(session: AsyncSession, business: Business, args: 
         "drafted": True, "po_number": po.number, "status": po.status, "supplier": supplier.name,
         "subtotal": _num(sum((Decimal(l.line_total) for l in lines), Decimal(0))),
         "lines": resolved, "unknown_items": unknown,
-        "note": "Draft saja, belum dikirim ke supplier: kirim daftar ini sendiri ke mereka. Dashboard belum punya halaman pesanan. Kalau barang sudah datang, foto notanya ke chat ini; stok di halaman Stok ikut bertambah.",
+        "note": (
+            "Draft only, not sent to the supplier yet: send this list to them yourself. When the goods arrive, send a photo of the supplier receipt to this chat so stock updates automatically."
+            if en
+            else "Draft saja, belum dikirim ke supplier: kirim daftar ini sendiri ke mereka. Dashboard belum punya halaman pesanan. Kalau barang sudah datang, foto notanya ke chat ini; stok di halaman Stok ikut bertambah."
+        ),
     }

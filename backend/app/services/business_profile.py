@@ -74,10 +74,16 @@ def apply_tax_placeholder(pricing_row, rate: Decimal = TAX_RATE_PLACEHOLDER) -> 
     pricing_row.tax_inclusive = False   # till-11: added on top of the menu price
 
 
-def tax_line_label(label: str | None, rate, inclusive: bool) -> str:
-    """"PBJT 10% (termasuk)": the label the café chose, the rate, and whether
-    it is inside the price or added to it."""
+def tax_line_label(label: str | None, rate, inclusive: bool, lang: str = "id") -> str:
+    """"PBJT 10% (termasuk)" / "PB1 10% (incl.)": the label the café chose,
+    the rate, and whether it is inside the price or added to it."""
     pct = (Decimal(rate or 0) * 100).normalize()
     pct_text = f"{pct:f}".rstrip("0").rstrip(".") if "." in f"{pct:f}" else f"{pct:f}"
-    base = f"{(label or 'Pajak').strip()} {pct_text}%"
-    return f"{base} (termasuk)" if inclusive else base
+    default_label = "Tax" if lang == "en" else "Pajak"
+    raw = (label or default_label).strip()
+    if lang == "en" and raw.lower() == "pajak":
+        raw = "Tax"
+    base = f"{raw} {pct_text}%"
+    if inclusive:
+        return f"{base} ({'incl.' if lang == 'en' else 'termasuk'})"
+    return base

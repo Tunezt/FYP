@@ -30,6 +30,10 @@ RECEIPT_CHECK_FAILED_REPLY = (
     "Coba tanya lagi sebentar ya 🙏\n"
     "_(I can't check your receipts right now, please try again in a minute.)_"
 )
+RECEIPT_CHECK_FAILED_REPLY_EN = (
+    "Sorry, I can't check your receipts right now: the AI service is busy.\n"
+    "Please try asking again in a minute."
+)
 
 CLARIFY = types.FunctionDeclaration(
     name="clarify",
@@ -151,7 +155,8 @@ async def _answer(session: AsyncSession, business: Business, text: str, call) ->
     facts = await executor(session, business, dict(call.args or {}))
     if facts.get("receipt_check_failed"):
         # Deterministic: "no receipt found" here would be a silent false negative (fin-rag-judge).
-        return RoutedReply(intent="rag_unavailable", reply=RECEIPT_CHECK_FAILED_REPLY)
+        en = getattr(business, "language_preference", "id") == "en"
+        return RoutedReply(intent="rag_unavailable", reply=RECEIPT_CHECK_FAILED_REPLY_EN if en else RECEIPT_CHECK_FAILED_REPLY)
     reply = await compose_reply(business, text, call.name, facts)
     # request_logs vocabulary: the RAG path is logged as 'rag' (per Section 6),
     # data tools keep their specific names (strictly more evaluable than the

@@ -131,6 +131,7 @@ async def menu(menu_token: str):
         made_to_order = await made_to_order_item_ids(session)
         return MenuOut(
             business_name=business.name,
+            language_preference=business.language_preference or "id",
             items=[
                 MenuItemOut(
                     id=i.id, name=i.name, unit=i.unit, sell_price=i.sell_price,

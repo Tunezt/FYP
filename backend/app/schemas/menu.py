@@ -28,6 +28,7 @@ class MenuItemOut(BaseModel):
 
 class MenuOut(BaseModel):
     business_name: str
+    language_preference: str = "id"
     items: list[MenuItemOut]
 
 

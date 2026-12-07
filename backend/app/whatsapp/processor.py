@@ -85,6 +85,17 @@ def _log_status(status: dict) -> None:
         logger.info("Delivery %s to %s (%s)", state, recipient, message_id)
 
 
+def _lang(business: Business | None) -> str:
+    return "en" if (business is not None and getattr(business, "language_preference", "id") == "en") else "id"
+
+
+async def _send(to: str, body: str, lang: str = "id") -> None:
+    if lang == "en":
+        await send_text(to, body, lang="en")
+    else:
+        await send_text(to, body)
+
+
 async def _resolve_business(sender: str, text: str | None = None) -> tuple[Business | None, str | None, str | None]:
     """(business, header, reply). The cafe whose owner_phone, or one of whose
     extra owner numbers (wa-gw-4), is the sender; header None.
@@ -121,9 +132,19 @@ async def _resolve_business(sender: str, text: str | None = None) -> tuple[Busin
             current = None
         elif current is None and (picked := pick_from_reply(found, said)) is not None:
             choose_business(found, phone, picked)
+            if _lang(picked) == "en":
+                return None, None, f"Got it — now using *{picked.name}* ✅\nType *switch business* anytime to change."
             return None, None, f"Oke, sekarang pakai data *{picked.name}* ✅\nKetik *ganti toko* kapan saja untuk pindah."
         if current is None:
             listing = "\n".join(f"{i}. {b.name}" for i, b in enumerate(found, 1))
+            all_en = all(_lang(b) == "en" for b in found)
+            if all_en:
+                unclear = "I wasn't sure which one you meant. " if said and said not in SWITCH_COMMANDS and was_asked(found, phone) else ""
+                mark_asked(found, phone)
+                return None, None, (
+                    f"{unclear}This number is linked to multiple businesses. Which one should I use?\n\n"
+                    f"{listing}\n\nReply with a number or the business name. Type *switch business* anytime to change."
+                )
             # Only a reply to a list we already showed can be "unclear"; the first message never is.
             unclear = "Belum jelas yang mana. " if said and said not in SWITCH_COMMANDS and was_asked(found, phone) else ""
             mark_asked(found, phone)
@@ -186,6 +207,8 @@ async def _process_message(message: dict, held_since: float | None = None) -> No
         logger.info("Ignored message from unregistered number %s (type=%s)", sender, msg_type)
         return
 
+    lang = _lang(business)
+    en = lang == "en"
     start = time.perf_counter()
     raw_query: str | None = None
     intent = "unsupported"
@@ -202,28 +225,32 @@ async def _process_message(message: dict, held_since: float | None = None) -> No
             intent, reply = await _handle_document(business, message)
         else:
             reply = (
+                "Sorry, I can only handle text messages, receipt photos, and Excel files."
+                if en else
                 "Maaf, aku baru bisa baca teks, foto struk/nota, dan file Excel.\n"
                 "_(I can handle text, receipt photos, and Excel files.)_"
             )
         if reply:
-            await send_text(sender, f"{header}\n{reply}" if header else reply)
+            await _send(sender, f"{header}\n{reply}" if header else reply, lang=lang)
     except QuotaExhausted as exc:
         # wa-gw-8: every AI model is out of free quota — say so, never "ada gangguan".
         status = "quota"
         logger.warning("AI quota exhausted (daily=%s) for %s message", exc.daily, msg_type)
         try:
-            await send_text(sender, quota_reply(exc))
+            await _send(sender, quota_reply(exc, lang=lang), lang=lang)
         except Exception:
             logger.exception("Failed to send quota reply")
     except Exception:
         status = "error"
         logger.exception("Error handling %s message from %s", msg_type, sender)
         try:
-            await send_text(
-                sender,
+            err_msg = (
+                "Something went wrong for a moment. Please send that again."
+                if en else
                 "Waduh, ada gangguan sebentar. Coba kirim lagi ya.\n"
-                "_(Something went wrong, please try again.)_",
+                "_(Something went wrong, please try again.)_"
             )
+            await _send(sender, err_msg, lang=lang)
         except Exception:
             logger.exception("Failed to send error reply")
 
@@ -253,10 +280,16 @@ async def _process_message(message: dict, held_since: float | None = None) -> No
     )
 
 
-def quota_reply(exc: QuotaExhausted) -> str:
-    """The owner-facing text when the free AI quota is used up (Indonesian + English)."""
+def quota_reply(exc: QuotaExhausted, lang: str = "id") -> str:
+    """The owner-facing text when the free AI quota is used up."""
     if exc.daily and exc.resets_at is not None:
         wib = exc.resets_at.astimezone(timezone(timedelta(hours=7)))
+        if lang == "en":
+            at = f"{wib:%H:%M} WIB ({wib + timedelta(hours=1):%H:%M} WITA)"
+            return (
+                "Sorry, the assistant has reached today's free AI usage limit.\n"
+                f"It usually resets around *{at}*. Please try again after that — your data is safe."
+            )
         at = f"{wib:%H.%M} WIB ({wib + timedelta(hours=1):%H.%M} WITA)"
         return (
             "Maaf, asisten sudah kena batas pemakaian AI gratis untuk hari ini, jadi belum bisa menjawab.\n"
@@ -264,17 +297,36 @@ def quota_reply(exc: QuotaExhausted) -> str:
             f"_(The assistant has hit today's free AI usage limit. It resets around {at}; "
             "please try again after that.)_"
         )
+    if lang == "en":
+        return "The assistant is busy right now. Please try again in about *1 minute*."
     return (
         "Asisten lagi terlalu ramai. Coba kirim lagi sekitar *1 menit* lagi ya 🙏\n"
         "_(The assistant is busy right now, please try again in about a minute.)_"
     )
 
 
-def _confirmation_prompt(parsed: dict, new_items: list[str] = ()) -> str:
+def _confirmation_prompt(parsed: dict, new_items: list[str] = (), lang: str = "id") -> str:
     """`new_items`: names on a stock-book photo not in the item list yet (p2-6).
-    A plain YA leaves them out; YA SEMUA adds them as new items."""
+    A plain YA/YES leaves them out; YA SEMUA / YES ALL adds them as new items."""
     from app.services.receipts import summarize_parse
 
+    if lang == "en":
+        header = (
+            "Here is what I read from the stock photo:"
+            if parsed.get("document_type") == "stock_ledger"
+            else "Here is what I read from the receipt:"
+        )
+        if new_items:
+            return (
+                f"{header}\n\n{summarize_parse(parsed, lang='en')}\n\n"
+                f"*Not in your item list yet:* {', '.join(new_items)}\n\n"
+                "Reply *YES* to update existing items only, or *YES ALL* to add the new items too. "
+                "Spot a mistake? Let me know what to fix."
+            )
+        return (
+            f"{header}\n\n{summarize_parse(parsed, lang='en')}\n\n"
+            "Does this look right? Reply *YES* to save, or let me know what to fix."
+        )
     header = (
         "Ini yang aku baca dari fotonya 👀"
         if parsed.get("document_type") == "stock_ledger"
@@ -340,10 +392,13 @@ async def _handle_text(business: Business, text: str, phone: str | None = None) 
                 reply = await compose_reply(business, text, "vision_confirm", facts)
                 return "vision_confirm", reply
 
+            lang = _lang(business)
             if verdict == "deny":
                 await discard_pending(session, pending)
                 return (
                     "vision_deny",
+                    "Got it, cancelled — nothing was saved. Send the photo again whenever you want to retry."
+                    if lang == "en" else
                     "Oke, aku batalkan — nggak ada yang disimpan. "
                     "Kirim ulang fotonya kalau mau coba lagi 👍",
                 )
@@ -361,7 +416,8 @@ async def _handle_text(business: Business, text: str, phone: str | None = None) 
                         session, business, revision["parsed"], payload["image_path"],
                         kind="menu_draft", extra={"draft": draft},
                     )
-                    return "vision_revise", "Oke, ini versi barunya 📋\n\n" + menu_draft_summary(draft)
+                    head = "Updated menu draft:\n\n" if lang == "en" else "Oke, ini versi barunya 📋\n\n"
+                    return "vision_revise", head + menu_draft_summary(draft, lang=lang)
                 if pending.kind == "goods_receipt":
                     from app.services.invoice_draft import build_draft, draft_summary
 
@@ -373,11 +429,11 @@ async def _handle_text(business: Business, text: str, phone: str | None = None) 
                     from app.services.receipts import with_duplicate_note
 
                     return "vision_revise", await with_duplicate_note(
-                        session, revision["parsed"], _draft_prompt(draft)
+                        session, revision["parsed"], _draft_prompt(draft, lang=lang), lang=lang
                     )
                 await create_pending(session, business, revision["parsed"], payload["image_path"])
                 return "vision_revise", _confirmation_prompt(
-                    revision["parsed"], await new_ledger_items(session, revision["parsed"])
+                    revision["parsed"], await new_ledger_items(session, revision["parsed"]), lang=lang
                 )
             # Unrelated → keep the pending and answer normally below.
 
@@ -397,14 +453,18 @@ async def _handle_image(business: Business, message: dict) -> tuple[str, str | N
     from app.whatsapp.client import download_media
     from app.whatsapp.storage import upload_receipt_image
 
+    lang = _lang(business)
+    en = lang == "en"
     media_id = message.get("image", {}).get("id")
     if not media_id:
-        return "vision", "Fotonya nggak kebaca — coba kirim ulang ya."
+        return "vision", ("Couldn't read that photo — please send it again." if en else "Fotonya nggak kebaca — coba kirim ulang ya.")
 
     # Immediate ack — vision parsing takes far longer than a text round-trip.
     # To whoever sent it: with extra owner numbers (wa-gw-4) that is not always the owner.
-    await send_text(
-        message.get("from") or business.owner_phone, "Fotonya sudah kuterima, lagi kubaca dulu ya… 🧾"
+    await _send(
+        message.get("from") or business.owner_phone,
+        "Got your photo, reading it now… 🧾" if en else "Fotonya sudah kuterima, lagi kubaca dulu ya… 🧾",
+        lang=lang,
     )
 
     image_bytes, mime_type = await download_media(media_id)
@@ -423,9 +483,16 @@ async def _handle_image(business: Business, message: dict) -> tuple[str, str | N
     if parsed.get("document_type") == "other" or not parsed.get("items"):
         return (
             "vision",
-            "Hmm, aku nggak nemu daftar barang di fotonya: kayaknya bukan nota atau buku stok.\n"
-            "Coba foto ulang yang lebih jelas ya 🙏\n\n"
-            "Kalau ini foto daftar menu, kirim ulang dengan keterangan *menu*.",
+            (
+                "I couldn't find an item list in that photo — it doesn't look like a receipt or stock book.\n"
+                "Please retake a clearer photo.\n\n"
+                "If this is a menu board, send it again with the caption *menu*."
+            )
+            if en else (
+                "Hmm, aku nggak nemu daftar barang di fotonya: kayaknya bukan nota atau buku stok.\n"
+                "Coba foto ulang yang lebih jelas ya 🙏\n\n"
+                "Kalau ini foto daftar menu, kirim ulang dengan keterangan *menu*."
+            ),
         )
 
     # Never write stock from a photo without confirmation (roadmap M5-T4): every
@@ -437,21 +504,27 @@ async def _handle_image(business: Business, message: dict) -> tuple[str, str | N
 
             draft = await build_draft(session, business, parsed)
             await create_pending(session, business, parsed, image_path, kind="goods_receipt", extra={"draft": draft})
-            return "vision", await with_duplicate_note(session, parsed, _draft_prompt(draft))
+            return "vision", await with_duplicate_note(session, parsed, _draft_prompt(draft, lang=lang), lang=lang)
 
         from app.services.receipts import new_ledger_items
 
         await create_pending(session, business, parsed, image_path)
-        prompt = _confirmation_prompt(parsed, await new_ledger_items(session, parsed))
+        prompt = _confirmation_prompt(parsed, await new_ledger_items(session, parsed), lang=lang)
         if needs_confirmation(parsed):
-            prompt = "⚠️ Ada bagian yang kurang jelas, tolong dicek.\n\n" + prompt
+            warn = "⚠️ Some parts were hard to read — please double-check.\n\n" if en else "⚠️ Ada bagian yang kurang jelas, tolong dicek.\n\n"
+            prompt = warn + prompt
         return "vision", prompt
 
 
-def _draft_prompt(draft: dict) -> str:
+def _draft_prompt(draft: dict, lang: str = "id") -> str:
     from app.services.invoice_draft import draft_summary
 
-    return "Ini nota belanja yang kubaca, kucocokkan dengan daftar barangmu 🧾\n\n" + draft_summary(draft)
+    head = (
+        "Here is the supplier receipt I read, matched against your inventory 🧾\n\n"
+        if lang == "en"
+        else "Ini nota belanja yang kubaca, kucocokkan dengan daftar barangmu 🧾\n\n"
+    )
+    return head + draft_summary(draft, lang=lang)
 
 
 async def _handle_menu_photo(business: Business, image_bytes: bytes, mime_type: str, image_path: str) -> tuple[str, str]:
@@ -459,13 +532,20 @@ async def _handle_menu_photo(business: Business, image_bytes: bytes, mime_type: 
     from app.services.menu_draft import build_menu_draft, menu_draft_summary
     from app.services.receipts import create_pending
 
+    lang = _lang(business)
+    en = lang == "en"
     parsed = await parse_menu_photo(image_bytes, mime_type)
     if not parsed.get("is_menu") or not parsed.get("products"):
-        return "vision_menu", "Hmm, aku nggak nemu daftar produk dan harga di foto ini. Coba foto papan menunya lebih dekat ya 🙏"
+        return (
+            "vision_menu",
+            "I couldn't find a product and price list in this photo. Try taking a closer shot of the menu board."
+            if en else "Hmm, aku nggak nemu daftar produk dan harga di foto ini. Coba foto papan menunya lebih dekat ya 🙏",
+        )
     async with tenant_session(business.id) as session:
         draft = await build_menu_draft(session, business, parsed)
         await create_pending(session, business, parsed, image_path, kind="menu_draft", extra={"draft": draft})
-        return "vision_menu", "Ini menu yang kubaca dari fotonya 📋\n\n" + menu_draft_summary(draft)
+        head = "Here is the menu I read from the photo 📋\n\n" if en else "Ini menu yang kubaca dari fotonya 📋\n\n"
+        return "vision_menu", head + menu_draft_summary(draft, lang=lang)
 
 
 _XLSX_MIMES = {
@@ -483,13 +563,21 @@ async def _handle_document(business: Business, message: dict) -> tuple[str, str 
     )
     from app.whatsapp.client import download_media
 
+    lang = _lang(business)
+    en = lang == "en"
     doc = message.get("document", {})
     filename = (doc.get("filename") or "").lower()
     if doc.get("mime_type") not in _XLSX_MIMES and not filename.endswith((".xlsx", ".xls")):
         return (
             "document",
-            "File itu belum bisa kubaca.\n"
-            "Kirim file Excel (.xlsx) pakai template stok ya. Templatnya bisa diunduh dari dashboard 📄",
+            (
+                "I can't read that file type.\n"
+                "Please send an Excel (.xlsx) file using the stock template from the dashboard 📄"
+            )
+            if en else (
+                "File itu belum bisa kubaca.\n"
+                "Kirim file Excel (.xlsx) pakai template stok ya. Templatnya bisa diunduh dari dashboard 📄"
+            ),
         )
 
     data, _mime = await download_media(doc.get("id", ""))
@@ -498,9 +586,15 @@ async def _handle_document(business: Business, message: dict) -> tuple[str, str 
     except StockTemplateError:
         return (
             "document",
-            "Excelnya kebuka, tapi aku nggak nemu kolom *nama* dan *jumlah*.\n"
-            "Pakai template dari dashboard ya, atau pastikan baris pertama berisi "
-            "judul kolom.",
+            (
+                "I opened the Excel file, but couldn't find *name* and *quantity* columns.\n"
+                "Use the template from the dashboard, or make sure the first row has column headers."
+            )
+            if en else (
+                "Excelnya kebuka, tapi aku nggak nemu kolom *nama* dan *jumlah*.\n"
+                "Pakai template dari dashboard ya, atau pastikan baris pertama berisi "
+                "judul kolom."
+            ),
         )
 
     async with tenant_session(business.id) as session:
@@ -512,13 +606,18 @@ async def _handle_document(business: Business, message: dict) -> tuple[str, str 
         reply = await compose_reply(business, "(owner sent a stock template)", "document", facts)
     except Exception:
         logger.exception("compose failed after the stock import was saved; sending the fixed reply")
-        reply = stock_import_reply(facts, warnings)
+        reply = stock_import_reply(facts, warnings, lang=lang)
     return "document", reply
 
 
-def stock_import_reply(facts: dict, warnings: list) -> str:
-    """Fixed Indonesian confirmation of a committed stock import (no AI)."""
+def stock_import_reply(facts: dict, warnings: list, lang: str = "id") -> str:
+    """Fixed confirmation of a committed stock import (no AI)."""
     made, updated = len(facts.get("items_created", [])), len(facts.get("items_updated", []))
+    if lang == "en":
+        text = f"✅ *Stock from Excel saved*\n- {updated} items updated\n- {made} new items"
+        if warnings:
+            text += f"\n\n⚠️ {len(warnings)} row(s) need attention."
+        return text
     text = f"✅ *Stok dari Excel sudah tersimpan*\n- {updated} barang diperbarui\n- {made} barang baru"
     if warnings:
         text += f"\n\n⚠️ Ada {len(warnings)} baris yang perlu dicek."

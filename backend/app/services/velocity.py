@@ -101,7 +101,13 @@ async def check_low_stock_for_item(
     business = await session.get(Business, business_id)
     tz = business.timezone if business is not None else "Asia/Jakarta"
     start_hour = business.day_start_hour if business is not None else 0
+    en = business is not None and getattr(business, "language_preference", "id") == "en"
     local_day = business_day(datetime.now(timezone.utc), tz, start_hour).isoformat()
+    msg = (
+        f"{item.name}: ±{reading.days_remaining} days remaining ({item.current_stock} {item.unit} @ {reading.average_daily_usage}/day)"
+        if en else
+        f"{item.name}: ±{reading.days_remaining} hari tersisa ({item.current_stock} {item.unit} @ {reading.average_daily_usage}/hari)"
+    )
     alert = Alert(
         business_id=business_id,
         type="low_stock",
@@ -109,10 +115,7 @@ async def check_low_stock_for_item(
         related_item_id=item_id,
         metric="days_remaining",
         severity=_severity(reading.days_remaining),
-        message=(
-            f"{item.name}: ±{reading.days_remaining} hari tersisa "
-            f"({item.current_stock} {item.unit} @ {reading.average_daily_usage}/hari)"
-        ),
+        message=msg,
     )
     session.add(alert)
     await session.flush()

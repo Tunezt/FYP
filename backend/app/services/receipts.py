@@ -59,14 +59,16 @@ def classify_reply_keyword(text: str) -> str:
     return "other"
 
 
-def summarize_parse(parsed: dict) -> str:
+def summarize_parse(parsed: dict, lang: str = "id") -> str:
     """The 'I read: …' body of the confirmation message (composer adds tone)."""
+    en = lang == "en"
+    fmt_rp = (lambda v: f"Rp {v:,.0f}") if en else (lambda v: f"Rp {v:,.0f}".replace(",", "."))
     lines = []
     for item in parsed.get("items", []):
         qty = item.get("quantity", "?")
         unit = item.get("unit", "")
         price = item.get("line_total") or 0
-        price_part = f" — Rp {price:,.0f}".replace(",", ".") if price else ""
+        price_part = f" — {fmt_rp(price)}" if price else ""
         lines.append(f"- {qty} {unit} {item.get('name', '?')}{price_part}")
     total = parsed.get("total_amount") or 0
     if lines and (parsed.get("supplier") or total):
@@ -74,8 +76,8 @@ def summarize_parse(parsed: dict) -> str:
     if parsed.get("supplier"):
         lines.append(f"Supplier: {parsed['supplier']}")
     if total:
-        lines.append(f"*Total: Rp {total:,.0f}*".replace(",", "."))
-    return "\n".join(lines) if lines else "(tidak ada item terbaca)"
+        lines.append(f"*Total: {fmt_rp(total)}*")
+    return "\n".join(lines) if lines else ("(no items read)" if en else "(tidak ada item terbaca)")
 
 
 def _dec(value, default: str = "0") -> Decimal:
@@ -236,9 +238,13 @@ async def commit_parse(
         "stock_effects": stock_effects,
         "receipt_id": str(receipt.id),
     }
+    en = getattr(business, "language_preference", "id") == "en"
     if skipped:
         facts["not_saved_not_in_item_list"] = skipped
-        facts["to_add_them"] = "kirim ulang fotonya lalu balas YA SEMUA, atau Tambah barang di halaman Stok"
+        facts["to_add_them"] = (
+            "resend the photo and reply YES ALL, or add them from the Inventory page"
+            if en else "kirim ulang fotonya lalu balas YA SEMUA, atau Tambah barang di halaman Stok"
+        )
 
     # Embed for RAG (Phase 4). Import here so a Gemini outage can't break the
     # commit itself — embedding failures degrade search, not data.
@@ -255,6 +261,7 @@ async def commit_parse(
 # ── duplicate receipt check (fin-n1-dup-receipt) ─────────────────────────────
 
 _MONTHS = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
+_MONTHS_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 
 def image_hash(data: bytes) -> str:
@@ -293,9 +300,18 @@ async def find_duplicate_receipt(session: AsyncSession, parsed: dict) -> Receipt
     return next((r for r in rows if " ".join((r.supplier or "").lower().split()) == supplier), None)
 
 
-def duplicate_warning(dup: Receipt) -> str:
+def duplicate_warning(dup: Receipt, lang: str = "id") -> str:
     """Appended to the read-back, so the last thing the owner reads before replying."""
     wib = dup.occurred_at.astimezone(timezone(timedelta(hours=7)))
+    if lang == "en":
+        who = " ".join(w.capitalize() if w.islower() else w for w in (dup.supplier or "purchase").split())
+        when = f"{wib.day} {_MONTHS_EN[wib.month - 1]}"
+        amount = f"Rp {dup.total_amount:,.0f}" if dup.total_amount else "no total"
+        return (
+            f"⚠️ *This looks like a receipt already saved: {who}, {when}, {amount}.*\n"
+            "Saving it again will double the expense and stock.\n"
+            "Reply *YES* only if this is a new purchase, or *CANCEL*."
+        )
     who = " ".join(w.capitalize() if w.islower() else w for w in (dup.supplier or "pembelian").split())
     when = f"{wib.day} {_MONTHS[wib.month - 1]}"
     amount = f"Rp {dup.total_amount:,.0f}".replace(",", ".") if dup.total_amount else "tanpa total"
@@ -308,9 +324,9 @@ def duplicate_warning(dup: Receipt) -> str:
     )
 
 
-async def with_duplicate_note(session: AsyncSession, parsed: dict, prompt: str) -> str:
+async def with_duplicate_note(session: AsyncSession, parsed: dict, prompt: str, lang: str = "id") -> str:
     dup = await find_duplicate_receipt(session, parsed)
-    return prompt if dup is None else f"{prompt}\n\n{duplicate_warning(dup)}"
+    return prompt if dup is None else f"{prompt}\n\n{duplicate_warning(dup, lang=lang)}"
 
 
 # ── pending confirmation lifecycle ───────────────────────────────────────────

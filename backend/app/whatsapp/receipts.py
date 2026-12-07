@@ -30,7 +30,7 @@ logger = logging.getLogger("whatsapp.receipts")
 # "STRUK <anything>" is a receipt request, so a mistyped code is told "tidak
 # ditemukan" rather than "belum terdaftar"; whether the code is real is decided
 # by the lookup.
-STRUK_RE = re.compile(r"^\s*struk\s+(\S{1,60})\s*$", re.IGNORECASE)
+STRUK_RE = re.compile(r"^\s*(?:struk|receipt)\s+(\S{1,60})\s*$", re.IGNORECASE)
 
 # A sender may look up this many receipts in this many seconds. A real
 # customer sends one; a script walking codes is stopped long before it matters.
@@ -66,17 +66,24 @@ def _allowed(sender: str, now: float | None = None) -> bool:
     return True
 
 
-def _rp(amount) -> str:
-    return "Rp " + f"{Decimal(amount):,.0f}".replace(",", ".")
+def _rp(amount, lang: str = "id") -> str:
+    formatted = "Rp " + f"{Decimal(amount):,.0f}"
+    return formatted if lang == "en" else formatted.replace(",", ".")
 
 
-def receipt_text(view, web_url: str | None) -> str:
+def receipt_text(view, web_url: str | None, lang: str = "id") -> str:
     """The receipt for a chat window: short lines, WhatsApp's own *bold* and
     _italic_, no column alignment (the 48-column layout is for paper)."""
     from app.services.business_profile import tax_line_label
     from app.services.printing import payment_label
 
-    head = f"MEJA {view.table_label.upper()} · " if view.order_type == "dine_in" and view.table_label else ""
+    en = lang == "en"
+    table_raw = (view.table_label or "").strip()
+    if en and table_raw.lower().startswith("meja"):
+        table_raw = table_raw[4:].strip()
+    elif en and table_raw.lower().startswith("table"):
+        table_raw = table_raw[5:].strip()
+    head = (f"{'TABLE' if en else 'MEJA'} {table_raw.upper()} · ") if view.order_type == "dine_in" and table_raw else ""
     out: list[str] = [f"*{view.business_name.upper()}*"]
     if view.business_address:
         out.append(view.business_address)
@@ -84,40 +91,55 @@ def receipt_text(view, web_url: str | None) -> str:
     if contact:
         out.append(contact)
     out.append("")
-    out.append(f"*{head}PESANAN {view.order_no}*" + (f" · Tambahan {view.batch_no}" if view.batch_no else ""))
-    out.append(view.sold_at.strftime("%d/%m/%Y %H.%M") + (" · DIBATALKAN" if view.status == "voided" else " · DIKEMBALIKAN" if view.status == "refunded" else ""))
+    order_word = "ORDER" if en else "PESANAN"
+    addon_word = "Add-on" if en else "Tambahan"
+    out.append(f"*{head}{order_word} {view.order_no}*" + (f" · {addon_word} {view.batch_no}" if view.batch_no else ""))
+    if en:
+        status_tag = " · VOIDED" if view.status == "voided" else " · REFUNDED" if view.status == "refunded" else ""
+        out.append(view.sold_at.strftime("%d/%m/%Y %H:%M") + status_tag)
+    else:
+        out.append(view.sold_at.strftime("%d/%m/%Y %H.%M") + (" · DIBATALKAN" if view.status == "voided" else " · DIKEMBALIKAN" if view.status == "refunded" else ""))
     out.append("")
     for line in view.lines:
         if Decimal(line.quantity) <= 0:
             continue
         qty = f"{Decimal(line.quantity).normalize():f}"
         name = f"{line.name} · {line.size}" if line.size else line.name
-        out.append(f"{qty}× {name} — {_rp(line.line_total)}")
+        out.append(f"{qty}× {name} — {_rp(line.line_total, lang=lang)}")
         for m in line.modifiers:
-            out.append(f"   + {m.name}" + (f" ({_rp(m.price_delta)})" if Decimal(m.price_delta) else ""))
+            out.append(f"   + {m.name}" + (f" ({_rp(m.price_delta, lang=lang)})" if Decimal(m.price_delta) else ""))
         if line.notes:
             out.append(f"   _{line.notes}_")
     out.append("")
-    for label, value, sign in (
-        ("Diskon", view.discount_total, "-"), ("Promo", view.promo_total, "-"), ("Voucher", view.voucher_total, "-"),
-        ("Service", view.service_charge, ""), ("Ongkos kirim", view.delivery_fee, ""),
-        (tax_line_label(view.tax_label, view.tax_rate, view.tax_inclusive), view.tax_total, ""),
-        ("Pembulatan", view.rounding, ""),
-    ):
+    charge_rows = (
+        (("Discount", view.discount_total, "-"), ("Promo", view.promo_total, "-"), ("Voucher", view.voucher_total, "-"),
+         ("Service", view.service_charge, ""), ("Delivery fee", view.delivery_fee, ""),
+         (tax_line_label(view.tax_label, view.tax_rate, view.tax_inclusive, lang="en"), view.tax_total, ""),
+         ("Rounding", view.rounding, ""))
+        if en else
+        (("Diskon", view.discount_total, "-"), ("Promo", view.promo_total, "-"), ("Voucher", view.voucher_total, "-"),
+         ("Service", view.service_charge, ""), ("Ongkos kirim", view.delivery_fee, ""),
+         (tax_line_label(view.tax_label, view.tax_rate, view.tax_inclusive), view.tax_total, ""),
+         ("Pembulatan", view.rounding, ""))
+    )
+    for label, value, sign in charge_rows:
         if Decimal(value or 0) != 0:
-            out.append(f"{label}: {sign}{_rp(value)}")
-    out.append(f"*Total: {_rp(view.total)}*")
+            out.append(f"{label}: {sign}{_rp(value, lang=lang)}")
+    out.append(f"*Total: {_rp(view.total, lang=lang)}*")
     for p in view.payments:
         if Decimal(p.amount) <= 0:
             continue
-        text = f"{payment_label(p)} {_rp(p.amount)}"
+        text = f"{payment_label(p, lang=lang)} {_rp(p.amount, lang=lang)}"
         if p.method == "cash" and p.tendered and Decimal(p.tendered) > Decimal(p.amount):
-            text += f" · diterima {_rp(p.tendered)} · kembali {_rp(Decimal(p.tendered) - Decimal(p.amount))}"
+            if en:
+                text += f" · received {_rp(p.tendered, lang=lang)} · change {_rp(Decimal(p.tendered) - Decimal(p.amount), lang=lang)}"
+            else:
+                text += f" · diterima {_rp(p.tendered, lang=lang)} · kembali {_rp(Decimal(p.tendered) - Decimal(p.amount), lang=lang)}"
         out.append(text)
     out.append("")
     if web_url:
-        out.append(f"Struk lengkap: {web_url}")
-    out.append(f"Ref {view.number}. Terima kasih sudah mampir! 🙏")
+        out.append(f"{'Full receipt' if en else 'Struk lengkap'}: {web_url}")
+    out.append(f"Ref {view.number}. {'Thank you for visiting!' if en else 'Terima kasih sudah mampir! 🙏'}")
     return "\n".join(out)
 
 
@@ -147,9 +169,14 @@ async def answer_receipt_request(sender: str, code: str, send) -> str:
 
     async with plain_session() as session:
         business = await session.get(Business, business_id)
+    lang = "en" if (business and business.language_preference == "en") else "id"
     view = view.model_copy(update={"sold_at": view.sold_at.astimezone(ZoneInfo(business.timezone if business else "Asia/Jakarta"))})
     origin = (get_settings().frontend_origin or "").rstrip("/")
-    await send(sender, receipt_text(view, f"{origin}{web_path(normalize_code(code))}" if origin else None))
+    body = receipt_text(view, f"{origin}{web_path(normalize_code(code))}" if origin else None, lang=lang)
+    if lang == "en":
+        await send(sender, body, lang="en")
+    else:
+        await send(sender, body)
     try:
         async with tenant_session(business_id) as session:
             session.add(RequestLog(

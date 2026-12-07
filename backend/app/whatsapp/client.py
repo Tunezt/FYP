@@ -64,13 +64,13 @@ def _headers() -> dict:
     return {"Authorization": f"Bearer {get_settings().whatsapp_access_token}"}
 
 
-async def send_text(to: str, body: str) -> None:
+async def send_text(to: str, body: str, lang: str = "id") -> None:
     """Free-form service message — only valid inside an open 24-hour session
     window (i.e. as a reply to an inbound message). Never use for proactive
     sends; those must go through send_template."""
-    body = to_whatsapp(body)
+    body = to_whatsapp(body, lang=lang)
     if _gateway():
-        await _gateway_send(to, body[:4096], log_hint=f"text -> {to}: {body[:200]}")
+        await _gateway_send(to, body[:4096], log_hint=f"text -> {to}: {body[:200]}", lang=lang)
         return
     payload = {
         "messaging_product": "whatsapp",
@@ -88,12 +88,12 @@ async def send_template(to: str, template_name: str, body_params: list[str],
     settings = get_settings()
     if _gateway():
         # No templates on WhatsApp Web: the approved wording, sent as text.
-        lang = language or settings.whatsapp_template_language
+        lang = "en" if (language or settings.whatsapp_template_language) == "en" else "id"
         if template_name == settings.whatsapp_alert_template and len(body_params) == 3:
-            body = _alert_text("en" if lang == "en" else "id", *body_params)
+            body = _alert_text(lang, *body_params)
         else:
             body = "\n".join(body_params)
-        await _gateway_send(to, body, log_hint=f"template {template_name} as text -> {to}: {body_params}")
+        await _gateway_send(to, body, log_hint=f"template {template_name} as text -> {to}: {body_params}", lang=lang)
         return
     payload = {
         "messaging_product": "whatsapp",
@@ -114,12 +114,13 @@ async def send_template(to: str, template_name: str, body_params: list[str],
     await _post_message(payload, log_hint=f"template {template_name} -> {to}: {body_params}")
 
 
-async def send_otp_template(to: str, code: str) -> None:
+async def send_otp_template(to: str, code: str, language: str | None = None) -> None:
     """Authentication templates have a fixed structure: one body parameter (the
     code) plus a copy-code button carrying the same value."""
     settings = get_settings()
     if _gateway():
-        await _gateway_send(to, f"{code} adalah kode verifikasi Anda.", log_hint=f"OTP text -> {to} (code hidden)")
+        msg = f"{code} is your verification code." if language == "en" else f"{code} adalah kode verifikasi Anda."
+        await _gateway_send(to, msg, log_hint=f"OTP text -> {to} (code hidden)", lang="en" if language == "en" else "id")
         return
     payload = {
         "messaging_product": "whatsapp",
@@ -189,12 +190,12 @@ _ALERT_LIST = {
     "id": ("⚠️ *{0} peringatan untuk {1}*", "Balas pesan ini untuk detail."),
     "en": ("⚠️ *{0} alerts for {1}*", "Reply to this message for details."),
 }
-_MORE = re.compile(r"\(\+(\d+) peringatan lain\)")  # delivery's overflow line
+_MORE = re.compile(r"\(\+(\d+) (?:peringatan lain|more alerts?)\)")  # delivery's overflow line
 # The one figure per alert the owner looks for, in this order: days left, a percentage, an amount.
 _KEY_FIGURE = (
-    re.compile(r"±\d+(?:[.,]\d+)? hari"),
+    re.compile(r"±\d+(?:[.,]\d+)? (?:hari|days?)"),
     re.compile(r"\d+(?:[.,]\d+)?%"),
-    re.compile(r"Rp \d{1,3}(?:\.\d{3})*"),
+    re.compile(r"Rp \d{1,3}(?:[.,]\d{3})*"),
 )
 
 
@@ -228,9 +229,9 @@ def stash_media(media_id: str, data: bytes, mime_type: str) -> None:
         _gateway_media.popitem(last=False)
 
 
-async def _gateway_send(to: str, body: str, log_hint: str) -> None:
+async def _gateway_send(to: str, body: str, log_hint: str, lang: str = "id") -> None:
     settings = get_settings()
-    body = to_whatsapp(body)
+    body = to_whatsapp(body, lang=lang)
     if _dry_run():
         logger.info("[DRY-RUN outbound WhatsApp gateway] %s", log_hint)
         return

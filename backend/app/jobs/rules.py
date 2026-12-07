@@ -69,8 +69,13 @@ class RuleAlert:
     details: dict[str, Any] | None = None
 
 
-def _rp(v) -> str:
-    return f"Rp {float(v):,.0f}".replace(",", ".")
+def _lang(business: Business) -> str:
+    return "en" if getattr(business, "language_preference", "id") == "en" else "id"
+
+
+def _rp(v, lang: str = "id") -> str:
+    formatted = f"Rp {float(v):,.0f}"
+    return formatted if lang == "en" else formatted.replace(",", ".")
 
 
 def local_day(business: Business, now: datetime | None = None) -> str:
@@ -104,10 +109,16 @@ async def rule_margin_drop(session: AsyncSession, business: Business, now: datet
     drop = Decimal(before.value) - Decimal(recent.value)
     if drop < MARGIN_DROP_POINTS:
         return []
+    en = _lang(business) == "en"
+    msg = (
+        f"7-day gross margin is {recent.value}% — down {drop} pts from {before.value}% over the prior 30 days. Check ingredient costs or menu prices."
+        if en else
+        f"Margin kotor 7 hari terakhir {recent.value}% — turun {drop}% poin dari {before.value}% pada 30 hari sebelumnya. Cek harga bahan atau harga jual."
+    )
     return [RuleAlert(
         type="margin_drop", rule_key=f"margin_drop:{local_day(business, moment)}", metric="gross_margin_pct",
         severity="high" if drop >= 2 * MARGIN_DROP_POINTS else "medium",
-        message=f"Margin kotor 7 hari terakhir {recent.value}% — turun {drop}% poin dari {before.value}% pada 30 hari sebelumnya. Cek harga bahan atau harga jual.",
+        message=msg,
         details={"recent_pct": float(recent.value), "before_pct": float(before.value), "drop_points": float(drop)},
     )]
 
@@ -128,6 +139,7 @@ async def rule_stockout_risk(session: AsyncSession, business: Business, now: dat
     moment = now or datetime.now(timezone.utc)
     reading = await compute(session, business, "stock_days_remaining", now=moment)
     found: list[RuleAlert] = []
+    en = _lang(business) == "en"
     for r in reading.rows:
         days = r["days_remaining"]
         if days is None:
@@ -135,10 +147,15 @@ async def rule_stockout_risk(session: AsyncSession, business: Business, now: dat
         horizon = await _typical_delivery_days(session, r["item_id"])
         if days >= horizon:
             continue
+        msg = (
+            f"{r['name']}: runs out in ±{days:g} days, next delivery is usually in {horizon} days ({r['stock']:g} {r['unit']} @ {r['daily_usage']:g}/day). Reorder now."
+            if en else
+            f"{r['name']}: stok habis dalam ±{days:g} hari, pengiriman berikutnya biasanya {horizon} hari lagi ({r['stock']:g} {r['unit']} @ {r['daily_usage']:g}/hari). Pesan sekarang."
+        )
         found.append(RuleAlert(
             type="stockout_risk", rule_key=f"stock:{r['item_id']}:{local_day(business, moment)}", metric="days_remaining",
             related_item_id=r["item_id"], severity="high" if days <= horizon / 2 else "medium",
-            message=f"{r['name']}: stok habis dalam ±{days:g} hari, pengiriman berikutnya biasanya {horizon} hari lagi ({r['stock']:g} {r['unit']} @ {r['daily_usage']:g}/hari). Pesan sekarang.",
+            message=msg,
             details={"days_remaining": days, "delivery_days": horizon, "stock": r["stock"], "daily_usage": r["daily_usage"]},
         ))
     return found
@@ -157,6 +174,7 @@ async def rule_void_rate(session: AsyncSession, business: Business, now: datetim
     total_orders = sum(int(n) for _i, _n, n, _v in rows)
     total_voids = sum(int(v) for _i, _n, _o, v in rows)
     found: list[RuleAlert] = []
+    en = _lang(business) == "en"
     for staff_id, name, n_orders, n_voids in rows:
         n_orders, n_voids = int(n_orders), int(n_voids)
         if n_orders < VOID_MIN_ORDERS or n_voids < VOID_MIN:
@@ -166,10 +184,15 @@ async def rule_void_rate(session: AsyncSession, business: Business, now: datetim
         others_rate = (others_voids / others_orders) if others_orders else 0.0
         if rate < VOID_RATE_MIN or (others_rate > 0 and rate < VOID_RATE_MULTIPLE * others_rate):
             continue
+        msg = (
+            f"{name} voided {n_voids} of {n_orders} orders in the last 30 days ({rate:.0%}); other cashiers {others_rate:.0%}. Worth checking."
+            if en else
+            f"{name} membatalkan {n_voids} dari {n_orders} transaksi 30 hari terakhir ({rate:.0%}); kasir lain {others_rate:.0%}. Perlu dicek."
+        )
         found.append(RuleAlert(
             type="void_rate", rule_key=f"void_rate:{staff_id}:{local_day(business, moment)}", metric="void_rate",
             severity="high" if rate >= 2 * VOID_RATE_MIN else "medium",
-            message=f"{name} membatalkan {n_voids} dari {n_orders} transaksi 30 hari terakhir ({rate:.0%}); kasir lain {others_rate:.0%}. Perlu dicek.",
+            message=msg,
             details={"staff_id": str(staff_id), "voids": n_voids, "orders": n_orders, "rate": round(rate, 3), "others_rate": round(others_rate, 3)},
         ))
     return found
@@ -179,6 +202,8 @@ async def rule_supplier_price(session: AsyncSession, business: Business, now: da
     moment = now or datetime.now(timezone.utc)
     prices = await compute(session, business, "supplier_prices", now=moment)
     found: list[RuleAlert] = []
+    lang = _lang(business)
+    en = lang == "en"
     for r in prices.rows:
         if r["previous_price"] is None or r["change_pct"] is None:
             continue
@@ -186,17 +211,25 @@ async def rule_supplier_price(session: AsyncSession, business: Business, now: da
             continue
         if abs(r["change_pct"]) < PRICE_MOVE_PCT:
             continue
-        direction = "naik" if r["change_pct"] > 0 else "turun"
+        if en:
+            direction = "up" if r["change_pct"] > 0 else "down"
+            msg = f"{r['item']} price from {r['supplier'] or 'supplier'} {direction} {abs(r['change_pct']):g}%: {_rp(r['previous_price'], 'en')} → {_rp(r['last_price'], 'en')} per {r['unit']}."
+        else:
+            direction = "naik" if r["change_pct"] > 0 else "turun"
+            msg = f"Harga {r['item']} dari {r['supplier'] or 'supplier'} {direction} {abs(r['change_pct']):g}%: {_rp(r['previous_price'])} → {_rp(r['last_price'])} per {r['unit']}."
         found.append(RuleAlert(
             type="supplier_price", rule_key=f"supplier_price:{r['item_id']}:{r['supplier_id']}:{local_day(business, moment)}", metric="supplier_price",
             related_item_id=r["item_id"], severity="medium",
-            message=f"Harga {r['item']} dari {r['supplier'] or 'supplier'} {direction} {abs(r['change_pct']):g}%: {_rp(r['previous_price'])} → {_rp(r['last_price'])} per {r['unit']}.",
+            message=msg,
             details={"supplier_id": str(r["supplier_id"]), "last_price": r["last_price"], "previous_price": r["previous_price"], "change_pct": r["change_pct"]},
         ))
     return found
 
 
-_ANOMALY_SERIES = (("daily_revenue", "revenue", "Penjualan"), ("daily_expenses", "expense_total", "Pengeluaran"))
+_ANOMALY_SERIES = (
+    ("daily_revenue", "revenue", "Penjualan", "Sales"),
+    ("daily_expenses", "expense_total", "Pengeluaran", "Expenses"),
+)
 
 
 async def rule_takings_anomaly(session: AsyncSession, business: Business, now: datetime | None = None) -> list[RuleAlert]:
@@ -204,12 +237,14 @@ async def rule_takings_anomaly(session: AsyncSession, business: Business, now: d
     recorded expenses (the two the legacy detector watched), one alert each."""
     moment = now or datetime.now(timezone.utc)
     windows = local_day_windows(business, BASELINE_DAYS + 1, now=moment)
-    from app.jobs.summary import _DAYS, _date
+    from app.jobs.summary import _DAYS, _DAYS_EN, _date
 
+    lang = _lang(business)
+    en = lang == "en"
     day = business_day(moment, business.timezone, business.day_start_hour)
-    day_name = f"{_DAYS[day.weekday()]} {_date(day)}"
+    day_name = f"{(_DAYS_EN if en else _DAYS)[day.weekday()]} {_date(day, lang=lang)}"
     found: list[RuleAlert] = []
-    for metric_name, registry_metric, label in _ANOMALY_SERIES:
+    for metric_name, registry_metric, label_id, label_en in _ANOMALY_SERIES:
         daily = await series(session, business, registry_metric, windows)
         history = [float(r.value or 0) for _k, r in daily[:-1]]
         today = float(daily[-1][1].value or 0)
@@ -221,12 +256,17 @@ async def rule_takings_anomaly(session: AsyncSession, business: Business, now: d
         z = (today - mean) / stddev
         if abs(z) <= Z_THRESHOLD:
             continue
-        direction = "di atas" if z > 0 else "di bawah"
+        if en:
+            direction = "above" if z > 0 else "below"
+            msg = f"{label_en} on {day_name} {_rp(today, 'en')} — well {direction} normal (30-day avg {_rp(mean, 'en')})"
+        else:
+            direction = "di atas" if z > 0 else "di bawah"
+            msg = f"{label_id} {day_name} {_rp(today)} — jauh {direction} normal (rata-rata 30 hari {_rp(mean)})"
         found.append(RuleAlert(
             type="anomaly", rule_key=f"anomaly:{metric_name}:{local_day(business, moment)}", metric=metric_name,
             severity="high" if abs(z) > 4 else "medium",
             # The day by name, not "hari ini": the alert is read the next morning too (fin-demo-walk).
-            message=f"{label} {day_name} {_rp(today)} — jauh {direction} normal (rata-rata 30 hari {_rp(mean)})",
+            message=msg,
             details={"today": today, "mean": round(mean, 2), "stddev": round(stddev, 2), "z": round(z, 2)},
         ))
     return found

@@ -65,8 +65,8 @@ Rules:
   spell it. Never shorten, translate or merge one into another: an ingredient is
   never called by the name of the menu item it goes into, or the reverse, even when
   the owner's message used the other word.
-- Currency: format amounts like Rp 1.250.000 (Indonesian style) unless the owner
-  writes in English, then RM/Rp as appropriate to their wording.
+- Currency: format amounts as Rp 1.250.000 (dot thousands) in Indonesian, or
+  Rp 1,250,000 (comma thousands, dot decimal for percentages like 12.5%) in English.
 - Quantities: include units (kg, pcs, liter). Round sensibly; whole numbers without
   ".0" (7 pcs, not 7.0 pcs).
 - Facts only. State what the FACTS say; never explain WHY something is so unless a
@@ -97,9 +97,18 @@ VOICE_RULE = (
 def _language_rule(message: str, default: str) -> str:
     detected = detect_language(message)
     if detected == "English":
-        return "The owner wrote in ENGLISH. Your WHOLE reply MUST be in English, not Indonesian."
+        return (
+            "The owner wrote in ENGLISH. Your WHOLE reply MUST be in English, not Indonesian. "
+            "Format Rupiah as Rp 1,250,000 (comma thousands) and decimals with a dot (e.g. 12.5%)."
+        )
     if detected == "Indonesian":
         return "The owner wrote in Bahasa Indonesia (or Malay). Reply in Indonesian."
+    if default == "en":
+        return (
+            "Reply in ENGLISH. Your WHOLE reply MUST be in English, not Indonesian. "
+            "Format Rupiah as Rp 1,250,000 (comma thousands) and decimals with a dot (e.g. 12.5%). "
+            "Default language: en."
+        )
     return (
         "Reply in the same language the owner used (Bahasa Indonesia, Bahasa Malaysia, or "
         f"English; mirror their mix). Default language: {default}."

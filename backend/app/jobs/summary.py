@@ -28,25 +28,30 @@ logger = logging.getLogger("jobs.summary")
 
 _DAYS = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"]
 _MONTHS = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
+_DAYS_EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+_MONTHS_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 
-def rp(value) -> str:
-    return "Rp " + f"{int(Decimal(value or 0).quantize(Decimal('1'))):,}".replace(",", ".")
+def rp(value, lang: str = "id") -> str:
+    formatted = "Rp " + f"{int(Decimal(value or 0).quantize(Decimal('1'))):,}"
+    return formatted if lang == "en" else formatted.replace(",", ".")
 
 
-def _change(now_value, before) -> str:
-    """'naik 12% dari kemarin' style fragment; empty when there is nothing to compare."""
+def _change(now_value, before, lang: str = "id") -> str:
+    """'naik 12%' / 'up 12%' style fragment; empty when there is nothing to compare."""
     now_value, before = Decimal(now_value or 0), Decimal(before or 0)
     if before <= 0:
         return ""
     pct = (now_value - before) / before * 100
     if abs(pct) < 1:
-        return "sama"
-    return f"{'naik' if pct > 0 else 'turun'} {abs(int(pct.quantize(Decimal('1'))))}%"
+        return "flat" if lang == "en" else "sama"
+    word = ("up" if pct > 0 else "down") if lang == "en" else ("naik" if pct > 0 else "turun")
+    return f"{word} {abs(int(pct.quantize(Decimal('1'))))}%"
 
 
-def _date(d) -> str:
-    return f"{d.day} {_MONTHS[d.month - 1]}"
+def _date(d, lang: str = "id") -> str:
+    months = _MONTHS_EN if lang == "en" else _MONTHS
+    return f"{d.day} {months[d.month - 1]}"
 
 
 async def _revenue_and_count(session, business, **window) -> tuple[Decimal, int]:
@@ -58,6 +63,9 @@ async def _revenue_and_count(session, business, **window) -> tuple[Decimal, int]
 async def build_summary(session: AsyncSession, business: Business, now: datetime | None = None) -> str | None:
     """The message text, or None when there is nothing to report. The session
     must be scoped to the business."""
+    lang = "en" if getattr(business, "language_preference", "id") == "en" else "id"
+    en = lang == "en"
+    days = _DAYS_EN if en else _DAYS
     now = now or datetime.now(timezone.utc)
     today = business_day(now, business.timezone, business.day_start_hour)
     parts: list[str] = []
@@ -68,23 +76,39 @@ async def build_summary(session: AsyncSession, business: Business, now: datetime
         yest_cmp = await compare_with_previous(session, business, "revenue", period="today", now=now)
         yest = yest_cmp.previous.value if yest_cmp.previous else 0
         avg = revenue / count
-        lines = [
-            f"📊 *Ringkasan hari ini, {_DAYS[today.weekday()]} {_date(today)}*",
-            f"_{business.name}_",
-            "",
-            f"Penjualan *{rp(revenue)} dari {count} transaksi*",
-            f"Rata-rata {rp(avg)} per transaksi",
-        ]
-        change = _change(revenue, yest)
+        if en:
+            lines = [
+                f"📊 *Daily summary, {days[today.weekday()]} {_date(today, lang='en')}*",
+                f"_{business.name}_",
+                "",
+                f"Sales *{rp(revenue, 'en')} from {count} {'order' if count == 1 else 'orders'}*",
+                f"Average {rp(avg, 'en')} per order",
+            ]
+        else:
+            lines = [
+                f"📊 *Ringkasan hari ini, {days[today.weekday()]} {_date(today)}*",
+                f"_{business.name}_",
+                "",
+                f"Penjualan *{rp(revenue)} dari {count} transaksi*",
+                f"Rata-rata {rp(avg)} per transaksi",
+            ]
+        change = _change(revenue, yest, lang=lang)
         if change:
-            lines.append(f"Dibanding kemarin jam yang sama: {change} ({rp(yest)})")
+            if en:
+                lines.append(f"Compared to yesterday (same time): {change} ({rp(yest, 'en')})")
+            else:
+                lines.append(f"Dibanding kemarin jam yang sama: {change} ({rp(yest)})")
         expense = await compute(session, business, "expense_total", period="today", now=now)
         profit = await compute(session, business, "net_profit", period="today", now=now)
         if expense.value:
-            lines.append(f"Pengeluaran {rp(expense.value)} · laba bersih *{rp(profit.value)}*")
+            if en:
+                lines.append(f"Expenses {rp(expense.value, 'en')} · net profit *{rp(profit.value, 'en')}*")
+            else:
+                lines.append(f"Pengeluaran {rp(expense.value)} · laba bersih *{rp(profit.value)}*")
         top = await compute(session, business, "top_items_by_revenue", period="today", limit=3, now=now)
         if top.rows:
-            lines.append("Terlaris: " + ", ".join(f"{r['name']} ({r['quantity']:g})" for r in top.rows))
+            prefix = "Best sellers: " if en else "Terlaris: "
+            lines.append(prefix + ", ".join(f"{r['name']} ({r['quantity']:g})" for r in top.rows))
         parts.append("\n".join(lines))
 
     if today.weekday() == 0:  # Monday: the week that just ended
@@ -94,17 +118,28 @@ async def build_summary(session: AsyncSession, business: Business, now: datetime
             p_rev, _ = await _revenue_and_count(session, business, since=start - timedelta(days=7), until=start)
             first = business_day(start, business.timezone, business.day_start_hour)
             last = first + timedelta(days=6)
-            lines = [
-                f"📅 *Ringkasan minggu lalu, {_date(first)} - {_date(last)}*",
-                "",
-                f"Penjualan *{rp(w_rev)} dari {w_count} transaksi*",
-            ]
-            change = _change(w_rev, p_rev)
+            if en:
+                lines = [
+                    f"📅 *Last week's summary, {_date(first, 'en')} - {_date(last, 'en')}*",
+                    "",
+                    f"Sales *{rp(w_rev, 'en')} from {w_count} {'order' if w_count == 1 else 'orders'}*",
+                ]
+            else:
+                lines = [
+                    f"📅 *Ringkasan minggu lalu, {_date(first)} - {_date(last)}*",
+                    "",
+                    f"Penjualan *{rp(w_rev)} dari {w_count} transaksi*",
+                ]
+            change = _change(w_rev, p_rev, lang=lang)
             if change:
-                lines.append(f"Dibanding minggu sebelumnya: {change} ({rp(p_rev)})")
+                if en:
+                    lines.append(f"Compared to the week before: {change} ({rp(p_rev, 'en')})")
+                else:
+                    lines.append(f"Dibanding minggu sebelumnya: {change} ({rp(p_rev)})")
             top = await compute(session, business, "top_items_by_revenue", since=start, until=end, limit=3)
             if top.rows:
-                lines.append("Terlaris: " + ", ".join(f"{r['name']} ({r['quantity']:g})" for r in top.rows))
+                prefix = "Best sellers: " if en else "Terlaris: "
+                lines.append(prefix + ", ".join(f"{r['name']} ({r['quantity']:g})" for r in top.rows))
             parts.append("\n".join(lines))
 
     return "\n\n".join(parts) or None
@@ -117,16 +152,20 @@ async def send_summary(session: AsyncSession, business: Business, now: datetime 
     text = await build_summary(session, business, now)
     if text is None:
         return False
+    lang = "en" if getattr(business, "language_preference", "id") == "en" else "id"
     settings = get_settings()
     if settings.whatsapp_provider == "gateway":
         # WhatsApp Web has no 24-hour window or templates: plain text is allowed.
-        await send_text(business.owner_phone, text)
+        if lang == "en":
+            await send_text(business.owner_phone, text, lang="en")
+        else:
+            await send_text(business.owner_phone, text)
     else:
         # Cloud API: outside the session window only the approved Utility
         # template goes through, so the summary rides in its detail slot.
         await send_template(
             business.owner_phone, settings.whatsapp_alert_template,
-            ["ringkasan", business.name, text.replace("\n\n", " | ").replace("\n", " ")],
+            ["summary" if lang == "en" else "ringkasan", business.name, text.replace("\n\n", " | ").replace("\n", " ")],
             language=business.language_preference,
         )
     logger.info("business=%s summary sent", business.id)

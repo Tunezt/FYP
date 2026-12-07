@@ -159,7 +159,8 @@ def resolve_window(
     if period:
         if period not in PERIODS:
             raise MetricArgumentInvalid("period", period)
-        start, end, label = period_range(period, business.timezone, now=now, day_start_hour=business.day_start_hour)
+        lang = getattr(business, "language_preference", "id") or "id"
+        start, end, label = period_range(period, business.timezone, now=now, day_start_hour=business.day_start_hour, lang=lang)
         return start, end, period, label
     if since is None or until is None:
         raise MetricArgumentInvalid("range", "since and until are required without a period")
@@ -272,10 +273,11 @@ async def compute(
         if given is not None and dim not in spec.dimensions:
             raise MetricArgumentInvalid("dimension", f"{name} has no {dim} dimension")
     dims = dict(item_id=item_id, supplier_id=supplier_id, customer_id=customer_id, limit=limit)
+    lang = getattr(business, "language_preference", "id") or "id"
     if spec.is_instant:
         moment = now or datetime.now(timezone.utc)
-        ctx = MetricContext(business=business, since=moment, until=moment, period=None, period_label="sekarang",
-                            now=moment, **dims)
+        ctx = MetricContext(business=business, since=moment, until=moment, period=None,
+                            period_label="now" if lang == "en" else "sekarang", now=moment, **dims)
     else:
         start, end, named, label = resolve_window(business, period=period, since=since, until=until, now=now)
         ctx = MetricContext(business=business, since=start, until=end, period=named, period_label=label, now=now, **dims)
@@ -306,6 +308,7 @@ async def compare_with_previous(
     stretch of the previous one (1-24 Nov vs 1-24 Oct, today until now vs
     yesterday until the same hour), never against the whole of it."""
     current = await compute(session, business, name, period=period, now=now)
-    since, until, label = previous_range(period, business.timezone, now, business.day_start_hour)
+    lang = getattr(business, "language_preference", "id") or "id"
+    since, until, label = previous_range(period, business.timezone, now, business.day_start_hour, lang=lang)
     previous = await compute(session, business, name, since=since, until=until) if until > since else None
     return Comparison(current=current, previous=previous, label=label)

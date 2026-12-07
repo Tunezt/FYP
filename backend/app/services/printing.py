@@ -47,7 +47,9 @@ from app.models import Business, Order, PrintDevice, PrintJob, Staff
 
 # till-9: "pickup" is an online-delivery app's driver (GoFood, GrabFood, ShopeeFood).
 SERVICE_LABEL = {"dine_in": "Makan di sini", "takeaway": "Bawa pulang", "pickup": "Ojol", "delivery": "Antar kurir kafe"}
+SERVICE_LABEL_EN = {"dine_in": "Dine in", "takeaway": "Takeaway", "pickup": "Delivery app", "delivery": "Cafe delivery"}
 STATION_TITLE = {"bar": "BAR", "kitchen": "DAPUR"}
+STATION_TITLE_EN = {"bar": "BAR", "kitchen": "KITCHEN"}
 STATION_PRINTER = {"bar": "front", "kitchen": "kitchen"}
 TICKET_KIND = {"bar": "bar_ticket", "kitchen": "kitchen_ticket"}
 CANCEL_KIND = {"bar": "bar_cancel", "kitchen": "kitchen_cancel"}
@@ -79,22 +81,29 @@ def _label(order: Order) -> str:
     return f"{order.service_number:03d}" if order.service_number is not None else f"#{str(order.id)[-4:].upper()}"
 
 
-def heading_blocks(order: Order, batch: int | None = None) -> list[dict]:
-    """"MEJA 7" over "Pesanan 042" for dine-in with a table; otherwise
-    "PESANAN 042". The batch and a driver reference follow, never replace.
-    `batch` overrides the order's own (an open bill's later sends)."""
+def _lang_of(business: Business | None) -> str:
+    return "en" if (business is not None and getattr(business, "language_preference", "id") == "en") else "id"
+
+
+def heading_blocks(order: Order, batch: int | None = None, *, lang: str = "id") -> list[dict]:
+    """"MEJA 7" / "TABLE 7" over "Pesanan 042" / "Order 042" for dine-in with a table;
+    otherwise "PESANAN 042" / "ORDER 042". The batch and a driver reference follow,
+    never replace. `batch` overrides the order's own (an open bill's later sends)."""
+    en = lang == "en"
     batch = order.batch_no if batch is None else batch
     table = (order.table_label or "").strip()
     if table.lower().startswith("meja"):
         table = table[4:].strip()
+    elif table.lower().startswith("table"):
+        table = table[5:].strip()
     blocks: list[dict] = []
     if order.order_type == "dine_in" and table:
-        blocks.append({"t": "banner", "text": f"MEJA {table.upper()}"})
-        blocks.append({"t": "line", "text": f"Pesanan {_label(order)}", "style": "bold", "size": "large"})
+        blocks.append({"t": "banner", "text": f"{'TABLE' if en else 'MEJA'} {table.upper()}"})
+        blocks.append({"t": "line", "text": f"{'Order' if en else 'Pesanan'} {_label(order)}", "style": "bold", "size": "large"})
     else:
-        blocks.append({"t": "banner", "text": f"PESANAN {_label(order)}"})
+        blocks.append({"t": "banner", "text": f"{'ORDER' if en else 'PESANAN'} {_label(order)}"})
     if batch:
-        blocks.append({"t": "line", "text": f"Tambahan {batch}", "style": "bold", "size": "large"})
+        blocks.append({"t": "line", "text": f"{'Add-on' if en else 'Tambahan'} {batch}", "style": "bold", "size": "large"})
     if order.external_ref:
         blocks.append({"t": "line", "text": f"Driver: {order.external_ref}", "style": "bold"})
     return blocks
@@ -111,8 +120,9 @@ async def _local(session: AsyncSession, business_id: uuid.UUID, at: datetime) ->
     return at.astimezone(ZoneInfo(business.timezone if business else "Asia/Jakarta"))
 
 
-def _rp(amount) -> str:
-    return "Rp " + f"{Decimal(amount):,.0f}".replace(",", ".")
+def _rp(amount, lang: str = "id") -> str:
+    formatted = "Rp " + f"{Decimal(amount):,.0f}"
+    return formatted if lang == "en" else formatted.replace(",", ".")
 
 
 # ── Documents ────────────────────────────────────────────────────────────────
@@ -137,13 +147,14 @@ async def _station_lines(session: AsyncSession, order: Order, station: str) -> l
     return out
 
 
-def _item_blocks(lines) -> list[dict]:
+def _item_blocks(lines, *, lang: str = "id") -> list[dict]:
+    flag_text = "STATION NOT SET" if lang == "en" else "TUJUAN BELUM DIATUR"
     blocks = []
     for l in lines:
         blocks.append({
             "t": "item", "qty": _qty(l.quantity), "name": l.item_name or l.name, "size": l.size,
             "modifiers": list(l.modifiers), "notes": l.notes,
-            "flag": "TUJUAN BELUM DIATUR" if getattr(l, "unassigned", False) else None,
+            "flag": flag_text if getattr(l, "unassigned", False) else None,
         })
     return blocks
 
@@ -154,27 +165,35 @@ def _qty(q) -> str:
 
 
 def _slip(order: Order, station: str, lines, *, when: datetime, batch: int, cancel: bool = False,
-          cancel_text: str = "Pesanan ini dibatalkan setelah slip dicetak. Konfirmasi ke kasir.",
-          reason: str | None = None) -> dict:
-    blocks: list[dict] = [{"t": "title", "text": STATION_TITLE[station]}]
+          cancel_text: str | None = None,
+          reason: str | None = None, lang: str = "id") -> dict:
+    en = lang == "en"
+    if cancel_text is None:
+        cancel_text = (
+            "This order was cancelled after the slip was printed. Check with the cashier."
+            if en else "Pesanan ini dibatalkan setelah slip dicetak. Konfirmasi ke kasir."
+        )
+    station_title = (STATION_TITLE_EN if en else STATION_TITLE)[station]
+    service_labels = SERVICE_LABEL_EN if en else SERVICE_LABEL
+    blocks: list[dict] = [{"t": "title", "text": station_title}]
     if cancel:
-        blocks.append({"t": "label", "text": "BATAL"})
+        blocks.append({"t": "label", "text": "CANCELLED" if en else "BATAL"})
     elif batch:
-        blocks.append({"t": "label", "text": "TAMBAHAN"})
-    blocks += heading_blocks(order, batch)
-    blocks.append({"t": "kv", "left": SERVICE_LABEL.get(order.order_type, order.order_type), "right": when.strftime("%H.%M")})
+        blocks.append({"t": "label", "text": "ADD-ON" if en else "TAMBAHAN"})
+    blocks += heading_blocks(order, batch, lang=lang)
+    blocks.append({"t": "kv", "left": service_labels.get(order.order_type, order.order_type), "right": when.strftime("%H:%M" if en else "%H.%M")})
     blocks.append({"t": "kv", "left": f"Ref {ticket_ref(order, station, batch)}", "right": when.strftime("%d/%m")})
     blocks.append({"t": "rule"})
     if cancel:
-        blocks.append({"t": "text", "text": "JANGAN DIBUAT / HENTIKAN:", "style": "bold"})
-    blocks += _item_blocks(lines)
+        blocks.append({"t": "text", "text": "DO NOT MAKE / STOP:" if en else "JANGAN DIBUAT / HENTIKAN:", "style": "bold"})
+    blocks += _item_blocks(lines, lang=lang)
     note = (order.cart or {}).get("note")
     if note and not cancel:
-        blocks += [{"t": "rule"}, {"t": "note", "text": f"Catatan pesanan: {note}"}]
+        blocks += [{"t": "rule"}, {"t": "note", "text": f"{'Order note' if en else 'Catatan pesanan'}: {note}"}]
     if cancel:
         blocks += [{"t": "rule"}, {"t": "text", "text": cancel_text, "style": "bold"}]
         if reason:
-            blocks.append({"t": "note", "text": f"Alasan: {reason}"})
+            blocks.append({"t": "note", "text": f"{'Reason' if en else 'Alasan'}: {reason}"})
     return {"v": 1, "kind": CANCEL_KIND[station] if cancel else TICKET_KIND[station], "station": station, "blocks": blocks}
 
 
@@ -185,8 +204,9 @@ async def render_ticket(session: AsyncSession, order: Order, station: str, *, ca
     lines = await _station_lines(session, order, station)
     if not lines:
         return None
+    business = await session.get(Business, order.business_id)
     when = await _local(session, order.business_id, order.sold_at)
-    return _slip(order, station, lines, when=when, batch=order.batch_no or 0, cancel=cancel)
+    return _slip(order, station, lines, when=when, batch=order.batch_no or 0, cancel=cancel, lang=_lang_of(business))
 
 
 async def render_receipt(session: AsyncSession, order: Order) -> dict:
@@ -206,18 +226,21 @@ async def render_receipt(session: AsyncSession, order: Order) -> dict:
 
     data = await load_receipt(session, business_id=order.business_id, order_id=order.id)
     business = await session.get(Business, order.business_id)
+    lang = _lang_of(business)
+    en = lang == "en"
     config = await pricing_config(session, order.business_id)
     when = await _local(session, order.business_id, order.sold_at)
+    service_labels = SERVICE_LABEL_EN if en else SERVICE_LABEL
     blocks: list[dict] = brand_blocks(business)
     blocks.append({"t": "rule", "style": "double"})
-    blocks += heading_blocks(order)
+    blocks += heading_blocks(order, lang=lang)
     blocks.append({"t": "rule", "style": "double"})
-    blocks.append({"t": "kv", "left": "Tanggal", "right": when.strftime("%d/%m/%Y %H.%M")})
-    blocks.append({"t": "kv", "left": "Jenis", "right": SERVICE_LABEL.get(order.order_type, order.order_type)})
+    blocks.append({"t": "kv", "left": "Date" if en else "Tanggal", "right": when.strftime("%d/%m/%Y %H:%M" if en else "%d/%m/%Y %H.%M")})
+    blocks.append({"t": "kv", "left": "Type" if en else "Jenis", "right": service_labels.get(order.order_type, order.order_type)})
     if data["staff_name"]:
-        blocks.append({"t": "kv", "left": "Kasir", "right": data["staff_name"]})
+        blocks.append({"t": "kv", "left": "Cashier" if en else "Kasir", "right": data["staff_name"]})
     if data.get("customer_name"):
-        blocks.append({"t": "kv", "left": "Pelanggan", "right": data["customer_name"]})
+        blocks.append({"t": "kv", "left": "Customer" if en else "Pelanggan", "right": data["customer_name"]})
     blocks.append({"t": "rule"})
     from app.services.kitchen import _lines_of
 
@@ -231,25 +254,25 @@ async def render_receipt(session: AsyncSession, order: Order) -> dict:
         k = sized.get(line.id)
         blocks.append({
             "t": "item_priced", "qty": _qty(line.quantity), "name": entry["item_name"], "size": k.size if k else None,
-            "unit_price": _num(line.unit_price),
-            "modifiers": [m.name + (f" +{_rp(m.price_delta)}" if Decimal(m.price_delta) else "") for m in entry["modifiers"]],
-            "notes": line.notes, "amount": _num(line.line_total),
+            "unit_price": _num(line.unit_price, lang=lang),
+            "modifiers": [m.name + (f" +{_rp(m.price_delta, lang=lang)}" if Decimal(m.price_delta) else "") for m in entry["modifiers"]],
+            "notes": line.notes, "amount": _num(line.line_total, lang=lang),
         })
     blocks.append({"t": "rule"})
-    blocks.append({"t": "kv", "left": "Total item", "right": _qty(count)})
-    blocks += charge_blocks(order, tax_line_label(config.tax_label, config.tax_rate, config.tax_inclusive))
+    blocks.append({"t": "kv", "left": "Items" if en else "Total item", "right": _qty(count)})
+    blocks += charge_blocks(order, tax_line_label(config.tax_label, config.tax_rate, config.tax_inclusive, lang=lang), lang=lang)
     blocks += [
         {"t": "rule", "style": "double"},
-        {"t": "total", "left": "TOTAL", "right": _rp(order.total)},
+        {"t": "total", "left": "TOTAL", "right": _rp(order.total, lang=lang)},
         {"t": "rule", "style": "double"},
     ]
-    blocks += payment_blocks(data["payments"])
+    blocks += payment_blocks(data["payments"], lang=lang)
     blocks.append({"t": "rule"})
     if order.order_type != "dine_in":
-        blocks.append({"t": "text", "text": "Sebutkan nomor pesanan saat mengambil.", "align": "center"})
+        blocks.append({"t": "text", "text": "Please show your order number at pickup." if en else "Sebutkan nomor pesanan saat mengambil.", "align": "center"})
     if business is not None and (business.receipt_footer or "").strip():
         blocks.append({"t": "text", "text": business.receipt_footer.strip(), "align": "center"})
-    blocks.append({"t": "text", "text": "Terima kasih!", "align": "center", "style": "bold"})
+    blocks.append({"t": "text", "text": "Thank you!" if en else "Terima kasih!", "align": "center", "style": "bold"})
     # till-7, route A: once the bot's number is live, the paper carries the QR
     # that opens WhatsApp with "STRUK <code>" ready, so the customer can keep
     # the receipt on their phone too.
@@ -259,30 +282,38 @@ async def render_receipt(session: AsyncSession, order: Order) -> dict:
         code = await ensure_receipt_code(session, order)
         blocks += [
             {"t": "qr", "data": whatsapp_link(code)},
-            {"t": "text", "text": "Simpan struk di WhatsApp: pindai, lalu kirim pesannya", "align": "center"},
+            {"t": "text", "text": "Save receipt on WhatsApp: scan, then send the message" if en else "Simpan struk di WhatsApp: pindai, lalu kirim pesannya", "align": "center"},
         ]
     blocks.append({"t": "text", "text": f"Ref {order_number(order.id)}", "align": "center"})
     return {"v": 1, "kind": "receipt", "blocks": blocks}
 
 
-def charge_blocks(order: Order, tax_label: str) -> list[dict]:
+def charge_blocks(order: Order, tax_label: str, *, lang: str = "id") -> list[dict]:
     """Subtotal, what came off, what was added, the tax by its name — each only
     when it is not zero; Subtotal only when it differs from the total."""
+    en = lang == "en"
+    rows = (
+        (("Subtotal", order.subtotal, ""), ("Discount", order.discount_total, "-"), ("Promo", order.promo_total, "-"),
+         ("Voucher", order.voucher_total, "-"), ("Service", order.service_charge, ""),
+         ("Delivery fee", order.delivery_fee, ""), (tax_label, order.tax_total, ""),
+         ("Rounding", order.rounding, ""))
+        if en else
+        (("Subtotal", order.subtotal, ""), ("Diskon", order.discount_total, "-"), ("Promo", order.promo_total, "-"),
+         ("Voucher", order.voucher_total, "-"), ("Service", order.service_charge, ""),
+         ("Ongkos kirim", order.delivery_fee, ""), (tax_label, order.tax_total, ""),
+         ("Pembulatan", order.rounding, ""))
+    )
     out: list[dict] = []
-    for label, value, sign in (
-        ("Subtotal", order.subtotal, ""), ("Diskon", order.discount_total, "-"), ("Promo", order.promo_total, "-"),
-        ("Voucher", order.voucher_total, "-"), ("Service", order.service_charge, ""),
-        ("Ongkos kirim", order.delivery_fee, ""), (tax_label, order.tax_total, ""),
-        ("Pembulatan", order.rounding, ""),
-    ):
+    for label, value, sign in rows:
         if Decimal(value or 0) != 0 and (label != "Subtotal" or Decimal(order.subtotal) != Decimal(order.total)):
-            out.append({"t": "kv", "left": label, "right": f"{sign}{_rp(value)}"})
+            out.append({"t": "kv", "left": label, "right": f"{sign}{_rp(value, lang=lang)}"})
     return out
 
 
-def _num(amount) -> str:
-    """Money without "Rp", for item lines: "15.000"."""
-    return f"{Decimal(amount):,.0f}".replace(",", ".")
+def _num(amount, lang: str = "id") -> str:
+    """Money without 'Rp', for item lines: '15.000' (id) or '15,000' (en)."""
+    formatted = f"{Decimal(amount):,.0f}"
+    return formatted if lang == "en" else formatted.replace(",", ".")
 
 
 def brand_blocks(business: Business | None) -> list[dict]:
@@ -303,29 +334,33 @@ def brand_blocks(business: Business | None) -> list[dict]:
 
 PAYMENT_LABEL = {"cash": "Tunai", "qris": "QRIS", "points": "Poin", "transfer": "Transfer", "card": "Kartu", "ewallet": "E-wallet",
                  "other": "Lainnya"}
+PAYMENT_LABEL_EN = {"cash": "Cash", "qris": "QRIS", "points": "Points", "transfer": "Transfer", "card": "Card", "ewallet": "E-wallet",
+                    "other": "Other"}
 # till-9: an ojol order the customer paid inside the app.
 APP_PAID_REFERENCE = "ojol"
 
 
-def payment_label(p) -> str:
+def payment_label(p, lang: str = "id") -> str:
     """A payment's name on a receipt: an ojol order paid in the app says so."""
     if p.method == "other" and getattr(p, "reference", None) == APP_PAID_REFERENCE:
-        return "Dibayar aplikasi"
-    return PAYMENT_LABEL.get(p.method, str(p.method).upper())
+        return "Paid in app" if lang == "en" else "Dibayar aplikasi"
+    labels = PAYMENT_LABEL_EN if lang == "en" else PAYMENT_LABEL
+    return labels.get(p.method, str(p.method).upper())
 
 
-def payment_blocks(payments) -> list[dict]:
+def payment_blocks(payments, *, lang: str = "id") -> list[dict]:
     """Each payment by name; for cash the customer handed over more than the
     bill, what they gave and what they got back (till-5a)."""
+    en = lang == "en"
     out: list[dict] = []
     for p in payments:
         if Decimal(p.amount) <= 0:
             continue
-        out.append({"t": "kv", "left": payment_label(p), "right": _rp(p.amount)})
+        out.append({"t": "kv", "left": payment_label(p, lang=lang), "right": _rp(p.amount, lang=lang)})
         tendered = getattr(p, "tendered", None)
         if p.method == "cash" and tendered is not None and Decimal(tendered) > Decimal(p.amount):
-            out.append({"t": "kv", "left": "Diterima", "right": _rp(tendered)})
-            out.append({"t": "kv", "left": "Kembali", "right": _rp(Decimal(tendered) - Decimal(p.amount))})
+            out.append({"t": "kv", "left": "Received" if en else "Diterima", "right": _rp(tendered, lang=lang)})
+            out.append({"t": "kv", "left": "Change" if en else "Kembali", "right": _rp(Decimal(tendered) - Decimal(p.amount), lang=lang)})
     return out
 
 
@@ -598,15 +633,20 @@ async def device_document(session: AsyncSession, job: PrintJob) -> dict:
     doc = job.document
     if job.released_at is None:
         return doc
+    business = await session.get(Business, job.business_id)
+    en = _lang_of(business) == "en"
     made = await _local(session, job.business_id, job.created_at)
     let = await _local(session, job.business_id, job.released_at)
     staff = await session.get(Staff, job.released_by) if job.released_by else None
     blocks = list(doc.get("blocks", []))
     insert_at = 1 if blocks and blocks[0].get("t") == "title" else 0
+    if en:
+        stamp_text = f"Created {made.strftime('%d/%m %H:%M')} · printed {let.strftime('%H:%M')}{' · ' + staff.name if staff else ''}"
+    else:
+        stamp_text = f"Dibuat {made.strftime('%d/%m %H.%M')} · dicetak {let.strftime('%H.%M')}{' · ' + staff.name if staff else ''}"
     blocks[insert_at:insert_at] = [
-        {"t": "label", "text": "TERLAMBAT"},
-        {"t": "text", "text": f"Dibuat {made.strftime('%d/%m %H.%M')} · dicetak {let.strftime('%H.%M')}"
-                              f"{' · ' + staff.name if staff else ''}", "align": "center"},
+        {"t": "label", "text": "LATE" if en else "TERLAMBAT"},
+        {"t": "text", "text": stamp_text, "align": "center"},
     ]
     return {**doc, "blocks": blocks, "late": True}
 
@@ -718,13 +758,19 @@ async def reprint(session: AsyncSession, *, job_id: uuid.UUID, staff_id: uuid.UU
     order = await session.get(Order, original.order_id)
     n = (await session.execute(select(func.count(PrintJob.id)).where(PrintJob.reprint_of == original_id))).scalar_one() + 1
     staff = await session.get(Staff, staff_id) if staff_id else None
+    business = await session.get(Business, original.business_id)
+    en = _lang_of(business) == "en"
     stamp = await _local(session, original.business_id, datetime.now(timezone.utc))
     doc = dict(original.document)
     blocks = list(doc.get("blocks", []))
     insert_at = 1 if blocks and blocks[0].get("t") == "title" else 0
+    if en:
+        stamp_text = f"Reprint #{n} · {stamp.strftime('%H:%M')}{' · ' + staff.name if staff else ''}"
+    else:
+        stamp_text = f"Cetak ulang ke-{n} · {stamp.strftime('%H.%M')}{' · ' + staff.name if staff else ''}"
     blocks[insert_at:insert_at] = [
-        {"t": "label", "text": "CETAK ULANG"},
-        {"t": "text", "text": f"Cetak ulang ke-{n} · {stamp.strftime('%H.%M')}{' · ' + staff.name if staff else ''}", "align": "center"},
+        {"t": "label", "text": "REPRINT" if en else "CETAK ULANG"},
+        {"t": "text", "text": stamp_text, "align": "center"},
     ]
     doc["blocks"], doc["reprint"] = blocks, n
     return await _add_job(session, order, printer=original.printer, kind=original.kind, document=doc,
@@ -792,18 +838,21 @@ async def render_nota(session: AsyncSession, order: Order, lines: list[dict], *,
     from app.services.pricing import pricing_config
 
     business = await session.get(Business, order.business_id)
+    lang = _lang_of(business)
+    en = lang == "en"
     config = await pricing_config(session, order.business_id)
+    service_labels = SERVICE_LABEL_EN if en else SERVICE_LABEL
     blocks: list[dict] = brand_blocks(business)   # till-12: the same top as the receipt
     blocks.append({"t": "rule", "style": "double"})
     if batch:
-        blocks.append({"t": "label", "text": "TAMBAHAN"})
-    blocks += heading_blocks(order, batch)
+        blocks.append({"t": "label", "text": "ADD-ON" if en else "TAMBAHAN"})
+    blocks += heading_blocks(order, batch, lang=lang)
     blocks.append({"t": "rule", "style": "double"})
-    blocks.append({"t": "kv", "left": "Tanggal", "right": when.strftime("%d/%m/%Y %H.%M")})
-    blocks.append({"t": "kv", "left": "Jenis", "right": SERVICE_LABEL.get(order.order_type, order.order_type)})
+    blocks.append({"t": "kv", "left": "Date" if en else "Tanggal", "right": when.strftime("%d/%m/%Y %H:%M" if en else "%d/%m/%Y %H.%M")})
+    blocks.append({"t": "kv", "left": "Type" if en else "Jenis", "right": service_labels.get(order.order_type, order.order_type)})
     if staff_name:
-        blocks.append({"t": "kv", "left": "Kasir", "right": staff_name})
-    blocks.append({"t": "kv", "left": "Nota", "right": ticket_ref(order, "nota", batch)})
+        blocks.append({"t": "kv", "left": "Cashier" if en else "Kasir", "right": staff_name})
+    blocks.append({"t": "kv", "left": "Bill" if en else "Nota", "right": ticket_ref(order, "nota", batch)})
     blocks.append({"t": "rule"})
     count = Decimal(0)
     for l in lines:
@@ -812,30 +861,30 @@ async def render_nota(session: AsyncSession, order: Order, lines: list[dict], *,
         count += Decimal(l["quantity"])
         block = {
             "t": "item_priced", "qty": _qty(l["quantity"]), "name": l["item_name"], "size": l.get("variant_name"),
-            "modifiers": [n + (f" +{_rp(p)}" if Decimal(p) else "") for n, p in zip(names, prices)],
-            "notes": l.get("notes"), "amount": _num(l["line_total"]),
+            "modifiers": [n + (f" +{_rp(p, lang=lang)}" if Decimal(p) else "") for n, p in zip(names, prices)],
+            "notes": l.get("notes"), "amount": _num(l["line_total"], lang=lang),
         }
         if l.get("unit_price") is not None:
-            block["unit_price"] = _num(l["unit_price"])
+            block["unit_price"] = _num(l["unit_price"], lang=lang)
         else:   # an older cart line without its unit price keeps the one-line form, with Rp
-            block["amount"] = _rp(l["line_total"])
+            block["amount"] = _rp(l["line_total"], lang=lang)
         blocks.append(block)
     blocks.append({"t": "rule"})
-    blocks.append({"t": "kv", "left": "Total item", "right": _qty(count)})
-    this_send = _rp(sum((Decimal(l["line_total"]) for l in lines), Decimal(0)))
-    charges = charge_blocks(order, tax_line_label(config.tax_label, config.tax_rate, config.tax_inclusive))
+    blocks.append({"t": "kv", "left": "Items" if en else "Total item", "right": _qty(count)})
+    this_send = _rp(sum((Decimal(l["line_total"]) for l in lines), Decimal(0)), lang=lang)
+    charges = charge_blocks(order, tax_line_label(config.tax_label, config.tax_rate, config.tax_inclusive, lang=lang), lang=lang)
     # "Pesanan ini" says what this send adds; on a first send it would only
     # repeat a Subtotal line of the same amount, so it is left out then.
     if batch or not any(b["left"] == "Subtotal" and b["right"] == this_send for b in charges):
-        blocks.append({"t": "kv", "left": "Pesanan ini", "right": this_send})
+        blocks.append({"t": "kv", "left": "This round" if en else "Pesanan ini", "right": this_send})
     blocks += charges
     blocks += [
         {"t": "rule", "style": "double"},
-        {"t": "total", "left": "TOTAL SEMENTARA", "right": _rp(order.total)},
+        {"t": "total", "left": "RUNNING TOTAL" if en else "TOTAL SEMENTARA", "right": _rp(order.total, lang=lang)},
         {"t": "rule", "style": "double"},
-        {"t": "label", "text": "BELUM DIBAYAR"},
-        {"t": "text", "text": "Bayar di kasir sebelum pulang.", "align": "center"},
-        {"t": "text", "text": "Terima kasih!", "align": "center", "style": "bold"},
+        {"t": "label", "text": "UNPAID" if en else "BELUM DIBAYAR"},
+        {"t": "text", "text": "Pay at the counter before leaving." if en else "Bayar di kasir sebelum pulang.", "align": "center"},
+        {"t": "text", "text": "Thank you!" if en else "Terima kasih!", "align": "center", "style": "bold"},
     ]
     return {"v": 1, "kind": "nota", "blocks": blocks}
 
@@ -849,6 +898,8 @@ async def enqueue_for_send(session: AsyncSession, order: Order, *, n: int, lines
     """Batch `n` of an open bill went out: one slip per station that has items
     in it, and the table's nota. Keyed on the batch, so a retry adds nothing."""
     batch = n - 1
+    business = await session.get(Business, order.business_id)
+    lang = _lang_of(business)
     when = await _local(session, order.business_id, datetime.now(timezone.utc))
     jobs: list[PrintJob] = []
     if nota:
@@ -860,7 +911,7 @@ async def enqueue_for_send(session: AsyncSession, order: Order, *, n: int, lines
         mine = [_cart_view(l) for l in lines if cart_station(l) == station]
         if mine:
             jobs.append(await _add_job(session, order, printer=STATION_PRINTER[station], kind=TICKET_KIND[station],
-                                       document=_slip(order, station, mine, when=when, batch=batch),
+                                       document=_slip(order, station, mine, when=when, batch=batch, lang=lang),
                                        key=send_key(order, n, TICKET_KIND[station]), staff_id=staff_id))
     return jobs
 
@@ -871,6 +922,9 @@ async def cancel_cart_lines(session: AsyncSession, order: Order, removed: list[t
     has taken, with nothing left on it, is withdrawn; otherwise the station
     gets one BATAL notice naming exactly the cancelled items and quantities."""
     notices: list[PrintJob] = []
+    business = await session.get(Business, order.business_id)
+    lang = _lang_of(business)
+    en = lang == "en"
     when = await _local(session, order.business_id, datetime.now(timezone.utc))
     for station in ("bar", "kitchen"):
         by_batch: dict[int, list[tuple[dict, Decimal]]] = {}
@@ -895,8 +949,12 @@ async def cancel_cart_lines(session: AsyncSession, order: Order, removed: list[t
                     continue
             tell += [_cart_view(line, qty) for line, qty in items]
         if tell:
+            cancel_msg = (
+                "Items above were cancelled after the slip was printed. Check with the cashier."
+                if en else "Item di atas dibatalkan setelah slip dicetak. Konfirmasi ke kasir."
+            )
             doc = _slip(order, station, tell, when=when, batch=0, cancel=True, reason=reason,
-                        cancel_text="Item di atas dibatalkan setelah slip dicetak. Konfirmasi ke kasir.")
+                        cancel_text=cancel_msg, lang=lang)
             notices.append(await _add_job(session, order, printer=STATION_PRINTER[station], kind=CANCEL_KIND[station],
                                           document=doc, key=f"{order.id}:{key}:{CANCEL_KIND[station]}", staff_id=staff_id))
     return notices

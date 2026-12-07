@@ -1835,23 +1835,39 @@ async def stock_template(ctx: OwnerCtx):
     """Downloadable Excel starter for the WhatsApp stock import."""
     import pandas as pd
 
-    df = pd.DataFrame(
-        {
-            "Nama Barang": ["Biji Arabica", "Gula Aren", "Susu UHT"],
-            "Jumlah": [8, 5, 24],
-            "Satuan": ["kg", "kg", "liter"],
-            "Harga Modal": [145000, 38000, 17000],
-            "Harga Jual": [0, 0, 0],
-            "Batas Minimum": [3, 2, 10],
-        }
-    )
+    business = await _business(ctx)
+    en = business.language_preference == "en"
+    if en:
+        df = pd.DataFrame(
+            {
+                "Item Name": ["Arabica Beans", "Palm Sugar", "Fresh UHT Milk"],
+                "Quantity": [8, 5, 24],
+                "Unit": ["kg", "kg", "liter"],
+                "Cost Price": [145000, 38000, 17000],
+                "Sell Price": [0, 0, 0],
+                "Min Stock": [3, 2, 10],
+            }
+        )
+        sheet, fname = "Stock", "stock-template.xlsx"
+    else:
+        df = pd.DataFrame(
+            {
+                "Nama Barang": ["Biji Arabica", "Gula Aren", "Susu UHT"],
+                "Jumlah": [8, 5, 24],
+                "Satuan": ["kg", "kg", "liter"],
+                "Harga Modal": [145000, 38000, 17000],
+                "Harga Jual": [0, 0, 0],
+                "Batas Minimum": [3, 2, 10],
+            }
+        )
+        sheet, fname = "Stok", "template-stok.xlsx"
     buffer = io.BytesIO()
-    df.to_excel(buffer, index=False, sheet_name="Stok")
+    df.to_excel(buffer, index=False, sheet_name=sheet)
     buffer.seek(0)
     return StreamingResponse(
         buffer,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": 'attachment; filename="template-stok.xlsx"'},
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
     )
 
 

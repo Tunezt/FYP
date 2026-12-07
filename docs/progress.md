@@ -3172,3 +3172,15 @@ Entries below follow roadmap §6. One task per commit, `[<task-id>] <description
 - Local proof against real WhatsApp, throwaway sessions, nothing paired, no message sent: rc14 defaults -> `closed: statusCode=405`; rc14 with the live version (2.3000.1057286283) -> QR offered; 7.0.1 -> QR offered. The real `index.mjs` with an empty AUTH_DIR and an unassignable number printed a pairing code in 1 s and a fresh one every ~2 min 50 s for 6 minutes, no 405.
 - Blind read of the diff by a reader who did not write it: no blocking defect. Left as is (already so before this change): a session that opens and is closed at once (e.g. two gateway instances) still retries every 3 s.
 **Deviation:** none. **Next:** after deploy, read /health and the Railway gateway logs; if a pairing code shows, the owner types it on the bot phone.
+
+### [en-mode-1] Backend English mode for WhatsApp, alerts, summaries, receipts, and printouts
+**Date:** 2026-12-07
+**Status:** done
+**Changed:** backend/app/whatsapp/markup.py, backend/app/whatsapp/client.py, backend/app/whatsapp/processor.py, backend/app/whatsapp/receipts.py, backend/app/ai/composer.py, backend/app/ai/periods.py, backend/app/ai/router.py, backend/app/ai/tools.py, backend/app/metrics/registry.py, backend/app/services/invoice_draft.py, backend/app/services/receipts.py, backend/app/services/menu_draft.py, backend/app/services/anomaly.py, backend/app/services/velocity.py, backend/app/services/business_profile.py, backend/app/services/printing.py, backend/app/jobs/summary.py, backend/app/jobs/rules.py, backend/app/jobs/delivery.py, backend/app/schemas/pos.py, backend/app/schemas/menu.py, backend/app/api/pos.py, backend/app/api/menu.py, backend/app/api/dashboard.py, backend/tests/test_english_mode.py (new, 10 tests)
+**Gates:** alembic up / down -1 / up ok (0053); seed ok (5 alerts); pytest 1037 passed, 0 failed, 0 skipped; frontend `npm run build` ok.
+**Notes:**
+- Per-business `businesses.language_preference` (`"id"` default, `"en"` English) now drives every backend surface without any schema change or impact on existing Indonesian businesses.
+- Rupiah formatting in WhatsApp markup, alerts, summaries, drafts, and printouts switches to `Rp 1,250,000` (comma thousands, dot decimal) when `language_preference == "en"`, preserving `Rp 1.250.000` for `"id"`.
+- Localized WhatsApp processor replies, confirmations (`YES` / `NO` / `YES ALL`), invoice & menu photo read-back, duplicate warnings, customer `STRUK`/`RECEIPT` messages, AI composer/router/periods/tools, nightly alerts/summaries/delivery, thermal/ticket/nota print document blocks (`services/printing.py` & `services/business_profile.py`), Excel stock template, and exposed `language_preference` on POS/menu/receipt/kitchen API schemas.
+- Printer bridge (`bridge/print_bridge.py`), `/print/agent/*` transport code (`api/printing.py`), and `WHATSAPP_RECEIPT_NUMBER` left untouched per owner rule.
+**Deviation:** none. **Next:** en-mode-2 (English demo seed and staged supplier receipts).

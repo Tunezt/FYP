@@ -30,11 +30,14 @@ def _dec(value) -> Decimal:
         return Decimal(0)
 
 
-def _rp(value) -> str:
-    return f"Rp {Decimal(str(value)):,.0f}".replace(",", ".")
+def _rp(value, lang: str = "id") -> str:
+    formatted = f"Rp {Decimal(str(value)):,.0f}"
+    return formatted if lang == "en" else formatted.replace(",", ".")
 
 
 async def build_menu_draft(session: AsyncSession, business: Business, parsed: dict) -> dict:
+    en = getattr(business, "language_preference", "id") == "en"
+    default_size = "Regular" if en else "Standar"
     items = (await session.execute(select(Item).order_by(Item.name))).scalars().all()
     new_products: list[dict] = []
     existing: list[dict] = []
@@ -45,11 +48,11 @@ async def build_menu_draft(session: AsyncSession, business: Business, parsed: di
             continue
         variants = []
         for v in product.get("variants") or []:
-            vname = str(v.get("name") or "Standar").strip() or "Standar"
+            vname = str(v.get("name") or default_size).strip() or default_size
             price = _dec(v.get("price")) if v.get("price_written", True) else Decimal(0)
             variants.append({"name": vname, "price": str(price), "price_written": bool(v.get("price_written", True)) and price > 0})
         if not variants:
-            variants = [{"name": "Standar", "price": "0", "price_written": False}]
+            variants = [{"name": default_size, "price": "0", "price_written": False}]
         match, _ = await match_item(session, name, items)
         entry = {"name": name, "category": str(product.get("category") or "").strip(), "variants": variants}
         if match is not None and _norm(match.name) == _norm(name):
@@ -57,43 +60,53 @@ async def build_menu_draft(session: AsyncSession, business: Business, parsed: di
             continue
         unpriced = [v["name"] for v in variants if not v["price_written"]]
         if unpriced:
-            questions.append({**entry, "reason": "harga tidak terbaca untuk: " + ", ".join(unpriced)})
+            reason = ("price unreadable for: " if en else "harga tidak terbaca untuk: ") + ", ".join(unpriced)
+            questions.append({**entry, "reason": reason})
         new_products.append(entry)
     return {
         "kind": "menu_draft",
         "new_products": new_products,
         "existing": existing,
         "questions": questions,
-        "unit": DEFAULT_UNIT,
+        "unit": "serving" if en else DEFAULT_UNIT,
         "confidence": parsed.get("confidence"),
         "ambiguities": list(parsed.get("ambiguities") or []),
     }
 
 
-def menu_draft_summary(draft: dict) -> str:
+def menu_draft_summary(draft: dict, lang: str = "id") -> str:
+    en = lang == "en"
     lines: list[str] = []
     for p in draft["new_products"]:
         if len(p["variants"]) == 1:
             v = p["variants"][0]
-            price = _rp(v["price"]) if v["price_written"] else "harga ❓"
+            price = _rp(v["price"], lang=lang) if v["price_written"] else ("price ❓" if en else "harga ❓")
             lines.append(f"🆕 {p['name']} — {price}")
         else:
-            sizes = ", ".join(f"{v['name']} {_rp(v['price']) if v['price_written'] else '❓'}" for v in p["variants"])
+            sizes = ", ".join(f"{v['name']} {_rp(v['price'], lang=lang) if v['price_written'] else '❓'}" for v in p["variants"])
             lines.append(f"🆕 {p['name']} — {sizes}")
     for e in draft["existing"]:
-        lines.append(f"↩️ {e['name']} — sudah ada di daftar barang, tidak diubah")
+        lines.append(f"↩️ {e['name']} — {'already in your item list, unchanged' if en else 'sudah ada di daftar barang, tidak diubah'}")
     for q in draft["questions"]:
-        lines.append(f"❓ {q['name']}: {q['reason']} — akan dibuat dengan harga 0 kalau kamu balas YA, atau tulis harganya")
+        lines.append(
+            f"❓ {q['name']}: {q['reason']} — "
+            + ("will be added at price 0 if you reply YES, or type the prices" if en else "akan dibuat dengan harga 0 kalau kamu balas YA, atau tulis harganya")
+        )
     for a in draft.get("ambiguities") or []:
         lines.append(f"⚠️ {a}")
     n = len(draft["new_products"])
     if n:
         tail = (
+            f"Reply *YES* to create {n} new {'item' if n == 1 else 'items'} (unit '{draft['unit']}', stock 0 — update stock later), or type any correction."
+            if en else
             f"Balas *YA* untuk membuat {n} barang baru (satuan '{draft['unit']}', stok 0 — isi stoknya nanti), "
             "atau tulis koreksinya."
         )
     else:
-        tail = "Semua produk di foto ini sudah ada di daftar barang — tidak ada yang perlu dibuat."
+        tail = (
+            "All products in this photo are already in your item list — nothing to add."
+            if en else "Semua produk di foto ini sudah ada di daftar barang — tidak ada yang perlu dibuat."
+        )
     return "\n".join(lines) + ("\n\n" if lines else "") + tail
 
 
