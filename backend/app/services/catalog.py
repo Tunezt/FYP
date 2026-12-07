@@ -35,7 +35,9 @@ async def default_variant(session: AsyncSession, item_id: uuid.UUID) -> ItemVari
     ).scalar_one_or_none()
 
 
-async def ensure_default_variant(session: AsyncSession, item: Item) -> ItemVariant:
+async def ensure_default_variant(
+    session: AsyncSession, item: Item, *, default_name: str = DEFAULT_VARIANT_NAME
+) -> ItemVariant:
     """Called wherever an item is created (dashboard, receipt photo, Excel
     import, seed) so no item is ever without its default variant."""
     existing = await default_variant(session, item.id)
@@ -44,7 +46,7 @@ async def ensure_default_variant(session: AsyncSession, item: Item) -> ItemVaria
     variant = ItemVariant(
         business_id=item.business_id,
         item_id=item.id,
-        name=DEFAULT_VARIANT_NAME,
+        name=default_name,
         sell_price=item.sell_price,
         cost_price=item.cost_price,
         is_default=True,

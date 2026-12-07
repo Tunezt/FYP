@@ -71,6 +71,13 @@ from app.seed_data import (
     EXTRA_MODIFIERS, EXTRA_PREP_STATIONS, EXTRA_RECIPES, EXTRA_VARIANTS, HISTORY_DAYS, NOTAS, OLD_ALERTS,
     PURCHASE_ORDERS, RECEIPTS, STAFF_WEIGHTS, STAGED_RECEIPT, SUPPLIERS, VOID_NOTES, VOUCHER_USES,
 )
+from app.seed_data_en import (
+    CUSTOMERS_EN, DEARER_THIS_WEEK_EN, DEMO_ADDRESS_EN, DEMO_BUSINESS_NAME_EN, DEMO_CONTACT_PHONE_EN,
+    DEMO_INSTAGRAM_EN, DEMO_OWNER_NAME_EN, DEMO_OWNER_PHONE_EN, DEMO_RECEIPT_FOOTER_EN, EXPENSES_EN,
+    ITEMS_EN, MENU_CATEGORIES_EN, MODIFIERS_EN, NOTAS_EN, OLD_ALERTS_EN, PREP_STATIONS_EN,
+    PRIOR_MONTH_EXPENSES_EN, PURCHASE_ORDERS_EN, RECEIPTS_EN, RECIPES_EN, STAFF_NAMES_EN,
+    STAFF_WEIGHTS_EN, STAGED_RECEIPT_EN, SUPPLIERS_EN, VARIANTS_EN, VOID_NOTES_EN, VOUCHER_USES_EN,
+)
 from app.services.catalog import (
     create_modifier, create_modifier_group, create_variant, ensure_default_variant, set_recipe_line,
     sync_default_from_item,
@@ -92,7 +99,7 @@ from app.services.tickets import place_ticket
 from app.services.orders import OrderLineSpec
 from app.services.vouchers import create_vouchers, redeem
 from app.services.owner_numbers import OwnerNumberInvalid, clean_owner_number
-from app.services.units import ensure_standard_uoms
+from app.services.units import create_uom, ensure_standard_uoms
 
 SUPPLIER_ROWS = SUPPLIERS
 
@@ -172,6 +179,7 @@ EXPENSES = [
 
 EMBEDDINGS_FILE = Path(__file__).with_name("seed_receipt_embeddings.json")
 STAGED_PHOTO = Path(__file__).resolve().parents[2] / "docs" / "demo-receipt-toko-supply.jpg"
+STAGED_PHOTO_EN = Path(__file__).resolve().parents[2] / "docs" / "demo-receipt-roast-supply-en.jpg"
 # What a re-seed keeps of the business row (p2-reseed): the id every owner and till token carries,
 # the till pairing they were issued under, the WhatsApp cafe pick and extra numbers, the bound tablet.
 KEPT_ON_RESEED = ("id", "pairing_generation", "extra_owner_numbers", "active_owner_numbers",
@@ -243,26 +251,30 @@ def embedding_for(text_: str) -> list[float] | None:
     return json.loads(EMBEDDINGS_FILE.read_text(encoding="utf-8")).get(hashlib.sha256(text_.encode()).hexdigest())
 
 
-async def stage_demo_receipt(business_id: uuid.UUID, now: datetime) -> list[str]:
-    """Saves docs/demo-receipt-toko-supply.jpg the way the owner's photo + YA on WhatsApp saves it:
-    the photo uploaded to storage, then the same draft and confirm as the YA (receipt row, goods
-    receipt with the stock in, the expense, the search vector). Returns the warnings, if any."""
+async def stage_demo_receipt(business_id: uuid.UUID, now: datetime, language: str = "id") -> list[str]:
+    """Saves the staged supplier receipt the way the owner's photo + YES/YA on WhatsApp saves it:
+    the photo uploaded to storage, then the same draft and confirm as confirmation (receipt row,
+    goods receipt with stock in, expense, search vector). Returns any warnings."""
     from app.ai.vision import normalize_parse
     from app.services.invoice_draft import build_draft, confirm_draft
     from app.services.receipts import image_hash
     from app.whatsapp import storage
 
-    parsed = normalize_parse(json.loads(json.dumps(STAGED_RECEIPT)))   # a fresh copy: the confirm stores it
+    is_en = language == "en"
+    raw_receipt = STAGED_RECEIPT_EN if is_en else STAGED_RECEIPT
+    photo_path = STAGED_PHOTO_EN if is_en else STAGED_PHOTO
+    parsed = normalize_parse(json.loads(json.dumps(raw_receipt)))   # a fresh copy: the confirm stores it
     if date.fromisoformat(parsed["date"]) > now.astimezone(JAK).date():
         return []   # the photo's printed date has not come yet on the day being seeded
     try:
-        photo = STAGED_PHOTO.read_bytes()
+        photo = photo_path.read_bytes()
     except OSError as exc:
-        return [f"staged receipt NOT saved: {exc}; send the photo from the demo WhatsApp number and reply YA"]
+        confirm_word = "YES" if is_en else "YA"
+        return [f"staged receipt NOT saved: {exc}; send the photo from the demo WhatsApp number and reply {confirm_word}"]
     parsed["image_sha256"] = image_hash(photo)
     # The dashboard also ships this photo (frontend/public/demo-receipts), so the receipt keeps its
     # thumbnail when the bucket is unreachable or this machine has no storage credentials.
-    bundled = f"{storage.DEMO_PREFIX}{STAGED_PHOTO.name}"
+    bundled = f"{storage.DEMO_PREFIX}{photo_path.name}"
     warnings = []
     if storage._dry_run():
         image_path = bundled
@@ -279,8 +291,8 @@ async def stage_demo_receipt(business_id: uuid.UUID, now: datetime) -> list[str]
         facts = await confirm_draft(session, business, draft, image_path, parsed)
         receipt = await session.get(Receipt, uuid.UUID(facts["receipt_id"]))
         embedded = receipt.embedding is not None
-    total = f"{int(parsed['total_amount']):,}".replace(",", ".")
-    print(f"Staged receipt saved: Toko Supply Rp {total}, {len(draft['matched'])} line(s) into stock")
+    total = f"{int(parsed['total_amount']):,}" if is_en else f"{int(parsed['total_amount']):,}".replace(",", ".")
+    print(f"Staged receipt saved: {parsed['supplier']} Rp {total}, {len(draft['matched'])} line(s) into stock")
     if draft["questions"]:
         warnings.append(f"staged receipt saved, but {len(draft['questions'])} line(s) matched no item: {draft['questions']}")
     if not embedded:
@@ -290,12 +302,21 @@ async def stage_demo_receipt(business_id: uuid.UUID, now: datetime) -> list[str]
 
 
 async def seed(confirm: bool = False, phone: str = OWNER_PHONE, business_name: str = "Poernama",
-               owner_name: str = "Ibu Diah", today: datetime | None = None, stage_receipt: bool = False) -> list[str]:
+               owner_name: str = "Ibu Diah", today: datetime | None = None, stage_receipt: bool = False,
+               language: str = "id") -> list[str]:
     """Returns the alert types the nightly pass wrote. `today` is for tests: the demo as it would
     look on another day (the weekday pattern changes, the alert rules must still all fire).
-    `stage_receipt` also saves the staged Toko Supply receipt (one Gemini embedding call); the
-    command line turns it on."""
+    `stage_receipt` also saves the staged supplier receipt (one Gemini embedding call); the
+    command line turns it on. `language="en"` seeds the English demo cafe (`Sunbrew Cafe`)."""
     guard_demo_data(confirm)
+    is_en = language == "en"
+    if is_en:
+        if phone == OWNER_PHONE:
+            phone = DEMO_OWNER_PHONE_EN
+        if business_name == "Poernama":
+            business_name = DEMO_BUSINESS_NAME_EN
+        if owner_name == "Ibu Diah":
+            owner_name = DEMO_OWNER_NAME_EN
     try:
         phone = clean_owner_number(phone)
     except OwnerNumberInvalid:
@@ -303,6 +324,26 @@ async def seed(confirm: bool = False, phone: str = OWNER_PHONE, business_name: s
     rng = random.Random(42)
     now = today or datetime.now(timezone.utc)
     local_now = now.astimezone(JAK)
+
+    items_data = ITEMS_EN if is_en else ITEMS
+    suppliers_data = SUPPLIERS_EN if is_en else SUPPLIER_ROWS
+    prep_stations_data = PREP_STATIONS_EN if is_en else PREP_STATIONS
+    menu_categories_data = MENU_CATEGORIES_EN if is_en else MENU_CATEGORIES
+    variants_data = VARIANTS_EN if is_en else VARIANTS
+    recipes_data = RECIPES_EN if is_en else RECIPES
+    modifiers_data = MODIFIERS_EN if is_en else MODIFIERS
+    dearer_data = DEARER_THIS_WEEK_EN if is_en else DEARER_THIS_WEEK
+    customers_data = CUSTOMERS_EN if is_en else CUSTOMERS
+    notas_data = NOTAS_EN if is_en else NOTAS
+    receipts_data = RECEIPTS_EN if is_en else RECEIPTS
+    po_data = PURCHASE_ORDERS_EN if is_en else PURCHASE_ORDERS
+    expenses_data = EXPENSES_EN if is_en else EXPENSES
+    prior_expenses_data = PRIOR_MONTH_EXPENSES_EN if is_en else PRIOR_MONTH_EXPENSES
+    old_alerts_data = OLD_ALERTS_EN if is_en else OLD_ALERTS
+    voucher_uses_data = VOUCHER_USES_EN if is_en else VOUCHER_USES
+    staff_weights_data = STAFF_WEIGHTS_EN if is_en else STAFF_WEIGHTS
+    void_notes_data = VOID_NOTES_EN if is_en else VOID_NOTES
+    default_vname = "Regular" if is_en else "Standar"
 
     async with plain_session() as session:
         existing = await demo_business_to_replace(session, phone, business_name)
@@ -325,18 +366,25 @@ async def seed(confirm: bool = False, phone: str = OWNER_PHONE, business_name: s
             name=business_name,
             business_type="cafe",
             owner_phone=phone,
-            language_preference="id",
+            language_preference="en" if is_en else "id",
             timezone="Asia/Jakarta",
             onboarding_completed_at=now - timedelta(days=HISTORY_DAYS + 5),
             require_shift=True,   # till-4
             receipt_mode="ask",   # till-5b: the customer's receipt only when asked
         )
         # The header of a demo receipt reads like a café's, not like a blank form.
-        business.address = "Jl. Kenanga No. 21, Kebayoran Baru, Jakarta Selatan"
-        business.contact_phone = "021-5550-0123"
-        business.instagram = "@poernama.demo"
-        business.receipt_logo = wordmark_logo()   # till-12: the signage lettering on the receipt
-        business.receipt_footer = "WiFi: Poernama-Tamu - kata sandi ada di kasir"   # till-12: demo closing line
+        if is_en:
+            business.address = DEMO_ADDRESS_EN
+            business.contact_phone = DEMO_CONTACT_PHONE_EN
+            business.instagram = DEMO_INSTAGRAM_EN
+            business.receipt_logo = None
+            business.receipt_footer = DEMO_RECEIPT_FOOTER_EN
+        else:
+            business.address = "Jl. Kenanga No. 21, Kebayoran Baru, Jakarta Selatan"
+            business.contact_phone = "021-5550-0123"
+            business.instagram = "@poernama.demo"
+            business.receipt_logo = wordmark_logo()   # till-12: the signage lettering on the receipt
+            business.receipt_footer = "WiFi: Poernama-Tamu - kata sandi ada di kasir"   # till-12: demo closing line
         # The demo café has two months of invented history, so its row has to be at
         # least that old or the story does not hold together: M15-T10 refuses a
         # paper sale dated before the business existed, and a business created
@@ -347,29 +395,38 @@ async def seed(confirm: bool = False, phone: str = OWNER_PHONE, business_name: s
         business_id = business.id
 
     async with tenant_session(business_id) as session:
+        sari_name = STAFF_NAMES_EN["sari"] if is_en else "Sari"
+        budi_name = STAFF_NAMES_EN["budi"] if is_en else "Budi"
+        dewi_name = STAFF_NAMES_EN["dewi"] if is_en else "Dewi"
+        rudi_name = STAFF_NAMES_EN["rudi"] if is_en else "Rudi"
         owner = Staff(**same_id("owner"), business_id=business_id, name=owner_name, role="owner", phone=phone, pin_hash=hash_pin("1234"))
-        sari = Staff(**same_id("Sari"), business_id=business_id, name="Sari", pin_hash=hash_pin("2345"))
-        budi = Staff(**same_id("Budi"), business_id=business_id, name="Budi", pin_hash=hash_pin("3456"))
-        dewi = Staff(**same_id("Dewi"), business_id=business_id, name="Dewi", role="manager", pin_hash=hash_pin("4567"))
-        rudi = Staff(**same_id("Rudi"), business_id=business_id, name="Rudi", pin_hash=hash_pin("5678"), is_active=False)  # left in October
+        sari = Staff(**same_id(sari_name), business_id=business_id, name=sari_name, pin_hash=hash_pin("2345"))
+        budi = Staff(**same_id(budi_name), business_id=business_id, name=budi_name, pin_hash=hash_pin("3456"))
+        dewi = Staff(**same_id(dewi_name), business_id=business_id, name=dewi_name, role="manager", pin_hash=hash_pin("4567"))
+        rudi = Staff(**same_id(rudi_name), business_id=business_id, name=rudi_name, pin_hash=hash_pin("5678"), is_active=False)  # left in October
         session.add_all([owner, sari, budi, dewi, rudi])
         await session.flush()
-        by_staff = {"owner": owner, "Sari": sari, "Budi": budi, "Dewi": dewi}
-        staff_pool = [by_staff[k] for k in STAFF_WEIGHTS]
-        staff_weights = list(STAFF_WEIGHTS.values())
+        by_staff = {"owner": owner, sari_name: sari, budi_name: budi, dewi_name: dewi}
+        staff_pool = [by_staff[k] for k in staff_weights_data]
+        staff_weights = list(staff_weights_data.values())
 
         # Units of measure (M4-T3): the standard set, and each item linked to its unit.
         uoms = await ensure_standard_uoms(session, business_id)
+        if is_en and "plate" not in uoms:
+            uoms["plate"] = await create_uom(session, business_id, code="plate", name="plate")
         await ensure_standard_chart(session, business_id)  # M6-T1
         await ensure_standard_rules(session, business_id)  # M6-T3
-        apply_tax_placeholder(await ensure_pricing_settings(session, business_id))  # M7-T4; till-5a/11 PB1 10% on top of the price
+        pricing = await ensure_pricing_settings(session, business_id)
+        apply_tax_placeholder(pricing)  # M7-T4; till-5a/11 10% tax on top of the price
+        if is_en:
+            pricing.tax_label = "Tax"
         loyalty = await ensure_loyalty_settings(session, business_id)  # M8-T2: on, 1 poin / Rp 1.000, poin = Rp 100
         loyalty.is_active, loyalty.rupiah_per_point, loyalty.point_value, loyalty.min_redeem_points = True, Decimal(1000), Decimal(100), 10
         await session.flush()
 
         # Customers (M8-T1): regulars, a lapsed one, a brand-new one, a birthday this week.
         customers = []   # (customer, first_day, last_day, weight)
-        for cname, cphone, cnotes, first, last, weight, birthday_in in CUSTOMERS:
+        for cname, cphone, cnotes, first, last, weight, birthday_in in customers_data:
             birthday = None
             if birthday_in is not None:
                 b = (local_now + timedelta(days=birthday_in)).date()
@@ -378,19 +435,19 @@ async def seed(confirm: bool = False, phone: str = OWNER_PHONE, business_name: s
             customers.append((c, first, last, weight))
         andi = customers[0][0]
         suppliers = {}
-        for sname, sphone, saddress, snotes in SUPPLIER_ROWS:  # M5-T1
+        for sname, sphone, saddress, snotes in suppliers_data:  # M5-T1
             suppliers[sname] = await create_supplier(session, business_id, name=sname, phone=sphone, address=saddress, notes=snotes)
 
         items = []
         target_stock: dict = {}
-        for name, unit, stock, cost, sell, reorder, weight in ITEMS:
+        for name, unit, stock, cost, sell, reorder, weight in items_data:
             item = Item(
                 business_id=business_id, name=name, unit=unit,
                 current_stock=Decimal(str(stock)), cost_price=Decimal(cost),
                 sell_price=Decimal(sell), reorder_threshold=Decimal(str(reorder)),
                 uom_id=uoms[unit].id if unit in uoms else None,
-                prep_station=PREP_STATIONS.get(name),
-                menu_category=MENU_CATEGORIES.get(name),
+                prep_station=prep_stations_data.get(name),
+                menu_category=menu_categories_data.get(name),
             )
             session.add(item)
             items.append((item, weight))
@@ -398,28 +455,28 @@ async def seed(confirm: bool = False, phone: str = OWNER_PHONE, business_name: s
         by_name = {item.name: item for item, _w in items}
         target_stock = {item.id: Decimal(item.current_stock) for item, _w in items}
 
-        # Every item gets its default "Standar" variant; a few drinks get a Large.
+        # Every item gets its default variant ("Regular" in EN / "Standar" in ID); a few drinks get a Large.
         defaults = {}
         for item, _w in items:
-            defaults[item.id] = (await ensure_default_variant(session, item)).id
+            defaults[item.id] = (await ensure_default_variant(session, item, default_name=default_vname)).id
         larges = {}
-        for item_name, vname, sell, cost in VARIANTS:
+        for item_name, vname, sell, cost in variants_data:
             v = await create_variant(session, by_name[item_name], name=vname,
                                      sell_price=Decimal(sell), cost_price=Decimal(cost))
             larges[by_name[item_name].id] = v
-        for item_name, gname, selection, required, choices in MODIFIERS:
+        for item_name, gname, selection, required, choices in modifiers_data:
             group = await create_modifier_group(session, by_name[item_name], name=gname,
                                                 selection=selection, is_required=required)
             for order, (mname, delta, is_default) in enumerate(choices):
                 await create_modifier(session, group, name=mname, price_delta=Decimal(delta),
                                       is_default=is_default, sort_order=order)
         # Recipes: the drinks are made to order from the raw materials.
-        variant_by = {(item.name, "Standar"): defaults[item.id] for item, _w in items}
+        variant_by = {(item.name, default_vname): defaults[item.id] for item, _w in items}
         for item_id, v in larges.items():
             variant_by[(next(i.name for i, _w in items if i.id == item_id), v.name)] = v.id
         recipe_of: dict[tuple[str, str], list[tuple[Item, Decimal]]] = {}   # (item, variant) -> [(component, qty in the component's own unit)]
         to_item_unit = {"g": Decimal("0.001"), "ml": Decimal("0.001")}
-        for item_name, vname, components in RECIPES:
+        for item_name, vname, components in recipes_data:
             variant = await session.get(ItemVariant, variant_by[(item_name, vname)])
             for comp_name, qty, code in components:
                 await set_recipe_line(session, variant, by_name[comp_name], quantity=Decimal(qty), uom_id=uoms[code].id)
@@ -428,7 +485,7 @@ async def seed(confirm: bool = False, phone: str = OWNER_PHONE, business_name: s
         # ── buying: purchase orders, goods receipts, photographed receipts ───────
         purchased: dict = defaultdict(Decimal)   # item id -> quantity bought in the history
         po_rows: dict[str, PurchaseOrder] = {}
-        for key, (sname, status, ordered_ago, expected_in, note, plines) in PURCHASE_ORDERS.items():
+        for key, (sname, status, ordered_ago, expected_in, note, plines) in po_data.items():
             po = await create_purchase_order(
                 session, business_id, supplier_id=suppliers[sname].id, notes=note, created_by=owner.id,
                 expected_at=(local_now + timedelta(days=expected_in)).date() if expected_in is not None else None,
@@ -443,7 +500,7 @@ async def seed(confirm: bool = False, phone: str = OWNER_PHONE, business_name: s
             po.created_at = po.updated_at = at_local(now, ordered_ago, 9)
             po_rows[key] = po
         await session.flush()
-        for sname, days_ago, hour, po_key, rlines in sorted(RECEIPTS, key=lambda r: -r[1]):
+        for sname, days_ago, hour, po_key, rlines in sorted(receipts_data, key=lambda r: -r[1]):
             po = po_rows.get(po_key) if po_key else None
             plmap = {l.item_id: l for l in await lines_of(session, po.id)} if po is not None else {}
             when = at_local(now, days_ago, hour)
@@ -466,7 +523,7 @@ async def seed(confirm: bool = False, phone: str = OWNER_PHONE, business_name: s
 
         missing_embeddings = 0
         nota_receipts = []
-        for nota in NOTAS:
+        for nota in notas_data:
             fname, sname, _d, _h, nlines, _style = nota
             parsed, when, total = nota_parsed(nota)
             if when > now:   # a photo dated after the day being seeded does not exist yet
@@ -490,8 +547,9 @@ async def seed(confirm: bool = False, phone: str = OWNER_PHONE, business_name: s
                 await sync_default_from_item(session, item)
                 purchased[item.id] += Decimal(q)
             await post_event(session, business_id, "GoodsReceived", {"inventory": total.quantize(TWO)}, source_type="receipt",
-                             source_id=receipt.id, memo=f"nota {sname}", posted_at=when)
-            await record_expense(session, business_id, amount=total, category="bahan baku", description=f"Nota {sname}",
+                             source_id=receipt.id, memo=(f"receipt {sname}" if is_en else f"nota {sname}"), posted_at=when)
+            await record_expense(session, business_id, amount=total, category="bahan baku",
+                                 description=(f"Receipt {sname}" if is_en else f"Nota {sname}"),
                                  source="receipt", receipt_id=receipt.id, occurred_at=when, ledger_amount=Decimal(0))
             nota_receipts.append(receipt)
         # The purchases moved the figures; the shelf must end where the story says it ends today.
@@ -499,13 +557,16 @@ async def seed(confirm: bool = False, phone: str = OWNER_PHONE, business_name: s
             item.current_stock = target_stock[item.id]
         await session.flush()
 
-        # Promos (M8-T3): a weekday afternoon BOGO on the Kopi Arabica cup, a Friday
-        # 10% off Nasi Goreng, a weekday happy hour on matcha, and one that ended.
-        arabica = by_name["Kopi Arabica (cup)"]
-        nasgor = by_name["Nasi Goreng Spesial"]
+        # Promos (M8-T3): weekday afternoon BOGO on coffee, Friday 10% off fried rice,
+        # weekday happy hour on matcha, and one that ended.
+        arabica = by_name["House Arabica" if is_en else "Kopi Arabica (cup)"]
+        nasgor = by_name["House Fried Rice" if is_en else "Nasi Goreng Spesial"]
         matcha = by_name["Matcha Latte"]
+        croissant = by_name["Butter Croissant" if is_en else "Croissant"]
         promo_bogo = await create_promo(
-            session, business_id, name="Beli 1 gratis 1 Kopi Arabica (sore)", kind="bonus_item", item_id=arabica.id,
+            session, business_id,
+            name=("Buy 1 Get 1 House Arabica (Afternoon)" if is_en else "Beli 1 gratis 1 Kopi Arabica (sore)"),
+            kind="bonus_item", item_id=arabica.id,
             max_per_order=2,
             conditions=[
                 {"kind": "day_of_week", "days_of_week": [0, 1, 2, 3, 4]},
@@ -513,28 +574,37 @@ async def seed(confirm: bool = False, phone: str = OWNER_PHONE, business_name: s
             ],
         )
         promo_fri = await create_promo(
-            session, business_id, name="Jumat Nasi Goreng 10%", kind="percent_off", value=Decimal("0.10"), item_id=nasgor.id,
+            session, business_id,
+            name=("Friday 10% Off House Fried Rice" if is_en else "Jumat Nasi Goreng 10%"),
+            kind="percent_off", value=Decimal("0.10"), item_id=nasgor.id,
             conditions=[{"kind": "day_of_week", "days_of_week": [4]}],
         )
         promo_matcha = await create_promo(
-            session, business_id, name="Happy Hour Matcha 15%", kind="percent_off", value=Decimal("0.15"), item_id=matcha.id,
+            session, business_id,
+            name=("Matcha Happy Hour 15% Off" if is_en else "Happy Hour Matcha 15%"),
+            kind="percent_off", value=Decimal("0.15"), item_id=matcha.id,
             conditions=[
                 {"kind": "day_of_week", "days_of_week": [0, 1, 2, 3, 4]},
                 {"kind": "time_window", "time_start": dtime(15, 0), "time_end": dtime(17, 0)},
             ],
         )
         await create_promo(
-            session, business_id, name="Promo Hari Pahlawan (sudah berakhir)", kind="amount_off", value=Decimal(5000),
-            item_id=by_name["Croissant"].id, is_active=False,
+            session, business_id,
+            name=("Autumn Croissant Special (Ended)" if is_en else "Promo Hari Pahlawan (sudah berakhir)"),
+            kind="amount_off", value=Decimal(5000),
+            item_id=croissant.id, is_active=False,
             conditions=[{"kind": "date_range", "starts_at": now - timedelta(days=20), "ends_at": now - timedelta(days=13)}],
         )
 
         # Vouchers (M8-T4): one named welcome code and a batch of ten single-use 20% codes.
-        welcome = (await create_vouchers(session, business_id, kind="amount_off", value=Decimal(5000), code="SELAMAT-DATANG",
+        welcome_code = "WELCOME5K" if is_en else "SELAMAT-DATANG"
+        welcome = (await create_vouchers(session, business_id, kind="amount_off", value=Decimal(5000), code=welcome_code,
                                          min_spend=Decimal(25000), max_uses=100, expires_at=now + timedelta(days=60)))[0]
-        batch = await create_vouchers(session, business_id, kind="percent_off", value=Decimal("0.20"), count=10, prefix="PRNM",
-                                      batch_name="Flyer September", max_discount=Decimal(15000), expires_at=now + timedelta(days=30))
-        voucher_plan = {day: (welcome if code == "SELAMAT-DATANG" else batch[code[1]]) for day, code in VOUCHER_USES}
+        batch = await create_vouchers(session, business_id, kind="percent_off", value=Decimal("0.20"), count=10,
+                                      prefix=("SBRW" if is_en else "PRNM"),
+                                      batch_name=("September Flyer" if is_en else "Flyer September"),
+                                      max_discount=Decimal(15000), expires_at=now + timedelta(days=30))
+        voucher_plan = {day: (welcome if code == welcome_code else batch[code[1]]) for day, code in voucher_uses_data}
 
         # ── the sales history ────────────────────────────────────────────────────
         sellable = [(i, w) for i, w in items if w > 0]
@@ -592,10 +662,10 @@ async def seed(confirm: bool = False, phone: str = OWNER_PHONE, business_name: s
 
                 # One in four drinks with a Large size sells as Large (M4-T1).
                 large = larges.get(item.id)
-                variant_name, variant_id, unit_price, unit_cost = "Standar", defaults[item.id], Decimal(item.sell_price), Decimal(item.cost_price)
+                variant_name, variant_id, unit_price, unit_cost = default_vname, defaults[item.id], Decimal(item.sell_price), Decimal(item.cost_price)
                 if large is not None and rng.random() < 0.25:
                     variant_name, variant_id, unit_price, unit_cost = large.name, large.id, Decimal(large.sell_price), Decimal(large.cost_price)
-                if day_offset <= 6 and item.name in DEARER_THIS_WEEK:
+                if day_offset <= 6 and item.name in dearer_data:
                     unit_cost = (unit_cost * Decimal(DEARER_FACTOR)).quantize(TWO)   # the beans and the milk went up, the menu did not
 
                 # What discount applies: a promo that is open at this hour, or a planned voucher.
@@ -645,9 +715,9 @@ async def seed(confirm: bool = False, phone: str = OWNER_PHONE, business_name: s
                     id=uuid.uuid4(), business_id=business_id, staff_id=staff.id, order_type=order_type,
                     status=status, subtotal=subtotal, promo_total=promo_total, voucher_total=voucher_total, total=total,
                     sold_at=sold_at, created_at=sold_at, customer_id=customer.id if customer is not None else None,
-                    table_label=f"Meja {rng.randint(1, 8)}" if order_type == "dine_in" else None,
-                    delivery_address="Jl. Kenanga 12" if order_type == "delivery" else None,
-                    guest_phone="0812-5550-0199" if order_type == "delivery" else None,
+                    table_label=(f"Table {rng.randint(1, 8)}" if is_en else f"Meja {rng.randint(1, 8)}") if order_type == "dine_in" else None,
+                    delivery_address=("12 Oak Street" if is_en else "Jl. Kenanga 12") if order_type == "delivery" else None,
+                    guest_phone=("0812-5550-0299" if is_en else "0812-5550-0199") if order_type == "delivery" else None,
                 )
                 session.add(order)
                 line = OrderLine(
@@ -685,7 +755,7 @@ async def seed(confirm: bool = False, phone: str = OWNER_PHONE, business_name: s
                 orders_by_day[local_date].append((sold_at, order))
                 shift_entry = None
                 mirrors: list = []
-                if staff.name in ("Sari", "Budi", "Dewi") and 1 <= day_offset <= 14:
+                if staff.name in (sari_name, budi_name, dewi_name) and 1 <= day_offset <= 14:
                     shift_entry = (order, list(payments))
                     shift_work[(staff.id, local_date)].append(shift_entry)
 
@@ -698,7 +768,7 @@ async def seed(confirm: bool = False, phone: str = OWNER_PHONE, business_name: s
                     session.add(OrderLine(
                         id=uuid.uuid4(), business_id=business_id, order_id=order.id, item_id=item.id, variant_id=variant_id,
                         quantity=-qty, unit_price=unit_price, line_total=-line_total, unit_cost_at_sale=unit_cost,
-                        notes=f"{kind} oleh {approver.name}", created_at=undone,
+                        notes=(f"{kind} by {approver.name}" if is_en else f"{kind} oleh {approver.name}"), created_at=undone,
                     ))
                     for p in payments:
                         mirror = Payment(id=uuid.uuid4(), business_id=business_id, order_id=order.id, method=p.method, amount=-p.amount,
@@ -708,10 +778,11 @@ async def seed(confirm: bool = False, phone: str = OWNER_PHONE, business_name: s
                     if shift_entry is not None:
                         shift_entry[1].extend(mirrors)
                     await session.flush()
+                    refund_note = "coffee spilled, replaced with fresh cup" if is_en else "kopi tumpah, diganti baru"
                     session.add(Approval(
                         business_id=business_id, order_id=order.id, action=kind,
                         approved_by=approver.id, approver_role=approver.role, requested_by=staff.id, amount=total,
-                        note=("kopi tumpah, diganti baru" if status == "refunded" else rng.choice(VOID_NOTES)), created_at=undone,
+                        note=(refund_note if status == "refunded" else rng.choice(void_notes_data)), created_at=undone,
                     ))
                     continue
 
@@ -770,7 +841,12 @@ async def seed(confirm: bool = False, phone: str = OWNER_PHONE, business_name: s
 
         # A birthday gift the owner added by hand, and a correction: the ledger says who and why.
         maya = customers[3][0]
-        for cust, delta, why in ((maya, 30, "bonus ulang tahun"), (customers[5][0], -10, "koreksi: poin dobel dari nota yang sama")):
+        pts_notes = (
+            ("birthday bonus", "correction: duplicate points from same receipt")
+            if is_en
+            else ("bonus ulang tahun", "koreksi: poin dobel dari nota yang sama")
+        )
+        for cust, delta, why in ((maya, 30, pts_notes[0]), (customers[5][0], -10, pts_notes[1])):
             session.add(PointsMovement(business_id=business_id, customer_id=cust.id, points_delta=delta, reason="adjust",
                                        source_type="manual", amount=Decimal(0), staff_id=owner.id, notes=why,
                                        created_at=now - timedelta(days=2)))
@@ -813,18 +889,36 @@ async def seed(confirm: bool = False, phone: str = OWNER_PHONE, business_name: s
             "join goods_receipts g on g.id = l.receipt_id where m.source_type = 'goods_receipt' and m.source_id = l.id"
         ))
 
-        # Shifts (M7-T1): each cashier's day, counted at close. Sari was 5.000 short yesterday,
-        # Budi 20.000 short two days ago, Sari 2.000 over a week ago; money also left and entered the drawer.
-        owner_gives = {(sari.id, 8): ("cash_in", Decimal(100000), "Tambah uang receh dari pemilik", None, None)}
+        # Shifts (M7-T1): each cashier's day, counted at close.
+        primary_supplier_name = "Roast Supply Co" if is_en else "Toko Supply"
+        owner_gives = {(sari.id, 8): ("cash_in", Decimal(100000),
+                                      "Added small change from owner" if is_en else "Tambah uang receh dari pemilik",
+                                      None, None)}
         drawer_events = {
-            (sari.id, 5): ("supplier_payment", Decimal(150000), "Bayar sisa nota Toko Supply", None, suppliers["Toko Supply"].id),
-            (dewi.id, 3): ("petty_cash", Decimal(65000), "Es batu dan plastik kemasan", "operasional", None),
-            (dewi.id, 10): ("bank_drop", Decimal(100000), "Setor kas ke bank", None, None),
+            (sari.id, 5): ("supplier_payment", Decimal(150000),
+                           "Paid balance for Roast Supply Co" if is_en else "Bayar sisa nota Toko Supply",
+                           None, suppliers[primary_supplier_name].id),
+            (dewi.id, 3): ("petty_cash", Decimal(65000),
+                           "Ice cubes and takeaway bags" if is_en else "Es batu dan plastik kemasan",
+                           "operasional", None),
+            (dewi.id, 10): ("bank_drop", Decimal(100000),
+                            "Cash deposit to bank" if is_en else "Setor kas ke bank",
+                            None, None),
             **owner_gives,
         }
-        variances = {(sari.id, 1): (Decimal(-5000), "kurang 5rb, mungkin kembalian"),
-                     (budi.id, 2): (Decimal(-20000), "kurang 20rb, kembalian salah, dicek ulang besok"),
-                     (sari.id, 8): (Decimal(2000), "lebih 2rb, ada tips")}
+        variances = (
+            {
+                (sari.id, 1): (Decimal(-5000), "short Rp 5,000, likely change error"),
+                (budi.id, 2): (Decimal(-20000), "short Rp 20,000, wrong change given, double-check tomorrow"),
+                (sari.id, 8): (Decimal(2000), "over Rp 2,000, customer tip"),
+            }
+            if is_en
+            else {
+                (sari.id, 1): (Decimal(-5000), "kurang 5rb, mungkin kembalian"),
+                (budi.id, 2): (Decimal(-20000), "kurang 20rb, kembalian salah, dicek ulang besok"),
+                (sari.id, 8): (Decimal(2000), "lebih 2rb, ada tips"),
+            }
+        )
         today_local = local_now.date()
         for (staff_id, local_date), work in sorted(shift_work.items(), key=lambda kv: kv[0][1]):
             ago = (today_local - local_date).days
@@ -855,21 +949,22 @@ async def seed(confirm: bool = False, phone: str = OWNER_PHONE, business_name: s
 
         await post_entry(
             session, business_id, lines=[LineSpec("1300", debit=opening_value.quantize(TWO)), LineSpec("3100", credit=opening_value.quantize(TWO))],
-            memo="Modal awal: persediaan pembukaan", source_type="seed", event_type="OpeningBalance", posted_at=opened_at,
+            memo=("Opening capital: initial inventory" if is_en else "Modal awal: persediaan pembukaan"),
+            source_type="seed", event_type="OpeningBalance", posted_at=opened_at,
         )
         for _day, (posted_at, components) in sorted(day_books.items()):
             await post_event(session, business_id, "OrderCompleted", components, source_type="seed",
-                             memo=f"penjualan {_day.isoformat()}", posted_at=posted_at)
+                             memo=(f"sales {_day.isoformat()}" if is_en else f"penjualan {_day.isoformat()}"), posted_at=posted_at)
         for _day, (posted_at, cost) in sorted(points_cost_by_day.items()):
             await post_event(session, business_id, "PointsEarned", {"points": cost}, source_type="seed",
-                             memo=f"poin pelanggan {_day.isoformat()}", posted_at=posted_at)
+                             memo=(f"customer points {_day.isoformat()}" if is_en else f"poin pelanggan {_day.isoformat()}"), posted_at=posted_at)
 
         # Expenses go through the one writer (M6-T6), so they are on the P&L.
         # Dated by the calendar, only once the day has come (a bill is not on the books before
         # its day), so "this month vs the same days of last month" compares like with like on
         # any day the demo is seeded.
         local_today = now.astimezone(JAK).date()
-        for category, description, amount, day in EXPENSES:
+        for category, description, amount, day in expenses_data:
             if day <= local_today.day:
                 await record_expense(
                     session, business_id, amount=Decimal(amount), category=category,
@@ -879,7 +974,7 @@ async def seed(confirm: bool = False, phone: str = OWNER_PHONE, business_name: s
 
         # Last month's costs, by the same calendar.
         last_month_first = (local_today.replace(day=1) - timedelta(days=1)).replace(day=1)
-        for category, description, amount, day in PRIOR_MONTH_EXPENSES:
+        for category, description, amount, day in prior_expenses_data:
             days_ago = (local_today - last_month_first.replace(day=day)).days
             await record_expense(   # every one, even past the sales history: the twins hold on the 31st too
                 session, business_id, amount=Decimal(amount), category=category,
@@ -897,18 +992,24 @@ async def seed(confirm: bool = False, phone: str = OWNER_PHONE, business_name: s
                                      created_at=min(o.sold_at + timedelta(minutes=2), now)))
 
         # Two guests ordered from the table QR and wait for the till (a ticket nobody has paid yet).
-        for guest, table, picks in (("Bu Ratna", "Meja 4", [("Es Kopi Susu", 2), ("Croissant", 1)]),
-                                    ("Mas Eko", "Meja 7", [("Nasi Goreng Spesial", 1), ("Teh Tarik", 1)])):
+        qr_orders = (
+            (("Clara", "Table 4", [("Iced Brown Sugar Latte", 2), ("Butter Croissant", 1)]),
+             ("Ethan", "Table 7", [("House Fried Rice", 1), ("Iced Milk Tea", 1)]))
+            if is_en
+            else (("Bu Ratna", "Meja 4", [("Es Kopi Susu", 2), ("Croissant", 1)]),
+                  ("Mas Eko", "Meja 7", [("Nasi Goreng Spesial", 1), ("Teh Tarik", 1)]))
+        )
+        for idx, (guest, table, picks) in enumerate(qr_orders):
             await place_ticket(
                 session, business_id=business_id, table_label=table, guest_name=guest, order_type="dine_in",
                 lines=[OrderLineSpec(item_id=by_name[n].id, quantity=Decimal(q), variant_id=defaults[by_name[n].id], modifier_ids=await default_modifiers(session, by_name[n].id))
                        for n, q in picks],
-                placed_at=now - timedelta(minutes=4 if guest == "Bu Ratna" else 1),
+                placed_at=now - timedelta(minutes=4 if idx == 0 else 1),
             )
 
 
     # The nightly pass (audit P0-5): baselines, the stock sweep and the alert rules,
-    # so Peringatan, the Ringkasan card and the anomaly exist right after seeding.
+    # so Alerts, the Overview card and the anomaly exist right after seeding.
     # Rules only, never delivery: nothing is sent to WhatsApp from a seed, and
     # nothing here calls Gemini.
     from app.jobs.nightly import nightly_pass
@@ -922,7 +1023,7 @@ async def seed(confirm: bool = False, phone: str = OWNER_PHONE, business_name: s
         fired = sorted({a.type for a in written})
         # Earlier nights' alerts: the owner already read and acknowledged them (and the nightly job
         # already sent them, so tonight's run does not send them again).
-        for kind, severity, ago, metric, message, _tag in OLD_ALERTS:
+        for kind, severity, ago, metric, message, _tag in old_alerts_data:
             when = at_local(now, ago, 23, 30)
             session.add(Alert(business_id=business_id, type=kind, severity=severity, metric=metric, message=message,
                               is_sent=True, is_acknowledged=True, created_at=when,
@@ -932,25 +1033,35 @@ async def seed(confirm: bool = False, phone: str = OWNER_PHONE, business_name: s
         if read_first is not None:
             read_first.is_acknowledged = True
     print(f"Nightly pass: {len(written)} alert(s) ready: {fired}")
-    print(f"Voids by Budi: {voids['n']} | embeddings missing: {missing_embeddings} of {len(nota_receipts)} receipts")
+    print(f"Voids by {budi_name}: {voids['n']} | embeddings missing: {missing_embeddings} of {len(nota_receipts)} receipts")
     if stage_receipt:   # after the seed, as the owner's photo came after it
-        for warning in await stage_demo_receipt(business_id, now):
+        for warning in await stage_demo_receipt(business_id, now, language=language):
             print(f"WARNING: {warning}")
 
-    print(f"Seeded '{business_name}' (business_id={business_id})")
-    print(f"Owner phone {phone} | owner PIN 1234 | Sari 2345 | Budi 3456 | Dewi (manager) 4567")
+    print(f"Seeded '{business_name}' (business_id={business_id}, lang={business.language_preference})")
+    print(f"Owner phone {phone} | owner PIN 1234 | {sari_name} 2345 | {budi_name} 3456 | {dewi_name} (manager) 4567")
     return fired
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Seed (or refresh) a demo cafe with two months of invented sales.")
     parser.add_argument("--yes", action="store_true", help="allow a database that is not on this machine")
-    parser.add_argument("--phone", default=OWNER_PHONE, help="the demo owner's WhatsApp number")
-    parser.add_argument("--name", default="Poernama", help="the demo business's name")
-    parser.add_argument("--owner", default="Ibu Diah", help="the demo owner's name")
+    parser.add_argument("--lang", choices=("id", "en"), default="id", help="demo language: id (Poernama) or en (Sunbrew Cafe)")
+    parser.add_argument("--phone", default=None, help="the demo owner's WhatsApp number")
+    parser.add_argument("--name", default=None, help="the demo business's name")
+    parser.add_argument("--owner", default=None, help="the demo owner's name")
     args = parser.parse_args()
+    default_phone = DEMO_OWNER_PHONE_EN if args.lang == "en" else OWNER_PHONE
+    default_name = DEMO_BUSINESS_NAME_EN if args.lang == "en" else "Poernama"
+    default_owner = DEMO_OWNER_NAME_EN if args.lang == "en" else "Ibu Diah"
     try:
-        asyncio.run(seed(confirm=args.yes, phone=args.phone, business_name=args.name, owner_name=args.owner,
-                         stage_receipt=True))
+        asyncio.run(seed(
+            confirm=args.yes,
+            phone=args.phone or default_phone,
+            business_name=args.name or default_name,
+            owner_name=args.owner or default_owner,
+            stage_receipt=True,
+            language=args.lang,
+        ))
     except ProductionRefusal as exc:
         raise SystemExit(f"Refused: {exc}")

@@ -113,17 +113,20 @@ def menu_draft_summary(draft: dict, lang: str = "id") -> str:
 async def confirm_menu_draft(session: AsyncSession, business: Business, draft: dict) -> dict:
     """YA: create each new product as an item (stock 0, unit `porsi`) with its
     default variant at the first price and one variant per extra size."""
+    is_en = getattr(business, "language_preference", "id") == "en"
+    default_unit = "pcs" if is_en else DEFAULT_UNIT
+    default_vname = "Regular" if is_en else "Standar"
     created: list[dict] = []
     for p in draft["new_products"]:
         first = p["variants"][0]
         item = Item(
-            business_id=business.id, name=p["name"], unit=draft.get("unit") or DEFAULT_UNIT,
+            business_id=business.id, name=p["name"], unit=draft.get("unit") or default_unit,
             current_stock=Decimal(0), cost_price=Decimal(0), sell_price=Decimal(first["price"]),
         )
         session.add(item)
         await session.flush()
-        default = await catalog.ensure_default_variant(session, item)
-        if _norm(first["name"]) not in ("standar", ""):
+        default = await catalog.ensure_default_variant(session, item, default_name=default_vname)
+        if _norm(first["name"]) not in (_norm(default_vname), ""):
             await catalog.update_variant(session, default, item, name=first["name"])
         variant_names = [first["name"]]
         for v in p["variants"][1:]:

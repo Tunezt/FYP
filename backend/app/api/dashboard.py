@@ -314,7 +314,9 @@ async def create_item(payload: ItemCreateIn, ctx: OwnerCtx):
         unit_cost=item.cost_price if item.cost_price and item.cost_price > 0 else None,
         staff_id=ctx.staff_id,
     )
-    await ensure_default_variant(ctx.session, item)  # M4-T1
+    business = await ctx.session.get(Business, ctx.business_id)
+    default_vname = "Regular" if business and getattr(business, "language_preference", "id") == "en" else "Standar"
+    await ensure_default_variant(ctx.session, item, default_name=default_vname)  # M4-T1
     return InventoryItem(
         id=item.id,
         name=item.name,

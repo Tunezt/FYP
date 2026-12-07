@@ -3184,3 +3184,15 @@ Entries below follow roadmap §6. One task per commit, `[<task-id>] <description
 - Localized WhatsApp processor replies, confirmations (`YES` / `NO` / `YES ALL`), invoice & menu photo read-back, duplicate warnings, customer `STRUK`/`RECEIPT` messages, AI composer/router/periods/tools, nightly alerts/summaries/delivery, thermal/ticket/nota print document blocks (`services/printing.py` & `services/business_profile.py`), Excel stock template, and exposed `language_preference` on POS/menu/receipt/kitchen API schemas.
 - Printer bridge (`bridge/print_bridge.py`), `/print/agent/*` transport code (`api/printing.py`), and `WHATSAPP_RECEIPT_NUMBER` left untouched per owner rule.
 **Deviation:** none. **Next:** en-mode-2 (English demo seed and staged supplier receipts).
+
+### [en-mode-2] English demo seed (`Sunbrew Cafe`) and English staged supplier receipts
+**Date:** 2026-12-07
+**Status:** done
+**Changed:** backend/app/seed_data_en.py (new), backend/app/seed.py, backend/app/services/catalog.py, backend/app/services/menu_draft.py, backend/app/api/dashboard.py, scripts/demo_receipt_images.py, backend/tests/test_english_seed.py (new, 3 tests), docs/demo-receipt-roast-supply-en.jpg (new), frontend/public/demo-receipts/en-nota-*.jpg + demo-receipt-roast-supply-en.jpg (new)
+**Gates:** alembic up / down -1 / up ok (0053); seed ok (5 alerts); pytest 1040 passed, 0 failed, 0 skipped; frontend `npm run build` ok.
+**Notes:**
+- Added `python -m app.seed --lang en` (`seed(..., language="en")`) creating a separate English demo business (`Sunbrew Cafe`, owner `Maya`, synthetic phone `628120002222`, empty receipt contact phone, no Poernama wordmark, tax label `Tax`, default variant `Regular`, English menu/ingredients/suppliers/customers/promos/vouchers/alerts/shifts/approvals/QR orders).
+- Default Indonesian seed (`python -m app.seed`, `Poernama`) is untouched and coexists cleanly on its own phone number.
+- Generated deterministic English supplier receipt JPEGs (`en-nota-*.jpg` and `demo-receipt-roast-supply-en.jpg`) with `RECEIPT`, `Rp 684,000`, and `Thank you`.
+- `ensure_default_variant` now accepts `default_name` so English businesses create `"Regular"` default variants while Indonesian businesses keep `"Standar"`.
+**Deviation:** none. **Next:** en-mode-3 (Frontend i18n core and owner dashboard English mode).
