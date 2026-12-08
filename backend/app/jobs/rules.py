@@ -150,7 +150,7 @@ async def rule_stockout_risk(session: AsyncSession, business: Business, now: dat
         if days >= horizon:
             continue
         msg = (
-            f"{r['name']}: runs out in ±{days:g} days, next delivery is usually in {horizon} days ({r['stock']:g} {r['unit']} @ {r['daily_usage']:g}/day). Reorder now."
+            f"{r['name']}: runs out in ~{days:g} days, next delivery is usually in {horizon} days ({r['stock']:g} {r['unit']} @ {r['daily_usage']:.1f}/day). Reorder now."
             if en else
             f"{r['name']}: stok habis dalam ±{days:g} hari, pengiriman berikutnya biasanya {horizon} hari lagi ({r['stock']:g} {r['unit']} @ {r['daily_usage']:g}/hari). Pesan sekarang."
         )

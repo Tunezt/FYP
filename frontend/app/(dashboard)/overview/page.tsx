@@ -324,7 +324,7 @@ export default function OverviewPage() {
                             {item.days_remaining !== null
                               ? t(
                                   `±${item.days_remaining} hari lagi di laju sekarang`,
-                                  `~${item.days_remaining} days left at current pace`
+                                  `~${item.days_remaining} days left`
                                 )
                               : t("jarang terjual", "low turnover")}
                           </p>

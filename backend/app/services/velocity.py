@@ -104,7 +104,7 @@ async def check_low_stock_for_item(
     en = business is not None and getattr(business, "language_preference", "id") == "en"
     local_day = business_day(datetime.now(timezone.utc), tz, start_hour).isoformat()
     msg = (
-        f"{item.name}: ±{reading.days_remaining} days remaining ({item.current_stock} {item.unit} @ {reading.average_daily_usage}/day)"
+        f"{item.name}: ~{reading.days_remaining} days remaining ({float(item.current_stock):g} {item.unit} @ {float(reading.average_daily_usage):.1f}/day)"
         if en else
         f"{item.name}: ±{reading.days_remaining} hari tersisa ({item.current_stock} {item.unit} @ {reading.average_daily_usage}/hari)"
     )

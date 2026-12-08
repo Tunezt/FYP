@@ -193,7 +193,7 @@ _ALERT_LIST = {
 _MORE = re.compile(r"\(\+(\d+) (?:peringatan lain|more alerts?)\)")  # delivery's overflow line
 # The one figure per alert the owner looks for, in this order: days left, a percentage, an amount.
 _KEY_FIGURE = (
-    re.compile(r"±\d+(?:[.,]\d+)? (?:hari|days?)"),
+    re.compile(r"[±~]\d+(?:[.,]\d+)? (?:hari|days?)"),
     re.compile(r"\d+(?:[.,]\d+)?%"),
     re.compile(r"Rp \d{1,3}(?:[.,]\d{3})*"),
 )

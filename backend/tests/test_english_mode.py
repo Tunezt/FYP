@@ -175,11 +175,11 @@ def test_english_alert_list_formatting():
         "sales anomaly & stockout risk",
         "Sunbrew Cafe",
         "Sales on Monday 7 Dec Rp 1,413,000 — well above normal (30-day avg Rp 420,000)\n"
-        "Butter Croissant: runs out in ±2.5 days, next delivery is usually in 7 days (8 pcs @ 3.2/day). Reorder now.\n"
+        "Butter Croissant: runs out in ~2.5 days, next delivery is usually in 7 days (8 pcs @ 3.2/day). Reorder now.\n"
         "(+2 more alerts)",
     )
     assert text_en.startswith("⚠️ *4 alerts for Sunbrew Cafe*")
-    assert "*Rp 1,413,000*" in text_en and "*±2.5 days*" in text_en
+    assert "*Rp 1,413,000*" in text_en and "*~2.5 days*" in text_en
     assert "Reply to this message for details." in text_en
     _assert_no_indonesian(text_en)
 
@@ -412,7 +412,7 @@ async def test_english_nightly_rules_delivery_and_summary(session_factory, en_ca
         for a in alerts:
             _assert_no_indonesian(a.message)
         assert any("7-day gross margin" in a.message for a in alerts)
-        assert any("runs out in ±" in a.message for a in alerts)
+        assert any("runs out in ~" in a.message for a in alerts)
         assert any("voided" in a.message for a in alerts)
         assert any("price from Roast Supply Co up" in a.message for a in alerts)
         assert any("well above normal" in a.message for a in alerts)

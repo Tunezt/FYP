@@ -3269,3 +3269,14 @@ Entries below follow roadmap §6. One task per commit, `[<task-id>] <description
 - Aligned `PrinterTokens.tsx` EN copy with `printing.py`'s actual `"STATION NOT SET"` banner.
 - Locked dine-in WhatsApp receipt table heading formatting in both `"id"` and `"en"` in `test_english_seed.py`.
 **Deviation:** none. **Next:** Part B — Capture high-DPI v3 English product screenshots on seeded `Sunbrew Cafe` and run Proof #2 blind visual audit.
+
+
+### [en-mode-9] Polish English approximation idiom (~days), 1-decimal usage rate, and overview low-stock copy
+**Date:** 2026-12-08
+**Status:** done
+**Changed:** backend/app/jobs/rules.py, backend/app/services/velocity.py, backend/app/whatsapp/client.py, backend/tests/test_english_mode.py, frontend/app/(dashboard)/overview/page.tsx
+**Gates:** alembic up / down -1 / up ok (0053); seed ok (5 alerts); pytest 1043 passed, 0 failed, 0 skipped; frontend `npm run build` ok (18/18 pages); `impeccable detect --json` 0 findings.
+**Notes:**
+- Replaced Indonesian approximation symbol `±` with idiomatic English `~` (`~4.4 days`) and rounded daily usage rate to 1 decimal (`2.7/day`) in English `stockout_risk` (`rules.py`) and `low_stock` (`velocity.py`) alert messages, while keeping Indonesian `±` unchanged.
+- Updated `_KEY_FIGURE` in `whatsapp/client.py` to bold both `±` and `~` day figures, and tightened the English low-stock runway label on `/overview` to `~X days left` so it never truncates with ellipsis.
+**Deviation:** none. **Next:** Re-capture all v3 high-DPI English screenshots and run Proof #2 blind visual audit on randomized filenames.
