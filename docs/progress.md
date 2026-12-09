@@ -3319,3 +3319,16 @@ Entries below follow roadmap §6. One task per commit, `[<task-id>] <description
 **Deviation:** none. **Next:** rag-fix-3-4 (4-way split in RAG eval harness).
 
 
+### [rag-fix-3-4] Split RAG eval report into 4-way outcomes and use real search path
+**Date:** 2026-12-10
+**Status:** done
+**Changed:** backend/app/eval/rag.py, backend/tests/test_eval_rag_score.py
+**Gates:** alembic up / down -1 / up ok (0053 ↔ 0052); seed ok (5 alerts); pytest 1124 passed, 0 failed, 0 skipped; frontend `npm run build` ok (18/18 pages).
+**Notes:**
+- Updated `app/eval/rag.py` to execute every eval question through the real `search_receipts(..., tz_name=business.timezone)` code path and clear pre-existing seeded receipts inside the rolled-back eval transaction so `RAG_RECEIPTS` is evaluated in isolation.
+- Extended `score()` and rendered markdown report with the exact 4-way split: right-first (`hit@1`, answerable), missed with judge answering (real misses), missed because free API unavailable (answerable), and false matches (unanswerable), plus explicit unanswerable API-unavailable count and judge outcome breakdown (`direct`, `answered`, `transient-recovered`, `unavailable`).
+- Added unit and real-Postgres rollback integration tests in `tests/test_eval_rag_score.py`.
+**Deviation:** none. **Next:** rag-fix-3-5 (prune explicit exact total contradictions before judge), then click-test and single blind Held-out 3 run.
+
+
+
