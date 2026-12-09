@@ -818,3 +818,96 @@ Embedding model: gemini-embedding-001; classifier model: not called (retrieval o
 </details>
 
 > 2026-11-24: the demo supplier was renamed Toko Manis -> Toko Supply (owner choice); entries above keep the old name as history.
+
+## Held-out 3: blind evaluation after hybrid lookup and resilient judge (rag-fix-3) - 2026-12-10
+
+Why: Held-out 2 exposed two weaknesses: (1) 3 of 4 misses came from transient 503/504/429 failures on the free-tier judge chain (a daily-429 model's cooldown blocked retries on other models that only returned 503), and (2) 1 real miss came from a date+amount-only question with no item or supplier. Fixes committed before opening this set (`[rag-fix-3-1]`..`[rag-fix-3-5]`): multi-pass backoff retries across the fallback chain with judge outcome logging (`answered` / `transient-recovered` / `unavailable`), general Indonesian/Malay/English date and Rupiah amount parsing (`services/rag_query.py`) with hybrid Postgres + vector retrieval, explicit calendar-date and strict-total pruning, safe fast-accept (no longer dropping short date/quantity digits), and a 4-way split in `app/eval/rag.py`.
+
+A third blind set (`backend/app/eval/rag_heldout3.py`, 15 answerable including date/amount-only questions + 15 unanswerable, written independently and kept unopened until commit `183709f` and all 4 gates were green) was copied in and scored **exactly once**, 2026-12-10 03:24 WITA (2026-12-09 19:28 UTC). Nothing in retrieval or judging was changed after it.
+
+### 4-way split (Held-out 3, untouched blind set)
+
+| outcome | count | rate |
+|---|---|---|
+| right-first (hit@1, answerable) | **15 / 15** | **100%** |
+| missed with judge answering (real misses, answerable) | **0 / 15** | **0%** |
+| missed because free API unavailable (answerable) | **0 / 15** | **0%** |
+| false matches (unanswerable) | **0 / 15** | **0%** |
+
+| metric | Held-out 3 (blind) |
+|---|---|
+| hit@1 (all answerable) | **100%** (15 / 15) |
+| hit@1 (when API answered) | **100%** (15 / 15) |
+| recall | **100%** |
+| precision of returned results | **100%** |
+| MRR | **1.00** |
+| false match on unanswerable | **0%** (0 / 15; 0 API unavailable) |
+| judge calls / question | 0.77 (23 / 30: direct=7, answered=22, transient-recovered=1, unavailable=0) |
+
+What happened during the run (measured):
+
+- **All 4 pure date / date+amount questions resolved directly with 0 judge calls** (including DD/MM numeric dates, English dates, plain numeric totals, shorthand `581rb`, and Indonesian word totals `tujuh ratus empat puluh ribu`), and **3 unanswerable date/period questions were cleanly rejected with 0 judge calls** (`minggu lalu`, wrong date+total, real supplier + wrong explicit date).
+- **1 live transient 503 was absorbed cleanly:** on `"nota telur 10 kg dari UD Maju Bersama ada ga ya"`, `gemini-3.5-flash-lite` returned `503 Service Unavailable`; the fallback chain switched immediately to `gemini-3.1-flash-lite` (`200 OK` in 1.1 s), logged `outcome=transient-recovered`, and correctly rejected the look-alike supplier.
+- **Honest limitation:** this run happened at a quiet hour (03:24 WITA) with free-tier quota available; at a busy hour or once daily free-tier quota is exhausted across all fallback models, questions that require the judge still fall into `missed because free API unavailable` and return the honest "belum bisa kucek nota sekarang / batas pemakaian AI gratis" reply rather than a false match or silent "not found". The benchmark remains 10 synthetic receipts and 30 questions.
+- **Comparison on Held-out 2 (seen set, NOT a blind number):** re-run on the same committed code scored 15 / 15 right-first (100%), 0 / 15 real misses, 0 / 15 API unavailable, 0 / 15 false matches (24 judge calls: direct=6, answered=24, transient-recovered=0, unavailable=0), recovering the previous 1 real miss (`r3`, `9/10/2026` + `lima ratus delapan puluh ribu`) via direct structured lookup and all 3 prior API misses.
+
+<details><summary>Raw run (Held-out 3, scored once)</summary>
+
+### M9-T7 RAG run, app.eval.rag_heldout3 - 2026-12-09 19:28 UTC
+
+Embedding model: gemini-embedding-001; classifier model: not called (retrieval only). 10 receipts, 15 answerable + 15 unanswerable questions, top-5, distance cut-off 0.45, hybrid structured date/amount lookup + word match + judge (gemini-3.5-flash-lite first): 23 judge calls (0.77/question; direct=7, answered=22, transient-recovered=1, unavailable=0).
+
+#### 4-way split
+
+| outcome | count | rate |
+|---|---|---|
+| right-first (hit@1, answerable) | 15 / 15 | 100% |
+| missed with judge answering (real misses, answerable) | 0 / 15 | 0% |
+| missed because free API unavailable (answerable) | 0 / 15 | 0% |
+| false matches (unanswerable) | 0 / 15 | 0% |
+
+| metric | value |
+|---|---|
+| hit@1 (all answerable) | 100% (15 / 15) |
+| hit@1 (when API answered) | 100% (15 / 15) |
+| recall | 100% |
+| precision of returned results | 100% |
+| MRR | 1.00 |
+| false match on unanswerable (all) | 0% (0 / 15) |
+| false match on unanswerable (when API answered) | 0% (0 / 15; 0 unavailable) |
+
+| question | relevant | returned (best first) | outcome | routed to | judge |
+|---|---|---|---|---|---|
+| cek struk yg beli gula psir dong | r1 | r1 | right-first | - | answered |
+| Do we have a receipt for robusta coffee beans? | r2 | r2 | right-first | - | answered |
+| kpn kita beli tepung terigu? kirim fotonya dong | r3 | r3 | right-first | - | answered |
+| ada receipt beli creamer 5kg gak? | r5 | r5 | right-first | - | answered |
+| ada nota beli mntega nggak? mau cek harganya | r8 | r8 | right-first | - | answered |
+| bon belanja dr Pasar Induk tolong kirim dong | r7 | r7 | right-first | - | answered |
+| Do we have the invoice from Toko Kemasan Prima? | r9 | r9 | right-first | - | answered |
+| minta struk Toko Sinar Jaya yg beli gula aren sama susu UHT dong | r4 | r4 | right-first | - | answered |
+| nota Kopi Nusntara yg beli arabica doang akhir okt mana ya | r6 | r6 | right-first | - | answered |
+| minta receipt Dary Fresh yg ada kejunya dong | r10 | r10 | right-first | - | answered |
+| ada nota yg totalnya Rp1.150.000 gak? lupa belinya di toko mana | r2 | r2 | right-first | - | answered |
+| cek bon tgl 16/10/2026 yg 581rb dong | r4 | r4 | right-first | - | direct |
+| nota tgl 20 okt 2026 yg habis tujuh ratus empat puluh ribu mana ya | r5 | r5 | right-first | - | direct |
+| Send me the receipt from 26 Oct 2026 pls | r6 | r6 | right-first | - | direct |
+| bon 3 nov 2026 yg total 540000 itu mana ya, need to check | r8 | r8 | right-first | - | direct |
+| bon susu kental manis dari Toko Sinar Jaya ada ga? | none | none | correct-reject | - | answered |
+| ada receipt cocoa powder dari Kopi Nusantara gak? | none | none | correct-reject | - | answered |
+| Did we buy cup lids from Toko Kemasan Prima? | none | none | correct-reject | - | answered |
+| pernah beli jeruk nipis di Pasar Induk? kirim struknya dong | none | none | correct-reject | - | answered |
+| nota beli mentega 5 kg di PT Dairy Fresh ada nggak? | none | none | correct-reject | - | answered |
+| cek bon krimer dari Sinar Jaya dong | none | none | correct-reject | - | answered |
+| receipt arabica coffee beans dari Maju Makmur ada ga? | none | none | correct-reject | - | answered |
+| kirim struk beli susu UHT 24L di Dairy Fresh dong | none | none | correct-reject | - | answered |
+| kemarin kita ada belanja bahan gak? coba cariin bonnya | none | none | correct-reject | - | answered |
+| ada struk belanjaan minggu lalu nggak? | none | none | correct-reject | - | direct |
+| cariin nota tanggal 14 oktober 2026 yg total 350rb dong | none | none | correct-reject | - | direct |
+| Got any receipt from Toko Sinar Jaya on 25 Nov 2026? | none | none | correct-reject | - | direct |
+| nota telur 10 kg dari UD Maju Bersama ada ga ya | none | none | correct-reject | - | transient-recovered |
+| Have we ever bought whipping cream? Looking for the receipt | none | none | correct-reject | - | answered |
+| pernah beli caramel syrup buat es kopi ga? cek bonnya dong | none | none | correct-reject | - | answered |
+
+</details>
+

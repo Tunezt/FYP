@@ -3343,5 +3343,19 @@ Entries below follow roadmap §6. One task per commit, `[<task-id>] <description
 **Deviation:** none. **Next:** local end-to-end receipt click-test (intercepted WhatsApp), then single blind Held-out 3 run.
 
 
+### [rag-fix-3-6] Score blind Held-out 3 once and record 4-way split
+**Date:** 2026-12-10
+**Status:** done
+**Changed:** backend/app/eval/rag_heldout3.py (new), docs/evaluation.md
+**Gates:** alembic up / down -1 / up ok (0053 ↔ 0052); seed ok (5 alerts); pytest 1124 passed, 0 failed, 0 skipped; frontend `npm run build` ok (18/18 pages).
+**Notes:**
+- Local end-to-end WhatsApp receipt click-test (outbound sends, media download, and storage intercepted locally; 0 real sends, 0 calls on `gemini-2.5-flash`) passed all 9 steps: photo vision parse (`Toko Supply`, Rp 684.000), `YA` confirm (receipt + expense + stock + embedding), search by item, supplier, DD/MM date, Indonesian word total (`enam ratus delapan puluh empat ribu`), non-existent item+supplier and date+total rejections, and duplicate photo warning + `BATAL`.
+- Copied blind `rag_heldout3.py` into `backend/app/eval/` after commit `183709f` and scored it once with zero code changes afterward: **15/15 (100%) right-first**, **0/15 real misses**, **0/15 API unavailable**, **0/15 false matches** (23 judge calls = 0.77/q; `direct=7`, `answered=22`, `transient-recovered=1` after a live 503 on `gemini-3.5-flash-lite` recovered on `gemini-3.1-flash-lite`, `unavailable=0`).
+- Optional re-run on Held-out 2 (clearly labelled seen set, not a blind number): 15/15 right-first, 0/15 real misses, 0/15 API unavailable, 0/15 false matches (24 judge calls: `direct=6`, `answered=24`).
+- Blind non-maker code review passed Held-out 3 blind integrity, 4-way split honesty, and WhatsApp reply voice, while flagging two Held-out 1/2 code-hygiene blockers (`_QUANTITY_UNITS` material adjectives/nouns in `rag_query.py`, and verbatim Held-out 1/2 examples + `seharga` mismatch in `_JUDGE_SYSTEM`/`tools.py` — none of which fired on Held-out 3); awaiting coordinator call on whether to keep untouched or clean up with a fresh blind set 4.
+**Deviation:** none. **Next:** await coordinator decision on non-maker review blockers.
+
+
+
 
 
