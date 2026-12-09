@@ -3293,3 +3293,17 @@ Entries below follow roadmap §6. One task per commit, `[<task-id>] <description
 - Added `JudgeStats` (`answered`, `transient_recovered`, `unavailable`) + per-call structured logging (`rag judge outcome=...`) in `services/rag.py`, plus a single retry on malformed judge JSON.
 - Mapped transient non-daily `QuotaExhausted` in `tools.search_history` to `receipt_check_failed` (`RECEIPT_CHECK_FAILED_REPLY`), while daily-quota exhaustion keeps propagating to the honest `quota_reply` with reset time.
 **Deviation:** none. **Next:** rag-fix-3-2 (general date & amount parsing with hybrid structured receipt lookup).
+
+
+### [rag-fix-3-2] General date and amount parsing with hybrid structured receipt lookup
+**Date:** 2026-12-10
+**Status:** done
+**Changed:** backend/app/services/rag_query.py (new), backend/app/services/rag.py, backend/app/ai/tools.py, backend/tests/test_rag_query.py (new)
+**Gates:** alembic up / down -1 / up ok (0053 ↔ 0052); seed ok (5 alerts); pytest 1112 passed, 0 failed, 0 skipped; frontend `npm run build` ok (18/18 pages).
+**Notes:**
+- Added pure-Python `services/rag_query.py` with general Indonesian/Malay/English date parsing (ISO, day-first DD/MM/YYYY/YY/DD/MM, named months + abbreviations + `-nya` + ordinals, date ranges, part-of-month, relative dates/periods resolved in `business.timezone`, comparative/approximate qualifiers) and Rupiah amount parsing (`Rp`/`IDR`, dot/comma separators, shorthands `rb`/`ribu`/`rebu`/`jt`/`juta`/`k`/`m`, compositional Indonesian & English number words, approximate/comparative cues, strict quantity/unit exclusions).
+- Added hybrid lookup in `services/rag.py`: pure exact date/amount questions resolve directly from Postgres `receipts` (even with `embedding IS NULL`, 0 judge calls, 0 false matches); mixed questions union vector candidates with SQL structured matches, prune explicit calendar date contradictions, fix the fast-accept bug where 1-2 digit dates/quantities were dropped by `key_words()`, and pass normalized date/amount hints + readable receipt annotations to the judge.
+- Updated `tools.search_history` to pass `business.timezone` and preserve dates/amounts verbatim in the tool schema description.
+- Kept `receipt_to_document_text()` unchanged so `seed_receipt_embeddings.json` hashes stay intact (`test_showcase_seed.py` green).
+**Deviation:** none. **Next:** rag-fix-3-3 (edge-case hardening from red-team audit + 4-way split in RAG eval).
+

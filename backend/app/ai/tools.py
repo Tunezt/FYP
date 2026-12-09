@@ -391,17 +391,20 @@ async def record_expense(session: AsyncSession, business: Business, args: dict) 
     types.FunctionDeclaration(
         name="search_history",
         description=(
-            "Search past purchase receipts / nota history when the answer lives "
-            "in unstructured records rather than current numbers: 'pernah beli "
-            "gula dari supplier ini?', 'kapan terakhir beli susu', 'have I "
-            "bought X before', 'biasanya beli arabica di mana'."
+            "Search past purchase receipts / nota / struk / bon history by item, supplier, "
+            "specific date, or total amount: 'pernah beli gula dari supplier ini?', "
+            "'kapan terakhir beli susu', 'have I bought X before', 'biasanya beli arabica di mana', "
+            "'nota tanggal 9/10/2026', 'struk belanja total 580rb', 'receipt from yesterday for 684k'."
         ),
         parameters=types.Schema(
             type=types.Type.OBJECT,
             properties={
                 "query": types.Schema(
                     type=types.Type.STRING,
-                    description="The owner's question, rephrased as a search query if helpful.",
+                    description=(
+                        "The owner's receipt search question. Keep any item names, supplier names, "
+                        "dates, and amounts from the owner's message verbatim."
+                    ),
                 )
             },
             required=["query"],
@@ -412,8 +415,9 @@ async def search_history(session: AsyncSession, business: Business, args: dict) 
     from app.ai.gemini import QuotaExhausted
     from app.services.rag import ReceiptCheckFailed, search_receipts
 
+    tz_name = getattr(business, "timezone", None) or "Asia/Jakarta"
     try:
-        documents = await search_receipts(session, business.id, args.get("query", ""))
+        documents = await search_receipts(session, business.id, args.get("query", ""), tz_name=tz_name)
     except ReceiptCheckFailed:
         # the router answers this with a fixed "can't check right now" line, never "not found"
         return {"matches": [], "receipt_check_failed": True}
