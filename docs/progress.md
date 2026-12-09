@@ -3307,3 +3307,15 @@ Entries below follow roadmap §6. One task per commit, `[<task-id>] <description
 - Kept `receipt_to_document_text()` unchanged so `seed_receipt_embeddings.json` hashes stay intact (`test_showcase_seed.py` green).
 **Deviation:** none. **Next:** rag-fix-3-3 (edge-case hardening from red-team audit + 4-way split in RAG eval).
 
+
+### [rag-fix-3-3] Harden receipt search edge cases (spelled dates, Malay idioms, fast-accept safety)
+**Date:** 2026-12-10
+**Status:** done
+**Changed:** backend/app/services/rag_query.py, backend/app/services/rag.py, backend/tests/test_rag_query.py
+**Gates:** alembic up / down -1 / up ok (0053 ↔ 0052); seed ok (5 alerts); pytest 1122 passed, 0 failed, 0 skipped; frontend `npm run build` ok (18/18 pages).
+**Notes:**
+- Extended `services/rag_query.py` to handle spelled-out Indonesian/Malay/English day-of-month dates (`tanggal sembilan oktober 2026`, `ninth of October`), Indonesian numeric-month phrasing (`tgl 9 bulan 10`, `bulan 10 2026`, `10/2026`), Malay/Indonesian relative idioms (`resit kelmarin`, `sehari lalu`, `seminggu lalu`, `sebulan lalu`), shorthand amount variants (`rbu`, `rban`, `jtan`), and weekday names in judge date hints.
+- Tightened `_close()` and `_can_fast_accept()` in `services/rag.py` so short-word false overlaps (`gulai` vs `gula`) and dropped 2-letter content words (`es` in `es kopi`) never bypass the judge, added weekday annotations to judge receipt lines, and lifted pure-structured cap to `max(k, 20)` so whole-month queries return all matches.
+**Deviation:** none. **Next:** rag-fix-3-4 (4-way split in RAG eval harness).
+
+

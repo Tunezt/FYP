@@ -20,6 +20,46 @@ _EN_MONTH_NAMES = [
     "", "January", "February", "March", "April", "May", "June",
     "July", "August", "September", "October", "November", "December",
 ]
+_EN_WEEKDAYS = [
+    "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
+]
+
+# Indonesian/Malay & English day-of-month words (1..31) for spelled-out dates
+# like "tanggal sembilan oktober 2026" or "ninth of October".
+_DAY_WORDS: dict[str, int] = {
+    "satu": 1, "pertama": 1, "one": 1, "first": 1,
+    "dua": 2, "two": 2, "second": 2,
+    "tiga": 3, "three": 3, "third": 3,
+    "empat": 4, "four": 4, "fourth": 4,
+    "lima": 5, "five": 5, "fifth": 5,
+    "enam": 6, "six": 6, "sixth": 6,
+    "tujuh": 7, "seven": 7, "seventh": 7,
+    "delapan": 8, "lapan": 8, "eight": 8, "eighth": 8,
+    "sembilan": 9, "nine": 9, "ninth": 9,
+    "sepuluh": 10, "ten": 10, "tenth": 10,
+    "sebelas": 11, "eleven": 11, "eleventh": 11,
+    "dua belas": 12, "twelve": 12, "twelfth": 12,
+    "tiga belas": 13, "thirteen": 13, "thirteenth": 13,
+    "empat belas": 14, "fourteen": 14, "fourteenth": 14,
+    "lima belas": 15, "fifteen": 15, "fifteenth": 15,
+    "enam belas": 16, "sixteen": 16, "sixteenth": 16,
+    "tujuh belas": 17, "seventeen": 17, "seventeenth": 17,
+    "delapan belas": 18, "lapan belas": 18, "eighteen": 18, "eighteenth": 18,
+    "sembilan belas": 19, "nineteen": 19, "nineteenth": 19,
+    "dua puluh": 20, "twenty": 20, "twentieth": 20,
+    "dua puluh satu": 21, "twenty one": 21, "twenty-one": 21, "twenty first": 21, "twenty-first": 21,
+    "dua puluh dua": 22, "twenty two": 22, "twenty-two": 22, "twenty second": 22, "twenty-second": 22,
+    "dua puluh tiga": 23, "twenty three": 23, "twenty-three": 23, "twenty third": 23, "twenty-third": 23,
+    "dua puluh empat": 24, "twenty four": 24, "twenty-four": 24, "twenty fourth": 24, "twenty-fourth": 24,
+    "dua puluh lima": 25, "twenty five": 25, "twenty-five": 25, "twenty fifth": 25, "twenty-fifth": 25,
+    "dua puluh enam": 26, "twenty six": 26, "twenty-six": 26, "twenty sixth": 26, "twenty-sixth": 26,
+    "dua puluh tujuh": 27, "twenty seven": 27, "twenty-seven": 27, "twenty seventh": 27, "twenty-seventh": 27,
+    "dua puluh delapan": 28, "dua puluh lapan": 28, "twenty eight": 28, "twenty-eight": 28, "twenty eighth": 28, "twenty-eighth": 28,
+    "dua puluh sembilan": 29, "twenty nine": 29, "twenty-nine": 29, "twenty ninth": 29, "twenty-ninth": 29,
+    "tiga puluh": 30, "thirty": 30, "thirtieth": 30,
+    "tiga puluh satu": 31, "thirty one": 31, "thirty-one": 31, "thirty first": 31, "thirty-first": 31,
+}
+_DAY_WORD_ALT = "|".join(re.escape(k) for k in sorted(_DAY_WORDS.keys(), key=len, reverse=True))
 
 # Indonesian, Malay, and English calendar month names & standard abbreviations.
 _MONTH_MAP: dict[str, int] = {
@@ -74,10 +114,10 @@ _TEEN_TEN_WORDS: dict[str, int] = {
     "twenty": 20, "thirty": 30, "forty": 40, "fourty": 40,
     "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
 }
-_SCALES_THOUSAND = frozenset({"ribu", "rebu", "rb", "k", "thousand", "ribuan"})
-_SCALES_MILLION = frozenset({"juta", "jt", "million", "jutaan"})
+_SCALES_THOUSAND = frozenset({"ribu", "rebu", "rb", "rbu", "k", "thousand", "ribuan", "rban"})
+_SCALES_MILLION = frozenset({"juta", "jt", "million", "jutaan", "jtan"})
 _SCALES_BILLION = frozenset({"miliar", "milyar", "billion"})
-_APPROX_SCALES = frozenset({"ribuan", "jutaan"})
+_APPROX_SCALES = frozenset({"ribuan", "jutaan", "rban", "jtan"})
 _SE_SCALES: dict[str, int] = {
     "seratus": 100,
     "seribu": 1_000,
@@ -135,6 +175,7 @@ _MODIFIER_WORDS = frozenset({
 # falsely accepts a query that constrains an item, supplier, or ranking.
 _PURE_STRUCTURED_FILLER = frozenset({
     "nota", "notanya", "struk", "struknya", "bon", "bonnya", "kwitansi", "kuitansi", "faktur",
+    "resit", "resitnya",
     "receipt", "receipts", "invoice", "invoices", "bill", "bills", "slip",
     "bukti", "catatan", "riwayat", "history", "record", "records",
     "belanja", "belanjaan", "beli", "membeli", "dibeli", "ngebeli", "pembelian", "transaksi",
@@ -223,11 +264,13 @@ class DateFilter:
     def describe(self) -> str:
         prefix = "around " if self.approximate else ""
         if self.kind == "exact" and self.start is not None:
-            return f"{prefix}{self.start.isoformat()} ({self.start.day} {_EN_MONTH_NAMES[self.start.month]} {self.start.year})"
+            wd = _EN_WEEKDAYS[self.start.weekday()]
+            return f"{prefix}{self.start.isoformat()} ({wd}, {self.start.day} {_EN_MONTH_NAMES[self.start.month]} {self.start.year})"
         if self.kind == "range":
             if self.start and self.end:
                 if self.start == self.end:
-                    return f"{prefix}{self.start.isoformat()} ({self.start.day} {_EN_MONTH_NAMES[self.start.month]} {self.start.year})"
+                    wd = _EN_WEEKDAYS[self.start.weekday()]
+                    return f"{prefix}{self.start.isoformat()} ({wd}, {self.start.day} {_EN_MONTH_NAMES[self.start.month]} {self.start.year})"
                 return f"{prefix}{self.start.isoformat()} to {self.end.isoformat()}"
             if self.start:
                 return f"on or after {self.start.isoformat()}"
@@ -304,14 +347,15 @@ class ParsedReceiptQuery:
 
     def format_judge_hints(self) -> str:
         """Compact, normalized date/amount hints for the LLM judge prompt."""
-        lines = [f"Today's date: {self.today.isoformat()} ({self.today.day} {_EN_MONTH_NAMES[self.today.month]} {self.today.year})"]
+        wd = _EN_WEEKDAYS[self.today.weekday()]
+        lines = [f"Today's date: {self.today.isoformat()} ({wd}, {self.today.day} {_EN_MONTH_NAMES[self.today.month]} {self.today.year})"]
         if self.dates or self.amounts:
             lines.append("Parsed details from question (Indonesian DD/MM date convention):")
             for df in self.dates:
                 tag = "relative" if not df.explicit else "date"
                 lines.append(f"- {tag.capitalize()}: {df.describe()}")
             for af in self.amounts:
-                label = "Receipt total" if af.total_cue else "Amount"
+                label = "Receipt total" if (af.total_cue or not self.residual_words) else "Amount"
                 lines.append(f"- {label}: {af.describe()}")
         return "\n".join(lines)
 
@@ -337,11 +381,24 @@ _RE_ISO_DATE = re.compile(r"\b(20\d{2})[-/](0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\d|3
 _RE_NUM_DATE_SLASH = re.compile(r"\b(0?[1-9]|[12]\d|3[01])[/-](0?[1-9]|[12]\d|3[01])[/-](20\d{2}|\d{2})\b")
 _RE_NUM_DATE_DOT = re.compile(r"\b(0?[1-9]|[12]\d|3[01])\.(0?[1-9]|[12]\d|3[01])\.(20\d{2})\b")
 _RE_DAY_MONTH = re.compile(
-    rf"\b(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?\s+(?:of\s+)?({_MONTH_ALT})(?:,?\s+(20\d{{2}}|'\d{{2}}))?\b"
+    rf"\b(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?\s+(?:(?:of|bulan|bln\.?)\s+)?({_MONTH_ALT})(?:,?\s+(?:(?:tahun|thn\.?)\s+)?(20\d{{2}}|'\d{{2}}))?\b"
+)
+_RE_WORD_DAY_MONTH = re.compile(
+    rf"\b({_DAY_WORD_ALT})\s+(?:(?:of|bulan|bln\.?)\s+)?({_MONTH_ALT})(?:,?\s+(?:(?:tahun|thn\.?)\s+)?(20\d{{2}}|'\d{{2}}))?\b"
 )
 _RE_MONTH_DAY = re.compile(
     rf"\b({_MONTH_ALT})\s+(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?(?:,?\s+(20\d{{2}}|'\d{{2}}))?\b"
 )
+_RE_MONTH_WORD_DAY = re.compile(
+    rf"\b({_MONTH_ALT})\s+({_DAY_WORD_ALT})(?:,?\s+(20\d{{2}}|'\d{{2}}))?\b"
+)
+_RE_DAY_BULAN_NUM = re.compile(
+    r"\b(0?[1-9]|[12]\d|3[01])\s+(?:bulan|bln\.?)\s+(0?[1-9]|1[0-2])(?:\s+(?:(?:tahun|thn\.?)\s+)?(20\d{2}))?\b"
+)
+_RE_BULAN_NUM = re.compile(
+    r"\b(?:bulan|bln\.?)\s+(0?[1-9]|1[0-2])(?:\s+(?:(?:tahun|thn\.?)\s+)?(20\d{2}))?\b"
+)
+_RE_MONTH_YEAR_SLASH = re.compile(r"\b(0?[1-9]|1[0-2])/(20\d{2})\b")
 _RE_SHORT_NUM_DATE = re.compile(r"\b(0?[1-9]|[12]\d|3[01])/(0?[1-9]|1[0-2])\b")
 _RE_SHORT_DASH_DATE = re.compile(r"\b(?:tanggal|tgl\.?|date|on)\s+(0?[1-9]|[12]\d|3[01])-(0?[1-9]|1[0-2])\b")
 _RE_PART_MONTH = re.compile(
@@ -365,12 +422,12 @@ _RE_REL_FIXED = re.compile(
     r"\b("
     r"kemarin\s+lusa|kemaren\s+lusa|kelmarin\s+dulu|day\s+before\s+yesterday|"
     r"hari\s+ini|harini|hr\s+ini|today|"
-    r"kemarin|kemaren|kmrn|semalam|yesterday|"
+    r"sehari\s+(?:(?:yang|yg)\s+)?lalu|kemarin|kemaren|kmrn|kelmarin|semalam|yesterday|"
     r"(?:minggu|pekan)\s+ini|this\s+week|"
-    r"(?:minggu|pekan)\s+(?:lalu|kemarin|kemaren|kmrn)|last\s+week|"
+    r"seminggu\s+(?:(?:yang|yg)\s+)?lalu|(?:minggu|pekan)\s+(?:lalu|kemarin|kemaren|kmrn)|last\s+week|"
     r"awal\s+bulan\s+ini|akhir\s+bulan\s+ini|awal\s+bulan\s+lalu|akhir\s+bulan\s+lalu|"
     r"bulan\s+ini|this\s+month|"
-    r"bulan\s+(?:lalu|kemarin|kemaren|kmrn)|last\s+month"
+    r"sebulan\s+(?:(?:yang|yg)\s+)?lalu|bulan\s+(?:lalu|kemarin|kemaren|kmrn)|last\s+month"
     r")\b"
 )
 
@@ -524,6 +581,51 @@ def _extract_dates(text: str, today: date) -> tuple[list[DateFilter], list[tuple
         elif 1 <= day <= 31:
             add(m.span(), DateFilter(kind="month_day", month=month, day=day, explicit=True, raw=m.group(0)))
 
+    # D4c: Spelled-out day + Month ("tanggal sembilan oktober 2026", "ninth of October")
+    for m in _RE_WORD_DAY_MONTH.finditer(text):
+        if _overlaps(m.span(), used):
+            continue
+        day = _DAY_WORDS.get(m.group(1))
+        month = _MONTH_MAP[m.group(2)]
+        yr = _norm_year(m.group(3)) if m.group(3) else None
+        if day is None:
+            continue
+        if yr:
+            d = _safe_date(yr, month, day)
+            if d:
+                add(m.span(), DateFilter(kind="exact", start=d, end=d, explicit=True, raw=m.group(0)))
+        else:
+            add(m.span(), DateFilter(kind="month_day", month=month, day=day, explicit=True, raw=m.group(0)))
+
+    # D4d: Month + spelled-out day ("October ninth", "Oktober sembilan")
+    for m in _RE_MONTH_WORD_DAY.finditer(text):
+        if _overlaps(m.span(), used):
+            continue
+        month = _MONTH_MAP[m.group(1)]
+        day = _DAY_WORDS.get(m.group(2))
+        yr = _norm_year(m.group(3)) if m.group(3) else None
+        if day is None:
+            continue
+        if yr:
+            d = _safe_date(yr, month, day)
+            if d:
+                add(m.span(), DateFilter(kind="exact", start=d, end=d, explicit=True, raw=m.group(0)))
+        else:
+            add(m.span(), DateFilter(kind="month_day", month=month, day=day, explicit=True, raw=m.group(0)))
+
+    # D4e: Indonesian "9 bulan 10 [2026]"
+    for m in _RE_DAY_BULAN_NUM.finditer(text):
+        if _overlaps(m.span(), used):
+            continue
+        day, month = int(m.group(1)), int(m.group(2))
+        yr = _norm_year(m.group(3)) if m.group(3) else None
+        if yr:
+            d = _safe_date(yr, month, day)
+            if d:
+                add(m.span(), DateFilter(kind="exact", start=d, end=d, explicit=True, raw=m.group(0)))
+        elif 1 <= day <= 31:
+            add(m.span(), DateFilter(kind="month_day", month=month, day=day, explicit=True, raw=m.group(0)))
+
     # D5: Short numeric DD/MM (or "tgl DD-MM") without year
     for pat, has_cue in ((_RE_SHORT_DASH_DATE, True), (_RE_SHORT_NUM_DATE, False)):
         for m in pat.finditer(text):
@@ -582,6 +684,20 @@ def _extract_dates(text: str, today: date) -> tuple[list[DateFilter], list[tuple
         else:
             add(m.span(), DateFilter(kind="month_day", month=month, day_min=1, day_max=31, explicit=True, raw=m.group(0)))
 
+    # D7b: Numeric month ("bulan 10 2026", "10/2026")
+    for pat in (_RE_BULAN_NUM, _RE_MONTH_YEAR_SLASH):
+        for m in pat.finditer(text):
+            if _overlaps(m.span(), used):
+                continue
+            month = int(m.group(1))
+            yr = _norm_year(m.group(2)) if m.group(2) else None
+            if yr:
+                s = date(yr, month, 1)
+                e = date(yr, month, _last_day(yr, month))
+                add(m.span(), DateFilter(kind="range", start=s, end=e, explicit=True, raw=m.group(0)))
+            else:
+                add(m.span(), DateFilter(kind="month_day", month=month, day_min=1, day_max=31, explicit=True, raw=m.group(0)))
+
     # D8: Relative expressions
     for m in _RE_REL_DAYS_AGO.finditer(text):
         if _overlaps(m.span(), used):
@@ -619,11 +735,14 @@ def _extract_dates(text: str, today: date) -> tuple[list[DateFilter], list[tuple
             s, e = today, today
         elif phrase in ("kemarin lusa", "kemaren lusa", "kelmarin dulu", "day before yesterday"):
             s = e = today - timedelta(days=2)
-        elif phrase in ("kemarin", "kemaren", "kmrn", "semalam", "yesterday"):
+        elif phrase in ("kemarin", "kemaren", "kmrn", "kelmarin", "semalam", "yesterday") or phrase.startswith("sehari "):
             s = e = today - timedelta(days=1)
         elif phrase in ("minggu ini", "pekan ini", "this week"):
             s, e = this_mon, this_mon + timedelta(days=6)
-        elif phrase in ("minggu lalu", "pekan lalu", "minggu kemarin", "minggu kemaren", "minggu kmrn", "pekan kemarin", "pekan kemaren", "pekan kmrn", "last week"):
+        elif (
+            phrase in ("minggu lalu", "pekan lalu", "minggu kemarin", "minggu kemaren", "minggu kmrn", "pekan kemarin", "pekan kemaren", "pekan kmrn", "last week")
+            or phrase.startswith("seminggu ")
+        ):
             s, e = this_mon - timedelta(days=7), this_mon - timedelta(days=1)
         elif phrase == "awal bulan ini":
             s, e = this_first, this_first.replace(day=12)

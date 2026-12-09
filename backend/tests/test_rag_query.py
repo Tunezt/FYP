@@ -42,6 +42,12 @@ TODAY = date(2026, 12, 10)
         ("nota 5 Des 2026", date(2026, 12, 5)),
         ("nota 15 Mac 2026", date(2026, 3, 15)),  # Malay March
         ("nota 10 Ogos 2026", date(2026, 8, 10)),  # Malay August
+        ("nota tanggal sembilan oktober 2026", date(2026, 10, 9)),  # Indonesian spelled-out day
+        ("nota tanggal dua puluh enam okt 2026", date(2026, 10, 26)),
+        ("receipt from the ninth of October 2026", date(2026, 10, 9)),  # English ordinal day
+        ("receipt from October ninth 2026", date(2026, 10, 9)),
+        ("nota tgl 9 bulan 10 2026", date(2026, 10, 9)),  # numeric month word
+        ("nota tgl 9 bulan oktober 2026", date(2026, 10, 9)),
     ],
 )
 def test_exact_date_formats(query: str, expected: date):
@@ -63,6 +69,9 @@ def test_exact_date_formats(query: str, expected: date):
         ("nota awal Oktober 2026", date(2026, 10, 5), date(2026, 10, 25)),
         ("nota akhir Oktober 2026", date(2026, 10, 28), date(2026, 10, 5)),
         ("nota 10-20 Oktober 2026", date(2026, 10, 16), date(2026, 10, 25)),
+        ("nota tgl 9 bulan 10", date(2026, 10, 9), date(2026, 10, 10)),
+        ("nota bulan 10 2026", date(2026, 10, 20), date(2026, 11, 1)),
+        ("nota 10/2026", date(2026, 10, 20), date(2026, 11, 1)),
     ],
 )
 def test_yearless_month_and_range_dates(query: str, match_day: date, miss_day: date):
@@ -96,6 +105,13 @@ def test_relative_dates_respect_business_timezone():
     pq_2d_word = parse_receipt_query("receipt from two days ago", now=NOW_UTC)
     assert pq_2d_word.dates[0].matches(date(2026, 12, 8))
 
+    # Malay and Indonesian se- relative idioms
+    assert parse_receipt_query("resit kelmarin ada?", now=NOW_UTC).dates[0].matches(date(2026, 12, 9))
+    assert parse_receipt_query("resit kelmarin ada?", now=NOW_UTC).is_pure_structured is True
+    assert parse_receipt_query("nota sehari yang lalu", now=NOW_UTC).dates[0].matches(date(2026, 12, 9))
+    assert parse_receipt_query("nota seminggu lalu", now=NOW_UTC).dates[0].matches(date(2026, 12, 3))
+    assert parse_receipt_query("nota sebulan yang lalu", now=NOW_UTC).dates[0].matches(date(2026, 11, 12))
+
 
 def test_english_modal_may_and_fractions_are_not_dates():
     assert parse_receipt_query("may I see the coffee receipt?", now=NOW_UTC).dates == ()
@@ -113,6 +129,7 @@ def test_english_modal_may_and_fractions_are_not_dates():
         ("receipt Rp 1,150,000.00", Decimal("1150000")),
         ("nota Rp 1.150.000,00", Decimal("1150000")),
         ("bon 580rb", Decimal("580000")),
+        ("bon 580rbu", Decimal("580000")),
         ("bon 580 ribu", Decimal("580000")),
         ("nota 140 rebu", Decimal("140000")),
         ("receipt 470k", Decimal("470000")),
@@ -167,7 +184,9 @@ def test_approximate_and_comparative_amounts_never_become_pure_structured():
     for q in [
         "nota yg sekitar 580rb",
         "bon 500rb-an",
+        "bon 500rban",
         "nota 500 ribuan",
+        "nota 1,5jtan",
         "receipt around 600k",
         "nota di atas 1 juta",
         "nota diatas 1 juta",
@@ -221,6 +240,12 @@ async def test_fast_accept_never_ignores_wrong_date_or_quantity():
         # Previously: key_words dropped "10" and "kg", so mentions matched ["gula", "aren"]!
         assert await rag.verify("nota gula aren 10 kg", [r4]) == [False]
         assert judge.await_count == 2
+        # Short-word false-match guard: "gulai" must never fast-accept "gula", and "es kopi" must not drop "es"!
+        r2 = "Nota pembelian dari CV Kopi Nusantara tanggal 2026-10-05.\n5 kg kopi arabica Rp 750000"
+        assert await rag.verify("pernah beli gulai?", [r4]) == [False]
+        assert judge.await_count == 3
+        assert await rag.verify("pernah beli es kopi?", [r2]) == [False]
+        assert judge.await_count == 4
 
 
 # ── Real Postgres hybrid search integration ──────────────────────────────────
@@ -233,7 +258,7 @@ async def test_judge_prompt_includes_parsed_date_amount_hints_and_receipt_annota
     with patch("app.ai.gemini.generate_json", new=mock):
         assert await rag.judge("struk belanja 9/10/2026 yg total lima ratus delapan puluh ribu ada?", [r3]) == [True]
     msg = mock.await_args.kwargs["message"]
-    assert "2026-10-09" in msg and "9 October 2026" in msg
+    assert "2026-10-09" in msg and "Friday, 9 October 2026" in msg
     assert "Rp 580,000" in msg
     assert "Today's date:" in msg
     assert "Receipt 1:" in msg

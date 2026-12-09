@@ -50,7 +50,7 @@ MAX_DISTANCE = 0.45
 _STOP = set("""
 pernah beli membeli dibeli ngebeli belanja bought buy ever did have has had we i you my our kita saya aku
 kapan terakhir last when biasanya usually mana dimana di dari ke ada ga gak nggak tidak apa apakah yang dan atau
-aja saja ya sih dong brp berapa harga price much how many supplier suppliers nota struk receipt bon order pesan
+aja saja ya sih dong brp berapa harga price much how many supplier suppliers nota struk receipt bon resit order pesan
 toko pt cv ud before from the a an of for to is are was were do does sudah udah belum lagi itu ini with any
 where what which who bisa tolong cek lihat tampilkan show find cari history riwayat
 """.split())
@@ -78,14 +78,22 @@ def key_words(query: str) -> list[str]:
     return seen
 
 
+_PLURAL_SUFFIXES = ("s", "es", "an", "nya")
+
+
 def _close(a: str, b: str) -> bool:
     if a == b:
         return True
     if min(len(a), len(b)) < 4:
         return False
-    if (a.startswith(b) or b.startswith(a)) and abs(len(a) - len(b)) <= 3:  # sayur / sayuran
+    # Allow only real plural/possessive suffixes (sayur/sayuran, cup/cups), never arbitrary stems (gula/gulai).
+    if a.startswith(b) and a[len(b):] in _PLURAL_SUFFIXES:
         return True
-    return SequenceMatcher(None, a, b).ratio() >= 0.85  # one-letter slips: arabika / arabica
+    if b.startswith(a) and b[len(a):] in _PLURAL_SUFFIXES:
+        return True
+    if min(len(a), len(b)) < 6:
+        return False
+    return SequenceMatcher(None, a, b).ratio() >= 0.85  # one-letter slips on longer words: arabika / arabica
 
 
 def mentions(text: str, words: list[str]) -> bool:
@@ -124,6 +132,7 @@ _EN_MONTH_NAMES = [
     "", "January", "February", "March", "April", "May", "June",
     "July", "August", "September", "October", "November", "December",
 ]
+_EN_WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 _active_parsed_query: contextvars.ContextVar[ParsedReceiptQuery | None] = contextvars.ContextVar(
     "rag_active_parsed_query", default=None
 )
@@ -196,7 +205,8 @@ def _annotate_receipt_for_judge(text: str) -> str:
     if m_date:
         try:
             d = date.fromisoformat(m_date.group(1))
-            extras.append(f"Date: {d.isoformat()} ({d.day} {_EN_MONTH_NAMES[d.month]} {d.year})")
+            wd = _EN_WEEKDAYS[d.weekday()]
+            extras.append(f"Date: {d.isoformat()} ({wd}, {d.day} {_EN_MONTH_NAMES[d.month]} {d.year})")
         except ValueError:
             pass
     m_total = re.search(r"\bTotal Rp\s+(\d+(?:\.\d+)?)\b", text)
@@ -382,6 +392,9 @@ def _can_fast_accept(
             return False
         words = [w for w in parsed.residual_words if len(w) >= 3 and w not in _STOP]
         return bool(words) and mentions(text, words)
+    # Never fast-accept when a 2-letter content word (e.g. "es" in "es kopi") was dropped by key_words.
+    if any(len(w) < 3 and w not in _STOP for w in parsed.residual_words):
+        return False
     words = key_words(query)
     return bool(words) and mentions(text, words)
 
@@ -560,7 +573,7 @@ async def search_receipts(
     # Pure exact date and/or exact total-amount question: resolve directly from structured DB columns.
     if parsed.is_pure_structured:
         matched = await _fetch_structured_receipts(session, business_id, parsed, tz_name=tz_name, pure=True)
-        return [_to_document(r, receipt_to_document_text(r), None) for r in matched[:k]]
+        return [_to_document(r, receipt_to_document_text(r), None) for r in matched[: max(k, 20)]]
 
     # Vector retrieval (semantic neighbours within cut-off).
     query_vec = await embed_text(query)
