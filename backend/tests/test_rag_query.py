@@ -172,12 +172,40 @@ def test_amount_formats(query: str, expected: Decimal):
         "bon cheese 2 kilo barengan susu dari Dairy Fresh ada gak?",
         "Pasar Induk drinking straws 2000 biji ada receiptnya?",
         "nota 500ml susu segar",
+        "receipt for 500 wooden stirrers and 2,000 kraft napkins",
+        "bon beli seribu tusuk gigi sama dua ribu tisu",
+        "need the invoice for 1,000 foam boxes",
     ],
 )
 def test_quantities_are_never_parsed_as_rupiah(query: str):
     pq = parse_receipt_query(query, now=NOW_UTC)
     assert pq.amounts == ()
     assert pq.has_unparsed_numbers is True
+
+
+def test_small_explicit_rupiah_amounts_still_parse():
+    assert parse_receipt_query("nota Rp 2.000", now=NOW_UTC).amounts[0].value == Decimal("2000")
+    assert parse_receipt_query("nota total 5rb", now=NOW_UTC).amounts[0].value == Decimal("5000")
+    assert parse_receipt_query("nota 5rb ada ga?", now=NOW_UTC).amounts[0].value == Decimal("5000")
+    assert parse_receipt_query("nota 580rb buat dapur", now=NOW_UTC).amounts[0].value == Decimal("580000")
+
+
+def test_rupiah_shorthand_before_item_and_unit_is_still_an_amount():
+    assert parse_receipt_query("nota 120rb susu kaleng", now=NOW_UTC).amounts[0].value == Decimal("120000")
+    assert parse_receipt_query("bon 1,5jt kopi karung", now=NOW_UTC).amounts[0].value == Decimal("1500000")
+    assert parse_receipt_query("struk 8rb air botol", now=NOW_UTC).amounts[0].value == Decimal("8000")
+    assert parse_receipt_query("bon dua ribu sedotan kertas", now=NOW_UTC).amounts == ()
+    assert parse_receipt_query("bon dua rebu sedotan kertas", now=NOW_UTC).amounts == ()
+
+
+def test_item_price_cue_can_match_a_line_item_but_total_cue_cannot():
+    receipt = Receipt(total_amount=Decimal("300000"), parsed_data={"items": [{"line_total": "45000"}]})
+    by_price = parse_receipt_query("nota kecap seharga 45rb", now=NOW_UTC)
+    by_total = parse_receipt_query("nota kecap total 45rb", now=NOW_UTC)
+    assert rag._matches_any_amount(receipt, by_price.amounts) is True
+    assert rag._matches_any_amount(receipt, by_total.amounts) is False
+    assert "- Amount:" in by_price.format_judge_hints()
+    assert "- Receipt total:" in by_total.format_judge_hints()
 
 
 def test_approximate_and_comparative_amounts_never_become_pure_structured():

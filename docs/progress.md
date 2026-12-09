@@ -3359,3 +3359,18 @@ Entries below follow roadmap §6. One task per commit, `[<task-id>] <description
 
 
 
+
+### [rag-fix-3-7] Remove seen-set wording from receipt search rules and prompts
+**Date:** 2026-12-10
+**Status:** done
+**Changed:** backend/app/services/rag_query.py, backend/app/services/rag.py, backend/app/ai/tools.py, backend/tests/test_rag_query.py, docs/evaluation.md
+**Gates:** alembic up / down -1 / up ok (0053 <-> 0052); seed ok (5 alerts; local placeholder Gemini key, so the staged receipt has no vector, as before); pytest 1130 passed, 0 failed, 0 skipped; frontend `npm run build` ok.
+**Notes:**
+- `_QUANTITY_UNITS` now holds only measurement, packaging, count and time units. Product and material words (straw, sedotan, plastic, plastik, paper, kertas, disposable, drinking) are gone. A general shape rule replaces them: number, then one content word, then a unit ("500 wooden boxes"), plus a guard that reads a small number (< Rp 10.000) with no currency or total cue, placed right before a content noun, as an item count ("seribu tisu").
+- `rb`/`jt` shorthands count as explicit Rupiah, so "nota 120rb susu kaleng" keeps its amount. Word scales (`ribu`, `rebu`, `seribu`) stay ambiguous.
+- `_JUDGE_SYSTEM` and the `search_history` description no longer quote Held-out 1/2 examples; new examples were checked against all four seen eval files (0 hits).
+- `seharga`/`bayar`/`worth` now mean an item price or a total, matching the judge prompt: line-item matching and the judge hint label use `strict_total` (total/jumlah/nominal/subtotal) instead of any total cue.
+- A separate non-maker subagent re-read the diff: examples clean, unit list general; its two findings (`seharga` still treated as a total in two code paths, `rebu` in the shorthand list) were fixed here with regression tests.
+- No held-out set was run; Held-out 4 (sealed, separate worker) scores this code.
+**Deviation:** none. **Next:** Held-out 4 by a separate worker.
+

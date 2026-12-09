@@ -109,15 +109,16 @@ JUDGE_MODEL = "gemini-3.5-flash-lite"  # a yes/no needs no big model; the chain 
 _JUDGE_SYSTEM = (
     "You verify candidate purchase receipts for a cafe owner's question (in Indonesian, Malay, or English). "
     "For each numbered receipt, answer true only if EVERY detail the question actually states matches that receipt: "
-    "item (in any language, spelling, or category word, e.g. 'palm sugar' = gula aren, 'telor' = telur, 'sayur' covers selada), "
+    "item (in any language, spelling, or category word, e.g. 'salt' = garam, 'bawang' covers bawang merah), "
     "supplier name, date or period, amount, variety, and quantity. "
     "A question does NOT have to name an item or supplier: if it asks only by date and/or total amount (or supplier and date), "
     "answer true when those stated fields match. "
-    "Numeric dates follow day-first format (DD/MM/YYYY, e.g. 9/10/2026 = 9 October 2026) unless the second number exceeds 12; "
+    "Numeric dates follow day-first format (DD/MM/YYYY, e.g. 14/03/2026 = 14 March 2026) unless the second number exceeds 12; "
     "use Today's date and any parsed date/amount hints provided below the question. "
-    "When the question names a receipt total (total/jumlah/bayar/senilai/seharga/abis/worth), compare it against the receipt's "
-    "Total line (not a single line item); require an exact match unless the question says approximate ('sekitar', 'around', '~'). "
-    "A different item or variety (e.g. gula batu vs gula pasir, oat milk vs susu UHT, paper vs plastic) is false. "
+    "When the question names a receipt total (total/jumlah/nominal/subtotal), compare it against the receipt's "
+    "Total line (not a single line item); when an amount refers to a specific item's price, compare it against that item's line. "
+    "Require an exact amount match unless the question says approximate ('sekitar', 'around', '~'). "
+    "A different item, material, or variety (e.g. kecap manis vs kecap asin, teh hijau vs teh hitam) is false. "
     "Distinguish minor keyboard typos in a supplier name (missing/swapped character) from a different supplier name: "
     "changing a meaningful word or company name to a similar-looking one is false. "
     "Filler words, slang, and politeness do not matter. Answer for every receipt, in order."
@@ -289,7 +290,7 @@ def _matches_any_amount(receipt: Receipt, amounts: tuple[AmountFilter, ...]) -> 
     for af in amounts:
         if total is not None and af.matches(total):
             return True
-        if not af.total_cue and any(af.matches(v) for v in item_amts):
+        if not af.strict_total and any(af.matches(v) for v in item_amts):
             return True
     return False
 

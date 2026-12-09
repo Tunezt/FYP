@@ -911,3 +911,5 @@ Embedding model: gemini-embedding-001; classifier model: not called (retrieval o
 
 </details>
 
+> 2026-12-10: the code was cleaned after this run (removing seen-set examples and product/material nouns from `_QUANTITY_UNITS`, `_JUDGE_SYSTEM`, and `tools.py`, plus resolving a `seharga` prompt/code mismatch, and treating `rb`/`jt` shorthands as explicit Rupiah so "nota 120rb susu kaleng" keeps its amount — none of which fired on Held-out 3); Held-out 4 scores the final code.
+

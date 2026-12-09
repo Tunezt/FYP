@@ -394,7 +394,7 @@ async def record_expense(session: AsyncSession, business: Business, args: dict) 
             "Search past purchase receipts / nota / struk / bon history by item, supplier, "
             "specific date, or total amount: 'pernah beli gula dari supplier ini?', "
             "'kapan terakhir beli susu', 'have I bought X before', 'biasanya beli arabica di mana', "
-            "'nota tanggal 9/10/2026', 'struk belanja total 580rb', 'receipt from yesterday for 684k'."
+            "'nota tanggal 14/03/2026', 'struk belanja total 325rb', 'receipt from yesterday for 215k'."
         ),
         parameters=types.Schema(
             type=types.Type.OBJECT,

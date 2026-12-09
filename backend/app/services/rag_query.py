@@ -25,7 +25,7 @@ _EN_WEEKDAYS = [
 ]
 
 # Indonesian/Malay & English day-of-month words (1..31) for spelled-out dates
-# like "tanggal sembilan oktober 2026" or "ninth of October".
+# like "tanggal empat belas maret 2026" or "fourteenth of March".
 _DAY_WORDS: dict[str, int] = {
     "satu": 1, "pertama": 1, "one": 1, "first": 1,
     "dua": 2, "two": 2, "second": 2,
@@ -127,13 +127,14 @@ _SE_SCALES: dict[str, int] = {
     "semilyar": 1_000_000_000,
 }
 _CURRENCY_WORDS = frozenset({"rp", "idr", "rupiah"})
+_MONEY_SHORTHANDS = frozenset({"rb", "rbu", "rban", "jt", "jtan"})
 _TOTAL_CUE_WORDS = frozenset({
     "total", "totalnya", "jumlah", "jumlahnya", "nominal", "nominalnya",
     "bayar", "dibayar", "pembayaran", "senilai", "seharga", "sebesar",
     "subtotal", "abis", "habis", "amount", "worth", "cost", "paid", "spent",
 })
 # Strict receipt-total cues that unambiguously refer to the whole receipt's Total line
-# (never a single line item price like "gula aren seharga 125rb").
+# (never a single line item price like "kecap seharga 45rb").
 _STRICT_TOTAL_CUES = frozenset({
     "total", "totalnya", "subtotal", "nominal", "nominalnya", "jumlah", "jumlahnya",
 })
@@ -141,18 +142,18 @@ _APPROX_WORDS = frozenset({
     "sekitar", "sekitaran", "kisaran", "hampir", "kira", "kira2",
     "about", "around", "roughly", "approx", "approximately", "~", "-an",
 })
+# Pure measurement, packaging, count, and time units (never product names or material adjectives).
 _QUANTITY_UNITS = frozenset({
     "kg", "kilo", "kilogram", "kilograms", "g", "gr", "gram", "grams", "mg",
     "l", "lt", "ltr", "liter", "liters", "litre", "litres", "ml", "cc",
     "pcs", "pc", "piece", "pieces", "buah", "biji", "butir",
-    "cup", "cups", "gelas", "straw", "straws", "sedotan",
+    "cup", "cups", "gelas",
     "dus", "box", "boxes", "pack", "packs", "pak",
     "botol", "bottle", "bottles", "kaleng", "can", "cans",
     "karung", "sack", "ikat", "lembar", "sheet", "sheets",
     "bungkus", "sachet", "porsi", "portion", "portions",
     "ekor", "potong", "slice", "slices", "tray", "krat", "crate",
     "galon", "tabung", "roll", "rol", "meter", "cm", "mm", "km",
-    "plastic", "plastik", "paper", "kertas", "disposable", "drinking",
     "jenis", "macam", "tipe", "varian", "variant", "item", "items", "barang",
     "orang", "pax", "meja", "table",
     "hari", "day", "days", "minggu", "pekan", "week", "weeks",
@@ -361,7 +362,7 @@ class ParsedReceiptQuery:
                 tag = "relative" if not df.explicit else "date"
                 lines.append(f"- {tag.capitalize()}: {df.describe()}")
             for af in self.amounts:
-                label = "Receipt total" if (af.total_cue or not self.residual_words) else "Amount"
+                label = "Receipt total" if (af.strict_total or not self.residual_words) else "Amount"
                 lines.append(f"- {label}: {af.describe()}")
         return "\n".join(lines)
 
@@ -1029,12 +1030,12 @@ def _extract_amounts(text: str) -> tuple[list[AmountFilter], list[tuple[int, int
 
         tail = hundreds + pending
         if last_scale == 1_000_000 and Decimal(10) <= tail < Decimal(1000):
-            # Colloquial Rupiah: "sejuta dua ratus" / "1jt 150" means 1,200,000 / 1,150,000.
+            # Colloquial Rupiah: "sejuta dua ratus" / "1jt 200" means 1,200,000.
             tail *= Decimal(1000)
         value = total + tail
         end_idx = j  # exclusive
 
-        # Optional trailing currency ("580 ribu rupiah") or "-an" ("500rb-an")
+        # Optional trailing currency ("325 ribu rupiah") or "-an" ("500rb-an")
         trailing_approx = False
         if end_idx < n and tokens[end_idx][0] == "rupiah":
             has_currency = True
@@ -1043,9 +1044,23 @@ def _extract_amounts(text: str) -> tuple[list[AmountFilter], list[tuple[int, int
             trailing_approx = True
             end_idx += 1
 
-        # Reject if immediately followed by a quantity/count/time unit ("1,000 plastic cups", "seribu cup", "25kg").
+        # General 1-2 token unit lookahead ("25kg", "500 wooden boxes", "1,000 foam cups"):
+        # reject when followed directly by a measurement/packaging unit, or by one non-filler
+        # modifier word before such a unit.
         next_tok = tokens[end_idx][0] if end_idx < n else ""
-        if next_tok in _QUANTITY_UNITS:
+        next2_tok = tokens[end_idx + 1][0] if end_idx + 1 < n else ""
+        # Rupiah-only shorthands ("120rb", "1,5jt") mark money as clearly as "Rp" does,
+        # so "nota 120rb susu kaleng" keeps its amount; word scales ("seribu", "2 ribu") stay ambiguous.
+        if any(tokens[t][0] in _MONEY_SHORTHANDS for t in range(num_start, j)):
+            has_currency = True
+        if next_tok in _QUANTITY_UNITS or (
+            not has_currency
+            and next_tok
+            and not next_tok[0].isdigit()
+            and next_tok not in _PURE_STRUCTURED_FILLER
+            and next_tok not in _MODIFIER_WORDS
+            and next2_tok in _QUANTITY_UNITS
+        ):
             i = end_idx
             continue
 
@@ -1058,6 +1073,21 @@ def _extract_amounts(text: str) -> tuple[list[AmountFilter], list[tuple[int, int
         total_cue = any(c in _TOTAL_CUE_WORDS for c in ctx)
         strict_total = any(c in _STRICT_TOTAL_CUES for c in ctx)
         approx = approx_from_scale or trailing_approx or any(c in _APPROX_WORDS for c in ctx) or "kurang lebih" in ctx_str
+
+        # General low-value count guard: without an explicit currency prefix or total cue,
+        # a small number (< Rp 10,000, e.g. "seribu tisu", "2,000 napkins") placed directly
+        # before a content noun is an item count rather than a Rupiah receipt total.
+        if (
+            not has_currency
+            and not total_cue
+            and value < Decimal("10000")
+            and next_tok
+            and not next_tok[0].isdigit()
+            and next_tok not in _PURE_STRUCTURED_FILLER
+            and next_tok not in _MODIFIER_WORDS
+        ):
+            i = end_idx
+            continue
 
         op = "eq"
         if re.search(r"\b(di ?atas|lebih dari|minimal|min|over|above|more than|at least)\b", ctx_str):
@@ -1090,7 +1120,7 @@ def _extract_amounts(text: str) -> tuple[list[AmountFilter], list[tuple[int, int
                 strict_total=strict_total,
                 raw=text[span[0]:span[1]].strip(),
             )
-            # Deduplicate identical amount values (e.g. "Rp 580.000 (lima ratus delapan puluh ribu)")
+            # Deduplicate identical amount values (e.g. "Rp 325.000 (tiga ratus dua puluh lima ribu)")
             dup_idx = next(
                 (idx for idx, existing in enumerate(amounts)
                  if existing.value == candidate_af.value and existing.op == candidate_af.op and existing.approximate == candidate_af.approximate),
