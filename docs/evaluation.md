@@ -913,3 +913,107 @@ Embedding model: gemini-embedding-001; classifier model: not called (retrieval o
 
 > 2026-12-10: the code was cleaned after this run (removing seen-set examples and product/material nouns from `_QUANTITY_UNITS`, `_JUDGE_SYSTEM`, and `tools.py`, plus resolving a `seharga` prompt/code mismatch, and treating `rb`/`jt` shorthands as explicit Rupiah so "nota 120rb susu kaleng" keeps its amount — none of which fired on Held-out 3); Held-out 4 scores the final code.
 
+
+## Held-out 4: final code, blind (446bb36) - 2026-12-10
+
+Why: Held-out 3 was scored before the clean-up commit `[rag-fix-3-7]` (removing seen-set wording from the rules and prompts). This set checks the final code once more on questions nobody tuned on.
+
+A fourth blind set (`backend/app/eval/rag_heldout4.py`, 15 answerable + 15 unanswerable questions over the same 10 benchmark receipts, written independently and kept sealed outside the repo, sha256 `3b556e957d9dd7d4...`) was copied in on commit `446bb36` with a clean tree and scored **exactly once** by a worker who wrote neither the code nor the questions: 2026-12-10 04:47-04:50 WITA (2026-12-09 20:47-20:50 UTC). Nothing in code, thresholds or prompts was changed before or after the run. Outbound WhatsApp sends were blocked in the run process (0 attempts); the eval calls only `search_receipts`, so the bot sent no reply text during the run.
+
+### 4-way split (Held-out 4, untouched blind set, final code)
+
+| outcome | count | rate |
+|---|---|---|
+| right-first (hit@1, answerable) | **14 / 15** | **93%** |
+| real misses with the API working (answerable) | **1 / 15** | **7%** |
+| missed because free API unavailable (answerable) | **0 / 15** | **0%** |
+| false matches (unanswerable) | **0 / 15** | **0%** |
+
+| metric | Held-out 4 (blind) |
+|---|---|
+| hit@1 (all answerable) | **93%** (14 / 15) |
+| hit@1 (when API answered) | **93%** (14 / 15) |
+| recall | **93%** |
+| precision of returned results | **93%** |
+| MRR | **0.93** |
+| false match on unanswerable | **0%** (0 / 15; 0 API unavailable) |
+| judge calls / question | 0.67 (20 / 30: direct=10, answered=19, transient-recovered=1, unavailable=0) |
+
+What happened during the run (measured):
+
+- **The one real miss: `"struk krimr?"` (wanted r5, the PT Dairy Fresh receipt with `5 kg krimer`).** The search returned nothing, and the judge was never asked. In plain words: the question is two words, one of them misspelt (`krimr` for `krimer`), with no supplier, date or amount. The only way in for such a question is the meaning search, and its distance to the right receipt was **0.453**, just past the **0.45** cut-off (measured afterwards with one diagnostic embedding call, not a re-score). So no candidate reached the word check or the judge, and the bot would answer "not found" instead of sending the receipt. It is a near-miss on the cut-off for very short typo questions, not a wrong match. Not fixed: this set is now spent, and any change to the cut-off needs a new blind set to be scored honestly.
+- **Every unanswerable question was rejected (0 / 15 false matches)**, including look-alike suppliers (`Toko Kemasan Jaya` vs `Kemasan Prima`), real supplier + wrong item, and empty periods (`kemarin`, `minggu lalu`, a dated day with no receipt, `1,5jt` with no such total).
+- **5 answerable amount / date+amount questions resolved directly with 0 judge calls** (`596k`, `Rp540.000`, `1,15jt`, `581rb` + `16/10/2026`, plain `740000`; two of them also named an item), and 4 unanswerable period/date/amount questions were rejected with 0 judge calls. Questions with a weekday + date (`Rabu 28 Okt`, `Sunday 8 Nov 2026`) went through the judge and were right first.
+- **1 live transient 503 was absorbed:** on `"nota robusta dr kopi nusantra ada ga"`, `gemini-3.5-flash-lite` returned 503, the fallback chain moved to the next model, logged `transient-recovered`, and still returned the right receipt (r2) first.
+- **Honest limitation:** like Held-out 3, this ran at a quiet hour (04:47 WITA) with free-tier quota available. At a busy hour, or once the daily free quota is used up on every fallback model, questions that need the judge fall into "missed because free API unavailable" and get the honest "belum bisa kucek nota sekarang" reply, never a false match. The benchmark is still 10 synthetic receipts and 30 questions per set.
+
+Non-maker read (the scoring worker did not write the code or the questions):
+- Changed after the run: nothing. `git status` after the run showed only the copied question file and the uncommitted handoff note; this section is the only other change.
+- Is the 4-way split honest: yes, with one wording note. The harness labels the miss row "missed with judge answering"; on this miss the judge was not called at all because no candidate passed the distance cut-off. The API was working, so it is a real miss and is counted as one here, not hidden as "API unavailable".
+- Bot reply text: none was produced in this run (retrieval-only eval), so there is no reply text to judge for an AI-made look.
+
+<details><summary>Raw run (Held-out 4, scored once)</summary>
+
+### M9-T7 RAG run, app.eval.rag_heldout4 - 2026-12-09 20:50 UTC
+
+Embedding model: gemini-embedding-001; classifier model: not called (retrieval only). 10 receipts, 15 answerable + 15 unanswerable questions, top-5, distance cut-off 0.45, hybrid structured date/amount lookup + word match + judge (gemini-3.5-flash-lite first): 20 judge calls (0.67/question; direct=10, answered=19, transient-recovered=1, unavailable=0).
+
+#### 4-way split
+
+| outcome | count | rate |
+|---|---|---|
+| right-first (hit@1, answerable) | 14 / 15 | 93% |
+| missed with judge answering (real misses, answerable) | 1 / 15 | 7% |
+| missed because free API unavailable (answerable) | 0 / 15 | 0% |
+| false matches (unanswerable) | 0 / 15 | 0% |
+
+| metric | value |
+|---|---|
+| hit@1 (all answerable) | 93% (14 / 15) |
+| hit@1 (when API answered) | 93% (14 / 15) |
+| recall | 93% |
+| precision of returned results | 93% |
+| MRR | 0.93 |
+| false match on unanswerable (all) | 0% (0 / 15) |
+| false match on unanswerable (when API answered) | 0% (0 / 15; 0 unavailable) |
+
+| question | relevant | returned (best first) | outcome | routed to | judge |
+|---|---|---|---|---|---|
+| struk krimr? | r5 | none | real-miss | - | direct |
+| where's the wheat flour invoice | r3 | r3 | right-first | - | answered |
+| bon pasar induk | r7 | r7 | right-first | - | answered |
+| any receipt from Kemasan Prima? | r9 | r9 | right-first | - | answered |
+| nota robusta dr kopi nusantra ada ga | r2 | r2 | right-first | - | transient-recovered |
+| minta struk mntega dri maju makmur dong | r8 | r8 | right-first | - | answered |
+| palm sugar dr sinr jaya bonnya mana | r4 | r4 | right-first | - | answered |
+| bon susu uht yg total 596k | r1 | r1 | right-first | - | direct |
+| fresh milk invoice IDR 720,000 | r10 | r10 | right-first | - | answered |
+| cariin bon eggs yg total Rp540.000 dong | r8 | r8 | right-first | - | direct |
+| nota 1,15jt? | r2 | r2 | right-first | - | direct |
+| bon hari Rabu 28 Okt yg seratus empat puluh ribu ada? | r7 | r7 | right-first | - | answered |
+| yg bayar 581rb tgl 16/10/2026 bonnya mana | r4 | r4 | right-first | - | direct |
+| receipt from Sunday 8 Nov 2026 | r9 | r9 | right-first | - | answered |
+| ada bon yg total 740000 ga? pls cek | r5 | r5 | right-first | - | direct |
+| bon susu kental manis dr Sinar Jaya ada? | none | none | correct-reject | - | answered |
+| Dairy Fresh whipping cream receipt? | none | none | correct-reject | - | answered |
+| struk tutup gelas dr Kemasan Prima mana ya | none | none | correct-reject | - | answered |
+| nota bwang bombay dr pasar induk | none | none | correct-reject | - | answered |
+| Dairy Fresh pernah jual butter 5kg ke kita? cek notanya | none | none | correct-reject | - | answered |
+| Sinar Jaya pernah kirim kopi robusta? minta bonnya | none | none | correct-reject | - | answered |
+| any invoice for plastic cups from Maju Makmur? | none | none | correct-reject | - | answered |
+| bon krimer dari Kopi Nusantara mana ya | none | none | correct-reject | - | answered |
+| nota belanja kemarin ada? | none | none | correct-reject | - | direct |
+| cek bon minggu lalu dong | none | none | correct-reject | - | direct |
+| struk hari Rabu 14 Okt 2026 mana ya | none | none | correct-reject | - | direct |
+| Kopi Nusantara invoice Thursday 12 Nov 2026 | none | none | correct-reject | - | answered |
+| bon 1,5jt? | none | none | correct-reject | - | direct |
+| struk Toko Kemasan Jaya sedotan IDR 120.000 ada ga | none | none | correct-reject | - | answered |
+| struk caramel syrup Rp 350.000 ada? | none | none | correct-reject | - | answered |
+
+Run log (stderr):
+
+```
+gemini gemini-3.5-flash-lite: 503, trying the next model
+```
+
+</details>

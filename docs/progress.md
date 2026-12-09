@@ -3374,3 +3374,15 @@ Entries below follow roadmap §6. One task per commit, `[<task-id>] <description
 - No held-out set was run; Held-out 4 (sealed, separate worker) scores this code.
 **Deviation:** none. **Next:** Held-out 4 by a separate worker.
 
+
+
+### [rag-fix-3-8] Score blind Held-out 4 once on final code
+**Date:** 2026-12-10
+**Status:** done
+**Changed:** backend/app/eval/rag_heldout4.py (new, copied unchanged from the sealed set, sha256 `3b556e957d9dd7d4...`), docs/evaluation.md
+**Gates:** pytest 1130 passed, 0 failed, 0 skipped (run once after the eval). No code, migration, seed or frontend change in this commit, so alembic, seed and `npm run build` were not re-run (unchanged since `446bb36`, where all were green).
+**Notes:**
+- Scored once on `446bb36` by a worker who wrote neither the code nor the questions, 2026-12-10 04:47-04:50 WITA, real free-tier key loaded into the process only, outbound WhatsApp sends blocked (0 attempts).
+- Result: **14/15 (93%) right-first**, **1/15 real miss with the API working**, **0/15 missed because the free API was unavailable**, **0/15 false matches** (20 judge calls = 0.67/q; `direct=10`, `answered=19`, `transient-recovered=1` after a live 503 on `gemini-3.5-flash-lite`, `unavailable=0`).
+- The miss: `"struk krimr?"` (misspelt `krimer`, no supplier/date/amount). Its meaning-search distance to the right receipt was 0.453 vs the 0.45 cut-off, so no candidate reached the word check or judge. Not fixed: the set is spent.
+**Deviation:** none. **Next:** push is the owner's call.
