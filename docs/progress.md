@@ -3331,4 +3331,17 @@ Entries below follow roadmap §6. One task per commit, `[<task-id>] <description
 **Deviation:** none. **Next:** rag-fix-3-5 (prune explicit exact total contradictions before judge), then click-test and single blind Held-out 3 run.
 
 
+### [rag-fix-3-5] Prune explicit exact receipt-total contradictions before judge
+**Date:** 2026-12-10
+**Status:** done
+**Changed:** backend/app/services/rag_query.py, backend/app/services/rag.py, backend/tests/test_rag_query.py, backend/tests/test_eval_rag_score.py
+**Gates:** alembic up / down -1 / up ok (0053 ↔ 0052); seed ok (5 alerts); pytest 1124 passed, 0 failed, 0 skipped; frontend `npm run build` ok (18/18 pages).
+**Notes:**
+- Added `strict_total` flag on `AmountFilter` in `services/rag_query.py` for unambiguous receipt-total cues (`total`, `totalnya`, `subtotal`, `nominal`, `jumlah`), deliberately excluding ambiguous line-item cues (`seharga`, `worth`, `cost`).
+- Pruned candidates whose `total_amount` contradicts an exact, non-approximate `strict_total` before calling `judge()` in `services/rag.py`, avoiding wasted free-tier judge calls on impossible candidates while keeping line-item price queries intact.
+- Added regression assertions in `tests/test_rag_query.py` and `tests/test_eval_rag_score.py`.
+**Deviation:** none. **Next:** local end-to-end receipt click-test (intercepted WhatsApp), then single blind Held-out 3 run.
+
+
+
 

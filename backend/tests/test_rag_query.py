@@ -356,4 +356,16 @@ async def test_hybrid_search_finds_date_and_amount_receipts_with_zero_false_matc
             assert [d.metadata["receipt_id"] for d in docs] == [str(r_oct9.id)]
             assert judge_mock.await_count == 1  # no extra judge call needed
 
+            # 11. Mixed: strict total mismatch -> pruned before judge, 0 false matches, 0 extra judge calls
+            assert await rag.search_receipts(
+                db_session, biz.id, "bon Toko Supply yg totalnya 900rb", now=NOW_UTC
+            ) == []
+            assert judge_mock.await_count == 1
+
+            # 12. Mixed: line-item price without strict total cue ("seharga 190rb") -> NOT pruned, sent to judge!
+            assert await rag.search_receipts(
+                db_session, biz.id, "bon gula aren seharga 190rb", now=NOW_UTC
+            ) == []  # judge_mock returns [False], proving it reached the judge rather than being wrongly pruned
+            assert judge_mock.await_count == 2
+
         await db_session.rollback()

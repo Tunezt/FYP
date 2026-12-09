@@ -609,6 +609,16 @@ async def search_receipts(
             if r.occurred_at is None or _matches_dates(r, parsed.dates, tz_name)
         ]
 
+    # Prune candidates that contradict an explicit, exact receipt-total constraint
+    # (only on strict total cues like "total"/"totalnya"/"nominal", never line-item "seharga").
+    if parsed.amounts and not parsed.has_negation_or_modifier and all(
+        af.strict_total and af.op == "eq" and not af.approximate for af in parsed.amounts
+    ):
+        candidates = [
+            (r, d, t) for r, d, t in candidates
+            if _receipt_total(r) is None or _matches_total_amounts(r, parsed.amounts)
+        ]
+
     if not candidates:
         return []
 

@@ -132,6 +132,11 @@ _TOTAL_CUE_WORDS = frozenset({
     "bayar", "dibayar", "pembayaran", "senilai", "seharga", "sebesar",
     "subtotal", "abis", "habis", "amount", "worth", "cost", "paid", "spent",
 })
+# Strict receipt-total cues that unambiguously refer to the whole receipt's Total line
+# (never a single line item price like "gula aren seharga 125rb").
+_STRICT_TOTAL_CUES = frozenset({
+    "total", "totalnya", "subtotal", "nominal", "nominalnya", "jumlah", "jumlahnya",
+})
 _APPROX_WORDS = frozenset({
     "sekitar", "sekitaran", "kisaran", "hampir", "kira", "kira2",
     "about", "around", "roughly", "approx", "approximately", "~", "-an",
@@ -294,6 +299,7 @@ class AmountFilter:
     approximate: bool = False
     op: str = "eq"  # "eq" | "gte" | "lte"
     total_cue: bool = False
+    strict_total: bool = False
     raw: str = ""
 
     def matches(self, amount: Decimal, *, approx_pct: Decimal = Decimal("0.15")) -> bool:
@@ -1050,6 +1056,7 @@ def _extract_amounts(text: str) -> tuple[list[AmountFilter], list[tuple[int, int
         if not has_currency and any(c in _CURRENCY_WORDS for c in ctx[-2:]):
             has_currency = True
         total_cue = any(c in _TOTAL_CUE_WORDS for c in ctx)
+        strict_total = any(c in _STRICT_TOTAL_CUES for c in ctx)
         approx = approx_from_scale or trailing_approx or any(c in _APPROX_WORDS for c in ctx) or "kurang lebih" in ctx_str
 
         op = "eq"
@@ -1080,6 +1087,7 @@ def _extract_amounts(text: str) -> tuple[list[AmountFilter], list[tuple[int, int
                 approximate=approx,
                 op=op,
                 total_cue=total_cue,
+                strict_total=strict_total,
                 raw=text[span[0]:span[1]].strip(),
             )
             # Deduplicate identical amount values (e.g. "Rp 580.000 (lima ratus delapan puluh ribu)")
@@ -1090,7 +1098,7 @@ def _extract_amounts(text: str) -> tuple[list[AmountFilter], list[tuple[int, int
             )
             if dup_idx is None:
                 amounts.append(candidate_af)
-            elif candidate_af.total_cue and not amounts[dup_idx].total_cue:
+            elif (candidate_af.strict_total and not amounts[dup_idx].strict_total) or (candidate_af.total_cue and not amounts[dup_idx].total_cue):
                 amounts[dup_idx] = candidate_af
             spans.append(span)
 
