@@ -3280,3 +3280,16 @@ Entries below follow roadmap §6. One task per commit, `[<task-id>] <description
 - Replaced Indonesian approximation symbol `±` with idiomatic English `~` (`~4.4 days`) and rounded daily usage rate to 1 decimal (`2.7/day`) in English `stockout_risk` (`rules.py`) and `low_stock` (`velocity.py`) alert messages, while keeping Indonesian `±` unchanged.
 - Updated `_KEY_FIGURE` in `whatsapp/client.py` to bold both `±` and `~` day figures, and tightened the English low-stock runway label on `/overview` to `~X days left` so it never truncates with ellipsis.
 **Deviation:** none. **Next:** Re-capture all v3 high-DPI English screenshots and run Proof #2 blind visual audit on randomized filenames.
+
+
+### [rag-fix-3-1] Retry transient judge errors with backoff and log judge outcomes
+**Date:** 2026-12-10
+**Status:** done
+**Changed:** backend/app/ai/gemini.py, backend/app/services/rag.py, backend/app/ai/tools.py, backend/tests/test_gemini_fallback_chain.py, backend/tests/test_rag_judge.py
+**Gates:** alembic up / down -1 / up ok (0053 ↔ 0052); seed ok (5 alerts); pytest 1049 passed, 0 failed, 0 skipped; frontend `npm run build` ok (18/18 pages).
+**Notes:**
+- Fixed a bug in `gemini._run()` where a daily-429 model's long cooldown (`~40,000 s`) polluted `min(waits)` and prevented backoff retries on remaining models that only returned transient 503s.
+- Added multi-pass exponential backoff (`TRANSIENT_BACKOFFS = (2.0, 5.0)`) across the existing fallback chain for transient 500/502/503/504, client-side socket timeouts/connect errors, and short per-minute 429s (including single-model chains like `embed_text`), while keeping daily-429 exhaustion immediate without wasted sleeps.
+- Added `JudgeStats` (`answered`, `transient_recovered`, `unavailable`) + per-call structured logging (`rag judge outcome=...`) in `services/rag.py`, plus a single retry on malformed judge JSON.
+- Mapped transient non-daily `QuotaExhausted` in `tools.search_history` to `receipt_check_failed` (`RECEIPT_CHECK_FAILED_REPLY`), while daily-quota exhaustion keeps propagating to the honest `quota_reply` with reset time.
+**Deviation:** none. **Next:** rag-fix-3-2 (general date & amount parsing with hybrid structured receipt lookup).

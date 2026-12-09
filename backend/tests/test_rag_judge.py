@@ -93,3 +93,66 @@ async def test_the_judge_asks_the_cheap_model_first_and_reads_its_answer():
         assert await rag.judge("palm sugar?", [R4, R1]) == [True, False]
     assert mock.await_args.kwargs["first_model"] == rag.JUDGE_MODEL == "gemini-3.5-flash-lite"
     assert "Receipt 1:" in mock.await_args.kwargs["message"] and "Receipt 2:" in mock.await_args.kwargs["message"]
+
+
+@pytest.mark.asyncio
+async def test_judge_counts_and_logs_answered_transient_recovered_and_unavailable(caplog):
+    import logging
+    from app.ai import gemini
+
+    rag.JUDGE_STATS.reset()
+    caplog.set_level(logging.INFO, logger="rag")
+
+    # 1. Clean first-try answer -> answered
+    async def clean(**_kw):
+        gemini._last_call_meta.set({"model": "m-a", "attempts": 1, "transient_errors": 0, "recovered": False})
+        return {"answers": [True, False]}
+
+    with patch("app.ai.gemini.generate_json", new=clean):
+        assert await rag.judge("palm sugar?", [R4, R1]) == [True, False]
+    assert rag.last_judge_outcome() == "answered"
+
+    # 2. Recovered after transient 503 / fallback -> transient-recovered
+    async def recovered(**_kw):
+        gemini._last_call_meta.set({"model": "m-b", "attempts": 3, "transient_errors": 2, "recovered": True})
+        return {"answers": [True, False]}
+
+    with patch("app.ai.gemini.generate_json", new=recovered):
+        assert await rag.judge("palm sugar?", [R4, R1]) == [True, False]
+    assert rag.last_judge_outcome() == "transient-recovered"
+
+    # 3. Malformed first answer, valid second answer -> transient-recovered
+    malformed_then_ok = AsyncMock(side_effect=[{"answers": [True]}, {"answers": [True, False]}])
+    with patch("app.ai.gemini.generate_json", new=malformed_then_ok):
+        assert await rag.judge("palm sugar?", [R4, R1]) == [True, False]
+    assert rag.last_judge_outcome() == "transient-recovered"
+
+    # 4. Daily quota exhausted -> unavailable + QuotaExhausted propagated
+    with patch("app.ai.gemini.generate_json", new=AsyncMock(side_effect=gemini.QuotaExhausted(True))):
+        with pytest.raises(gemini.QuotaExhausted):
+            await rag.judge("palm sugar?", [R4, R1])
+    assert rag.last_judge_outcome() == "unavailable"
+
+    assert rag.JUDGE_STATS.snapshot() == {"answered": 1, "transient_recovered": 2, "unavailable": 1}
+    assert "outcome=answered" in caplog.text
+    assert "outcome=transient-recovered" in caplog.text
+    assert "outcome=unavailable" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_search_history_maps_transient_quota_to_receipt_check_failed_and_propagates_daily():
+    from types import SimpleNamespace
+
+    from app.ai import tools
+    from app.ai.gemini import QuotaExhausted
+
+    # Transient (daily=False) -> receipt_check_failed reply ("belum bisa kucek nota sekarang")
+    with patch("app.services.rag.search_receipts", new=AsyncMock(side_effect=QuotaExhausted(False))):
+        facts = await tools.search_history(None, SimpleNamespace(id=None), {"query": "palm sugar"})
+    assert facts == {"matches": [], "receipt_check_failed": True}
+
+    # Daily quota (daily=True) -> propagates to processor.py quota_reply with reset time
+    with patch("app.services.rag.search_receipts", new=AsyncMock(side_effect=QuotaExhausted(True))):
+        with pytest.raises(QuotaExhausted) as ei:
+            await tools.search_history(None, SimpleNamespace(id=None), {"query": "palm sugar"})
+    assert ei.value.daily is True

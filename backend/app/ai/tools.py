@@ -409,6 +409,7 @@ async def record_expense(session: AsyncSession, business: Business, args: dict) 
     )
 )
 async def search_history(session: AsyncSession, business: Business, args: dict) -> dict:
+    from app.ai.gemini import QuotaExhausted
     from app.services.rag import ReceiptCheckFailed, search_receipts
 
     try:
@@ -416,6 +417,10 @@ async def search_history(session: AsyncSession, business: Business, args: dict) 
     except ReceiptCheckFailed:
         # the router answers this with a fixed "can't check right now" line, never "not found"
         return {"matches": [], "receipt_check_failed": True}
+    except QuotaExhausted as exc:
+        if not exc.daily:
+            return {"matches": [], "receipt_check_failed": True}
+        raise
     if not documents:
         return {
             "matches": [],

@@ -12,12 +12,14 @@ its quota is back. When the whole chain is out, `QuotaExhausted` is raised and
 the WhatsApp layer tells the owner plainly (never the generic "ada gangguan").
 """
 import asyncio
+import contextvars
 import logging
 import re
 import time
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 
+import httpx
 from google import genai
 from google.genai import errors, types
 
@@ -31,6 +33,22 @@ API_VERSION = "v1beta"
 EMBEDDING_DIMS = 768  # matches vector(768) on receipts.embedding
 
 MAX_MINUTE_WAIT = 20  # seconds: a per-minute 429 shorter than this is waited out once
+# Backoff sleeps between full-chain retry passes on transient 5xx / timeout spikes.
+TRANSIENT_BACKOFFS = (2.0, 5.0)
+_TRANSIENT_HTTP = (500, 502, 503, 504)
+_TRANSIENT_EXCS = (httpx.TimeoutException, httpx.ConnectError, TimeoutError, ConnectionError)
+
+_last_call_meta: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
+    "gemini_last_call_meta", default=None
+)
+
+
+def clear_last_call_meta() -> None:
+    _last_call_meta.set(None)
+
+
+def last_call_meta() -> dict | None:
+    return _last_call_meta.get()
 
 
 class QuotaExhausted(Exception):
@@ -95,8 +113,14 @@ def _retry_seconds(err: Exception) -> float | None:
 
 async def _run(models: list[str], call):
     """Run `call(model)` down the chain; see the module docstring."""
-    for attempt in (0, 1):
+    max_passes = 1 + len(TRANSIENT_BACKOFFS)
+    attempts = 0
+    transient_errors = 0
+    timeout_hits: dict[str, int] = {}
+
+    for attempt in range(max_passes):
         waits: list[float] = []
+        transient_ready = False
         all_daily = True
         for model in models:
             until, daily = _cooldown.get(model, (0.0, False))
@@ -105,8 +129,16 @@ async def _run(models: list[str], call):
                 waits.append(until - now)
                 all_daily = all_daily and daily
                 continue
+            attempts += 1
             try:
-                return await call(model)
+                result = await call(model)
+                _last_call_meta.set({
+                    "model": model,
+                    "attempts": attempts,
+                    "transient_errors": transient_errors,
+                    "recovered": transient_errors > 0,
+                })
+                return result
             except errors.APIError as e:
                 code = getattr(e, "code", None)
                 if code == 429:
@@ -116,23 +148,64 @@ async def _run(models: list[str], call):
                     _cooldown[model] = (time.monotonic() + secs, daily)
                     waits.append(secs)
                     all_daily = all_daily and daily
+                    if not daily:
+                        transient_errors += 1
                     logger.warning("gemini %s: 429 (%s), trying the next model", model, "daily" if daily else "per-minute")
-                elif code in (404, 500, 503, 504) and len(models) > 1:
-                    # Model retired or overloaded: skip it for a while, never let it kill the chain.
-                    # 503/500 answer at once and are brief: no cooldown, so the chain's one retry asks again.
-                    # A 504 cost a full timeout: skip that model for a minute. 404 = gone for good.
-                    pause = {404: 300, 504: 60}.get(code)
-                    if pause:
-                        _cooldown[model] = (time.monotonic() + pause, False)
+                elif code == 404 and len(models) > 1:
+                    _cooldown[model] = (time.monotonic() + 300, False)
+                    waits.append(300.0)
                     all_daily = False
+                    transient_errors += 1
+                    logger.warning("gemini %s: 404, trying the next model", model)
+                elif code in _TRANSIENT_HTTP:
+                    # 500/502/503 are brief overload spikes: no cooldown so backoff retries ask again.
+                    # A single 504 still gets one retry pass; repeated 504s cool the model down for a minute.
+                    transient_errors += 1
+                    all_daily = False
+                    if code == 504:
+                        timeout_hits[model] = timeout_hits.get(model, 0) + 1
+                        if timeout_hits[model] >= 2:
+                            _cooldown[model] = (time.monotonic() + 60, False)
+                            waits.append(60.0)
+                        else:
+                            transient_ready = True
+                    else:
+                        transient_ready = True
                     logger.warning("gemini %s: %s, trying the next model", model, code)
                 else:
+                    _last_call_meta.set({
+                        "model": model,
+                        "attempts": attempts,
+                        "transient_errors": transient_errors,
+                        "recovered": False,
+                    })
                     raise
-        shortest = min(waits) if waits else 0
-        if attempt == 0 and not all_daily and shortest <= MAX_MINUTE_WAIT:
-            await asyncio.sleep(shortest + 1)  # a per-minute limit: wait it out once
-            continue
+            except _TRANSIENT_EXCS as e:
+                # Client-side socket timeout or connection blip: treat like a 504.
+                transient_errors += 1
+                all_daily = False
+                timeout_hits[model] = timeout_hits.get(model, 0) + 1
+                if timeout_hits[model] >= 2:
+                    _cooldown[model] = (time.monotonic() + 60, False)
+                    waits.append(60.0)
+                else:
+                    transient_ready = True
+                logger.warning("gemini %s: %s, trying the next model", model, type(e).__name__)
+        if attempt < max_passes - 1 and not all_daily:
+            if transient_ready:
+                await asyncio.sleep(TRANSIENT_BACKOFFS[attempt])
+                continue
+            shortest = min(waits) if waits else 0.0
+            if waits and shortest <= MAX_MINUTE_WAIT:
+                await asyncio.sleep(shortest + 1)  # a per-minute limit: wait it out
+                continue
         break
+    _last_call_meta.set({
+        "model": None,
+        "attempts": attempts,
+        "transient_errors": transient_errors,
+        "recovered": False,
+    })
     raise QuotaExhausted(all_daily, next_daily_reset() if all_daily else None)
 
 

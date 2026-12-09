@@ -10,10 +10,12 @@ documents-shaped table + match function that conflicts with the locked
 returned as langchain_core Documents so the orchestration layer stays on
 LangChain abstractions.
 """
+import contextvars
 import logging
 import re
 import unicodedata
 import uuid
+from dataclasses import dataclass
 from difflib import SequenceMatcher
 from datetime import datetime
 
@@ -114,28 +116,125 @@ class ReceiptCheckFailed(Exception):
     receipts could not be checked: never a silent "no receipt found"."""
 
 
+@dataclass
+class JudgeStats:
+    """Cumulative counts of every receipt-judge call outcome."""
+
+    answered: int = 0
+    transient_recovered: int = 0
+    unavailable: int = 0
+
+    def snapshot(self) -> dict[str, int]:
+        return {
+            "answered": self.answered,
+            "transient_recovered": self.transient_recovered,
+            "unavailable": self.unavailable,
+        }
+
+    def reset(self) -> None:
+        self.answered = 0
+        self.transient_recovered = 0
+        self.unavailable = 0
+
+
+JUDGE_STATS = JudgeStats()
+_last_judge_outcome: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "rag_last_judge_outcome", default=None
+)
+
+
+def clear_last_judge_outcome() -> None:
+    _last_judge_outcome.set(None)
+
+
+def last_judge_outcome() -> str | None:
+    return _last_judge_outcome.get()
+
+
+def _record_judge_outcome(outcome: str, *, model: str | None = None, transient_errors: int = 0, n_receipts: int = 0, reason: str | None = None) -> None:
+    _last_judge_outcome.set(outcome)
+    if outcome == "answered":
+        JUDGE_STATS.answered += 1
+        logger.info("rag judge outcome=answered model=%s receipts=%d", model or "unknown", n_receipts)
+    elif outcome == "transient-recovered":
+        JUDGE_STATS.transient_recovered += 1
+        logger.info(
+            "rag judge outcome=transient-recovered model=%s transient_errors=%d receipts=%d",
+            model or "unknown", transient_errors, n_receipts,
+        )
+    else:
+        JUDGE_STATS.unavailable += 1
+        logger.warning(
+            "rag judge outcome=unavailable reason=%s transient_errors=%d receipts=%d",
+            reason or "unknown", transient_errors, n_receipts,
+        )
+
+
 async def judge(query: str, texts: list[str]) -> list[bool]:
     """One model call: does each receipt answer the question? A network error or
     a malformed answer raises ReceiptCheckFailed; QuotaExhausted passes through
     (the WhatsApp layer already says plainly that the AI quota is out)."""
+    from app.ai import gemini
     from app.ai.gemini import QuotaExhausted, generate_json
 
     listing = "\n\n".join(f"Receipt {i + 1}:\n{t}" for i, t in enumerate(texts))
-    try:
-        out = await generate_json(
-            system=_JUDGE_SYSTEM, message=f"Question: {query}\n\n{listing}",
-            response_schema=_JUDGE_SCHEMA, first_model=JUDGE_MODEL,
+    had_retry = False
+    total_transient = 0
+    for attempt in (0, 1):
+        gemini.clear_last_call_meta()
+        try:
+            out = await generate_json(
+                system=_JUDGE_SYSTEM, message=f"Question: {query}\n\n{listing}",
+                response_schema=_JUDGE_SCHEMA, first_model=JUDGE_MODEL,
+            )
+        except QuotaExhausted as exc:
+            meta = gemini.last_call_meta() or {}
+            total_transient += int(meta.get("transient_errors", 0))
+            _record_judge_outcome(
+                "unavailable",
+                transient_errors=total_transient,
+                n_receipts=len(texts),
+                reason="quota_daily" if exc.daily else "quota_transient",
+            )
+            raise
+        except Exception as exc:  # noqa: BLE001 - 503s past the chain, network, bad JSON
+            meta = gemini.last_call_meta() or {}
+            total_transient += int(meta.get("transient_errors", 0))
+            logger.warning("rag judge failed: %s", exc, exc_info=True)
+            _record_judge_outcome(
+                "unavailable",
+                transient_errors=total_transient,
+                n_receipts=len(texts),
+                reason=f"{type(exc).__name__}: {str(exc)[:80]}",
+            )
+            raise ReceiptCheckFailed(str(exc)) from exc
+
+        meta = gemini.last_call_meta() or {}
+        total_transient += int(meta.get("transient_errors", 0))
+        answers = out.get("answers") if isinstance(out, dict) else None
+        if isinstance(answers, list) and len(answers) == len(texts):
+            recovered = had_retry or bool(meta.get("recovered"))
+            _record_judge_outcome(
+                "transient-recovered" if recovered else "answered",
+                model=meta.get("model"),
+                transient_errors=total_transient,
+                n_receipts=len(texts),
+            )
+            return [a is True for a in answers]
+
+        logger.warning("rag judge gave %r for %d receipts (attempt %d)", answers, len(texts), attempt + 1)
+        if attempt == 0:
+            had_retry = True
+            total_transient += 1
+            continue
+        _record_judge_outcome(
+            "unavailable",
+            transient_errors=total_transient,
+            n_receipts=len(texts),
+            reason=f"malformed answer {answers!r}",
         )
-    except QuotaExhausted:
-        raise
-    except Exception as exc:  # noqa: BLE001 - 503s past the chain, network, bad JSON
-        logger.warning("rag judge failed: %s", exc, exc_info=True)
-        raise ReceiptCheckFailed(str(exc)) from exc
-    answers = out.get("answers") if isinstance(out, dict) else None
-    if not isinstance(answers, list) or len(answers) != len(texts):
-        logger.warning("rag judge gave %r for %d receipts", answers, len(texts))
         raise ReceiptCheckFailed(f"malformed answer {answers!r}")
-    return [a is True for a in answers]
+    raise ReceiptCheckFailed("judge exhausted attempts")
 
 
 async def verify(query: str, texts: list[str]) -> list[bool]:
