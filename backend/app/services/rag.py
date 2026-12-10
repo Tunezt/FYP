@@ -23,11 +23,13 @@ from difflib import SequenceMatcher
 from langchain_core.documents import Document
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from app.ai.gemini import embed_text
 from app.ai.periods import business_day
 from app.models import Receipt
 from app.services.rag_query import AmountFilter, DateFilter, ParsedReceiptQuery, parse_receipt_query
+from app.services.receipt_typos import NameVocab, best_matches, match_receipts, typo_score
 
 logger = logging.getLogger("rag")
 
@@ -119,8 +121,9 @@ _JUDGE_SYSTEM = (
     "Total line (not a single line item); when an amount refers to a specific item's price, compare it against that item's line. "
     "Require an exact amount match unless the question says approximate ('sekitar', 'around', '~'). "
     "A different item, material, or variety (e.g. kecap manis vs kecap asin, teh hijau vs teh hitam) is false. "
-    "Distinguish minor keyboard typos in a supplier name (missing/swapped character) from a different supplier name: "
-    "changing a meaningful word or company name to a similar-looking one is false. "
+    "Owners type fast on WhatsApp: an item or supplier word with dropped vowels, a missing, swapped, doubled or "
+    "wrong letter, or words run together still names the receipt's item or supplier when it is plainly a misspelling of it. "
+    "A different real word that only looks similar (another product, a dish, another company name) is false. "
     "Filler words, slang, and politeness do not matter. Answer for every receipt, in order."
 )
 _JUDGE_SCHEMA = {
@@ -198,10 +201,30 @@ def _record_judge_outcome(outcome: str, *, model: str | None = None, transient_e
         )
 
 
-def _annotate_receipt_for_judge(text: str) -> str:
+# Words receipt_to_document_text writes around the names: never a spelling target.
+_RECEIPT_TEXT_WORDS = frozenset(_STOP | {"nota", "pembelian", "catatan", "stok", "dari", "tanggal", "total", "rp"})
+
+
+def _spelling_notes(text: str, words: list[str]) -> list[str]:
+    """Question words missing from the receipt but spelled close to one of its words
+    (receipt_typos): stated plainly so a small model weighs the misspelling instead of
+    reading it as another name. The judge still decides whether it is the same thing."""
+    vocab = NameVocab.from_names(text.splitlines(), _RECEIPT_TEXT_WORDS)
+    notes = []
+    for w in words:
+        if w in vocab.words:
+            continue
+        best = max(vocab.words, key=lambda v: typo_score(w, v), default="")
+        if best and typo_score(w, best) > 0:
+            notes.append(f"question word '{w}' is spelled close to receipt word '{best}'")
+    return notes
+
+
+def _annotate_receipt_for_judge(text: str, words: list[str] | None = None) -> str:
     """Append readable date & formatted total alongside the stored receipt text so small
-    models compare Indonesian DD/MM dates and rupiah totals accurately."""
-    extras: list[str] = []
+    models compare Indonesian DD/MM dates and rupiah totals accurately, plus close
+    spellings of the question's name words."""
+    extras: list[str] = _spelling_notes(text, words or [])
     m_date = re.search(r"\btanggal\s+(\d{4}-\d{2}-\d{2})\b", text)
     if m_date:
         try:
@@ -305,7 +328,10 @@ async def judge(query: str, texts: list[str]) -> list[bool]:
     active = _active_parsed_query.get()
     parsed = active if (active is not None and active.raw == query) else parse_receipt_query(query)
     hints = parsed.format_judge_hints()
-    listing = "\n\n".join(f"Receipt {i + 1}:\n{_annotate_receipt_for_judge(t)}" for i, t in enumerate(texts))
+    name_words = [w for w in parsed.residual_words if w.isalpha() and len(w) >= 3 and w not in _STOP]
+    listing = "\n\n".join(
+        f"Receipt {i + 1}:\n{_annotate_receipt_for_judge(t, name_words)}" for i, t in enumerate(texts)
+    )
     prompt = f"{hints}\nQuestion: {query}\n\n{listing}"
     had_retry = False
     total_transient = 0
@@ -529,6 +555,41 @@ async def _fetch_structured_receipts(
     return both + either
 
 
+TYPO_SCAN_LIMIT = 500  # most recent receipts whose names are scanned for typo matches
+TYPO_CANDIDATES = 8    # name-matched receipts added per question (the judge sees them all)
+NAME_SKIP_WORDS = frozenset(_STOP)  # toko, pt, cv...: words that name no particular supplier or item
+
+
+def _receipt_names(receipt: Receipt) -> list[str]:
+    parsed = receipt.parsed_data or {}
+    names = [str(it.get("name") or "") for it in parsed.get("items") or [] if isinstance(it, dict)]
+    return [receipt.supplier or "", *names]
+
+
+async def _typo_hits(
+    session: AsyncSession,
+    business_id: uuid.UUID,
+    parsed: ParsedReceiptQuery,
+) -> tuple[dict[uuid.UUID, tuple[int, float]], dict[uuid.UUID, Receipt]]:
+    """Receipts whose supplier or item names match a question word exactly or as a typo
+    (receipt_typos). The vocabulary is read from this business's receipts now, so a
+    newly photographed supplier is matchable at once. Candidates only: verify() decides."""
+    words = [w for w in parsed.residual_words if w.isalpha() and w not in _STOP]
+    if not words:
+        return {}, {}
+    rows = (
+        await session.execute(
+            select(Receipt).options(defer(Receipt.embedding))  # names only: skip the vector
+            .where(Receipt.business_id == business_id)
+            .order_by(Receipt.occurred_at.desc().nullslast())
+            .limit(TYPO_SCAN_LIMIT)
+        )
+    ).all()
+    receipts = {row[0].id: row[0] for row in rows}
+    vocabs = {rid: NameVocab.from_names(_receipt_names(r), NAME_SKIP_WORDS) for rid, r in receipts.items()}
+    return match_receipts(words, vocabs), receipts
+
+
 def _word_overlap(text: str, words: tuple[str, ...]) -> int:
     if not words:
         return 0
@@ -601,6 +662,15 @@ async def search_receipts(
             if r.id not in by_id:
                 by_id[r.id] = (r, None, receipt_to_document_text(r))
 
+    # Name match (rag-fix-4): receipts whose item/supplier names the question spells, even
+    # misspelt. A short typo question ("struk <item>?") can land just past the vector cut-off;
+    # these candidates still go through verify(), so a word close to nothing real adds nothing.
+    lex_hits, lex_receipts = await _typo_hits(session, business_id, parsed)
+    for rid in best_matches(lex_hits)[:TYPO_CANDIDATES]:
+        if rid not in by_id:
+            r = lex_receipts[rid]
+            by_id[rid] = (r, None, receipt_to_document_text(r))
+
     candidates = list(by_id.values())
 
     # Prune candidates that contradict an explicit, non-approximate calendar date constraint.
@@ -623,23 +693,24 @@ async def search_receipts(
     if not candidates:
         return []
 
-    # Rank structured matches ahead of vector-only neighbours so hit@1 picks the date/amount match first.
-    if parsed.has_date_or_amount:
-        def _rank_key(item: tuple[Receipt, float | None, str]):
-            r, dist, text = item
-            s_score = 0
-            if parsed.dates and _matches_dates(r, parsed.dates, tz_name):
-                s_score += 2
-            if parsed.amounts and _matches_total_amounts(r, parsed.amounts):
-                s_score += 2
-            elif parsed.amounts and _matches_any_amount(r, parsed.amounts):
-                s_score += 1
-            w_hits = _word_overlap(text, parsed.residual_words)
-            dist_val = dist if dist is not None else cutoff
-            return (-s_score, -w_hits, dist_val)
+    # Rank structured matches ahead of vector-only neighbours so hit@1 picks the date/amount match
+    # first, then the receipts that name more of the question's words (typos included).
+    def _rank_key(item: tuple[Receipt, float | None, str]):
+        r, dist, text = item
+        s_score = 0
+        if parsed.dates and _matches_dates(r, parsed.dates, tz_name):
+            s_score += 2
+        if parsed.amounts and _matches_total_amounts(r, parsed.amounts):
+            s_score += 2
+        elif parsed.amounts and _matches_any_amount(r, parsed.amounts):
+            s_score += 1
+        lex_n, lex_score = lex_hits.get(r.id, (0, 0.0))
+        w_hits = max(_word_overlap(text, parsed.residual_words), lex_n)
+        dist_val = dist if dist is not None else cutoff
+        return (-s_score, -w_hits, -lex_score, dist_val)
 
-        candidates.sort(key=_rank_key)
-        candidates = candidates[: max(k, 8)]
+    candidates.sort(key=_rank_key)
+    candidates = candidates[: max(k, 8)]
 
     keep = await verify(
         query,

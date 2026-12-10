@@ -3386,3 +3386,19 @@ Entries below follow roadmap §6. One task per commit, `[<task-id>] <description
 - Result: **14/15 (93%) right-first**, **1/15 real miss with the API working**, **0/15 missed because the free API was unavailable**, **0/15 false matches** (20 judge calls = 0.67/q; `direct=10`, `answered=19`, `transient-recovered=1` after a live 503 on `gemini-3.5-flash-lite`, `unavailable=0`).
 - The miss: `"struk krimr?"` (misspelt `krimer`, no supplier/date/amount). Its meaning-search distance to the right receipt was 0.453 vs the 0.45 cut-off, so no candidate reached the word check or judge. Not fixed: the set is spent.
 **Deviation:** none. **Next:** push is the owner's call.
+
+
+
+### [rag-fix-4-1] Typo-tolerant receipt search (misspelt item and supplier names)
+**Date:** 2026-12-10
+**Status:** done
+**Changed:** backend/app/services/receipt_typos.py (new), backend/app/services/rag.py, backend/app/eval/typo_synth.py (new), backend/tests/test_receipt_typos.py (new), backend/tests/test_rag_cutoff.py (mock fixture only), backend/app/whatsapp/receipts.py, backend/tests/test_whatsapp_receipt.py, docs/evaluation.md
+**Gates:** pytest 1156 passed, 0 failed, 0 skipped (was 1130; re-run after the last code change); alembic up / down -1 / up ok; seed ok; frontend npm run build ok.
+**Notes:**
+- Name match at query time against the words of the business's 500 most recent receipts (no hard-coded list): squeezed doubles, dropped vowels, 1 edit (2 from 8 letters, adjacent swap = 1), run-together names; 4-letter names only swap / extra letter / dropped vowel / neighbour key; words under 3 letters exact only. Up to 8 best name-matched receipts join the candidates; every candidate still goes through the word check and the judge.
+- Judge prompt: general typo sentence (no examples) and a neutral "question word 'x' is spelled close to receipt word 'y'" line per receipt.
+- Synthetic set (`python -m app.eval.typo_synth`, thresholds picked here only): 892/942 typos found (95%); near-miss: 0/65 other real words, 2/82 chat words, 0/111 3-edit mutations, 0/60 random strings. Real judge check (13 calls): 8/8 typos accepted, 5/5 look-alikes rejected. Dev benchmark: see docs/evaluation.md "Typo tolerance (rag-fix-4)".
+- `test_rag_cutoff.py`: the mock now returns the same stored receipt on every query, as a real DB does (it built a new receipt id per call, which the new vocabulary query exposed). Assertions unchanged.
+- Click-test (local `scripts/wa-sim.py` copy pointed at this worktree, sends captured, real free-tier calls) found that a bare `struk <word>?` was caught by the customer receipt-code lookup ("Struk dengan kode itu tidak ditemukan") before receipt search. `receipt_code_in` now treats only a token with a digit or a dash as a code (every real code has both; "STRUK 001" / "STRUK ZZZZ9999" still get "tidak ditemukan"). After the fix: a misspelt item, an item with a doubled letter, and a misspelt supplier each came back with the right receipt; an item never bought was answered as not recorded. Not simulated: sending and confirming a receipt photo (the simulator takes text only; covered by existing tests).
+- No word from a scored question set (questions.py, rag_heldout1-4) is in the matcher, prompts or tests. A separate non-maker subagent read the diff: no held-out question wording in code, prompts or tests (`krimr` nowhere); no WhatsApp reply text changed. Its findings fixed here: an extra letter at the end of a 4-letter name (gula/gulai, susu/susun) no longer matches; the judge spelling line ignores the receipt text's own words (nota, tanggal, total); the vocabulary query skips the embedding column. Left as known: a few CHAT_WORDS (near-miss examples only) also occur in seen questions; ranking now always cuts to max(k, 8).
+**Deviation:** none. **Next:** Held-out 5 (sealed, separate worker) scores this commit once; push is the owner's call.

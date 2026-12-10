@@ -124,6 +124,7 @@ def test_the_message_is_recognised_however_it_is_typed():
     assert receipt_code_in("STRUK 8b6a1a66-g8wb8u8nuw") == "8b6a1a66-g8wb8u8nuw"
     assert receipt_code_in("  struk   8B6A1A66-G8WB8U8NUW ") == "8B6A1A66-G8WB8U8NUW"
     assert receipt_code_in("struk kopi saya mana") is None
+    assert receipt_code_in("struk mtcha?") is None  # rag-fix-4: an item name, even misspelt, is not a code
     assert receipt_code_in("halo") is None
 
 

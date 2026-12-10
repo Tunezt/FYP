@@ -51,8 +51,12 @@ TOO_MANY = (
 
 
 def receipt_code_in(text: str | None) -> str | None:
+    """A code always has digits and a dash; a plain word ("struk matcha?") is the
+    owner asking for a purchase receipt by item or supplier, not a code."""
     match = STRUK_RE.match(text or "")
-    return match.group(1) if match else None
+    if not match or not re.search(r"[\d-]", match.group(1)):
+        return None
+    return match.group(1)
 
 
 def _allowed(sender: str, now: float | None = None) -> bool:

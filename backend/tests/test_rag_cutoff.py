@@ -47,7 +47,9 @@ async def test_a_close_receipt_without_the_asked_word_is_not_cited():
     judge = AsyncMock(return_value=[False])
     with patch("app.services.rag.embed_text", new=AsyncMock(return_value=[0.0] * 768)),             patch("app.services.rag.judge", new=judge):
         session = MagicMock()
-        session.execute = AsyncMock(return_value=SimpleNamespace(all=lambda: [(_receipt("Dairy Fresh"), 0.20)]))
+        # one stored receipt: every query returns the same row, as a real DB would
+        rows = [(_receipt("Dairy Fresh"), 0.20)]
+        session.execute = AsyncMock(return_value=SimpleNamespace(all=lambda: rows))
         assert await rag.search_receipts(session, uuid.uuid4(), "pernah beli ikan salmon?") == []
         assert judge.await_count == 1
         # a word match is accepted at once, without asking the judge

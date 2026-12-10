@@ -1017,3 +1017,48 @@ gemini gemini-3.5-flash-lite: 503, trying the next model
 ```
 
 </details>
+
+
+## Typo tolerance (rag-fix-4) - 2026-12-10
+
+Why: Held-out 4's one real miss was a bare, misspelt item word with no supplier, date or amount: its meaning-search distance landed just past the 0.45 cut-off, so no candidate reached the word check or the judge. Fixing that one word would be fitting a spent set; the fix targets the class (misspelt item and supplier names).
+
+What changed (`backend/app/services/receipt_typos.py`, wired in `rag.search_receipts`):
+
+- **Name match at query time.** The words of the business's 500 most recent receipts (supplier + item names, plus run-together pairs for names typed without a space) are read from the DB on every question; nothing is a hard-coded list. A question word matches a receipt word when it is the same word, the same word with doubled letters squeezed, the word with vowels dropped (same first letter, letters in order, consonants kept), or within 1 edit (2 for words of 8+ letters; an adjacent swap counts as 1). Four-letter names accept only a swap, an extra letter inside the word, a dropped vowel or a neighbouring key, because one dropped or changed consonant there usually lands on another real word. Words under 3 letters, and 3-letter names, match exactly only. A question word that is itself a word in some receipt never fuzzy-matches another name.
+- **Candidates only.** Up to 8 receipts that match the most question words join the vector and date/amount candidates before the usual pruning and ranking. Every candidate still goes through `verify()`: the old strict word check, then the judge. A word close to nothing real adds no candidate and costs no judge call.
+- **Judge.** The prompt now says plainly that dropped vowels, a missing, swapped, doubled or wrong letter, or run-together words still name the receipt's item or supplier, while a different real word that only looks similar is false (no examples). Each receipt shown to the judge carries a neutral line when a question word is missing from it but spelled close to one of its words (`question word 'x' is spelled close to receipt word 'y'`); the judge still decides.
+
+### Synthetic typo set (no API, `python -m app.eval.typo_synth`)
+
+Thresholds were picked on this generator only, never on a scored set. It misspells every word of the 17 seeded receipts and the 10 benchmark receipts (receipt names only, never question text) and measures the name matcher. Seed 7 (seeds 1-3 within 1 point):
+
+| typo kind | found |
+|---|---|
+| drop a vowel / drop all vowels | 92/92, 35/35 |
+| swap two letters, double a letter, wrong letter (neighbour key), extra letter | 132/132 each |
+| drop a letter | 117/132 (89%: consonant drops on 4-letter names are left out on purpose) |
+| wrong first letter | 91/126 (72%: kept strict, a first-letter slip on a short word is often another word) |
+| two slips (8+ letters), no space | 6/6, 23/23 |
+| **all typos** | **892/942 (95%)** |
+
+| near-miss kind (should bring back nothing) | brings back a receipt |
+|---|---|
+| other real product / supplier words in no receipt | 0/65 |
+| everyday chat words (greetings, weekdays, slang) | 2/82 (agen, selasa) |
+| a receipt word with 3 random edits | 0/111 |
+| random letter strings | 0/60 |
+
+A near-miss that brings back a receipt is extra work for the judge, not an answer. Matching 500 receipts takes about 18 ms per question.
+
+### Real judge check (free tier, `gemini-3.5-flash-lite`, 13 calls)
+
+Generated typos of benchmark receipt names in bare and sentence questions ("struk <typo>?", "nota <typo>", "ada bon <typo> ga"): 8/8 accepted with the spelling line (7/8 before it was added). Look-alike real words the matcher lets through or that share a word: 5/5 rejected (agen vs aren, selasa vs selada on a Wednesday receipt, madu vs maju, gula batu vs gula pasir, "dari agen gula" vs an aren receipt).
+
+### Dev benchmark regression check (22 seen questions, `python -m app.eval.rag --no-append`)
+
+9/10 right-first, 0/10 API-unavailable, **0/12 false matches**. The one miss, `kapan terakhir beli susu uht`, returned nothing in that run; asked directly with the same receipts the judge accepted the latest UHT receipt twice, so it reads as flash-lite variance on "terakhir" (latest), not the name match (both of its words match receipts exactly). A second full run gave the same split and the same miss. Run alone on the same real path (10 receipts inserted, real embeddings and judge), the question came back right-first (r4); the judge saw r4 and r1 as candidates both times, so the miss is the judge answering no on exact words in the full run, not a missing candidate. Unexplained; not tuned on (seen set). Whether the pre-change code misses it in a full run too was not measured.
+
+WhatsApp path: a bare `struk <word>?` used to be caught by the customer receipt-code lookup before receipt search; a token with no digit and no dash is no longer read as a code (`app/whatsapp/receipts.py`).
+
+Unit tests: `backend/tests/test_receipt_typos.py` (generated typos over 3 seeds, every typo kind on names made up for the test, no-space names, short-word rules, and `search_receipts` with the API mocked: a misspelt name past the cut-off is returned when the judge says yes and not when it says no; a word close to nothing returns nothing with 0 judge calls). No word from a scored question set appears in the matcher, prompts or tests. Held-out 5 (sealed, separate worker) scores this code once.
