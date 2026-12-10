@@ -1062,3 +1062,112 @@ Generated typos of benchmark receipt names in bare and sentence questions ("stru
 WhatsApp path: a bare `struk <word>?` used to be caught by the customer receipt-code lookup before receipt search; a token with no digit and no dash is no longer read as a code (`app/whatsapp/receipts.py`).
 
 Unit tests: `backend/tests/test_receipt_typos.py` (generated typos over 3 seeds, every typo kind on names made up for the test, no-space names, short-word rules, and `search_receipts` with the API mocked: a misspelt name past the cut-off is returned when the judge says yes and not when it says no; a word close to nothing returns nothing with 0 judge calls). No word from a scored question set appears in the matcher, prompts or tests. Held-out 5 (sealed, separate worker) scores this code once.
+
+## Held-out 5: final code, blind (4e63a24) - 2026-12-10
+
+Why: the typo change `[rag-fix-4-1]` was built after Held-out 4's one miss (`"struk krimr?"`), so Held-out 4 is spent for this code. Held-out 5 is the only blind number for the final code.
+
+A fifth blind set (`backend/app/eval/rag_heldout5.py`, 15 answerable + 15 unanswerable questions over the same 10 benchmark receipts, sha256 `fdb5114dbdc039c8...`, checked before the run) was written for typos and look-alike words by someone who did not read the search code or sets 3 and 4, and was kept sealed outside the repo; the code's builder was told never to open it. It was copied in on commit `4e63a24` with a clean tree and scored **once** by a worker who wrote neither the code nor the questions: 2026-12-10 13:27-13:29 WITA (05:27-05:29 UTC), with the free-tier Gemini key and `gemini-3.5-flash-lite` first. Nothing in code, thresholds or prompts was changed before or after the run. Outbound WhatsApp sends were blocked in the run process (0 attempts); the eval calls only `search_receipts`, so the bot sent no reply text.
+
+**One aborted start, disclosed:** the first start (05:24:56 UTC) died after 69 s because the shared local Postgres crashed (`server process ... was terminated by exception 0xC0000142`, a Windows process-start failure, then `database system is shut down`). The harness prints only at the end, so that start produced no score and no per-question result. Postgres was restarted and the run started again from scratch at 05:27:03 UTC. That second start is the one scored run below; no score was seen before it.
+
+Before the run, the scorer read the set's 3 judgment calls (from the set README) and fixed how to read them:
+
+- **#20 `Toko Sinar Raya, toko yg baru` and #23 `Daily Fresh yg kirim roti tawar` (near-supplier names):** the owner says it is a different shop (#20) or names bread, which nobody sold (#23). Returning Sinar Jaya or Dairy Fresh would be a silent correction to the wrong shop, so any receipt counts as a false match. Read: agree with the set.
+- **#22 `cari nota whipping krim` (krim vs krimer):** whipping cream and coffee creamer are different products, and "whipping" pins it. Read: no receipt is the right answer; report it both ways.
+- **#28 `telor dr pasar induk` and #29 `gula aren bulan november` (real item, wrong supplier or month):** the owner asks for a receipt that does not exist. Returning the Maju Makmur egg receipt or the October palm sugar receipt would show the wrong document as if it matched. Read: agree, any receipt counts as a false match.
+
+### 4-way split (Held-out 5, untouched blind set, final code)
+
+| outcome | count | rate |
+|---|---|---|
+| right-first (hit@1, answerable) | **15 / 15** | **100%** |
+| real misses with the API working (answerable) | **0 / 15** | **0%** |
+| missed because free API unavailable (answerable) | **0 / 15** | **0%** |
+| false matches (unanswerable) | **0 / 15** | **0%** |
+
+| metric | Held-out 5 (blind) |
+|---|---|
+| hit@1 (all answerable) | **100%** (15 / 15) |
+| recall | **100%** |
+| precision of returned results | **100%** |
+| MRR | **1.00** |
+| false match on unanswerable | **0%** (0 / 15; 0 API unavailable) |
+| judge calls / question | 0.80 (24 / 30: direct=6, answered=24, transient-recovered=0, unavailable=0) |
+
+#22 read the other way (an owner could mean creamer, so r5 is the wanted receipt): 15 / 16 right-first, 1 real miss, 0 / 14 false matches. The search returned nothing for it, so under neither reading did it show a wrong receipt.
+
+What happened during the run (measured):
+
+- **All 11 misspelt answerable questions came back right-first**, including the 4 bare ones (`robsuta`, `nota mentga`, `bon krimmer dong`, `kemsan prima`), a swapped supplier name (`Diary Fresh`), run-together words (`gulapasir 10kg`), a colloquial spelling (`seladah`) and English with a wrong letter (`palm suger`). This is the class Held-out 4 missed (`"struk krimr?"`).
+- **Every look-alike was rejected (0 / 15 false matches):** words one or two letters from a real item (`kue sus` vs susu, `gulali` vs gula, `selasih` vs selada, `kacang mente` vs mentega, `gelatin` vs gelas, `whipping krim` vs krimer), near-supplier names (`Sinar Raya`, `Daily Fresh`), a real item at the wrong supplier (`telor dr pasar induk`), a real item in the wrong month (`gula aren bulan november`), a real supplier with an item it never sold (`Kemasan Prima sendok plastik`), and `kemarin`.
+- **6 questions resolved directly with 0 judge calls** (`robsuta`, `bon krimmer dong`, `kemsan prima`, `Kopi Nusanatra tgl 26 okt`, `struk yg 580 rebu`, `bon tanggal 2 oktober`); `580 rebu` picked r3 (Rp580.000) over the near total r4 (Rp581.000). The other 24 questions went through the judge and the free tier answered every call: no 503, no retry, no quota error.
+- **Word-leak check (scorer, after the run):** each misspelt or look-alike word of the set was searched in `backend/`, `frontend/` and `docs/` (outside the set file). None appears, except `telor` (everyday spelling of telur), which sits only in the older seen sets 1 and 2, one older test sentence and a frontend item-category list. It is not in the matcher, the prompts or the typo tests.
+- **Honest limits:** 15 + 15 questions over 10 synthetic receipts is small. With 15 / 15 the 95% Wilson interval for right-first is about 80-100%, and 0 / 15 false matches bounds the false-match rate at about 0-20%. This run was at 13:27 WITA, a daytime hour, and the free tier answered every call. On a day when the free quota is used up on every fallback model, judge questions fall into "missed because free API unavailable" with the "belum bisa kucek nota sekarang" reply, never a false match. The open dev question from rag-fix-4 (`kapan terakhir beli susu uht`, a judge "no" on exact words in full runs) was not in this set and stays open.
+
+Non-maker read (the scoring worker did not write the code or the questions):
+- Changed after the run: nothing in code, thresholds, prompts or the set. `git status` after the run showed only the copied set file and the two uncommitted handoff notes; this section is the only other change.
+- Is the 4-way split honest: yes. All 30 rows are listed below with what search returned. The aborted start is disclosed above, and it was a database crash, not a quota retry. No API-unavailable row exists to hide a miss behind, and #22 is reported both ways.
+- Bot reply text: none was produced in this run (retrieval-only eval, sends blocked, 0 attempts), so there is no reply text to judge for an AI-made look.
+
+<details><summary>Raw run (Held-out 5, scored once)</summary>
+
+### M9-T7 RAG run, app.eval.rag_heldout5 - 2026-12-10 05:29 UTC
+
+Embedding model: gemini-embedding-001; classifier model: not called (retrieval only). 10 receipts, 15 answerable + 15 unanswerable questions, top-5, distance cut-off 0.45, hybrid structured date/amount lookup + word match + judge (gemini-3.5-flash-lite first): 24 judge calls (0.80/question; direct=6, answered=24, transient-recovered=0, unavailable=0).
+
+#### 4-way split
+
+| outcome | count | rate |
+|---|---|---|
+| right-first (hit@1, answerable) | 15 / 15 | 100% |
+| missed with judge answering (real misses, answerable) | 0 / 15 | 0% |
+| missed because free API unavailable (answerable) | 0 / 15 | 0% |
+| false matches (unanswerable) | 0 / 15 | 0% |
+
+| metric | value |
+|---|---|
+| hit@1 (all answerable) | 100% (15 / 15) |
+| hit@1 (when API answered) | 100% (15 / 15) |
+| recall | 100% |
+| precision of returned results | 100% |
+| MRR | 1.00 |
+| false match on unanswerable (all) | 0% (0 / 15) |
+| false match on unanswerable (when API answered) | 0% (0 / 15; 0 unavailable) |
+
+| question | relevant | returned (best first) | outcome | routed to | judge |
+|---|---|---|---|---|---|
+| robsuta | r2 | r2 | right-first | - | direct |
+| nota mentga | r8 | r8 | right-first | - | answered |
+| bon krimmer dong | r5 | r5 | right-first | - | direct |
+| kemsan prima | r9 | r9 | right-first | - | direct |
+| tolong cariin nota tepung trigu yg 25 kilo | r3 | r3 | right-first | - | answered |
+| ada bon gula arren ga? yg di sinar jaya | r4 | r4 | right-first | - | answered |
+| nota seladah sm tomat ada? | r7 | r7 | right-first | - | answered |
+| Diary Fresh yg ada kejunya, struknya mana | r10 | r10 | right-first | - | answered |
+| gulapasir 10kg bonnya mana ya | r1 | r1 | right-first | - | answered |
+| Kopi Nusanatra tgl 26 okt, ada notanya? | r6 | r6 | right-first | - | direct |
+| pls find the palm suger receipt | r4 | r4 | right-first | - | answered |
+| struk yg 580 rebu | r3 | r3 | right-first | - | direct |
+| whats the receipt that came to Rp740.000? | r5 | r5 | right-first | - | answered |
+| bon tanggal 2 oktober ada? | r1 | r1 | right-first | - | direct |
+| Nusantara yg 1150rb itu, kirim lagi bonnya | r2 | r2 | right-first | - | answered |
+| ada nota beli kue sus ga | none | none | correct-reject | - | answered |
+| nota gulali buat topping ada? | none | none | correct-reject | - | answered |
+| selasih | none | none | correct-reject | - | answered |
+| bon kacang mente 1 kilo dong | none | none | correct-reject | - | answered |
+| nota gula dari Toko Sinar Raya, toko yg baru itu | none | none | correct-reject | - | answered |
+| gelatin powder buat puding, ada bonnya? | none | none | correct-reject | - | answered |
+| cari nota whipping krim | none | none | correct-reject | - | answered |
+| nota Daily Fresh yg kirim roti tawar | none | none | correct-reject | - | answered |
+| coklat bubk | none | none | correct-reject | - | answered |
+| nota sirop karamel yg buat latte | none | none | correct-reject | - | answered |
+| bon kopi kemarin ada? | none | none | correct-reject | - | answered |
+| Kemasan Prima sendok plastik 5 pak, notanya ada? | none | none | correct-reject | - | answered |
+| nota telor dr pasar induk | none | none | correct-reject | - | answered |
+| nota gula aren bulan november | none | none | correct-reject | - | answered |
+| got any receipt for frozen fries? | none | none | correct-reject | - | answered |
+
+Run log (stderr): empty apart from the runner's own line `outbound WhatsApp send attempts: 0`.
+
+</details>

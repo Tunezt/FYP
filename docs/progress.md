@@ -3402,3 +3402,16 @@ Entries below follow roadmap §6. One task per commit, `[<task-id>] <description
 - Click-test (local `scripts/wa-sim.py` copy pointed at this worktree, sends captured, real free-tier calls) found that a bare `struk <word>?` was caught by the customer receipt-code lookup ("Struk dengan kode itu tidak ditemukan") before receipt search. `receipt_code_in` now treats only a token with a digit or a dash as a code (every real code has both; "STRUK 001" / "STRUK ZZZZ9999" still get "tidak ditemukan"). After the fix: a misspelt item, an item with a doubled letter, and a misspelt supplier each came back with the right receipt; an item never bought was answered as not recorded. Not simulated: sending and confirming a receipt photo (the simulator takes text only; covered by existing tests).
 - No word from a scored question set (questions.py, rag_heldout1-4) is in the matcher, prompts or tests. A separate non-maker subagent read the diff: no held-out question wording in code, prompts or tests (`krimr` nowhere); no WhatsApp reply text changed. Its findings fixed here: an extra letter at the end of a 4-letter name (gula/gulai, susu/susun) no longer matches; the judge spelling line ignores the receipt text's own words (nota, tanggal, total); the vocabulary query skips the embedding column. Left as known: a few CHAT_WORDS (near-miss examples only) also occur in seen questions; ranking now always cuts to max(k, 8).
 **Deviation:** none. **Next:** Held-out 5 (sealed, separate worker) scores this commit once; push is the owner's call.
+
+
+
+### [rag-fix-4-2] Score blind Held-out 5 once on final code
+**Date:** 2026-12-10
+**Status:** done
+**Changed:** backend/app/eval/rag_heldout5.py (new, copied unchanged from the sealed set, sha256 `fdb5114dbdc039c8...`), docs/evaluation.md
+**Gates:** pytest 1156 passed, 0 failed, 0 skipped (run once after the eval). No code, migration, seed or frontend change in this commit, so alembic, seed and `npm run build` were not re-run (unchanged since `4e63a24`, where all were green).
+**Notes:**
+- Scored once on `4e63a24` by a worker who wrote neither the code nor the questions, 2026-12-10 13:27-13:29 WITA, real free-tier key loaded into the process only, outbound WhatsApp sends blocked (0 attempts).
+- Result: **15/15 (100%) right-first**, **0/15 real misses**, **0/15 missed because the free API was unavailable**, **0/15 false matches** (24 judge calls = 0.80/q; `direct=6`, `answered=24`, `transient-recovered=0`, `unavailable=0`). Judgment call #22 (whipping krim vs krimer) read the other way: 15/16 right-first, 0/14 false matches.
+- One aborted start before the scored run: the shared local Postgres crashed (Windows 0xC0000142) 69 s in, before the harness printed anything. Postgres restarted, run started from scratch; no score was seen before the scored run. Disclosed in docs/evaluation.md.
+**Deviation:** none. **Next:** push is the owner's call.
