@@ -7,22 +7,30 @@ import { api, ApiError } from "@/lib/api";
 import { formatRupiah } from "@/lib/format";
 import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
 import { Figure, SlideIndicator } from "@/components/motion";
-import { BrandMark } from "@/components/ui";
 import { useSectionSpy } from "@/components/SectionIndex";
-import { ProductPicker } from "@/components/ProductPicker";
 import { IconCheck, IconChevronLeft, IconChevronRight, IconClose, IconNote, IconPlus, IconSearch } from "@/components/icons";
 import { IconMinus, IconTrash } from "./menuIcons";
+import { MenuItemSheet } from "./MenuItemSheet";
+import {
+  MenuBrand,
+  lineKey,
+  linePrice,
+  lineSelection,
+  type CartLine,
+  type Menu,
+  type MenuItem,
+  type OrderType,
+  type Quote,
+  type SavedLine,
+  type Ticket,
+} from "./menuTypes";
 import {
   displayName,
   freshSelection,
-  identityKey,
   isQuickAdd,
   selectedModifiers,
   selectedVariant,
-  type Modifier,
-  type ModifierGroup,
   type Selection,
-  type Variant,
 } from "@/lib/choices";
 import { groupByCategory, newRef, taxLineLabel } from "@/lib/pos";
 
@@ -35,57 +43,6 @@ import { groupByCategory, newRef, taxLineLabel } from "@/lib/pos";
 // page says only what is known: waiting for the cashier, sent, paid. The order
 // is kept by the server; the phone keeps only its id and its private key.
 
-type MenuItem = {
-  id: string;
-  name: string;
-  unit: string;
-  sell_price: string;
-  available: boolean;
-  made_to_order: boolean;
-  menu_category?: string | null; // till-10: the section it is listed under
-  variants: Variant[];
-  modifier_groups: ModifierGroup[];
-};
-type Menu = { business_name: string; language_preference?: string; items: MenuItem[] };
-type CartLine = { uid: string; item: MenuItem; variant: Variant | null; modifiers: Modifier[]; qty: number; notes: string };
-type SavedLine = { item_id: string; variant_id: string | null; modifier_ids: string[]; qty: number; notes: string };
-type Quote = { subtotal: string; service_charge: string; tax_total: string; tax_inclusive: boolean; tax_label?: string; tax_rate?: string; rounding: string; total: string };
-type Ticket = {
-  id: string;
-  code: string;
-  status: "open" | "completed" | "voided" | "refunded";
-  order_type: string;
-  table_label: string | null;
-  guest_name: string | null;
-  note: string | null;
-  placed_at: string;
-  lines: { name: string; modifiers: string[]; quantity: string; unit_price: string; line_total: string; notes: string | null; mine: boolean; sent: boolean }[];
-  subtotal: string;
-  service_charge: string;
-  tax_total: string;
-  rounding: string;
-  total: string;
-  is_estimate: boolean;
-  kitchen_state: "new" | "preparing" | "ready" | "done" | null;
-  access_key: string | null;
-  revised: boolean;
-  order_no: string | null;
-  batch_no: number;
-  stage: "waiting" | "sent" | "pay" | "paid" | "cancelled";
-  can_add: boolean;
-};
-type OrderType = "dine_in" | "takeaway";
-
-const lineKey = (l: CartLine) => identityKey(l.item.id, l.variant?.id ?? null, l.modifiers.map((m) => m.id), l.notes);
-const linePrice = (l: CartLine) => Number(l.variant?.sell_price ?? l.item.sell_price) + l.modifiers.reduce((s, m) => s + Number(m.price_delta), 0);
-const lineSelection = (l: CartLine): Selection => {
-  const chosen: Record<string, string[]> = {};
-  for (const g of l.item.modifier_groups) {
-    const ids = l.modifiers.filter((m) => g.modifiers.some((x) => x.id === m.id)).map((m) => m.id);
-    if (ids.length) chosen[g.id] = ids;
-  }
-  return { variantId: l.variant?.id ?? null, chosen, qty: l.qty, notes: l.notes };
-};
 let lineSeq = 0;
 
 function store<T>(key: string, value: T | null) {
@@ -118,7 +75,13 @@ export default function MenuPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [search, setSearch] = useState("");
-  const [picker, setPicker] = useState<{ item: MenuItem; editUid: string | null; initial: Selection } | null>(null);
+  const [picker, setPicker] = useState<{ seq: number; item: MenuItem; editUid: string | null; initial: Selection } | null>(null);
+  const pickerSeq = useRef(0);
+  const lastPicker = useRef<{ seq: number; item: MenuItem; editUid: string | null; initial: Selection } | null>(null);
+  if (picker) lastPicker.current = picker;
+  function openPicker(item: MenuItem, editUid: string | null, initial: Selection) {
+    setPicker({ seq: ++pickerSeq.current, item, editUid, initial });
+  }
   const [checkout, setCheckout] = useState(false);
   const [orderType, setOrderType] = useState<OrderType>("dine_in");
   const [table, setTable] = useState("");
@@ -451,15 +414,7 @@ export default function MenuPage() {
       <header className="pb-2.5 pt-6">
         <h1 className="flex min-h-[34px] items-center" aria-label={menu?.business_name ?? undefined}>
           {menu ? (
-            <BrandMark
-              name={menu.business_name}
-              size="md"
-              className={
-                menu.business_name.trim().toLowerCase() === "poernama"
-                  ? "!w-[154px] text-[color:var(--ink)]"
-                  : "max-w-full text-[26px] text-[color:var(--ink)]"
-              }
-            />
+            <MenuBrand name={menu.business_name} />
           ) : (
             <span className="sr-only"> </span>
           )}
@@ -644,7 +599,7 @@ export default function MenuPage() {
                       <li key={item.id} className={`flex min-h-[4.5rem] items-center gap-3 pr-3 ${i > 0 ? "hairline-t" : ""}`}>
                         <button
                           type="button"
-                          onClick={() => setPicker({ item, editUid: singleLine.uid, initial: lineSelection(singleLine) })}
+                          onClick={() => openPicker(item, singleLine.uid, lineSelection(singleLine))}
                           className="min-w-0 flex-1 py-3.5 pl-4 pr-1 text-left transition-colors hover:bg-[color:var(--row-hover)] active:bg-[color:var(--row-press)]"
                         >
                           {textBlock}
@@ -696,7 +651,7 @@ export default function MenuPage() {
                         onClick={() =>
                           quick
                             ? putLine(item, freshSelection(item), null)
-                            : setPicker({ item, editUid: null, initial: freshSelection(item) })
+                            : openPicker(item, null, freshSelection(item))
                         }
                         className="flex min-h-[4.5rem] w-full items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-[color:var(--row-hover)] active:bg-[color:var(--row-press)] disabled:cursor-not-allowed"
                       >
@@ -761,18 +716,19 @@ export default function MenuPage() {
         </div>
       )}
 
-      {picker && (
-        <ProductPicker
-          key={`${picker.item.id}:${picker.editUid ?? "new"}`}
-          product={picker.item}
-          initial={picker.initial}
-          editing={picker.editUid !== null}
+      {lastPicker.current && (
+        <MenuItemSheet
+          open={picker !== null}
+          sessionKey={`${lastPicker.current.seq}:${lastPicker.current.item.id}:${lastPicker.current.editUid ?? "new"}`}
+          product={lastPicker.current.item}
+          initial={lastPicker.current.initial}
+          editing={lastPicker.current.editUid !== null}
           onSubmit={(sel) => {
-            putLine(picker.item, sel, picker.editUid);
+            if (picker) putLine(picker.item, sel, picker.editUid);
             setPicker(null);
           }}
           onRemove={() => {
-            if (picker.editUid) changeQty(picker.editUid, -999);
+            if (picker?.editUid) changeQty(picker.editUid, -999);
             setPicker(null);
           }}
           onClose={() => setPicker(null)}
@@ -795,7 +751,7 @@ export default function MenuPage() {
                 <ul className="hairline-t">
                   {cart.map((l) => (
                     <li key={l.uid} className="hairline-b flex items-start gap-3 py-3">
-                      <button onClick={() => setPicker({ item: l.item, editUid: l.uid, initial: lineSelection(l) })} className="min-w-0 flex-1 text-left">
+                      <button onClick={() => openPicker(l.item, l.uid, lineSelection(l))} className="min-w-0 flex-1 text-left">
                         <p className="text-[15px] font-semibold leading-snug">{displayName(l.item, l.variant)}</p>
                         {l.modifiers.length > 0 && <p className="ink-soft text-[13px]">{l.modifiers.map((m) => m.name).join(", ")}</p>}
                         {l.notes && (
