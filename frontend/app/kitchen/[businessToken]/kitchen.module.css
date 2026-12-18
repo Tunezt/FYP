@@ -1,0 +1,226 @@
+/* Scoped styles for /kitchen/[businessToken].
+ * Reads exclusively from Poernama's "Porcelain & ink" tokens in globals.css
+ * (under data-theme="pos-light") so no raw colour values exist here and zero
+ * shared stylesheets are modified. */
+
+.doorShell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+.doorTop {
+  height: 4rem;
+  padding-inline: 1.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--shell-bg);
+  color: var(--shell-ink);
+}
+
+.doorBrand {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.shellDivider {
+  width: 1px;
+  height: 1.375rem;
+  background: var(--shell-divider);
+  flex-shrink: 0;
+}
+
+.stationTag {
+  display: inline-flex;
+  align-items: center;
+  height: 1.625rem;
+  padding-inline: 0.625rem;
+  border-radius: 999px;
+  background: var(--shell-active);
+  color: var(--shell-ink);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+}
+
+.doorClock {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--shell-ink);
+  letter-spacing: -0.01em;
+}
+
+.doorMain {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem 1.5rem;
+}
+
+.staffCard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.875rem;
+  min-height: 12.25rem;
+  padding: 1.75rem 1rem;
+  border-radius: 1rem;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-bottom-width: 3px;
+  border-bottom-color: var(--hairline-strong);
+  text-align: center;
+  cursor: pointer;
+  transition:
+    transform 90ms var(--ease-out),
+    border-color 140ms ease-out,
+    background-color 140ms ease-out;
+}
+
+.staffCard:hover {
+  border-color: var(--ink-soft);
+  border-bottom-color: var(--ink);
+}
+
+.staffCard:active {
+  transform: translateY(2px);
+  border-bottom-width: 1px;
+  background: var(--surface-inset);
+}
+
+.staffAvatar {
+  width: 4.5rem;
+  height: 4.5rem;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--fill);
+  color: var(--ink);
+  font-size: 1.375rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  flex-shrink: 0;
+}
+
+.staffAvatarOwner {
+  background: var(--ink);
+  color: var(--on-accent);
+}
+
+.staffRoleSlot {
+  height: 1.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pinDot {
+  width: 1.0625rem;
+  height: 1.0625rem;
+  border-radius: 999px;
+  border: 2px solid var(--hairline-strong);
+  background: transparent;
+  transition:
+    background-color 130ms ease-out,
+    border-color 130ms ease-out,
+    transform 180ms var(--ease-out);
+}
+
+.pinDot[data-filled="true"] {
+  border-color: var(--ink);
+  background: var(--ink);
+  transform: scale(1.12);
+}
+
+.pinKey {
+  height: 4.75rem;
+  border-radius: 1rem;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-bottom-width: 3px;
+  border-bottom-color: var(--hairline-strong);
+  font-size: 1.75rem;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    transform 80ms var(--ease-out),
+    background-color 110ms ease-out,
+    border-color 110ms ease-out;
+}
+
+.pinKey:hover {
+  background: var(--surface-inset);
+  border-color: var(--hairline-strong);
+}
+
+.pinKey:active {
+  transform: translateY(2px);
+  border-bottom-width: 1px;
+  background: var(--fill);
+}
+
+.pinKeyUtil {
+  height: 4.75rem;
+  border-radius: 1rem;
+  background: var(--fill);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  font-size: 1rem;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    transform 80ms var(--ease-out),
+    background-color 110ms ease-out;
+}
+
+.pinKeyUtil:hover {
+  background: color-mix(in srgb, var(--fill) 78%, var(--ink) 8%);
+}
+
+.pinKeyUtil:active {
+  transform: scale(0.97);
+}
+
+.bootCard {
+  width: 100%;
+  max-width: 28rem;
+  border-radius: 1rem;
+  padding: 2.25rem 2rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .staffCard,
+  .pinDot,
+  .pinKey,
+  .pinKeyUtil {
+    transition: none;
+  }
+
+  .staffCard:active,
+  .pinKey:active,
+  .pinKeyUtil:active {
+    transform: none;
+  }
+}

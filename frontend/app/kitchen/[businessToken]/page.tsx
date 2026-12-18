@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
-import { PinPad, StaffPicker, type PosBusiness, type StaffLite } from "@/components/pos/StaffDoor";
+import type { PosBusiness, StaffLite } from "@/components/pos/StaffDoor";
+import { KitchenBootError, KitchenLoading, KitchenPinPad, KitchenStaffPicker } from "./KitchenDoor";
 import { IconAlert, IconCheck, IconLock, IconNote, IconPlugOff } from "@/components/icons";
 import { formatQty } from "@/lib/format";
 import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
@@ -102,15 +103,10 @@ export default function KitchenPage() {
 
   if (bootError) {
     return (
-      <main className="flex min-h-screen items-center justify-center px-6 text-center">
-        <div className="glass-card px-6 py-8">
-          <span className="surface-inset ink-faint mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl" style={{ boxShadow: "inset 0 0 0 1px var(--hairline)" }}>
-            <IconPlugOff className="h-6 w-6" />
-          </span>
-          <p className="text-lg font-semibold tracking-[-0.015em]">{t("Layar dapur tidak bisa dibuka", "Kitchen display unavailable")}</p>
-          <p className="ink-soft mt-2 text-sm">{bootError}</p>
-        </div>
-      </main>
+      <KitchenBootError
+        detail={bootError}
+        onRetry={() => window.location.reload()}
+      />
     );
   }
 
@@ -119,20 +115,14 @@ export default function KitchenPage() {
   }
 
   if (!business) {
-    return (
-      <main className="flex min-h-screen items-center justify-center">
-        <p className="ink-soft animate-pulse text-lg">{t("Menyiapkan layar dapur…", "Preparing kitchen display…")}</p>
-      </main>
-    );
+    return <KitchenLoading />;
   }
 
   // The same door as the till: who is on, then their PIN on the pad.
   if (!staff) {
     return (
-      <StaffPicker
+      <KitchenStaffPicker
         business={business}
-        title={t("Siapa yang jaga dapur?", "Who's in the kitchen?")}
-        note={t("Layar dapur · masuk dengan PIN kasir", "Kitchen display · sign in with your staff PIN")}
         onPick={(s) => {
           setStaff(s);
           setPin("");
@@ -143,7 +133,8 @@ export default function KitchenPage() {
   }
 
   return (
-    <PinPad
+    <KitchenPinPad
+      businessName={business.business_name}
       staff={staff}
       pin={pin}
       shake={shake}
