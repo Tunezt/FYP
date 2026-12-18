@@ -10,8 +10,9 @@ import { SlideIndicator } from "@/components/motion";
 import { BrandMark } from "@/components/ui";
 import { formatQty } from "@/lib/format";
 import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
-import { clockTime, minutesSince, orderHeading, orderLabel, serviceLabel, waitLabel, type KitchenBoard, type KitchenLine, type KitchenTicket, type PrepState } from "@/lib/pos";
+import { clockTime, orderHeading, orderLabel, type KitchenBoard, type KitchenLine, type KitchenTicket, type PrepState } from "@/lib/pos";
 import { AllDayRail, allDayKey } from "./AllDayRail";
+import { KitchenHistory } from "./KitchenHistory";
 import { IconRefresh, IconStop, IconVolumeOff, IconVolumeOn } from "./KitchenIcons";
 import { playCancelChime, playNewOrderChime, unlockAudio } from "./sound";
 import { TicketCard } from "./TicketCard";
@@ -584,7 +585,7 @@ function Board({
           )
         ) : tab === "history" ? (
           <div className="min-h-0 flex-1 overflow-y-auto pb-6">
-            <History tickets={board.history} now={now} />
+            <KitchenHistory tickets={board.history} now={now} onBackToQueue={() => setTab("queue")} />
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col">
@@ -768,53 +769,4 @@ function Board({
 
 function lineText(lines: KitchenLine[]) {
   return lines.map((l) => `${formatQty(l.quantity)}× ${l.size ? `${l.item_name} ${l.size}` : l.item_name || l.name}`).join(", ");
-}
-
-function History({ tickets, now }: { tickets: KitchenTicket[]; now: number }) {
-  const { lang, t } = useLang();
-  if (tickets.length === 0) {
-    return (
-      <div className="mx-auto mt-16 max-w-md text-center">
-        <p className="text-[22px] font-semibold tracking-[-0.02em]">{t("Belum ada yang diserahkan", "Nothing handed over yet")}</p>
-        <p className="ink-soft mt-1">{t("Pesanan yang sudah diserahkan dalam 12 jam terakhir tercatat di sini.", "Orders handed over in the last 12 hours appear here.")}</p>
-      </div>
-    );
-  }
-  return (
-    <ul className="glass-card mx-auto max-w-3xl overflow-hidden p-0">
-      {tickets.map((tk, i) => {
-        const head = orderHeading(tk, lang);
-        return (
-        <li key={tk.order_id} className={`flex items-start gap-4 px-5 py-3.5 ${i > 0 ? "hairline-t" : ""}`}>
-          <p className="w-28 shrink-0 text-[17px] font-semibold leading-tight tabular-nums">
-            {head.main}
-            {head.sub && <span className="ink-soft block text-[13px] font-medium">{head.sub}</span>}
-          </p>
-          <div className="min-w-0 flex-1">
-            <p className="text-[15px] leading-snug">{lineText(tk.lines)}</p>
-            <p className="ink-soft text-[13px]">
-              {tk.order_type === "dine_in" ? tk.table_label || t("Makan di sini", "Dine-in") : serviceLabel(tk.order_type, lang)}
-              {tk.guest_name ? ` · ${tk.guest_name}` : ""}
-            </p>
-          </div>
-          <div className="shrink-0 text-right">
-            {tk.status !== "completed" ? (
-              <span className="pill-bad">{tk.status === "refunded" ? t("Dikembalikan", "Refunded") : t("Dibatalkan", "Voided")}</span>
-            ) : (
-              <p className="text-sm font-medium tabular-nums">{tk.state_since ? clockTime(tk.state_since, lang) : ""}</p>
-            )}
-            <p className="ink-faint text-xs">
-              {tk.state_since
-                ? minutesSince(tk.state_since, now) < 1
-                  ? t("baru saja", "just now")
-                  : `${waitLabel(minutesSince(tk.state_since, now), lang)}${t(" lalu", " ago")}`
-                : ""}
-              {tk.state_by ? ` · ${tk.state_by}` : ""}
-            </p>
-          </div>
-        </li>
-        );
-      })}
-    </ul>
-  );
 }

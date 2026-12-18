@@ -1313,6 +1313,167 @@
   transform: scale(0.99);
 }
 
+/* ── Handed-over history (12h recall ledger) ───────────────────────────────── */
+
+.historyEmptyDisc {
+  width: 4rem;
+  height: 4rem;
+  border-radius: 999px;
+  margin-inline: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--fill);
+  color: var(--ink-soft);
+  border: 1px solid var(--border);
+}
+
+.historySearchWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: 2.625rem;
+  width: 17.5rem;
+  padding-inline: 0.8rem 0.4rem;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  transition: border-color 140ms ease-out;
+}
+
+.historySearchWrap:focus-within {
+  border-color: var(--ink);
+}
+
+.historySearchInput {
+  min-width: 0;
+  flex: 1;
+  background: transparent;
+  color: var(--ink);
+  font-size: 0.875rem;
+  outline: none;
+}
+
+.historySearchInput::placeholder {
+  color: var(--ink-faint);
+}
+
+.historySearchClear {
+  width: 1.875rem;
+  height: 1.875rem;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-soft);
+  background: transparent;
+  cursor: pointer;
+}
+
+.historySearchClear:hover {
+  background: var(--fill);
+  color: var(--ink);
+}
+
+.historyLedger {
+  border-radius: 1rem;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.historyColHead {
+  display: none;
+  background: var(--surface-inset);
+  color: var(--ink-faint);
+  font-size: 0.78125rem;
+  font-weight: 600;
+  padding: 0.625rem 1.25rem;
+}
+
+.historyRow {
+  display: grid;
+  grid-template-columns: 1fr;
+  align-items: start;
+  gap: 0.75rem;
+  padding: 0.9rem 1rem;
+}
+
+@media (min-width: 640px) {
+  .historyColHead,
+  .historyRow {
+    display: grid;
+    grid-template-columns: 12.5rem 1fr 13.5rem;
+    gap: 1.25rem;
+  }
+
+  .historyRow {
+    padding: 1rem 1.25rem;
+  }
+}
+
+@media (min-width: 1024px) {
+  .historyColHead,
+  .historyRow {
+    grid-template-columns: 13.5rem 1fr 15rem;
+  }
+}
+
+.historyQty {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2rem;
+  height: 1.625rem;
+  padding-inline: 0.3rem;
+  border-radius: 0.375rem;
+  background: var(--surface-inset);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  font-size: 0.875rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.historyQtyMulti {
+  background: var(--ink);
+  color: var(--on-accent);
+  border-color: var(--ink);
+}
+
+.historyNote {
+  margin-top: 0.25rem;
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 0.35rem;
+  border-radius: 0.4375rem;
+  padding: 0.2rem 0.5rem;
+  background: var(--warn-bg);
+  color: color-mix(in srgb, var(--warn) 88%, var(--ink));
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.historyReversedNote {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--bad);
+}
+
+.turnaroundPill {
+  display: inline-flex;
+  align-items: center;
+  height: 1.5rem;
+  padding-inline: 0.5rem;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--ink-soft);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 @keyframes ticket-enter {
   from {
     opacity: 0;
@@ -1345,7 +1506,8 @@
   .ctaProgressFill,
   .offlineRetry,
   .cancelAck,
-  .lastRecallBtn {
+  .lastRecallBtn,
+  .historySearchWrap {
     transition: none;
   }
 
