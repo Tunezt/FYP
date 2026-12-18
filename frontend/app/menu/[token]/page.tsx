@@ -1,6 +1,5 @@
 "use client";
 
-import { FormHint } from "@/components/FormHint";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
@@ -8,8 +7,9 @@ import { formatRupiah } from "@/lib/format";
 import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
 import { Figure, SlideIndicator } from "@/components/motion";
 import { useSectionSpy } from "@/components/SectionIndex";
-import { IconCheck, IconChevronLeft, IconChevronRight, IconClose, IconNote, IconPlus, IconSearch } from "@/components/icons";
+import { IconCheck, IconChevronLeft, IconChevronRight, IconClose, IconPlus, IconSearch } from "@/components/icons";
 import { IconMinus, IconTrash } from "./menuIcons";
+import { MenuCartSheet } from "./MenuCartSheet";
 import { MenuItemSheet } from "./MenuItemSheet";
 import {
   MenuBrand,
@@ -25,14 +25,13 @@ import {
   type Ticket,
 } from "./menuTypes";
 import {
-  displayName,
   freshSelection,
   isQuickAdd,
   selectedModifiers,
   selectedVariant,
   type Selection,
 } from "@/lib/choices";
-import { groupByCategory, newRef, taxLineLabel } from "@/lib/pos";
+import { groupByCategory, newRef } from "@/lib/pos";
 
 // The QR menu (M11-T1, svc-8, bill-2): the customer's side of the same system.
 // A guest scans the code on the table, chooses, sees the real total, and sends.
@@ -89,6 +88,7 @@ export default function MenuPage() {
   const [note, setNote] = useState("");
   const [quote, setQuote] = useState<Quote | null>(null);
   const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [quoteTick, setQuoteTick] = useState(0);
   const [busy, setBusy] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -248,9 +248,8 @@ export default function MenuPage() {
       cancelled = true;
       clearTimeout(handle);
     };
-  }, [checkout, body, orderType, token, loadMenu, rebuild, cart, adding, t]);
+  }, [checkout, body, orderType, token, loadMenu, rebuild, cart, adding, t, quoteTick]);
 
-  const needsTable = !adding && orderType === "dine_in" && !table.trim();
   async function send() {
     if (cart.length === 0 || busy || !quote) return;
     if (!adding && orderType === "dine_in" && !table.trim()) {
@@ -735,157 +734,28 @@ export default function MenuPage() {
         />
       )}
 
-      {checkout && (
-        <div className="sheet-scrim z-50" onClick={() => !busy && setCheckout(false)}>
-          <div role="dialog" aria-modal="true" aria-label={t("Pesanan kamu", "Your order")} className="sheet-panel sm:max-w-lg" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between px-5 pb-2 pt-4">
-              <h2 className="text-[21px] font-semibold tracking-[-0.02em]">{t("Pesanan kamu", "Your order")}</h2>
-              <button onClick={() => setCheckout(false)} aria-label={t("Kembali ke menu", "Back to menu")} className="icon-btn ink-soft -mr-2 h-10 w-10 rounded-full">
-                <IconClose className="h-5 w-5" />
-              </button>
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto px-5">
-              {cart.length === 0 ? (
-                <p className="ink-soft py-8 text-center text-sm">{t("Pesananmu kosong. Kembali ke menu untuk memilih.", "Your order is empty. Go back to the menu to pick items.")}</p>
-              ) : (
-                <ul className="hairline-t">
-                  {cart.map((l) => (
-                    <li key={l.uid} className="hairline-b flex items-start gap-3 py-3">
-                      <button onClick={() => openPicker(l.item, l.uid, lineSelection(l))} className="min-w-0 flex-1 text-left">
-                        <p className="text-[15px] font-semibold leading-snug">{displayName(l.item, l.variant)}</p>
-                        {l.modifiers.length > 0 && <p className="ink-soft text-[13px]">{l.modifiers.map((m) => m.name).join(", ")}</p>}
-                        {l.notes && (
-                          <p className="flex items-center gap-1 text-[13px]" style={{ color: "var(--warn)" }}>
-                            <IconNote className="h-3.5 w-3.5 shrink-0" /> {l.notes}
-                          </p>
-                        )}
-                        <p className="ink-faint text-xs tabular-nums">{formatRupiah(linePrice(l))} · {t("ubah", "edit")}</p>
-                      </button>
-                      <div className="flex shrink-0 flex-col items-end gap-1.5">
-                        <p className="text-[15px] font-semibold tabular-nums">{formatRupiah(linePrice(l) * l.qty)}</p>
-                        <div className="surface-inset flex items-center rounded-xl p-0.5">
-                          <button onClick={() => changeQty(l.uid, -1)} aria-label={t(`Kurangi ${l.item.name}`, `Decrease ${l.item.name}`)} className="h-9 w-9 rounded-[10px] text-lg">
-                            −
-                          </button>
-                          <span className="w-7 text-center text-sm font-semibold tabular-nums">{l.qty}</span>
-                          <button onClick={() => changeQty(l.uid, 1)} aria-label={t(`Tambah ${l.item.name}`, `Increase ${l.item.name}`)} className="h-9 w-9 rounded-[10px] text-lg">
-                            +
-                          </button>
-                        </div>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-
-              {adding ? (
-                <p className="ink-soft mt-4 text-[13px]">
-                  {isEn
-                    ? `Adding to ${adding.table ? `${adding.table}'s` : "your table's"} order.`
-                    : `Ditambahkan ke pesanan${adding.table ? ` ${adding.table}` : " mejamu"}.`}
-                </p>
-              ) : (
-              <>
-              <div className="segmented mt-4 grid w-full grid-cols-2 gap-[3px]" role="group" aria-label={t("Makan di mana", "Dining option")}>
-                {(
-                  [
-                    ["dine_in", t("Makan di sini", "Dine-in")],
-                    ["takeaway", t("Bawa pulang", "Takeaway")],
-                  ] as [OrderType, string][]
-                ).map(([kind, label]) => (
-                  <button key={kind} onClick={() => setOrderType(kind)} aria-pressed={orderType === kind} className="segmented-item min-h-[2.75rem]">
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <div className="mt-2 grid grid-cols-2 gap-2">
-                {orderType === "dine_in" && (
-                  <input value={table} onChange={(e) => setTable(e.target.value.slice(0, 20))} className="field" placeholder={t("Nomor meja", "Table number")} aria-required="true" aria-label={t("Nomor meja", "Table number")} />
-                )}
-                <input
-                  value={name}
-                  onChange={(e) => setName(e.target.value.slice(0, 60))}
-                  className={`field ${orderType === "dine_in" ? "" : "col-span-2"}`}
-                  placeholder={t("Nama (opsional)", "Name (optional)")}
-                  aria-label={t("Nama", "Name")}
-                />
-              </div>
-              </>
-              )}
-              <input value={note} onChange={(e) => setNote(e.target.value.slice(0, 200))} className="field mt-2" placeholder={t("Pesan untuk dapur (opsional)", "Note for kitchen (optional)")} aria-label={t("Pesan untuk dapur", "Note for kitchen")} />
-            </div>
-
-            <div className="hairline-t px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-3">
-              {quote && (
-                <dl className="mb-1 space-y-0.5 text-[13px]">
-                  {(Number(quote.service_charge) > 0 || Number(quote.tax_total) > 0 || Number(quote.rounding) !== 0) && (
-                    <div className="flex justify-between">
-                      <dt className="ink-soft">Subtotal</dt>
-                      <dd className="tabular-nums">{formatRupiah(quote.subtotal)}</dd>
-                    </div>
-                  )}
-                  {Number(quote.service_charge) > 0 && (
-                    <div className="flex justify-between">
-                      <dt className="ink-soft">Service</dt>
-                      <dd className="tabular-nums">{formatRupiah(quote.service_charge)}</dd>
-                    </div>
-                  )}
-                  {Number(quote.tax_total) > 0 && (
-                    <div className="flex justify-between">
-                      <dt className="ink-soft">{taxLineLabel(quote.tax_label, quote.tax_rate, quote.tax_inclusive, lang)}</dt>
-                      <dd className="tabular-nums">{formatRupiah(quote.tax_total)}</dd>
-                    </div>
-                  )}
-                  {Number(quote.rounding) !== 0 && (
-                    <div className="flex justify-between">
-                      <dt className="ink-soft">{t("Pembulatan", "Rounding")}</dt>
-                      <dd className="tabular-nums">{formatRupiah(quote.rounding)}</dd>
-                    </div>
-                  )}
-                </dl>
-              )}
-              <div className="flex items-baseline justify-between">
-                <span className="ink-soft text-sm">Total</span>
-                <span className={`text-[26px] font-semibold tabular-nums tracking-[-0.02em] ${quote ? "" : "opacity-50"}`}>{formatRupiah(quote?.total ?? estimate)}</span>
-              </div>
-              <p className="ink-soft mt-1 text-[13px] leading-snug">
-                {adding || orderType === "dine_in"
-                  ? t(
-                      "Belum dibayar. Kasir mengonfirmasi pesananmu lalu mengirimnya ke dapur/bar, dan notanya diantar ke meja. Bayar di kasir sebelum pulang.",
-                      "Unpaid. Staff confirm your order, send it to the bar/kitchen, and bring a table bill. Pay at the counter before leaving."
-                    )
-                  : t(
-                      "Belum dibayar. Setelah kirim, sebutkan nomor pesanan di kasir dan bayar di sana. Pesanan dibuat setelah dibayar.",
-                      "Unpaid. After sending, give your order number and pay at the counter. Preparation starts once paid."
-                    )}
-              </p>
-              {(quoteError || submitError) && (
-                <p role="alert" className="notice notice-bad mt-2">
-                  {submitError ?? quoteError}
-                </p>
-              )}
-              <button onClick={send} disabled={busy || cart.length === 0 || !quote || needsTable} className="btn-accent mt-3 w-full py-3.5 text-base">
-                {busy
-                  ? t("Mengirim…", "Sending…")
-                  : !quote && !quoteError
-                    ? t("Menghitung total…", "Calculating total…")
-                    : adding
-                      ? t("Tambahkan ke pesanan", "Add to order")
-                      : t("Kirim pesanan", "Submit order")}
-              </button>
-              <FormHint
-                missing={
-                  cart.length === 0
-                    ? t("Pilih menu dulu", "Pick items first")
-                    : needsTable
-                      ? t("Isi nomor meja dulu ya", "Please enter your table number")
-                      : null
-                }
-              />
-            </div>
-          </div>
-        </div>
-      )}
+      <MenuCartSheet
+        open={checkout}
+        cart={cart}
+        adding={adding}
+        orderType={orderType}
+        table={table}
+        name={name}
+        note={note}
+        quote={quote}
+        quoteError={quoteError}
+        submitError={submitError}
+        busy={busy}
+        onClose={() => !busy && setCheckout(false)}
+        onEditLine={(l) => openPicker(l.item, l.uid, lineSelection(l))}
+        onChangeQty={changeQty}
+        onOrderType={setOrderType}
+        onTable={setTable}
+        onName={setName}
+        onNote={setNote}
+        onRetryQuote={() => setQuoteTick((n) => n + 1)}
+        onSubmit={() => void send()}
+      />
     </main>
   );
 }
