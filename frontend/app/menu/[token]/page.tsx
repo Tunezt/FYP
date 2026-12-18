@@ -6,9 +6,11 @@ import { useParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { formatRupiah } from "@/lib/format";
 import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
-import { Figure } from "@/components/motion";
+import { Figure, SlideIndicator } from "@/components/motion";
+import { BrandMark } from "@/components/ui";
+import { useSectionSpy } from "@/components/SectionIndex";
 import { ProductPicker } from "@/components/ProductPicker";
-import { IconCheck, IconClose, IconNote, IconSearch } from "@/components/icons";
+import { IconCheck, IconChevronLeft, IconClose, IconNote, IconSearch } from "@/components/icons";
 import {
   displayName,
   freshSelection,
@@ -129,8 +131,11 @@ export default function MenuPage() {
   const [placed, setPlaced] = useState<{ id: string; key: string | null } | null>(null);
   // Adding another round to the table's open bill (bill-2): the menu again,
   // but the checkout adds to that bill instead of starting a new order.
-  const [adding, setAdding] = useState<{ table: string | null } | null>(null);
+  const [adding, setAdding] = useState<{ table: string | null; orderNo: string | null } | null>(null);
+  const [scrolled, setScrolled] = useState(false);
   const submitRef = useRef<string | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const chipRowRef = useRef<HTMLDivElement>(null);
 
   const loadMenu = useCallback(async () => {
     try {
@@ -156,6 +161,13 @@ export default function MenuPage() {
     void loadMenu();
     setPlaced(recall<{ id: string; key: string | null }>(ORDER_KEY));
   }, [loadMenu, ORDER_KEY]);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 12);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
 
   /** Rebuild a cart from ids against the menu as it is now: anything gone or
    *  sold out is dropped, and the guest is told which. */
@@ -362,6 +374,33 @@ export default function MenuPage() {
     setAdding(null);
   }
 
+  const q = search.trim().toLocaleLowerCase(locale);
+  const items = useMemo(
+    () => (menu?.items ?? []).filter((i) => !q || i.name.toLocaleLowerCase(locale).includes(q)),
+    [menu, q, locale]
+  );
+  // till-10: read by section like a printed menu; a search shows one flat list.
+  const grouped = useMemo(() => groupByCategory(items, lang), [items, lang]);
+  const sections: { name: string | null; items: MenuItem[] }[] = useMemo(
+    () => (q || grouped.length < 2 ? [{ name: null, items }] : grouped),
+    [q, grouped, items]
+  );
+  const spyEntries = useMemo(
+    () => sections.filter((s): s is { name: string; items: MenuItem[] } => s.name !== null).map((s) => ({ id: `menu-${s.name}`, label: s.name })),
+    [sections]
+  );
+  const { current: activeSection, go: goSection } = useSectionSpy(spyEntries);
+
+  useEffect(() => {
+    const row = chipRowRef.current;
+    if (!row || !activeSection) return;
+    const chip = Array.from(row.querySelectorAll<HTMLElement>("[data-section-id]")).find((el) => el.dataset.sectionId === activeSection);
+    if (!chip) return;
+    const left = chip.offsetLeft - row.clientWidth / 2 + chip.clientWidth / 2;
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    row.scrollTo({ left: Math.max(0, left), behavior: calm ? "auto" : "smooth" });
+  }, [activeSection]);
+
   if (placed && !adding) {
     return (
       <OrderStatus
@@ -369,10 +408,10 @@ export default function MenuPage() {
         placed={placed}
         businessName={menu?.business_name ?? ""}
         onAgain={orderAgain}
-        onAdd={(tableLabel) => {
+        onAdd={(tableLabel, orderNo) => {
           submitRef.current = null;
           setSubmitError(null);
-          setAdding({ table: tableLabel });
+          setAdding({ table: tableLabel, orderNo: orderNo ?? null });
         }}
       />
     );
@@ -394,45 +433,102 @@ export default function MenuPage() {
 
   const count = cart.reduce((n, l) => n + l.qty, 0);
   const estimate = cart.reduce((s, l) => s + linePrice(l) * l.qty, 0);
-  const q = search.trim().toLocaleLowerCase(locale);
-  const items = (menu?.items ?? []).filter((i) => !q || i.name.toLocaleLowerCase(locale).includes(q));
-  // till-10: read by section like a printed menu; a search shows one flat list.
-  const grouped = groupByCategory(items, lang);
-  const sections: { name: string | null; items: MenuItem[] }[] = q || grouped.length < 2 ? [{ name: null, items }] : grouped;
 
   return (
     <main className="mx-auto min-h-[100dvh] max-w-lg px-4 pb-32">
-      <header className="pb-3 pt-6">
-        {adding ? (
-          <div className="flex items-center justify-between gap-3">
-            <p className="ink-soft text-[13px] font-medium">{t("Tambah pesanan", "Add more items")}{adding.table ? ` · ${adding.table}` : ""}</p>
-            <button onClick={() => setAdding(null)} className="text-[13px] font-semibold" style={{ color: "var(--accent)" }}>
+      <header className="pb-2.5 pt-6">
+        <h1 className="flex min-h-[34px] items-center" aria-label={menu?.business_name ?? undefined}>
+          {menu ? (
+            <BrandMark
+              name={menu.business_name}
+              size="md"
+              className={
+                menu.business_name.trim().toLowerCase() === "poernama"
+                  ? "!w-[154px] text-[color:var(--ink)]"
+                  : "max-w-full text-[26px] text-[color:var(--ink)]"
+              }
+            />
+          ) : (
+            <span className="sr-only"> </span>
+          )}
+        </h1>
+        <p className="ink-soft mt-1 text-[13px] font-medium">
+          {adding
+            ? `${t("Menambah ke pesanan", "Adding to order")}${adding.orderNo ? ` ${adding.orderNo}` : ""}${adding.table ? ` · ${adding.table}` : ""}`
+            : t("Pesan dari meja · bayar di kasir", "Order from your table · pay at the counter")}
+        </p>
+      </header>
+      <div className="menu-sticky-bar sticky top-0 z-10 -mx-4 px-4 pb-2 pt-2" data-scrolled={scrolled ? "true" : "false"}>
+        {adding && (
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-full bg-[color:var(--fill)] py-1 pl-1.5 pr-3.5">
+            <button
+              type="button"
+              onClick={() => setAdding(null)}
+              className="menu-press inline-flex min-h-[2.75rem] -my-1 items-center gap-1 rounded-full px-2.5 text-[13px] font-semibold text-[color:var(--ink)] hover:bg-[color:var(--row-hover)]"
+            >
+              <IconChevronLeft className="h-4 w-4 shrink-0" />
               {t("Lihat pesananku", "View my order")}
             </button>
+            <span className="ink-soft truncate text-[12px] font-medium tabular-nums">
+              {adding.orderNo ? `#${adding.orderNo}` : ""}
+              {adding.orderNo && adding.table ? " · " : ""}
+              {adding.table ?? ""}
+            </span>
           </div>
-        ) : (
-          <p className="ink-soft text-[13px] font-medium">{t("Pesan dari meja · bayar di kasir", "Order from your table · pay at the counter")}</p>
         )}
-        <h1 className="mt-0.5 text-[26px] font-semibold tracking-[-0.025em]">{menu?.business_name ?? " "}</h1>
-      </header>
-      <div className="sticky-bar sticky top-0 z-10 -mx-4 px-4 py-2">
-        <label className="relative block">
-          <span className="sr-only">{t("Cari menu", "Search menu")}</span>
-          <IconSearch className="ink-faint pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2" />
-          <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} className="field py-2.5 pl-10" placeholder={t("Cari menu", "Search menu")} />
-        </label>
+        <div className="relative">
+          <label className="block">
+            <span className="sr-only">{t("Cari menu", "Search menu")}</span>
+            <IconSearch className="ink-faint pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2" />
+            <input
+              ref={searchRef}
+              type="search"
+              enterKeyHint="search"
+              autoComplete="off"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="field menu-search-input py-2.5 pl-10 pr-11"
+              placeholder={t("Cari menu", "Search menu")}
+            />
+          </label>
+          {search && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch("");
+                searchRef.current?.focus();
+              }}
+              aria-label={t("Hapus pencarian", "Clear search")}
+              className="icon-btn absolute right-0.5 top-1/2 h-10 w-10 -translate-y-1/2 rounded-full"
+            >
+              <IconClose className="h-4 w-4" />
+            </button>
+          )}
+        </div>
         {sections.length > 1 && (
-          <nav className="chip-row -mx-1 mt-2 flex gap-2 overflow-x-auto px-1 pb-0.5" aria-label={t("Kategori menu", "Menu categories")}>
-            {sections.map((sec) => (
-              <button
-                key={sec.name}
-                type="button"
-                onClick={() => document.getElementById(`menu-${sec.name}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}
-                className="choice-chip min-h-[2.75rem] shrink-0 whitespace-nowrap px-4"
-              >
-                {sec.name}
-              </button>
-            ))}
+          <nav className="mt-2" aria-label={t("Kategori menu", "Menu categories")}>
+            <div ref={chipRowRef} className="chip-row has-slide menu-chip-track">
+              <SlideIndicator className="menu-chip-pill" watch={`${activeSection}:${lang}`} />
+              {sections.map((sec) => {
+                const sid = `menu-${sec.name}`;
+                const active = sid === (activeSection || `menu-${sections[0].name}`);
+                const availCount = sec.items.filter((i) => i.available).length;
+                return (
+                  <button
+                    key={sec.name}
+                    type="button"
+                    data-section-id={sid}
+                    data-slide-active={active}
+                    aria-current={active ? "location" : undefined}
+                    onClick={() => goSection(sid)}
+                    className="menu-chip"
+                  >
+                    <span>{sec.name}</span>
+                    <span className="menu-chip-count ink-faint text-[12px] font-normal tabular-nums">{availCount}</span>
+                  </button>
+                );
+              })}
+            </div>
           </nav>
         )}
       </div>
@@ -463,7 +559,7 @@ export default function MenuPage() {
         <section
           key={sec.name ?? "*"}
           id={sec.name ? `menu-${sec.name}` : undefined}
-          className="pane-in scroll-mt-32"
+          className={`pane-in focus:outline-none ${adding ? "scroll-mt-44" : "scroll-mt-36"}`}
           style={{ ["--i" as string]: si }}
         >
         {sec.name && (
@@ -726,7 +822,7 @@ function OrderStatus({
   placed: { id: string; key: string | null };
   businessName: string;
   onAgain: () => void;
-  onAdd: (table: string | null) => void;
+  onAdd: (table: string | null, orderNo?: string | null) => void;
 }) {
   const { isEn, t } = useLang();
   const [ticket, setTicket] = useState<Ticket | null>(null);
@@ -853,7 +949,7 @@ function OrderStatus({
       </section>
 
       {ticket && ticket.can_add && dineIn && !paid && !cancelled && (
-        <button onClick={() => onAdd(ticket.table_label)} className="btn-accent mt-3 w-full py-3.5 text-base">
+        <button onClick={() => onAdd(ticket.table_label, ticket.order_no ?? ticket.code)} className="btn-accent mt-3 w-full py-3.5 text-base">
           {t("Tambah pesanan", "Add more items")}
         </button>
       )}

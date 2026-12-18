@@ -1,0 +1,271 @@
+/* Scoped styles for the guest QR menu route (/menu/[token]).
+ * Kept strictly isolated from POS, kitchen, receipt, and dashboard surfaces.
+ * Every colour reads from Poernama's "Porcelain & ink" tokens in globals.css. */
+
+[data-surface="menu"] .menu-search-input::-webkit-search-cancel-button,
+[data-surface="menu"] .menu-search-input::-webkit-search-decoration,
+.menu-search-input::-webkit-search-cancel-button,
+.menu-search-input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
+.menu-sticky-bar {
+  background: var(--canvas);
+  transition: box-shadow 180ms ease-out;
+}
+
+.menu-sticky-bar[data-scrolled="true"] {
+  box-shadow: inset 0 -1px 0 var(--hairline), 0 8px 18px -16px color-mix(in srgb, var(--ink) 28%, transparent);
+}
+
+/* Horizontal category strip: full-bleed soft edge fade, no default scrollbar,
+ * quiet inactive labels, one dark-ink gliding pill behind the active section. */
+.menu-chip-track {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.25rem 1rem;
+  margin-inline: -1rem;
+  scroll-padding-inline: 1rem;
+  -webkit-overflow-scrolling: touch;
+}
+
+.menu-chip {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  min-height: 2.75rem;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.375rem;
+  white-space: nowrap;
+  border-radius: 999px;
+  padding: 0.5rem 0.95rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--ink-soft);
+  background: transparent;
+  transition: color 180ms ease-out, background-color 150ms ease-out, transform 90ms ease-out;
+}
+
+.menu-chip:hover {
+  color: var(--ink);
+  background: var(--row-hover);
+}
+
+.menu-chip:active {
+  transform: scale(0.97);
+}
+
+.menu-chip[data-slide-active="true"] {
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+.menu-chip[data-slide-active="true"] .menu-chip-count {
+  color: var(--shell-ink-soft);
+}
+
+.menu-chip-pill {
+  border-radius: 999px;
+  background: var(--accent-fill);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 18%, transparent);
+}
+
+/* Fallback active fill before SlideIndicator settles on the first layout pass. */
+.menu-chip-track:not(:has(.slide-indicator[data-settled="true"])) .menu-chip[data-slide-active="true"] {
+  background: var(--accent-fill) !important;
+}
+
+/* Tactile micro-press on option buttons and quick controls (~75ms feel). */
+.menu-press {
+  transition:
+    transform 80ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 150ms ease-out,
+    box-shadow 150ms ease-out,
+    color 150ms ease-out;
+}
+
+.menu-press:active:not(:disabled) {
+  transform: scale(0.972);
+}
+
+/* Soft porcelain fade behind floating bottom thumb bars so scrolled rows dissolve cleanly. */
+.menu-bar-fade {
+  background: linear-gradient(
+    to top,
+    var(--canvas) 0%,
+    var(--canvas) 44%,
+    color-mix(in srgb, var(--canvas) 0%, transparent) 100%
+  );
+  pointer-events: none;
+}
+
+.menu-bar-fade > * {
+  pointer-events: auto;
+}
+
+.menu-floating-cta {
+  box-shadow: inset 0 1px 0 var(--shell-edge), var(--shell-shadow);
+}
+
+/* Inline stepper expanding from the quick-add "+" button. */
+.menu-stepper-in {
+  animation: menu-stepper-in 190ms var(--ease-out) backwards;
+  transform-origin: right center;
+}
+
+@keyframes menu-stepper-in {
+  from {
+    opacity: 0.4;
+    transform: scaleX(0.76);
+  }
+}
+
+/* Keep required checkout inputs calm until the guest attempts a blocked submit,
+ * matching the repo's deferred-validation rule without altering POS fields. */
+.menu-field-calm[aria-required="true"]:placeholder-shown:not([aria-invalid="true"]) {
+  border-color: var(--border);
+}
+
+.menu-field-calm[aria-required="true"]:placeholder-shown:not([aria-invalid="true"]):hover {
+  border-color: var(--hairline-strong);
+}
+
+.menu-field-calm[aria-required="true"]:placeholder-shown:not([aria-invalid="true"]):focus {
+  border-color: var(--ink);
+}
+
+.menu-field-calm[aria-required="true"]:placeholder-shown:not([aria-invalid="true"])::placeholder {
+  color: var(--ink-faint);
+  opacity: 1;
+}
+
+/* Active order-progress segment on the charcoal ink pass: a calm travelling sheen. */
+.menu-step-active {
+  position: relative;
+  overflow: hidden;
+  background: var(--shell-divider);
+}
+
+.menu-step-active::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    90deg,
+    var(--shell-ink) 0%,
+    var(--shell-ink) 58%,
+    color-mix(in srgb, var(--shell-ink) 35%, transparent) 100%
+  );
+  background-size: 180% 100%;
+  animation: menu-step-sheen 2.4s ease-in-out infinite;
+}
+
+@keyframes menu-step-sheen {
+  0%,
+  100% {
+    background-position: 0% 0;
+  }
+  50% {
+    background-position: 100% 0;
+  }
+}
+
+.menu-live-dot {
+  animation: menu-live-pulse 2.2s ease-in-out infinite;
+}
+
+@keyframes menu-live-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.42;
+    transform: scale(0.82);
+  }
+}
+
+.menu-spin {
+  animation: menu-spin 700ms linear infinite;
+}
+
+@keyframes menu-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Skeleton bars on the charcoal order pass. */
+.menu-ink-skeleton {
+  border-radius: 1rem;
+  background: linear-gradient(
+    100deg,
+    color-mix(in srgb, var(--shell-ink) 8%, transparent) 0%,
+    color-mix(in srgb, var(--shell-ink) 8%, transparent) 38%,
+    color-mix(in srgb, var(--shell-ink) 16%, transparent) 50%,
+    color-mix(in srgb, var(--shell-ink) 8%, transparent) 62%,
+    color-mix(in srgb, var(--shell-ink) 8%, transparent) 100%
+  );
+  background-size: 220% 100%;
+  animation: sheen 1.5s ease-in-out infinite;
+}
+
+/* Pinned status pill tones inside the dark ink order pass (all >= 7:1 contrast). */
+.menu-pass-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  border-radius: 999px;
+  padding: 0.25rem 0.65rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.menu-pass-pill-good {
+  background: color-mix(in srgb, var(--good) 16%, transparent);
+  color: var(--good);
+}
+
+.menu-pass-pill-warn {
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  color: var(--warn);
+}
+
+.menu-pass-pill-neutral {
+  background: var(--shell-active);
+  color: var(--shell-ink);
+}
+
+.menu-pass-pill-muted {
+  background: color-mix(in srgb, var(--shell-ink) 10%, transparent);
+  color: var(--shell-ink-soft);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .menu-stepper-in,
+  .menu-step-active::after,
+  .menu-live-dot,
+  .menu-spin,
+  .menu-ink-skeleton {
+    animation: none !important;
+  }
+
+  .menu-step-active::after {
+    background: var(--shell-ink);
+  }
+
+  .menu-press:active:not(:disabled),
+  .menu-chip:active {
+    transform: none;
+  }
+}
