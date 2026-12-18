@@ -5,14 +5,14 @@ import { useParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import type { PosBusiness, StaffLite } from "@/components/pos/StaffDoor";
 import { KitchenBootError, KitchenLoading, KitchenPinPad, KitchenStaffPicker } from "./KitchenDoor";
-import { IconAlert, IconLock, IconPlugOff } from "@/components/icons";
+import { IconAlert, IconCheck, IconChevronRight, IconLock, IconPlugOff } from "@/components/icons";
 import { SlideIndicator } from "@/components/motion";
 import { BrandMark } from "@/components/ui";
 import { formatQty } from "@/lib/format";
 import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
 import { clockTime, minutesSince, orderHeading, orderLabel, serviceLabel, waitLabel, type KitchenBoard, type KitchenLine, type KitchenTicket, type PrepState } from "@/lib/pos";
 import { AllDayRail, allDayKey } from "./AllDayRail";
-import { IconVolumeOff, IconVolumeOn } from "./KitchenIcons";
+import { IconRefresh, IconStop, IconVolumeOff, IconVolumeOn } from "./KitchenIcons";
 import { playCancelChime, playNewOrderChime, unlockAudio } from "./sound";
 import { TicketCard } from "./TicketCard";
 import styles from "./kitchen.module.css";
@@ -503,15 +503,6 @@ function Board({
                   ? t("Terputus", "Offline")
                   : t("Tersambung", "Connected")}
             </p>
-            {stale && board !== null ? (
-              <button
-                type="button"
-                onClick={() => void load()}
-                className={styles.shellLockBtn}
-              >
-                {t("Coba lagi", "Retry")}
-              </button>
-            ) : null}
             <button
               type="button"
               onClick={onLock}
@@ -525,6 +516,33 @@ function Board({
         </div>
       </header>
 
+      {stale && board !== null ? (
+        <div className={styles.offlineBar} role="alert">
+          <div className="mx-auto flex max-w-[1720px] flex-wrap items-center gap-3 px-3 py-2.5 sm:px-4 xl:px-5">
+            <span className={styles.offlineIconWell}>
+              <IconPlugOff className="h-5 w-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-[15.5px] font-bold leading-snug tracking-[-0.01em] xl:text-[16.5px]">
+                {t("Koneksi terputus — pesanan baru mungkin belum masuk", "Connection lost — new orders may not appear")}
+              </p>
+              <p className={`${styles.offlineSub} tabular-nums`}>
+                {lastOk
+                  ? t(
+                      `Menampilkan data terakhir pukul ${clockTime(new Date(lastOk + offset).toISOString(), lang)} · mencoba lagi otomatis`,
+                      `Showing last update at ${clockTime(new Date(lastOk + offset).toISOString(), lang)} · retrying automatically`
+                    )
+                  : t("Mencoba menyambung kembali otomatis", "Retrying connection automatically")}
+              </p>
+            </div>
+            <button type="button" onClick={() => void load()} className={styles.offlineRetry}>
+              <IconRefresh className="h-[18px] w-[18px]" />
+              <span>{t("Coba lagi", "Retry")}</span>
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       {board !== null && tab === "queue" && tickets.length > 0 ? (
         <AllDayRail
           tickets={tickets}
@@ -536,17 +554,22 @@ function Board({
       <div className="mx-auto flex min-h-0 w-full max-w-[1720px] flex-1 flex-col px-3 py-3 sm:px-4 xl:px-5 xl:py-3.5">
         {board === null ? (
           fetchError ? (
-            <div className="glass-card mx-auto mt-10 max-w-md px-6 py-10 text-center">
-              <span className="surface-inset ink-faint mx-auto flex h-12 w-12 items-center justify-center rounded-2xl">
-                <IconPlugOff className="h-6 w-6" />
-              </span>
-              <p className="mt-4 text-lg font-semibold">{t("Antrean belum bisa dimuat", "Could not load queue")}</p>
-              <p className="ink-soft mt-1 text-sm">
-                {fetchError}. {t("Pesanan tidak hilang — layar akan mencoba lagi otomatis.", "Orders are safe — the display will retry automatically.")}
-              </p>
-              <button onClick={() => void load()} className="btn-accent mt-5 px-6 py-3">
-                {t("Coba sekarang", "Try now")}
-              </button>
+            <div className="flex flex-1 items-center justify-center py-8">
+              <div className={styles.bootCard} role="alert">
+                <span className="surface-inset ink-soft mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-2xl border border-[color:var(--border)]">
+                  <IconPlugOff className="h-7 w-7" />
+                </span>
+                <h1 className="text-[1.375rem] font-semibold tracking-[-0.02em]">
+                  {t("Antrean belum bisa dimuat", "Could not load queue")}
+                </h1>
+                <p className="ink-soft mt-2 text-base leading-relaxed">
+                  {fetchError}. {t("Pesanan tidak hilang — layar akan mencoba lagi otomatis.", "Orders are safe — the display will retry automatically.")}
+                </p>
+                <button type="button" onClick={() => void load()} className="btn-accent mt-6 min-h-[3.25rem] px-6 text-base">
+                  <IconRefresh className="h-5 w-5" />
+                  <span>{t("Coba sekarang", "Try now")}</span>
+                </button>
+              </div>
             </div>
           ) : (
             <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:gap-4" aria-busy="true" role="status">
@@ -566,50 +589,115 @@ function Board({
         ) : (
           <div className="flex min-h-0 flex-1 flex-col">
             {banner && (
-              <p role="alert" className="notice notice-warn mb-4 flex items-center justify-between gap-3 text-[15px]">
-                {banner}
-                <button onClick={() => setBanner(null)} className="rounded-lg px-2 py-1 text-sm underline underline-offset-2">
+              <div role="alert" className="notice notice-warn mb-3 flex shrink-0 items-center justify-between gap-3 text-[15px]">
+                <p className="flex min-w-0 items-center gap-2.5">
+                  <IconAlert className="h-5 w-5 shrink-0" />
+                  <span className="min-w-0">{banner}</span>
+                </p>
+                <button type="button" onClick={() => setBanner(null)} className="min-h-[2.5rem] shrink-0 rounded-xl px-3 text-sm font-semibold underline underline-offset-2">
                   {t("Tutup", "Close")}
                 </button>
-              </p>
+              </div>
             )}
             {board.cancellations.length > 0 && (
-              <section aria-label={t("Pesanan dibatalkan", "Cancelled orders")} className="mb-4 space-y-2">
-                {board.cancellations.map((tk) => (
-                  <div key={tk.order_id} role="alert" className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl px-4 py-3" style={{ background: "var(--bad-bg)", color: "var(--bad)" }}>
-                    <IconAlert className="h-5 w-5 shrink-0" />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[17px] font-semibold">
-                        {orderHeading(tk, lang).main}
-                        {orderHeading(tk, lang).sub ? ` · ${orderHeading(tk, lang).sub}` : ""}{" "}
-                        {tk.status === "refunded" ? t("dikembalikan", "refunded") : t("dibatalkan", "voided")} — {t("hentikan pembuatan", "stop making")}
-                      </p>
-                      <p className="text-sm">
-                        {lineText(tk.lines)}
-                        {tk.reversed_by ? ` · ${t("disetujui", "approved by")} ${tk.reversed_by}` : ""}
-                        {tk.reversal_reason ? ` · ${t("alasan:", "reason:")} ${tk.reversal_reason}` : ""}
-                      </p>
-                      {notices[tk.order_id] && <p className="text-sm font-medium">{notices[tk.order_id]}</p>}
+              <section aria-label={t("Pesanan dibatalkan", "Cancelled orders")} className="mb-3 shrink-0 space-y-2">
+                {board.cancellations.map((tk) => {
+                  const head = orderHeading(tk, lang);
+                  return (
+                    <div key={tk.order_id} role="alert" className={styles.cancelBanner}>
+                      <span className={styles.cancelStopTag}>
+                        <IconStop className="h-[18px] w-[18px]" />
+                        <span>{t("Hentikan", "Stop")}</span>
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[1.1875rem] font-bold leading-tight tracking-[-0.015em] tabular-nums xl:text-[1.3125rem]">
+                          {head.main}
+                          {head.sub ? ` · ${head.sub}` : ""}{" "}
+                          {tk.status === "refunded" ? t("dikembalikan", "refunded") : t("dibatalkan", "voided")}
+                        </p>
+                        <p className="mt-0.5 text-[15.5px] font-semibold leading-snug xl:text-[16.5px]">
+                          {lineText(tk.lines)}
+                        </p>
+                        {(tk.reversed_by || tk.reversal_reason) ? (
+                          <p className={styles.cancelMeta}>
+                            {[
+                              tk.reversed_by ? `${t("Disetujui", "Approved by")} ${tk.reversed_by}` : null,
+                              tk.reversal_reason ? `${t("Alasan:", "Reason:")} ${tk.reversal_reason}` : null,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </p>
+                        ) : null}
+                        {notices[tk.order_id] ? <p className="mt-1 text-sm font-semibold underline">{notices[tk.order_id]}</p> : null}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => move(tk, "done")}
+                        disabled={busy[tk.order_id]}
+                        className={styles.cancelAck}
+                      >
+                        {busy[tk.order_id] ? t("Menyimpan…", "Saving…") : t("Oke, mengerti", "Got it")}
+                      </button>
                     </div>
-                    <button onClick={() => move(tk, "done")} disabled={busy[tk.order_id]} className="btn-quiet min-h-[2.75rem] px-4 text-sm" style={{ color: "var(--bad)" }}>
-                      {t("Oke, mengerti", "Got it")}
-                    </button>
-                  </div>
-                ))}
+                  );
+                })}
               </section>
             )}
 
             {tickets.length === 0 && board.cancellations.length === 0 ? (
-              <div className="mx-auto mt-16 max-w-md text-center">
-                <p className="text-[22px] font-semibold tracking-[-0.02em]">{t("Antrean kosong", "Queue is empty")}</p>
-                <p className="ink-soft mt-1">
-                  {t("Pesanan yang sudah dibayar muncul di sini otomatis, yang terlama di atas.", "Paid orders appear here automatically, oldest first.")}
-                </p>
-                {stale && (
-                  <p className="mt-3 text-sm font-medium" style={{ color: "var(--warn)" }}>
-                    {t("Koneksi sedang terputus — bisa jadi ada pesanan yang belum tampil.", "Connection lost — newer orders may not be shown yet.")}
+              <div className="flex flex-1 items-center justify-center px-4 py-8">
+                <div className="w-full max-w-[30rem] text-center">
+                  <span className={`${styles.emptyDisc} ${stale ? styles.emptyDiscWarn : ""}`}>
+                    {stale ? <IconPlugOff className="h-8 w-8" /> : <IconCheck className="h-8 w-8" />}
+                  </span>
+                  <h1 className="display-voice mt-5 text-[1.875rem] font-semibold leading-tight tracking-[-0.025em] xl:text-[2.125rem]">
+                    {t("Antrean kosong", "Queue is empty")}
+                  </h1>
+                  <p className="ink-soft mt-2 text-base leading-relaxed">
+                    {t(
+                      "Pesanan yang sudah dibayar muncul di sini otomatis, yang terlama di atas.",
+                      "Paid orders appear here automatically, oldest first."
+                    )}
                   </p>
-                )}
+                  {stale ? (
+                    <p className={`${styles.emptyMetaPill} ${styles.emptyMetaPillWarn}`} role="status">
+                      {t(
+                        "Koneksi terputus — pesanan baru mungkin belum tampil",
+                        "Connection lost — newer orders may not be shown yet"
+                      )}
+                    </p>
+                  ) : (
+                    <p className={styles.emptyMetaPill} role="status">
+                      <span className={styles.emptyLiveDot} aria-hidden />
+                      <span>
+                        {t("Siap menerima pesanan", "Listening for paid orders")}
+                        {" · "}
+                        {soundOn ? t("Suara aktif", "Chime on") : t("Suara bisu", "Chime muted")}
+                      </span>
+                    </p>
+                  )}
+                  {board.history.length > 0 ? (() => {
+                    const last = board.history[0];
+                    const lastHead = orderHeading(last, lang);
+                    return (
+                      <button type="button" onClick={() => setTab("history")} className={styles.lastRecallBtn}>
+                        <div className="min-w-0 flex-1">
+                          <p className="flex items-center gap-2 text-[15px] font-semibold tabular-nums">
+                            <span className="truncate font-bold">{lastHead.main}</span>
+                            <span className="ink-faint shrink-0 text-xs font-medium">
+                              {t("Terakhir diserahkan", "Last handed over")}
+                            </span>
+                          </p>
+                          <p className="ink-soft mt-0.5 truncate text-sm">{lineText(last.lines)}</p>
+                        </div>
+                        <span className="ink-soft shrink-0 text-sm font-semibold tabular-nums">
+                          {last.state_since ? clockTime(last.state_since, lang) : ""}
+                        </span>
+                        <IconChevronRight className="ink-faint h-5 w-5 shrink-0" />
+                      </button>
+                    );
+                  })() : null}
+                </div>
               </div>
             ) : (
               <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:gap-4">

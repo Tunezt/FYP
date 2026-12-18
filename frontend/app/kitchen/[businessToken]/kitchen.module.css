@@ -1107,6 +1107,212 @@
   font-weight: 700;
 }
 
+/* ── Offline / stale strip, cancellation STOP banner, empty state ──────────── */
+
+.offlineBar {
+  flex-shrink: 0;
+  background: var(--warn);
+  color: var(--on-accent);
+  border-bottom: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);
+}
+
+.offlineIconWell {
+  width: 2.375rem;
+  height: 2.375rem;
+  border-radius: 0.625rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--on-accent) 16%, transparent);
+  color: var(--on-accent);
+}
+
+.offlineSub {
+  font-size: 0.84375rem;
+  font-weight: 500;
+  color: color-mix(in srgb, var(--on-accent) 90%, transparent);
+}
+
+.offlineRetry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 2.75rem;
+  padding-inline: 1.15rem;
+  border-radius: 0.75rem;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.9375rem;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition:
+    background-color 130ms ease-out,
+    transform 80ms var(--ease-out);
+}
+
+.offlineRetry:hover {
+  background: var(--surface-inset);
+}
+
+.offlineRetry:active {
+  transform: scale(0.98);
+}
+
+.cancelBanner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.85rem 1.1rem;
+  border-radius: 1rem;
+  padding: 0.85rem 1rem;
+  background: var(--bad);
+  color: var(--on-accent);
+  animation: arrival-pop 220ms var(--ease-out) backwards;
+}
+
+@media (min-width: 1280px) {
+  .cancelBanner {
+    padding: 1rem 1.25rem;
+  }
+}
+
+.cancelStopTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: 2.125rem;
+  padding-inline: 0.7rem;
+  border-radius: 0.5rem;
+  background: var(--on-accent);
+  color: var(--bad);
+  font-size: 0.8125rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+
+.cancelMeta {
+  margin-top: 0.15rem;
+  font-size: 0.84375rem;
+  font-weight: 500;
+  color: color-mix(in srgb, var(--on-accent) 90%, transparent);
+}
+
+.cancelAck {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 3.125rem;
+  padding-inline: 1.35rem;
+  border-radius: 0.75rem;
+  background: var(--surface);
+  color: var(--bad);
+  font-size: 1rem;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition:
+    background-color 130ms ease-out,
+    transform 80ms var(--ease-out),
+    opacity 130ms ease-out;
+}
+
+.cancelAck:hover:not(:disabled) {
+  background: var(--surface-inset);
+}
+
+.cancelAck:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.cancelAck:disabled {
+  cursor: wait;
+  opacity: 0.72;
+}
+
+.emptyDisc {
+  width: 4rem;
+  height: 4rem;
+  border-radius: 999px;
+  margin-inline: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--good-bg);
+  color: var(--good);
+  border: 1px solid color-mix(in srgb, var(--good) 28%, transparent);
+}
+
+.emptyDiscWarn {
+  background: var(--warn-bg);
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 32%, transparent);
+}
+
+.emptyMetaPill {
+  margin-top: 1.125rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.125rem;
+  padding-inline: 0.85rem;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-soft);
+  border: 1px solid var(--border);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.emptyMetaPillWarn {
+  background: var(--warn-bg);
+  color: color-mix(in srgb, var(--warn) 88%, var(--ink));
+  border-color: color-mix(in srgb, var(--warn) 32%, transparent);
+  font-weight: 600;
+}
+
+.emptyLiveDot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 999px;
+  background: var(--good);
+  flex-shrink: 0;
+}
+
+.lastRecallBtn {
+  margin-top: 1.75rem;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+  border-radius: 1rem;
+  padding: 0.875rem 1rem;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease-out,
+    background-color 140ms ease-out,
+    transform 80ms var(--ease-out);
+}
+
+.lastRecallBtn:hover {
+  border-color: var(--ink-soft);
+  background: color-mix(in srgb, var(--surface) 75%, var(--surface-inset));
+}
+
+.lastRecallBtn:active {
+  transform: scale(0.99);
+}
+
 @keyframes ticket-enter {
   from {
     opacity: 0;
@@ -1136,7 +1342,10 @@
   .checkBox,
   .ctaPrimary,
   .ctaReady,
-  .ctaProgressFill {
+  .ctaProgressFill,
+  .offlineRetry,
+  .cancelAck,
+  .lastRecallBtn {
     transition: none;
   }
 
@@ -1147,12 +1356,16 @@
   .shellLockBtn:active,
   .allDayChip:active,
   .ctaPrimary:active:not(:disabled),
-  .ctaReady:active:not(:disabled) {
+  .ctaReady:active:not(:disabled),
+  .offlineRetry:active,
+  .cancelAck:active:not(:disabled),
+  .lastRecallBtn:active {
     transform: none;
   }
 
   .arrivalChip,
-  .ticketJustIn {
+  .ticketJustIn,
+  .cancelBanner {
     animation: none;
   }
 }
