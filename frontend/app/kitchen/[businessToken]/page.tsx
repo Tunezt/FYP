@@ -6,9 +6,15 @@ import { api, ApiError } from "@/lib/api";
 import type { PosBusiness, StaffLite } from "@/components/pos/StaffDoor";
 import { KitchenBootError, KitchenLoading, KitchenPinPad, KitchenStaffPicker } from "./KitchenDoor";
 import { IconAlert, IconCheck, IconLock, IconNote, IconPlugOff } from "@/components/icons";
+import { SlideIndicator } from "@/components/motion";
+import { BrandMark } from "@/components/ui";
 import { formatQty } from "@/lib/format";
 import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
 import { clockTime, minutesSince, orderHeading, orderLabel, serviceLabel, waitLabel, type KitchenBoard, type KitchenLine, type KitchenTicket, type PrepState } from "@/lib/pos";
+import { AllDayRail, allDayKey } from "./AllDayRail";
+import { IconVolumeOff, IconVolumeOn } from "./KitchenIcons";
+import { playCancelChime, playNewOrderChime, unlockAudio } from "./sound";
+import styles from "./kitchen.module.css";
 
 // Kitchen display (M11-T2, svc-4/7). Same pairing link as the till, a
 // different page. Paid orders only, oldest first, in the order the work
@@ -18,6 +24,7 @@ import { clockTime, minutesSince, orderHeading, orderLabel, serviceLabel, waitLa
 // with a socket, and a failed refresh keeps the last board on screen.
 
 const KITCHEN_TOKEN_KEY = "wp_kitchen_token";
+const KITCHEN_SOUND_KEY = "wp_kitchen_sound";
 
 export default function KitchenPage() {
   const { syncLang, t } = useLang();
@@ -181,7 +188,48 @@ function Board({
   const [lastOk, setLastOk] = useState<number | null>(null);
   const [offset, setOffset] = useState(0); // server clock − this tablet's clock
   const [, setTick] = useState(0);
+  const [mounted, setMounted] = useState(false);
+  const [soundOn, setSoundOn] = useState(true);
+  const soundOnRef = useRef(true);
+  const [focusItemKey, setFocusItemKey] = useState<string | null>(null);
+  const [recentNewCount, setRecentNewCount] = useState(0);
+  const recentNewTimer = useRef<number | undefined>(undefined);
+  const [, setFreshIds] = useState<Record<string, boolean>>({});
+  const seenTicketIds = useRef<Set<string> | null>(null);
+  const seenCancelIds = useRef<Set<string> | null>(null);
   const inFlight = useRef(false);
+
+  useEffect(() => {
+    setMounted(true);
+    try {
+      const saved = localStorage.getItem(KITCHEN_SOUND_KEY);
+      if (saved === "off") {
+        setSoundOn(false);
+        soundOnRef.current = false;
+      }
+    } catch {
+      /* ignore storage errors */
+    }
+    return () => {
+      window.clearTimeout(bannerTimer.current);
+      window.clearTimeout(recentNewTimer.current);
+    };
+  }, []);
+
+  function toggleSound() {
+    unlockAudio();
+    setSoundOn((prev) => {
+      const next = !prev;
+      soundOnRef.current = next;
+      try {
+        localStorage.setItem(KITCHEN_SOUND_KEY, next ? "on" : "off");
+      } catch {
+        /* ignore */
+      }
+      if (next) playNewOrderChime();
+      return next;
+    });
+  }
 
   const load = useCallback(async () => {
     if (inFlight.current) return;
@@ -189,6 +237,41 @@ function Board({
     try {
       const data = await api<KitchenBoard>("/pos/kitchen/board", { token });
       syncLang(data.language_preference);
+
+      // Detect newly arrived paid orders & cancellations after the first board load.
+      const nextTicketIds = new Set(data.tickets.map((tk) => tk.order_id));
+      const nextCancelIds = new Set(data.cancellations.map((tk) => tk.order_id));
+      if (seenTicketIds.current !== null) {
+        const added = data.tickets.filter((tk) => !seenTicketIds.current!.has(tk.order_id));
+        if (added.length > 0) {
+          setFreshIds((prev) => {
+            const copy = { ...prev };
+            for (const tk of added) copy[tk.order_id] = true;
+            return copy;
+          });
+          const addedIds = added.map((tk) => tk.order_id);
+          window.setTimeout(() => {
+            setFreshIds((prev) => {
+              const copy = { ...prev };
+              for (const id of addedIds) delete copy[id];
+              return copy;
+            });
+          }, 18000);
+          setRecentNewCount((c) => c + added.length);
+          window.clearTimeout(recentNewTimer.current);
+          recentNewTimer.current = window.setTimeout(() => setRecentNewCount(0), 6000);
+          if (soundOnRef.current) playNewOrderChime();
+        }
+      }
+      if (seenCancelIds.current !== null) {
+        const addedCancels = data.cancellations.filter((tk) => !seenCancelIds.current!.has(tk.order_id));
+        if (addedCancels.length > 0 && soundOnRef.current) {
+          playCancelChime();
+        }
+      }
+      seenTicketIds.current = nextTicketIds;
+      seenCancelIds.current = nextCancelIds;
+
       setBoard(data);
       setOffset(new Date(data.server_time).getTime() - Date.now());
       setLastOk(Date.now());
@@ -255,6 +338,7 @@ function Board({
    *  second tablet that already moved the ticket wins and this one is told. */
   async function move(ticket: KitchenTicket, state: PrepState) {
     if (busy[ticket.order_id]) return;
+    unlockAudio();
     setBusy((b) => ({ ...b, [ticket.order_id]: true }));
     notify(ticket.order_id, null);
     try {
@@ -275,6 +359,7 @@ function Board({
 
   async function toggleLine(ticket: KitchenTicket, line: KitchenLine) {
     if (!line.line_id || busy[ticket.order_id] || ticket.state === "ready") return;
+    unlockAudio();
     setBusy((b) => ({ ...b, [ticket.order_id]: true }));
     notify(ticket.order_id, null);
     try {
@@ -290,51 +375,164 @@ function Board({
     }
   }
 
-  const columns: { state: PrepState; title: string; hint: string }[] = [
-    { state: "new", title: t("Baru", "New"), hint: t("Sudah dibayar, belum dimulai", "Paid, not started yet") },
-    { state: "preparing", title: t("Disiapkan", "Preparing"), hint: t("Centang item yang sudah jadi", "Check off completed items") },
-    { state: "ready", title: t("Siap diambil", "Ready"), hint: t("Tunggu sampai diserahkan", "Waiting for handover") },
+  const columns: { state: PrepState; title: string; empty: string }[] = [
+    { state: "new", title: t("Baru", "New"), empty: t("Tidak ada pesanan baru", "No new orders") },
+    { state: "preparing", title: t("Disiapkan", "Preparing"), empty: t("Belum ada yang dimasak", "Nothing preparing") },
+    { state: "ready", title: t("Siap diambil", "Ready"), empty: t("Belum ada yang siap", "Nothing ready") },
   ];
   const tickets = board?.tickets ?? [];
+  const activeFocusKey =
+    focusItemKey &&
+    tickets.some(
+      (tk) => tk.state !== "ready" && tk.lines.some((l) => !l.done && allDayKey(l) === focusItemKey)
+    )
+      ? focusItemKey
+      : null;
+  const historyCount = board?.history.length ?? 0;
+  const isPoernama = !businessName || businessName.trim().toLowerCase() === "poernama";
+  const wallClock = mounted ? clockTime(new Date(now).toISOString(), lang) : "";
+
+  function portionCount(list: KitchenTicket[], includeDone: boolean): number {
+    let sum = 0;
+    for (const tk of list) {
+      for (const l of tk.lines) {
+        if (!includeDone && l.done) continue;
+        const q = Number(l.quantity);
+        if (Number.isFinite(q) && q > 0) sum += q;
+      }
+    }
+    return Math.round(sum * 1000) / 1000;
+  }
 
   return (
-    <main className="min-h-[100dvh]">
-      <header className="hairline-b sticky-bar sticky top-0 z-20">
-        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-x-5 gap-y-2 px-4 py-2.5 sm:px-6">
-          <div className="min-w-0">
-            <p className="ink-faint truncate text-[12px] font-medium">{businessName}</p>
-            <p className="truncate text-[17px] font-semibold tracking-[-0.015em]">{t("Dapur", "Kitchen")} · {staffName}</p>
+    <main className={styles.boardShell}>
+      <header className={styles.shellBar}>
+        <div className="mx-auto flex h-full max-w-[1720px] items-center gap-3 px-3 sm:px-4 xl:gap-5 xl:px-5">
+          <div className="flex min-w-0 items-center gap-2.5 xl:gap-3">
+            {businessName ? (
+              <BrandMark
+                name={businessName}
+                showWordmark={isPoernama}
+                size="sm"
+                className={
+                  isPoernama
+                    ? "!w-[104px] shrink-0 text-[color:var(--shell-ink)] xl:!w-[122px]"
+                    : "max-w-[9.5rem] shrink-0 !text-[1.0625rem] text-[color:var(--shell-ink)] xl:max-w-[12rem] xl:!text-[1.2rem]"
+                }
+              />
+            ) : null}
+            <span className={styles.shellDivider} aria-hidden />
+            <p className="max-w-[9.5rem] truncate text-[14px] text-[color:var(--shell-ink-soft)] xl:max-w-[14rem] xl:text-[15px]">
+              {t("Dapur", "Kitchen")} · <span className="font-semibold text-[color:var(--shell-ink)]">{staffName}</span>
+            </p>
           </div>
-          <div className="segmented" role="tablist" aria-label={t("Tampilan dapur", "Kitchen view")}>
-            <button role="tab" aria-selected={tab === "queue"} onClick={() => setTab("queue")} className="segmented-item min-h-[2.75rem] px-4">
-              {t("Antrean", "Queue")} <span className="tabular-nums">{tickets.length}</span>
+
+          <div
+            className={`${styles.shellSeg} has-slide shrink-0`}
+            role="tablist"
+            aria-label={t("Tampilan dapur", "Kitchen view")}
+          >
+            <SlideIndicator className={styles.shellSegThumb} watch={tab} />
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "queue"}
+              data-slide-active={tab === "queue"}
+              onClick={() => setTab("queue")}
+              className={styles.shellSegBtn}
+            >
+              <span>{t("Antrean", "Queue")}</span>
+              <span className={`${styles.shellSegCount} tabular-nums`}>{tickets.length}</span>
             </button>
-            <button role="tab" aria-selected={tab === "history"} onClick={() => setTab("history")} className="segmented-item min-h-[2.75rem] px-4">
-              {t("Sudah diserahkan", "Handed over")}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "history"}
+              data-slide-active={tab === "history"}
+              onClick={() => setTab("history")}
+              className={styles.shellSegBtn}
+            >
+              <span>{t("Sudah diserahkan", "Handed over")}</span>
+              {board !== null ? (
+                <span className={`${styles.shellSegCount} tabular-nums`}>{historyCount}</span>
+              ) : null}
             </button>
           </div>
-          <div className="ml-auto flex items-center gap-3">
-            <p className="flex items-center gap-2 text-[13px] font-medium" role="status" style={{ color: stale ? "var(--warn)" : "var(--ink-faint)" }}>
-              <span className="h-2 w-2 rounded-full" style={{ background: stale ? "var(--warn)" : "var(--good)" }} />
+
+          <div className="ml-auto flex shrink-0 items-center gap-2 xl:gap-2.5">
+            {recentNewCount > 0 && tab === "queue" ? (
+              <span className={`${styles.arrivalChip} tabular-nums`} aria-live="polite">
+                +{recentNewCount} {t("baru", "new")}
+              </span>
+            ) : null}
+            {wallClock ? (
+              <p
+                className="hidden px-1 text-[17px] font-semibold tracking-[-0.01em] text-[color:var(--shell-ink)] tabular-nums sm:block xl:text-[18px]"
+                aria-label={t("Jam dapur", "Kitchen clock")}
+              >
+                {wallClock}
+              </p>
+            ) : null}
+            <button
+              type="button"
+              onClick={toggleSound}
+              aria-pressed={soundOn}
+              aria-label={soundOn ? t("Suara pesanan aktif — ketuk untuk bisukan", "Order chime on — tap to mute") : t("Suara pesanan bisu — ketuk untuk aktifkan", "Order chime muted — tap to enable")}
+              title={soundOn ? t("Suara aktif", "Chime on") : t("Suara bisu", "Chime muted")}
+              className={`${styles.shellIconBtn} ${soundOn ? "" : styles.shellIconBtnMuted}`}
+            >
+              {soundOn ? <IconVolumeOn className="h-[19px] w-[19px]" /> : <IconVolumeOff className="h-[19px] w-[19px]" />}
+            </button>
+            <p
+              className={`${styles.statusPill} ${stale ? styles.statusPillStale : ""}`}
+              role="status"
+            >
+              <span
+                className={`${styles.statusDot} ${
+                  board === null && !fetchError
+                    ? styles.statusDotInit
+                    : stale
+                      ? styles.statusDotStale
+                      : ""
+                }`}
+              />
               {board === null && !fetchError
                 ? t("Menghubungkan…", "Connecting…")
                 : stale
-                  ? `${t("Koneksi terputus", "Connection lost")}${lastOk ? ` · ${t("data dari", "as of")} ${clockTime(new Date(lastOk + offset).toISOString(), lang)}` : ""}`
+                  ? t("Terputus", "Offline")
                   : t("Tersambung", "Connected")}
             </p>
-            {stale && (
-              <button onClick={() => void load()} className="btn-quiet px-3 py-2 text-sm">
+            {stale && board !== null ? (
+              <button
+                type="button"
+                onClick={() => void load()}
+                className={styles.shellLockBtn}
+              >
                 {t("Coba lagi", "Retry")}
               </button>
-            )}
-            <button onClick={onLock} className="icon-btn ink-soft h-11 w-auto gap-1.5 rounded-xl px-3 text-sm" title={t("Kunci layar dapur", "Lock kitchen screen")}>
-              <IconLock className="h-[18px] w-[18px]" /> {t("Kunci", "Lock")}
+            ) : null}
+            <button
+              type="button"
+              onClick={onLock}
+              className={styles.shellLockBtn}
+              title={t("Kunci layar dapur", "Lock kitchen screen")}
+            >
+              <IconLock className="h-[17px] w-[17px]" />
+              <span>{t("Kunci", "Lock")}</span>
             </button>
           </div>
         </div>
       </header>
 
-      <div className="mx-auto max-w-[1600px] px-4 pb-10 pt-4 sm:px-6">
+      {board !== null && tab === "queue" && tickets.length > 0 ? (
+        <AllDayRail
+          tickets={tickets}
+          selectedKey={activeFocusKey}
+          onSelect={setFocusItemKey}
+        />
+      ) : null}
+
+      <div className="mx-auto flex min-h-0 w-full max-w-[1720px] flex-1 flex-col px-3 py-3 sm:px-4 xl:px-5 xl:py-3.5">
         {board === null ? (
           fetchError ? (
             <div className="glass-card mx-auto mt-10 max-w-md px-6 py-10 text-center">
@@ -350,16 +548,22 @@ function Board({
               </button>
             </div>
           ) : (
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:gap-4" aria-busy="true" role="status">
               {[0, 1, 2].map((i) => (
-                <div key={i} className="glass-card h-64 animate-pulse" />
+                <div key={i} className={`${styles.lane} p-3`}>
+                  <div className="skeleton mb-3 h-7 w-28" />
+                  <div className="skeleton mb-3 h-48 w-full" />
+                  <div className="skeleton h-36 w-full" />
+                </div>
               ))}
             </div>
           )
         ) : tab === "history" ? (
-          <History tickets={board.history} now={now} />
+          <div className="min-h-0 flex-1 overflow-y-auto pb-6">
+            <History tickets={board.history} now={now} />
+          </div>
         ) : (
-          <>
+          <div className="flex min-h-0 flex-1 flex-col">
             {banner && (
               <p role="alert" className="notice notice-warn mb-4 flex items-center justify-between gap-3 text-[15px]">
                 {banner}
@@ -407,36 +611,57 @@ function Board({
                 )}
               </div>
             ) : (
-              <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
+              <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:gap-4">
                 {columns.map((col) => {
                   const inCol = tickets.filter((tk) => tk.state === col.state);
+                  const portions = portionCount(inCol, col.state === "ready");
+                  const dotClass =
+                    col.state === "new"
+                      ? styles.laneDotNew
+                      : col.state === "preparing"
+                        ? styles.laneDotPrep
+                        : styles.laneDotReady;
+                  const countClass =
+                    inCol.length === 0
+                      ? styles.laneCountEmpty
+                      : col.state === "new"
+                        ? styles.laneCountNew
+                        : col.state === "ready"
+                          ? styles.laneCountReady
+                          : "";
                   return (
-                    <section key={col.state} aria-label={col.title} className="min-w-0">
-                      <div className="mb-2.5 flex items-baseline justify-between px-1">
-                        <h2 className="text-[17px] font-semibold">
-                          {col.title} <span className="ink-faint font-normal tabular-nums">{inCol.length}</span>
-                        </h2>
-                        <p className="ink-faint hidden text-xs lg:block">{col.hint}</p>
+                    <section key={col.state} aria-label={col.title} className={styles.lane}>
+                      <div className={styles.laneHead}>
+                        <div className="flex items-center gap-2">
+                          <span className={`${styles.laneDot} ${dotClass}`} aria-hidden />
+                          <h2 className="text-[17px] font-semibold tracking-[-0.015em] xl:text-[18px]">{col.title}</h2>
+                          <span className={`${styles.laneCount} ${countClass} tabular-nums`}>{inCol.length}</span>
+                        </div>
+                        {portions > 0 ? (
+                          <p className="ink-soft text-[13px] font-medium tabular-nums">
+                            {formatQty(portions, lang)} {portions === 1 ? t("item", "item") : t("item", "items")}
+                          </p>
+                        ) : null}
                       </div>
-                      {inCol.length === 0 ? (
-                        <p className="ink-faint rounded-2xl px-4 py-6 text-center text-sm" style={{ boxShadow: "inset 0 0 0 1px var(--hairline)" }}>
-                          {t("Tidak ada", "None")}
-                        </p>
-                      ) : (
-                        <ul className="space-y-3">
-                          {inCol.map((tk) => (
-                            <li key={tk.order_id}>
-                              <TicketCard ticket={tk} now={now} busy={!!busy[tk.order_id]} notice={notices[tk.order_id]} onMove={move} onToggle={toggleLine} />
-                            </li>
-                          ))}
-                        </ul>
-                      )}
+                      <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-3 xl:px-3">
+                        {inCol.length === 0 ? (
+                          <p className={styles.laneEmpty}>{col.empty}</p>
+                        ) : (
+                          <ul className="space-y-2.5 xl:space-y-3">
+                            {inCol.map((tk) => (
+                              <li key={tk.order_id}>
+                                <TicketCard ticket={tk} now={now} busy={!!busy[tk.order_id]} notice={notices[tk.order_id]} onMove={move} onToggle={toggleLine} />
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
                     </section>
                   );
                 })}
               </div>
             )}
-          </>
+          </div>
         )}
       </div>
     </main>
