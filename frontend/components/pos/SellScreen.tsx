@@ -5,11 +5,11 @@ import { api, ApiError, POS_TOKEN_KEY } from "@/lib/api";
 import { Select } from "@/components/Select";
 import { FormHint, missingText } from "@/components/FormHint";
 import { ProductPicker } from "@/components/ProductPicker";
-import { IconCheck, IconClose, IconLock, IconNote, IconPrinter, IconSearch, IconTag, IconWallet } from "@/components/icons";
+import { IconCheck, IconChevronRight, IconClose, IconLock, IconNote, IconPrinter, IconSearch, IconTag, IconWallet } from "@/components/icons";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { formatQty, formatRupiah, initials } from "@/lib/format";
 import { translateApiError, useLang, type Lang } from "@/lib/i18n";
-import { Figure } from "@/components/motion";
+import { Figure, SlideIndicator } from "@/components/motion";
 import { BrandMark, MoneyInput } from "@/components/ui";
 import {
   displayName,
@@ -1104,24 +1104,40 @@ export function SellScreen({
     return (
       <button
         key={item.id}
+        type="button"
         disabled={out}
+        title={item.name}
+        data-selected={inCart > 0 || undefined}
+        data-soldout={out || undefined}
         onClick={() => openProduct(item)}
-        className="glass-card group relative flex min-h-[5.75rem] flex-col items-start px-3.5 py-3 text-left transition-[transform,box-shadow] duration-150 hover:shadow-key active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 disabled:active:scale-100"
+        className="glass-card pos-tile group relative flex min-h-[5.25rem] flex-col items-start px-3 py-2.5 text-left disabled:cursor-not-allowed"
       >
         {inCart > 0 && (
-          <span key={inCart} className="badge-pop absolute right-2 top-2 flex h-6 min-w-6 items-center justify-center rounded-full bg-[color:var(--accent-fill)] px-1.5 text-xs font-semibold tabular-nums text-[color:var(--on-accent)]">
+          <span
+            key={inCart}
+            className="badge-pop absolute right-2 top-2 flex h-6 min-w-6 items-center justify-center rounded-full bg-[color:var(--accent-fill)] px-1.5 text-[12px] font-bold tabular-nums text-[color:var(--on-accent)]"
+          >
             {inCart}
           </span>
         )}
-        <span className="line-clamp-2 pr-6 text-[15px] font-semibold leading-snug">{item.name}</span>
-        <span className="mt-auto flex w-full flex-wrap items-baseline justify-between gap-x-2 pt-1.5">
-          <span className="whitespace-nowrap text-sm font-medium tabular-nums">
-            {item.variants.length > 1 ? <span className="ink-faint font-normal">{t("dari ", "from ")}</span> : null}
+        <span className={`line-clamp-2 text-[14.5px] font-semibold leading-snug ${inCart > 0 ? "pr-7" : ""} ${out ? "ink-soft line-through" : ""}`}>
+          {item.name}
+        </span>
+        <span className="mt-auto flex w-full items-center justify-between gap-1.5 pt-2">
+          <span className={`whitespace-nowrap text-[14.5px] font-semibold tabular-nums ${out ? "ink-soft font-medium" : ""}`}>
+            {item.variants.length > 1 ? <span className="ink-soft text-[11.5px] font-normal">{t("dari ", "from ")}</span> : null}
             {formatRupiah(item.variants.length > 1 ? minPrice : item.sell_price)}
           </span>
-          <span className={`whitespace-nowrap text-[11.5px] font-medium ${low || out ? "" : "ink-faint"}`} style={low || out ? { color: "var(--warn)" } : undefined}>
-            {out ? t("habis", "out") : low ? t(`sisa ${formatQty(stock)}`, `${formatQty(stock)} left`) : asks ? t("ada pilihan", "options") : ""}
-          </span>
+          {out ? (
+            <span className="pill-bad shrink-0 px-1.5 py-0 text-[10.5px] uppercase tracking-[0.04em]">{t("Habis", "Out")}</span>
+          ) : low ? (
+            <span className="pill-warn shrink-0 px-1.5 py-0 text-[11px] tabular-nums">{t(`Sisa ${formatQty(stock)}`, `${formatQty(stock)} left`)}</span>
+          ) : asks ? (
+            <span className="ink-soft inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap text-[11.5px] font-medium">
+              {t("Opsi", "Options")}
+              <IconChevronRight className="h-3 w-3" />
+            </span>
+          ) : null}
         </span>
       </button>
     );
@@ -1181,46 +1197,56 @@ export function SellScreen({
   return (
     <div className="min-h-[100dvh]">
       <header className="hairline-b sticky-bar sticky top-0 z-30">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5 lg:flex-nowrap">
-          {/* The sign over the counter. The SVG's box is its artwork, and the
-              swash under the letters hangs low, so it sits a hair above centre. */}
-          <div className="flex min-w-0 items-center lg:w-44">
-            <BrandMark name={businessName} showWordmark={businessName === "Poernama"} size="sm" className="-translate-y-px" />
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 lg:flex-nowrap xl:gap-x-4">
+          <div className="flex min-w-0 items-center lg:w-36 xl:w-44">
+            <BrandMark name={businessName} showWordmark={businessName === "Poernama"} size="sm" className="-translate-y-px max-w-[136px] xl:max-w-[168px]" />
           </div>
           <nav aria-label={t("Ruang kerja kasir", "POS workspace")} className="order-last w-full lg:order-none lg:w-auto lg:flex-1 lg:text-center">
-            <div className="segmented flex w-full lg:inline-flex lg:w-auto" role="tablist">
+            <div className="segmented has-slide flex w-full lg:inline-flex lg:w-auto" role="tablist">
+              <SlideIndicator className="segmented-thumb" watch={`${view}-${count}-${openOrders.length}-${toSend}-${isEn}-${panelTitle}`} />
               {(
                 [
                   ["new", panelTitle, count],
                   ["active", t("Pesanan aktif", "Active orders"), openOrders.length],
                   ["history", t("Riwayat transaksi", "Transactions"), null],
                 ] as [View, string, number | null][]
-              ).map(([id, label, n]) => (
-                <button
-                  key={id}
-                  role="tab"
-                  aria-selected={view === id}
-                  onClick={() => setView(id)}
-                  className="segmented-item relative flex min-h-[2.75rem] flex-1 items-center justify-center gap-1.5 whitespace-nowrap px-3 lg:flex-none lg:px-4"
-                >
-                  {label}
-                  {n !== null && n > 0 && <span className={`tabular-nums ${view === id ? "font-semibold" : "ink-faint"}`}>{n}</span>}
-                  {id === "active" && toSend > 0 && (
-                    <span className="h-2 w-2 rounded-full" style={{ background: "var(--warn)" }} aria-label={t(`${toSend} pesanan perlu dikirim ke dapur/bar`, `${toSend} orders waiting to be sent to bar/kitchen`)} />
-                  )}
-                </button>
-              ))}
+              ).map(([id, label, n]) => {
+                const activeTab = view === id;
+                const showWarnCount = id === "active" && toSend > 0;
+                const showPlainCount = n !== null && n > 0 && !(showWarnCount && toSend === n);
+                return (
+                  <button
+                    key={id}
+                    role="tab"
+                    aria-selected={activeTab}
+                    data-slide-active={activeTab || undefined}
+                    onClick={() => setView(id)}
+                    className="segmented-item relative flex min-h-[2.625rem] flex-1 items-center justify-center gap-1.5 whitespace-nowrap px-3 lg:flex-none lg:px-4"
+                  >
+                    <span className="truncate">{label}</span>
+                    {showPlainCount && <span className={`tabular-nums ${activeTab ? "font-semibold" : "ink-soft"}`}>{n}</span>}
+                    {showWarnCount && (
+                      <span
+                        className="pill-warn px-1.5 py-0 text-[11px] tabular-nums"
+                        aria-label={t(`${toSend} pesanan perlu dikirim ke dapur/bar`, `${toSend} orders waiting to be sent to bar/kitchen`)}
+                      >
+                        {toSend}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           </nav>
-          <div className="ml-auto flex items-center gap-1 lg:ml-0">
+          <div className="ml-auto flex items-center gap-1.5 lg:ml-0">
             {shift === undefined ? null : shift === null ? (
               <button
                 onClick={() => {
                   setShiftError(null);
                   setShiftSheet("open");
                 }}
-                className="btn-quiet whitespace-nowrap px-3.5 py-2 text-sm"
-                style={{ color: "var(--warn)" }}
+                className="btn-quiet min-h-[2.75rem] whitespace-nowrap px-3.5 py-1.5 text-sm font-semibold"
+                style={{ color: "var(--warn)", background: "var(--warn-bg)", boxShadow: "inset 0 0 0 1px color-mix(in srgb, var(--warn) 30%, transparent)" }}
               >
                 {t("Buka shift", "Open shift")}
               </button>
@@ -1230,11 +1256,14 @@ export function SellScreen({
                   setShiftError(null);
                   setShiftSheet("close");
                 }}
-                className="min-h-[2.75rem] rounded-xl px-3 py-1.5 text-left transition-colors hover:bg-[color:var(--row-hover)]"
+                className="flex min-h-[2.75rem] items-center gap-2 rounded-xl border border-[color:var(--border)] bg-[color:var(--surface)] px-3 py-1 text-left transition-colors hover:bg-[color:var(--surface-inset)] active:bg-[color:var(--row-press)]"
                 title={t("Tutup shift", "Close shift")}
               >
-                <span className="ink-faint block text-[11px] font-medium leading-tight">{t("Kas seharusnya", "Expected cash")}</span>
-                <span className="block text-sm font-semibold tabular-nums leading-tight">{formatRupiah(shift.expected_cash ?? shift.opening_float)}</span>
+                <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: "var(--good)" }} aria-hidden />
+                <span>
+                  <span className="ink-soft block text-[10.5px] font-medium leading-tight">{t("Kas seharusnya", "Expected cash")}</span>
+                  <span className="block text-[13.5px] font-semibold tabular-nums leading-tight">{formatRupiah(shift.expected_cash ?? shift.opening_float)}</span>
+                </span>
               </button>
             )}
             <button
@@ -1263,7 +1292,7 @@ export function SellScreen({
             {/* Who is on the till, and the way to hand it over: one control. */}
             <button
               onClick={onLock}
-              className="ml-1 flex h-11 items-center gap-2 rounded-full bg-[color:var(--surface)] pl-1.5 pr-3 shadow-key transition-colors hover:bg-[color:var(--surface-inset)] active:bg-[color:var(--row-press)]"
+              className="ml-0.5 flex h-11 items-center gap-2 rounded-full border border-[color:var(--border)] bg-[color:var(--surface)] pl-1.5 pr-3 transition-colors hover:bg-[color:var(--surface-inset)] active:bg-[color:var(--row-press)]"
               title={t("Kunci kasir", "Lock POS")}
               aria-label={t(`Kasir ${staffName} — kunci kasir`, `Cashier ${staffName} — lock POS`)}
             >
@@ -1292,21 +1321,31 @@ export function SellScreen({
 
       <main className="mx-auto max-w-[1440px] px-4">
         {view === "new" && (
-          <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_390px] lg:gap-5">
-            <div className="min-w-0 pb-32 pt-4 lg:pb-8">
-              <div className="flex items-center gap-3">
+          <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_372px] lg:gap-4 xl:grid-cols-[minmax(0,1fr)_412px]">
+            <div className="min-w-0 pb-32 pt-3 lg:pb-6">
+              <div className="flex items-center gap-2.5">
                 <label className="relative block min-w-0 flex-1">
                   <span className="sr-only">{t("Cari menu", "Search menu")}</span>
-                  <IconSearch className="ink-faint pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2" />
+                  <IconSearch className="ink-soft pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2" />
                   <input
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    className="field py-2.5 pl-10"
+                    className="field pos-search h-11 rounded-xl pl-10 pr-11 text-[15px]"
                     placeholder={t("Cari menu", "Search menu")}
                     type="search"
                   />
+                  {search && (
+                    <button
+                      type="button"
+                      onClick={() => setSearch("")}
+                      aria-label={t("Hapus pencarian", "Clear search")}
+                      className="icon-btn absolute right-1 top-1/2 h-9 w-9 -translate-y-1/2 rounded-lg"
+                    >
+                      <IconClose className="h-4 w-4" />
+                    </button>
+                  )}
                 </label>
-                {ctx.kind === "open" && <span className="pill-quiet shrink-0 py-1 text-[13px]">{ctx.title}</span>}
+                {ctx.kind === "open" && <span className="pill-warn shrink-0 py-1.5 text-[12.5px]">{ctx.title}</span>}
               </div>
               {itemsError && (
                 <p className="notice notice-bad mt-3 flex items-center justify-between gap-3">
@@ -1317,46 +1356,77 @@ export function SellScreen({
                 </p>
               )}
               {items === null ? (
-                <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-2.5">
+                <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2 xl:grid-cols-[repeat(auto-fill,minmax(9.25rem,1fr))]">
                   {Array.from({ length: 12 }).map((_, i) => (
-                    <div key={i} className="glass-card h-[5.75rem] animate-pulse" />
+                    <div key={i} className="glass-card pos-tile skeleton h-[5.25rem]" />
                   ))}
                 </div>
               ) : visible.length === 0 ? (
-                <p className="ink-soft mt-10 text-center text-sm">
-                  {search
-                    ? t(`Tidak ada menu "${search}".`, `No menu items matching "${search}".`)
-                    : t("Menu belum diisi — tambahkan barang di dashboard.", "No menu items yet — add items in the dashboard.")}
-                </p>
+                <div className="glass-card pos-pane mt-6 px-6 py-12 text-center">
+                  <p className="text-[16px] font-semibold">
+                    {search
+                      ? t(`Tidak ada menu "${search}".`, `No menu items matching "${search}".`)
+                      : t("Menu belum diisi", "No menu items yet")}
+                  </p>
+                  <p className="ink-soft mt-1 text-sm">
+                    {search
+                      ? t("Coba kata kunci lain atau lihat semua kategori.", "Try another keyword or browse all categories.")
+                      : t("Tambahkan barang di dashboard untuk mulai berjualan.", "Add items in the dashboard to start selling.")}
+                  </p>
+                  {search && (
+                    <button type="button" onClick={() => setSearch("")} className="btn-quiet mt-4 px-4 py-2 text-sm">
+                      {t("Hapus pencarian", "Clear search")}
+                    </button>
+                  )}
+                </div>
               ) : search.trim() || groups.length < 2 ? (
-                <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-2.5">{visible.map(productTile)}</div>
+                <div className="mt-3">
+                  {search.trim() && (
+                    <p className="ink-soft mb-2 text-[12.5px] font-medium tabular-nums">
+                      {isEn
+                        ? `${visible.length} ${visible.length === 1 ? "item" : "items"} found`
+                        : `${visible.length} menu ditemukan`}
+                    </p>
+                  )}
+                  <div className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2 xl:grid-cols-[repeat(auto-fill,minmax(9.25rem,1fr))]">
+                    {visible.map(productTile)}
+                  </div>
+                </div>
               ) : (
                 <>
                   {/* till-10: jump to one section, or read them all in order */}
-                  <div className="chip-row -mx-1 mt-3 flex gap-2 overflow-x-auto px-1 pb-1" role="group" aria-label={t("Kategori menu", "Menu categories")}>
-                    {[null, ...groups.map((g) => g.name)].map((name) => (
-                      <button
-                        key={name ?? "*"}
-                        type="button"
-                        onClick={() => setCategory(name)}
-                        aria-pressed={activeCategory === name}
-                        className="choice-chip min-h-[2.75rem] shrink-0 whitespace-nowrap px-4"
-                      >
-                        {name ?? t("Semua", "All")}
-                      </button>
-                    ))}
+                  <div className="chip-row -mx-1 mt-2 flex gap-2 overflow-x-auto px-1" role="group" aria-label={t("Kategori menu", "Menu categories")}>
+                    {[
+                      { name: null as string | null, label: t("Semua", "All"), total: sellable.length },
+                      ...groups.map((g) => ({ name: g.name as string | null, label: g.name, total: g.items.length })),
+                    ].map((c) => {
+                      const on = activeCategory === c.name;
+                      return (
+                        <button
+                          key={c.name ?? "*"}
+                          type="button"
+                          onClick={() => setCategory(c.name)}
+                          aria-pressed={on}
+                          className="choice-chip min-h-[2.625rem] shrink-0 whitespace-nowrap px-3.5 text-[13.5px]"
+                        >
+                          {c.label}
+                          <span className={`tabular-nums text-[12px] ${on ? "opacity-80" : "ink-soft"}`}>{c.total}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                   {groups
                     .filter((g) => activeCategory === null || g.name === activeCategory)
                     .map((g) => (
-                      <section key={g.name} className="mt-4" aria-labelledby={`cat-${g.name}`}>
-                        {/* till-16: the name centred on the rule, like a section on a printed menu */}
-                        <h2 id={`cat-${g.name}`} className="mb-2.5 flex items-center gap-4 text-[12px] font-semibold uppercase tracking-[0.12em] text-[color:var(--ink-soft)]">
-                          <span className="h-px flex-1 bg-[color:var(--border)]" aria-hidden />
-                          {g.name}
+                      <section key={g.name} className="mt-2.5" aria-labelledby={`cat-${g.name}`}>
+                        <h2 id={`cat-${g.name}`} className="mb-1.5 flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-[0.08em] text-[color:var(--ink-soft)]">
+                          <span>{g.name}</span>
+                          <span className="tabular-nums opacity-75">{g.items.length}</span>
                           <span className="h-px flex-1 bg-[color:var(--border)]" aria-hidden />
                         </h2>
-                        <div className="grid grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-2.5">{g.items.map(productTile)}</div>
+                        <div className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2 xl:grid-cols-[repeat(auto-fill,minmax(9.25rem,1fr))]">
+                          {g.items.map(productTile)}
+                        </div>
                       </section>
                     ))}
                 </>
@@ -1365,7 +1435,7 @@ export function SellScreen({
 
             {/* Wide till: the order is always in view */}
             <aside className="hidden lg:block">
-              <div className="glass-card sticky top-[4.25rem] my-2.5 h-[calc(100dvh-4.875rem)] overflow-hidden p-0">{panel()}</div>
+              <div className="glass-card pos-pane sticky top-[4.125rem] my-2.5 h-[calc(100dvh-4.75rem)] overflow-hidden p-0">{panel()}</div>
             </aside>
 
             {/* Tablet: a persistent summary that opens the drawer */}
@@ -2179,8 +2249,8 @@ export function SellScreen({
       )}
 
       {toast && (
-        <div className="pointer-events-none fixed inset-x-0 top-20 z-[70] flex justify-center px-4" role="status" aria-live="polite">
-          <p className="dock animate-scale-in rounded-2xl px-4 py-2.5 text-sm font-medium">{toast}</p>
+        <div className="pointer-events-none fixed inset-x-0 bottom-6 z-[70] flex justify-center px-4" role="status" aria-live="polite">
+          <p className="dock animate-scale-in rounded-full border border-[color:var(--border)] px-4 py-2.5 text-sm font-medium">{toast}</p>
         </div>
       )}
 
