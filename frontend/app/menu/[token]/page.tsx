@@ -5,10 +5,11 @@ import { useParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { formatRupiah } from "@/lib/format";
 import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
-import { Figure, SlideIndicator } from "@/components/motion";
+import { Figure, MoonSpinner, SlideIndicator } from "@/components/motion";
+import { EmptyState, Skeleton } from "@/components/ui";
 import { useSectionSpy } from "@/components/SectionIndex";
-import { IconCheck, IconChevronLeft, IconChevronRight, IconClose, IconPlus, IconSearch } from "@/components/icons";
-import { IconMinus, IconTrash } from "./menuIcons";
+import { IconCheck, IconChevronLeft, IconChevronRight, IconClose, IconPlugOff, IconPlus, IconSearch } from "@/components/icons";
+import { IconBag, IconMinus, IconTrash } from "./menuIcons";
 import { MenuCartSheet } from "./MenuCartSheet";
 import { MenuItemSheet } from "./MenuItemSheet";
 import { OrderStatusView } from "./OrderStatusView";
@@ -73,6 +74,7 @@ export default function MenuPage() {
 
   const [menu, setMenu] = useState<Menu | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [retryingLoad, setRetryingLoad] = useState(false);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [search, setSearch] = useState("");
   const [picker, setPicker] = useState<{ seq: number; item: MenuItem; editUid: string | null; initial: Selection } | null>(null);
@@ -102,7 +104,8 @@ export default function MenuPage() {
   const searchRef = useRef<HTMLInputElement>(null);
   const chipRowRef = useRef<HTMLDivElement>(null);
 
-  const loadMenu = useCallback(async () => {
+  const loadMenu = useCallback(async (manual = false) => {
+    if (manual) setRetryingLoad(true);
     try {
       const m = await api<Menu>(`/menu/${token}`);
       syncLang(m.language_preference);
@@ -120,6 +123,8 @@ export default function MenuPage() {
             : "Menu belum bisa dimuat — periksa sinyal, lalu coba lagi."
       );
       return null;
+    } finally {
+      if (manual) setRetryingLoad(false);
     }
   }, [token, syncLang]);
   useEffect(() => {
@@ -344,6 +349,10 @@ export default function MenuPage() {
     () => (menu?.items ?? []).filter((i) => !q || i.name.toLocaleLowerCase(locale).includes(q)),
     [menu, q, locale]
   );
+  const allCategories = useMemo(
+    () => groupByCategory(menu?.items ?? [], lang).map((g) => g.name),
+    [menu, lang]
+  );
   // till-10: read by section like a printed menu; a search shows one flat list.
   const grouped = useMemo(() => groupByCategory(items, lang), [items, lang]);
   const sections: { name: string | null; items: MenuItem[] }[] = useMemo(() => {
@@ -388,13 +397,31 @@ export default function MenuPage() {
 
   if (loadError && !menu) {
     return (
-      <main className="mx-auto flex min-h-[100dvh] max-w-md items-center justify-center px-6 text-center">
-        <div>
-          <p className="text-lg font-semibold">{t("Menu belum bisa dibuka", "Menu unavailable")}</p>
-          <p className="ink-soft mt-1 text-sm">{loadError}</p>
-          <button onClick={() => void loadMenu()} className="btn-accent mt-5 px-6 py-3">
-            {t("Coba lagi", "Try again")}
-          </button>
+      <main className="mx-auto flex min-h-[100dvh] max-w-md items-center justify-center px-5 py-10">
+        <div className="glass-card w-full px-2 py-4">
+          <EmptyState
+            icon={<IconPlugOff className="h-5 w-5" />}
+            title={t("Menu belum bisa dibuka", "Menu unavailable")}
+            action={
+              <button
+                type="button"
+                disabled={retryingLoad}
+                onClick={() => void loadMenu(true)}
+                className="btn-accent menu-press min-h-[3rem] px-6 text-[15px]"
+              >
+                {retryingLoad ? (
+                  <>
+                    <MoonSpinner className="h-4 w-4" />
+                    <span>{t("Memuat…", "Loading…")}</span>
+                  </>
+                ) : (
+                  <span>{t("Coba lagi", "Try again")}</span>
+                )}
+              </button>
+            }
+          >
+            {loadError}
+          </EmptyState>
         </div>
       </main>
     );
@@ -417,7 +444,7 @@ export default function MenuPage() {
           {menu ? (
             <MenuBrand name={menu.business_name} />
           ) : (
-            <span className="sr-only"> </span>
+            <Skeleton className="h-7 w-36 rounded-full" />
           )}
         </h1>
         <p className="ink-soft mt-1 text-[13px] font-medium">
@@ -467,13 +494,20 @@ export default function MenuPage() {
                 searchRef.current?.focus();
               }}
               aria-label={t("Hapus pencarian", "Clear search")}
-              className="icon-btn absolute right-0.5 top-1/2 h-10 w-10 -translate-y-1/2 rounded-full"
+              className="icon-btn absolute right-0 top-1/2 h-11 w-11 -translate-y-1/2 rounded-full"
             >
               <IconClose className="h-4 w-4" />
             </button>
           )}
         </div>
-        {sections.length > 1 && (
+        {menu === null ? (
+          <div className="mt-2.5 flex gap-2 overflow-hidden py-1" aria-hidden>
+            <Skeleton className="h-9 w-20 shrink-0 rounded-full" />
+            <Skeleton className="h-9 w-24 shrink-0 rounded-full" />
+            <Skeleton className="h-9 w-24 shrink-0 rounded-full" />
+            <Skeleton className="h-9 w-20 shrink-0 rounded-full" />
+          </div>
+        ) : sections.length > 1 && (
           <nav className="mt-2" aria-label={t("Kategori menu", "Menu categories")}>
             <div ref={chipRowRef} className="chip-row has-slide menu-chip-track">
               <SlideIndicator className="menu-chip-pill" watch={`${activeSection}:${lang}`} />
@@ -516,17 +550,86 @@ export default function MenuPage() {
       )}
 
       {menu === null ? (
-        <ul className="mt-3 space-y-2" aria-busy>
-          {Array.from({ length: 6 }).map((_, i) => (
-            <li key={i} className="glass-card h-[4.5rem] animate-pulse" />
-          ))}
-        </ul>
+        <div className="mt-3" aria-busy="true" aria-label={t("Memuat menu", "Loading menu")}>
+          <Skeleton className="mb-2.5 h-3.5 w-16 rounded-full" />
+          <ul className="glass-card overflow-hidden p-0">
+            {Array.from({ length: 5 }).map((_, i) => (
+              <li key={i} className={`flex min-h-[4.5rem] items-center gap-3 px-4 py-3.5 ${i > 0 ? "hairline-t" : ""}`}>
+                <div className="min-w-0 flex-1 space-y-2">
+                  <Skeleton className={`h-4 rounded-full ${i % 2 === 0 ? "w-40" : "w-28"}`} />
+                  <Skeleton className={`h-3.5 rounded-full ${i % 2 === 0 ? "w-28" : "w-20"}`} />
+                </div>
+                <Skeleton className="h-10 w-10 shrink-0 rounded-full" />
+              </li>
+            ))}
+          </ul>
+          <Skeleton className="mb-2.5 mt-7 h-3.5 w-20 rounded-full" />
+          <ul className="glass-card overflow-hidden p-0">
+            {Array.from({ length: 2 }).map((_, i) => (
+              <li key={i} className={`flex min-h-[4.5rem] items-center gap-3 px-4 py-3.5 ${i > 0 ? "hairline-t" : ""}`}>
+                <div className="min-w-0 flex-1 space-y-2">
+                  <Skeleton className="h-4 w-32 rounded-full" />
+                  <Skeleton className="h-3.5 w-24 rounded-full" />
+                </div>
+                <Skeleton className="h-10 w-10 shrink-0 rounded-full" />
+              </li>
+            ))}
+          </ul>
+        </div>
       ) : items.length === 0 ? (
-        <p className="ink-soft mt-10 text-center text-sm">
-          {q
-            ? t(`Tidak ada menu "${search}".`, `No items matching "${search}".`)
-            : t("Menu belum diisi. Tanya kasir ya.", "No menu items yet. Please ask at the counter.")}
-        </p>
+        <div className="glass-card mt-4 px-2 py-4">
+          {q ? (
+            <EmptyState
+              icon={<IconSearch className="h-5 w-5" />}
+              title={t(`Tidak ada "${search.trim()}"`, `No matches for "${search.trim()}"`)}
+              action={
+                <div className="flex flex-col items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearch("");
+                      searchRef.current?.focus();
+                    }}
+                    className="btn-accent menu-press min-h-[2.75rem] px-5 text-[14px]"
+                  >
+                    {t("Hapus pencarian", "Clear search")}
+                  </button>
+                  {allCategories.length > 1 && (
+                    <div className="flex flex-wrap justify-center gap-1.5 pt-1">
+                      {allCategories.map((cat) => (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => {
+                            setSearch("");
+                            requestAnimationFrame(() =>
+                              requestAnimationFrame(() => goSection(`menu-${cat}`))
+                            );
+                          }}
+                          className="choice-chip menu-press min-h-[2.75rem] px-3.5"
+                        >
+                          {cat}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              }
+            >
+              {t(
+                "Coba kata lain, atau pilih kategori menu di bawah.",
+                "Try another keyword, or browse a category below."
+              )}
+            </EmptyState>
+          ) : (
+            <EmptyState
+              icon={<IconBag className="h-5 w-5" />}
+              title={t("Menu belum tersedia", "No menu items yet")}
+            >
+              {t("Silakan tanya kasir untuk daftar menu hari ini.", "Please ask at the counter for today's menu.")}
+            </EmptyState>
+          )}
+        </div>
       ) : (
         <>
           {q && (
@@ -608,8 +711,7 @@ export default function MenuPage() {
                         <div
                           role="group"
                           aria-label={t(`Jumlah ${item.name}`, `${item.name} quantity`)}
-                          className="menu-stepper-in flex h-11 shrink-0 items-center rounded-full bg-[color:var(--surface-inset)] p-0.5"
-                          style={{ boxShadow: "inset 0 0 0 1px var(--border)" }}
+                          className="menu-stepper-in flex h-11 shrink-0 items-center rounded-full bg-[color:var(--surface-inset)] p-0.5 ring-1 ring-inset ring-[color:var(--border)]"
                         >
                           <button
                             type="button"
