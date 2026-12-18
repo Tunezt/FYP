@@ -1586,11 +1586,19 @@ export function SellScreen({
         const target = cart.find((l) => l.uid === lineDiscountFor);
         const gross = target ? linePrice(target) * target.qty : 0;
         const value = Number(lineDiscountDraft || 0);
+        const after = Math.max(0, gross - value);
         const discountMissing = !(value > 0)
           ? t("Isi potongannya", "Enter discount amount")
           : value > gross
             ? t(`Diskon tidak boleh lebih dari ${formatRupiah(gross)}`, `Discount cannot exceed ${formatRupiah(gross)}`)
             : null;
+        const pctPresets = [10, 15, 20]
+          .map((p) => ({ label: `${p}%`, amount: Math.round((gross * p) / 10000) * 100 }))
+          .filter((x) => x.amount > 0 && x.amount <= gross);
+        const fixedPresets = [2000, 5000, 10000]
+          .filter((a) => a < gross)
+          .map((a) => ({ label: formatRupiah(a, lang), amount: a }));
+        const presets = [...pctPresets, ...fixedPresets].slice(0, 6);
         const save = () => {
           if (discountMissing) return;
           setCart((c) => c.map((l) => (l.uid === lineDiscountFor ? { ...l, discount: value } : l)));
@@ -1598,31 +1606,60 @@ export function SellScreen({
         };
         return (
         <div className="sheet-scrim z-[60]" onClick={() => setLineDiscountFor(null)}>
-          <div role="dialog" aria-modal="true" aria-label={t("Diskon item", "Item discount")} className="sheet-panel block px-6 pb-6 pt-5 sm:max-w-sm" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-start gap-3">
-              <span className="surface-inset ink-soft mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl">
-                <IconTag className="h-[18px] w-[18px]" />
-              </span>
-              <div className="min-w-0">
-                <p className="text-[19px] font-semibold leading-tight tracking-[-0.015em]">{t("Diskon item", "Item discount")}</p>
-                <p className="ink-soft mt-0.5 truncate text-sm tabular-nums">
-                  {target ? `${target.item.name} · ${formatRupiah(gross)}` : t("Potongan untuk baris ini saja", "Discount for this line only")}
-                </p>
+          <div role="dialog" aria-modal="true" aria-label={t("Diskon item", "Item discount")} className="sheet-panel block px-6 pb-6 pt-5 sm:max-w-md" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 items-start gap-3">
+                <span className="surface-inset ink-soft mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl" style={{ boxShadow: "inset 0 0 0 1px var(--border)" }}>
+                  <IconTag className="h-[18px] w-[18px]" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[19px] font-semibold leading-tight tracking-[-0.015em]">{t("Diskon item", "Item discount")}</p>
+                  <p className="ink-soft mt-0.5 truncate text-sm tabular-nums">
+                    {target ? `${target.item.name} · ${formatRupiah(gross)}` : t("Potongan untuk baris ini saja", "Discount for this line only")}
+                  </p>
+                </div>
               </div>
+              <button type="button" onClick={() => setLineDiscountFor(null)} aria-label={t("Tutup", "Close")} className="icon-btn -mr-1.5 -mt-1 h-10 w-10 shrink-0 rounded-full">
+                <IconClose className="h-5 w-5" />
+              </button>
             </div>
             <label className="relative mt-4 block">
-              <span className="ink-faint pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-lg font-medium">Rp</span>
+              <span className="ink-soft pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-lg font-medium">Rp</span>
               <MoneyInput
                 autoFocus
                 maxDigits={9}
                 value={lineDiscountDraft}
                 onValue={setLineDiscountDraft}
                 onKeyDown={(e) => e.key === "Enter" && save()}
-                className="field py-3 pl-12 text-2xl font-semibold tabular-nums"
+                className="field h-14 rounded-2xl pl-12 text-2xl font-semibold tabular-nums"
                 placeholder="0"
                 aria-label={t("Diskon dalam rupiah", "Discount in rupiah")}
               />
             </label>
+            {presets.length > 0 && (
+              <div className="mt-2.5 flex flex-wrap gap-1.5" role="group" aria-label={t("Pilihan cepat diskon", "Quick discount presets")}>
+                {presets.map((p) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    aria-pressed={value === p.amount}
+                    onClick={() => setLineDiscountDraft(String(p.amount))}
+                    className="choice-chip min-h-[2.5rem] px-3 text-[13px] tabular-nums"
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            {gross > 0 && value > 0 && value <= gross && (
+              <div className="surface-inset mt-3 flex items-baseline justify-between rounded-xl px-3.5 py-2.5 text-sm tabular-nums">
+                <span className="ink-soft">{t("Harga setelah diskon", "Price after discount")}</span>
+                <span className="font-semibold">
+                  <span className="ink-soft mr-2 text-xs font-normal line-through">{formatRupiah(gross)}</span>
+                  <span style={{ color: "var(--good)" }}>{formatRupiah(after)}</span>
+                </span>
+              </div>
+            )}
             <div className="mt-4 flex gap-2">
               {target && target.discount > 0 && (
                 <button
@@ -1630,15 +1667,15 @@ export function SellScreen({
                     setCart((c) => c.map((l) => (l.uid === lineDiscountFor ? { ...l, discount: 0 } : l)));
                     setLineDiscountFor(null);
                   }}
-                  className="btn-quiet px-4 py-3 text-[color:var(--bad)]"
+                  className="btn-quiet min-h-[3rem] px-4 text-[color:var(--bad)]"
                 >
                   {t("Hapus", "Remove")}
                 </button>
               )}
-              <button onClick={() => setLineDiscountFor(null)} className="btn-quiet px-4 py-3">
+              <button onClick={() => setLineDiscountFor(null)} className="btn-quiet min-h-[3rem] px-4">
                 {t("Batal", "Cancel")}
               </button>
-              <button onClick={save} disabled={!!discountMissing} className="btn-accent flex-1 py-3">
+              <button onClick={save} disabled={!!discountMissing} className="btn-accent min-h-[3rem] flex-1">
                 {t("Simpan", "Save")}
               </button>
             </div>
@@ -1650,6 +1687,18 @@ export function SellScreen({
 
       {noteFor && (() => {
         const target = cart.find((l) => l.uid === noteFor);
+        const quickNotes = isEn
+          ? ["Less ice", "No ice", "Less sugar", "No sugar", "Ice separate", "Warm up", "Not spicy"]
+          : ["Es sedikit", "Tanpa es", "Less sugar", "Tanpa gula", "Pisah es", "Hangatkan", "Tidak pedas"];
+        const toggleQuick = (phrase: string) => {
+          const parts = noteDraft
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean);
+          const exists = parts.some((p) => p.toLowerCase() === phrase.toLowerCase());
+          const next = exists ? parts.filter((p) => p.toLowerCase() !== phrase.toLowerCase()) : [...parts, phrase];
+          setNoteDraft(next.join(", ").slice(0, 200));
+        };
         const save = (text: string) => {
           setCart((c) => c.map((l) => (l.uid === noteFor ? { ...l, notes: text.trim() } : l)));
           setNoteFor(null);
@@ -1657,18 +1706,41 @@ export function SellScreen({
         return (
         <div className="sheet-scrim z-[60]" onClick={() => setNoteFor(null)}>
           <div role="dialog" aria-modal="true" aria-label={t("Catatan item", "Item note")} className="sheet-panel block px-6 pb-6 pt-5 sm:max-w-md" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-start gap-3">
-              <span className="surface-inset ink-soft mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl">
-                <IconNote className="h-[18px] w-[18px]" />
-              </span>
-              <div className="min-w-0">
-                <p className="text-[19px] font-semibold leading-tight tracking-[-0.015em]">{t("Catatan item", "Item note")}</p>
-                <p className="ink-soft mt-0.5 truncate text-sm">
-                  {target
-                    ? `${target.item.name} · ${t("ikut tercetak di slip bar/dapur", "prints on bar/kitchen slip")}`
-                    : t("Ikut tercetak di slip bar/dapur", "Prints on bar/kitchen slip")}
-                </p>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 items-start gap-3">
+                <span className="surface-inset ink-soft mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl" style={{ boxShadow: "inset 0 0 0 1px var(--border)" }}>
+                  <IconNote className="h-[18px] w-[18px]" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[19px] font-semibold leading-tight tracking-[-0.015em]">{t("Catatan item", "Item note")}</p>
+                  <p className="ink-soft mt-0.5 truncate text-sm">
+                    {target
+                      ? `${target.item.name} · ${t("ikut tercetak di slip bar/dapur", "prints on bar/kitchen slip")}`
+                      : t("Ikut tercetak di slip bar/dapur", "Prints on bar/kitchen slip")}
+                  </p>
+                </div>
               </div>
+              <button type="button" onClick={() => setNoteFor(null)} aria-label={t("Tutup", "Close")} className="icon-btn -mr-1.5 -mt-1 h-10 w-10 shrink-0 rounded-full">
+                <IconClose className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="mt-4 flex flex-wrap gap-1.5" role="group" aria-label={t("Catatan cepat", "Quick notes")}>
+              {quickNotes.map((phrase) => {
+                const active = noteDraft
+                  .split(",")
+                  .some((p) => p.trim().toLowerCase() === phrase.toLowerCase());
+                return (
+                  <button
+                    key={phrase}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => toggleQuick(phrase)}
+                    className="choice-chip min-h-[2.375rem] px-3 text-[13px]"
+                  >
+                    {phrase}
+                  </button>
+                );
+              })}
             </div>
             <input
               autoFocus
@@ -1676,20 +1748,20 @@ export function SellScreen({
               maxLength={200}
               onChange={(e) => setNoteDraft(e.target.value.slice(0, 200))}
               onKeyDown={(e) => e.key === "Enter" && save(noteDraft)}
-              className="field mt-4 select-text py-3"
+              className="field mt-3 h-12 select-text rounded-xl"
               placeholder={t("mis. es sedikit, tanpa gula", "e.g. less ice, no sugar")}
               aria-label={t("Catatan untuk bar/dapur", "Note for bar/kitchen")}
             />
             <div className="mt-4 flex gap-2">
               {target?.notes && (
-                <button onClick={() => save("")} className="btn-quiet px-4 py-3 text-[color:var(--bad)]">
+                <button onClick={() => save("")} className="btn-quiet min-h-[3rem] px-4 text-[color:var(--bad)]">
                   {t("Hapus", "Remove")}
                 </button>
               )}
-              <button onClick={() => setNoteFor(null)} className="btn-quiet px-4 py-3">
+              <button onClick={() => setNoteFor(null)} className="btn-quiet min-h-[3rem] px-4">
                 {t("Batal", "Cancel")}
               </button>
-              <button onClick={() => save(noteDraft)} disabled={noteDraft.trim() === (target?.notes ?? "")} className="btn-accent flex-1 py-3">
+              <button onClick={() => save(noteDraft)} disabled={noteDraft.trim() === (target?.notes ?? "")} className="btn-accent min-h-[3rem] flex-1">
                 {t("Simpan catatan", "Save note")}
               </button>
             </div>
