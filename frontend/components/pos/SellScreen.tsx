@@ -1585,7 +1585,7 @@ export function SellScreen({
         )}
 
         {view === "history" && (
-          <div className="mx-auto max-w-2xl pb-10 pt-4">
+          <div className="pb-10 pt-4">
             <TransactionsView
               token={token}
               whatsappLive={!!config?.whatsapp_receipts}
