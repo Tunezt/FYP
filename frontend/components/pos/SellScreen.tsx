@@ -5,7 +5,7 @@ import { api, ApiError, POS_TOKEN_KEY } from "@/lib/api";
 import { Select } from "@/components/Select";
 import { FormHint, missingText } from "@/components/FormHint";
 import { PosProductPicker } from "@/components/pos/PosProductPicker";
-import { IconCheck, IconChevronRight, IconClose, IconLock, IconNote, IconPrinter, IconSearch, IconTag, IconWallet } from "@/components/icons";
+import { IconArrowDown, IconArrowUp, IconCheck, IconChevronDown, IconChevronRight, IconClose, IconLock, IconNote, IconPrinter, IconSearch, IconTag, IconWallet } from "@/components/icons";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { formatQty, formatRupiah, initials } from "@/lib/format";
 import { translateApiError, useLang, type Lang } from "@/lib/i18n";
@@ -40,7 +40,7 @@ import { OrderPanel, type PanelContext, type SentPanelLine } from "@/components/
 import { ActiveOrders, type ActiveActions } from "@/components/pos/ActiveOrders";
 import { TransactionsView } from "@/components/pos/Receipts";
 import { ReceiptChoiceSheet } from "@/components/pos/ReceiptChoice";
-import { changeBreakdown, quickCashOptions, quickCashStyle } from "@/components/pos/posMoney";
+import { changeBreakdown, IDR_NOTES, quickCashOptions, quickCashStyle } from "@/components/pos/posMoney";
 import {
   BrowserPrintSheet,
   printerLabel,
@@ -963,6 +963,19 @@ export function SellScreen({
   const [shiftNote, setShiftNote] = useState("");
   const [shiftResult, setShiftResult] = useState<Shift | null>(null);
   const [shiftError, setShiftError] = useState<string | null>(null);
+  const [shiftAttempted, setShiftAttempted] = useState(false);
+  const [showCounter, setShowCounter] = useState(false);
+  const [noteCounts, setNoteCounts] = useState<Record<number, number>>({});
+  function updateNoteCount(denom: number, nextCount: number) {
+    const safe = Math.max(0, Math.min(9999, Math.floor(nextCount || 0)));
+    setNoteCounts((prev) => {
+      const updated = { ...prev, [denom]: safe };
+      const sum = IDR_NOTES.reduce((acc, d) => acc + d.value * (updated[d.value] ?? 0), 0);
+      setShiftAmount(sum > 0 ? String(sum) : "0");
+      setShiftAttempted(false);
+      return updated;
+    });
+  }
   const loadShift = useCallback(() => {
     api<Shift | null>("/pos/shift", { token }).then(setShift).catch(() => setShift(null));
   }, [token]);
@@ -980,12 +993,17 @@ export function SellScreen({
   }, [token, syncLang]);
   const shiftGate = !!config?.require_shift && shift === null && !shiftResult;
   async function openShiftNow() {
-    if (shiftAmount === "" || busy) return;
+    if (busy) return;
+    if (shiftAmount === "") {
+      setShiftAttempted(true);
+      return;
+    }
     setBusy(true);
     setShiftError(null);
     try {
       setShift(await api<Shift>("/pos/shift/open", { token, body: { opening_float: Number(shiftAmount) } }));
       setShiftAmount("");
+      setShiftAttempted(false);
     } catch (e: unknown) {
       setShiftError(e instanceof ApiError ? e.detail : t("Gagal membuka shift — coba lagi.", "Could not open shift — try again."));
     } finally {
@@ -1000,7 +1018,10 @@ export function SellScreen({
         : t("Isi uang yang dihitung di laci", "Enter the cash counted in the drawer")
       : null;
   async function submitShift() {
-    if (shiftMissing) return;
+    if (shiftMissing) {
+      setShiftAttempted(true);
+      return;
+    }
     const amount = Number(shiftAmount || 0);
     if (!Number.isFinite(amount) || amount < 0) return setShiftError(t("Masukkan angka yang benar.", "Enter a valid number."));
     setBusy(true);
@@ -1016,6 +1037,9 @@ export function SellScreen({
       setShiftSheet(null);
       setShiftAmount("");
       setShiftNote("");
+      setShiftAttempted(false);
+      setShowCounter(false);
+      setNoteCounts({});
     } catch (e: unknown) {
       setShiftError(e instanceof ApiError ? e.detail : t("Gagal menyimpan — coba lagi.", "Could not save — try again."));
     } finally {
@@ -1031,8 +1055,10 @@ export function SellScreen({
   const [cashSupplier, setCashSupplier] = useState("");
   const [suppliers, setSuppliers] = useState<SupplierLite[]>([]);
   const [cashError, setCashError] = useState<string | null>(null);
+  const [cashAttempted, setCashAttempted] = useState(false);
   function openCashSheet() {
     setCashError(null);
+    setCashAttempted(false);
     setCashSheet(true);
     if (suppliers.length === 0) api<SupplierLite[]>("/pos/suppliers", { token }).then(setSuppliers).catch(() => setSuppliers([]));
   }
@@ -1043,7 +1069,10 @@ export function SellScreen({
       ? t(`${cashFill}, lalu pilih supplier`, `${cashFill}, then pick a supplier`)
       : cashFill ?? (cashNoSupplier ? t("Pilih supplier yang dibayar", "Select the supplier being paid") : null);
   async function submitCash() {
-    if (cashMissing) return;
+    if (cashMissing) {
+      setCashAttempted(true);
+      return;
+    }
     const amount = Number(cashInput || 0);
     if (!Number.isFinite(amount) || amount <= 0) return setCashError(t("Masukkan jumlah lebih dari nol.", "Enter an amount greater than zero."));
     if (!cashReason.trim()) return setCashError(t("Tulis alasannya.", "Enter a reason."));
@@ -1252,6 +1281,9 @@ export function SellScreen({
               <button
                 onClick={() => {
                   setShiftError(null);
+                  setShiftAttempted(false);
+                  setShowCounter(false);
+                  setNoteCounts({});
                   setShiftSheet("open");
                 }}
                 className="btn-quiet min-h-[2.75rem] whitespace-nowrap px-3.5 py-1.5 text-sm font-semibold"
@@ -1263,6 +1295,9 @@ export function SellScreen({
               <button
                 onClick={() => {
                   setShiftError(null);
+                  setShiftAttempted(false);
+                  setShowCounter(false);
+                  setNoteCounts({});
                   setShiftSheet("close");
                 }}
                 className="flex min-h-[2.75rem] items-center gap-2 rounded-xl border border-[color:var(--border)] bg-[color:var(--surface)] px-3 py-1 text-left transition-colors hover:bg-[color:var(--surface-inset)] active:bg-[color:var(--row-press)]"
@@ -2227,209 +2262,508 @@ export function SellScreen({
         );
       })()}
 
-      {shiftSheet && (
+      {shiftSheet && (() => {
+        const isOpenMode = shiftSheet === "open";
+        const expected = Number(shift?.expected_cash ?? 0);
+        const counted = shiftAmount === "" ? null : Number(shiftAmount);
+        const liveVariance = counted !== null ? counted - expected : null;
+        const floatPresets = [0, 100000, 200000, 300000, 500000];
+        return (
         <div className="sheet-scrim" onClick={() => !busy && setShiftSheet(null)}>
-          <div className="sheet-panel block overflow-y-auto px-6 pb-8 pt-5 sm:max-w-md" onClick={(e) => e.stopPropagation()}>
-            <p className="text-[19px] font-semibold tracking-[-0.015em]">{shiftSheet === "open" ? t("Buka shift", "Open shift") : t("Tutup shift", "Close shift")}</p>
-            {shiftSheet === "open" ? (
-              <p className="ink-soft text-sm">{t("Modal awal di laci kasir.", "Opening cash float in the drawer.")}</p>
-            ) : shift ? (
-              <>
-              {openOrders.length > 0 && (
-                <div className="notice notice-warn mt-3 text-sm" role="alert">
-                  <p className="font-semibold">
-                    {isEn
-                      ? `${openOrders.length} unpaid ${openOrders.length === 1 ? "order" : "orders"} still open`
-                      : `Masih ada ${openOrders.length} pesanan belum dibayar`}
-                  </p>
-                  <p className="mt-0.5">
-                    {openOrders
-                      .slice(0, 4)
-                      .map((o) => orderHeading(o, lang).main)
-                      .join(", ")}
-                    {openOrders.length > 4 ? `, +${openOrders.length - 4} ${t("lagi", "more")}` : ""}.{" "}
-                    {t(
-                      "Uangnya belum masuk laci. Pesanan ini tetap tersimpan dan terbawa ke shift berikutnya — pastikan memang belum dibayar sebelum menutup.",
-                      "Their cash is not in the drawer yet. They stay open into the next shift — confirm they are genuinely unpaid before closing."
+          <div className="sheet-panel max-h-[min(92dvh,720px)] sm:max-w-[30rem]" onClick={(e) => e.stopPropagation()}>
+            <header className="hairline-b flex items-start justify-between gap-3 px-6 py-4">
+              <div>
+                <h2 className="text-[20px] font-semibold leading-tight tracking-[-0.015em]">
+                  {isOpenMode ? t("Buka shift", "Open shift") : t("Tutup shift", "Close shift")}
+                </h2>
+                <p className="ink-soft mt-0.5 text-sm">
+                  {isOpenMode
+                    ? t("Hitung modal awal yang ada di laci kasir.", "Count the opening cash float in the drawer.")
+                    : `${businessName} · ${staffName}`}
+                </p>
+              </div>
+              <button type="button" onClick={() => !busy && setShiftSheet(null)} aria-label={t("Tutup", "Close")} className="icon-btn -mr-1.5 -mt-1 h-10 w-10 shrink-0 rounded-full">
+                <IconClose className="h-5 w-5" />
+              </button>
+            </header>
+
+            <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+              {!isOpenMode && shift && (
+                <>
+                  {openOrders.length > 0 && (
+                    <div className="notice notice-warn mb-3.5 text-[13.5px] leading-snug" role="alert">
+                      <p className="font-semibold">
+                        {isEn
+                          ? `${openOrders.length} unpaid ${openOrders.length === 1 ? "order" : "orders"} still open`
+                          : `Masih ada ${openOrders.length} pesanan belum dibayar`}
+                      </p>
+                      <p className="mt-1">
+                        {openOrders
+                          .slice(0, 4)
+                          .map((o) => orderHeading(o, lang).main)
+                          .join(", ")}
+                        {openOrders.length > 4 ? `, +${openOrders.length - 4} ${t("lagi", "more")}` : ""}.{" "}
+                        {t(
+                          "Uangnya belum masuk laci dan tetap terbawa ke shift berikutnya.",
+                          "Their cash is not in the drawer yet and stays open into the next shift."
+                        )}
+                      </p>
+                    </div>
+                  )}
+                  <dl className="surface-inset space-y-1.5 rounded-2xl px-4 py-3 text-sm">
+                    <Row label={t("Modal awal", "Opening float")} value={formatRupiah(shift.opening_float)} />
+                    <div className="flex justify-between gap-3">
+                      <dt className="ink-soft">{t("Penjualan tunai", "Cash sales")}</dt>
+                      <dd className="font-medium tabular-nums" style={{ color: "var(--good)" }}>+{formatRupiah(shift.cash_sales)}</dd>
+                    </div>
+                    {Number(shift.cash_refunds) > 0 && (
+                      <div className="flex justify-between gap-3">
+                        <dt className="ink-soft">{t("Refund tunai", "Cash refunds")}</dt>
+                        <dd className="font-medium tabular-nums" style={{ color: "var(--bad)" }}>−{formatRupiah(shift.cash_refunds)}</dd>
+                      </div>
                     )}
-                  </p>
+                    {Number(shift.cash_in) > 0 && (
+                      <div className="flex justify-between gap-3">
+                        <dt className="ink-soft">{t("Kas masuk", "Cash in")}</dt>
+                        <dd className="font-medium tabular-nums" style={{ color: "var(--good)" }}>+{formatRupiah(shift.cash_in)}</dd>
+                      </div>
+                    )}
+                    {Number(shift.cash_out) > 0 && (
+                      <div className="flex justify-between gap-3">
+                        <dt className="ink-soft">{t("Kas keluar", "Cash out")}</dt>
+                        <dd className="font-medium tabular-nums" style={{ color: "var(--bad)" }}>−{formatRupiah(shift.cash_out)}</dd>
+                      </div>
+                    )}
+                    <div className="hairline-t flex justify-between pt-2 text-[15px] font-semibold">
+                      <dt>{t("Kas seharusnya", "Expected cash")}</dt>
+                      <dd className="tabular-nums">{formatRupiah(expected)}</dd>
+                    </div>
+                  </dl>
+                </>
+              )}
+
+              <div className={!isOpenMode ? "mt-4" : ""}>
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="ink-soft text-[13px] font-medium">
+                    {isOpenMode ? t("Modal awal di laci", "Opening drawer float") : t("Uang dihitung di laci", "Cash counted in drawer")}
+                  </span>
+                  {!isOpenMode && shift && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShiftAmount(String(Math.max(0, Math.round(expected))));
+                        setShiftAttempted(false);
+                      }}
+                      className="text-xs font-semibold text-[color:var(--ink)] underline underline-offset-2"
+                    >
+                      {t("Uang pas", "Match expected")} ({formatRupiah(expected)})
+                    </button>
+                  )}
+                </div>
+                <div className="relative mt-1.5">
+                  <span className="ink-soft pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-lg font-medium">Rp</span>
+                  <MoneyInput
+                    autoFocus
+                    value={shiftAmount}
+                    onValue={(v) => {
+                      setShiftAmount(v);
+                      setShiftAttempted(false);
+                    }}
+                    className="field h-14 rounded-2xl pl-12 text-2xl font-semibold tabular-nums"
+                    placeholder="0"
+                    aria-required="true"
+                    data-invalid={(shiftAttempted && shiftAmount === "") || undefined}
+                  />
+                </div>
+              </div>
+
+              {isOpenMode && (
+                <div className="mt-2.5 flex flex-wrap gap-1.5" role="group" aria-label={t("Pilihan cepat modal awal", "Quick opening float")}>
+                  {floatPresets.map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      aria-pressed={shiftAmount === String(v)}
+                      onClick={() => {
+                        setShiftAmount(String(v));
+                        setShiftAttempted(false);
+                      }}
+                      className="choice-chip min-h-[2.5rem] px-3 text-[13px] tabular-nums"
+                    >
+                      {v === 0 ? "Rp 0" : formatRupiah(v, lang)}
+                    </button>
+                  ))}
                 </div>
               )}
-              <dl className="mt-3 space-y-1 text-sm">
-                <Row label={t("Modal awal", "Opening float")} value={formatRupiah(shift.opening_float)} />
-                <Row label={t("Penjualan tunai", "Cash sales")} value={`+${formatRupiah(shift.cash_sales)}`} />
-                {Number(shift.cash_refunds) > 0 && <Row label={t("Refund tunai", "Cash refunds")} value={`−${formatRupiah(shift.cash_refunds)}`} />}
-                {Number(shift.cash_in) > 0 && <Row label={t("Kas masuk", "Cash in")} value={`+${formatRupiah(shift.cash_in)}`} />}
-                {Number(shift.cash_out) > 0 && <Row label={t("Kas keluar", "Cash out")} value={`−${formatRupiah(shift.cash_out)}`} />}
-                <div className="hairline-t flex justify-between pt-1 font-semibold">
-                  <dt>{t("Kas seharusnya", "Expected cash")}</dt>
-                  <dd className="tabular-nums">{formatRupiah(shift.expected_cash ?? 0)}</dd>
+
+              {!isOpenMode && liveVariance !== null && (
+                <div
+                  className="mt-3 flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-semibold tabular-nums"
+                  style={{
+                    background: liveVariance === 0 ? "var(--good-bg)" : liveVariance < 0 ? "var(--bad-bg)" : "var(--warn-bg)",
+                    color: liveVariance === 0 ? "var(--good)" : liveVariance < 0 ? "var(--bad)" : "var(--warn)",
+                  }}
+                  role="status"
+                >
+                  <span>
+                    {liveVariance === 0
+                      ? t("Selisih · Pas", "Variance · Exact")
+                      : liveVariance < 0
+                        ? t("Selisih · Kurang", "Variance · Short")
+                        : t("Selisih · Lebih", "Variance · Over")}
+                  </span>
+                  <span>
+                    {liveVariance > 0 ? "+" : ""}
+                    {formatRupiah(liveVariance)}
+                  </span>
                 </div>
-              </dl>
-              </>
-            ) : null}
-            <label className="mt-5 block">
-              <span className="text-[13px] font-medium">
-                {shiftSheet === "open" ? t("Modal awal (Rp)", "Opening float (Rp)") : t("Uang dihitung (Rp)", "Counted cash (Rp)")}
-              </span>
-              <MoneyInput autoFocus value={shiftAmount} onValue={setShiftAmount} className="field mt-1 py-3 text-2xl font-semibold" placeholder="0" aria-required="true" />
-            </label>
-            {shiftSheet === "close" && (
-              <input value={shiftNote} onChange={(e) => setShiftNote(e.target.value)} className="field mt-3 text-sm" placeholder={t("Catatan (opsional)", "Notes (optional)")} />
-            )}
-            {shiftError && <p className="notice notice-bad mt-3">{shiftError}</p>}
-            <div className="mt-5 flex gap-3">
-              <button onClick={() => setShiftSheet(null)} className="btn-quiet flex-1 py-3">
-                {t("Batal", "Cancel")}
-              </button>
-              <button onClick={submitShift} disabled={busy || !!shiftMissing} className="btn-accent flex-1 py-3">
-                {shiftSheet === "open"
-                  ? t("Buka shift", "Open shift")
-                  : openOrders.length > 0
-                    ? t("Tetap tutup shift", "Close shift anyway")
-                    : t("Tutup shift", "Close shift")}
-              </button>
+              )}
+
+              {!isOpenMode && (
+                <div className="mt-3">
+                  <button
+                    type="button"
+                    aria-expanded={showCounter}
+                    onClick={() => setShowCounter((v) => !v)}
+                    className="flex min-h-[2.75rem] w-full items-center justify-between rounded-xl border border-[color:var(--border)] bg-[color:var(--surface)] px-3.5 py-2 text-[13.5px] font-medium transition-colors hover:bg-[color:var(--surface-inset)]"
+                  >
+                    <span>{t("Hitung per pecahan uang", "Count by banknote denomination")}</span>
+                    <IconChevronDown className={`ink-soft h-4 w-4 transition-transform ${showCounter ? "rotate-180" : ""}`} />
+                  </button>
+                  {showCounter && (
+                    <div className="surface-inset mt-2 space-y-1.5 rounded-2xl p-2.5">
+                      {IDR_NOTES.map((d) => {
+                        const qty = noteCounts[d.value] ?? 0;
+                        return (
+                          <div key={d.value} className="flex items-center justify-between gap-2 rounded-xl bg-[color:var(--surface)] px-2.5 py-1.5">
+                            <span
+                              className="inline-flex w-16 shrink-0 justify-center rounded-md px-2 py-1 text-[12px] font-semibold tabular-nums"
+                              style={{
+                                background: d.token ? `var(--idr-${d.token}-bg)` : "var(--fill)",
+                                color: d.token ? `var(--idr-${d.token}-fg)` : "var(--ink)",
+                                boxShadow: d.token ? `inset 0 0 0 1px var(--idr-${d.token}-bd)` : undefined,
+                              }}
+                            >
+                              {isEn ? d.enLabel : d.idLabel}
+                            </span>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => updateNoteCount(d.value, qty - 1)}
+                                disabled={qty <= 0}
+                                aria-label={t(`Kurangi lembar ${d.idLabel}`, `Decrease ${d.enLabel} notes`)}
+                                className="surface-inset h-9 w-9 rounded-lg text-base font-semibold disabled:opacity-30"
+                              >
+                                −
+                              </button>
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                value={qty === 0 ? "" : String(qty)}
+                                placeholder="0"
+                                onChange={(e) => updateNoteCount(d.value, Number(e.target.value.replace(/\D/g, "")))}
+                                aria-label={t(`Jumlah lembar ${d.idLabel}`, `Count of ${d.enLabel} notes`)}
+                                className="field h-9 w-12 rounded-lg px-1 text-center text-sm font-semibold tabular-nums"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => updateNoteCount(d.value, qty + 1)}
+                                aria-label={t(`Tambah lembar ${d.idLabel}`, `Increase ${d.enLabel} notes`)}
+                                className="surface-inset h-9 w-9 rounded-lg text-base font-semibold"
+                              >
+                                +
+                              </button>
+                            </div>
+                            <span className="ink-soft w-24 shrink-0 text-right text-[12.5px] font-medium tabular-nums">
+                              {qty > 0 ? formatRupiah(qty * d.value) : "—"}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <input
+                    value={shiftNote}
+                    onChange={(e) => setShiftNote(e.target.value)}
+                    className="field mt-3 h-11 rounded-xl text-sm"
+                    placeholder={t("Catatan penutupan (opsional)", "Closing notes (optional)")}
+                  />
+                </div>
+              )}
+
+              {shiftError && <p className="notice notice-bad mt-3 text-sm">{shiftError}</p>}
             </div>
-            <FormHint missing={shiftMissing} />
+
+            <footer className="hairline-t px-6 pb-5 pt-3.5">
+              <div className="flex gap-2.5">
+                <button type="button" onClick={() => setShiftSheet(null)} className="btn-quiet min-h-[3.125rem] flex-1">
+                  {t("Batal", "Cancel")}
+                </button>
+                <button
+                  type="button"
+                  onClick={submitShift}
+                  disabled={busy}
+                  aria-disabled={!!shiftMissing || undefined}
+                  className={`btn-accent min-h-[3.125rem] flex-1 ${shiftMissing ? "opacity-55" : ""}`}
+                >
+                  {isOpenMode
+                    ? t("Buka shift", "Open shift")
+                    : openOrders.length > 0
+                      ? t("Tetap tutup shift", "Close shift anyway")
+                      : t("Tutup shift", "Close shift")}
+                </button>
+              </div>
+              <FormHint missing={shiftMissing} className={shiftAttempted ? "!font-semibold !text-[color:var(--bad)]" : ""} />
+            </footer>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {shiftGate && (
         <div className="sheet-scrim z-[80] items-center p-4" role="dialog" aria-modal="true" aria-labelledby="shift-gate-title">
-          <div className="glass-card w-full max-w-md px-6 pb-6 pt-6">
-            <p className="ink-soft text-[13px] font-medium">
-              {businessName} · {staffName}
-            </p>
-            <h2 id="shift-gate-title" className="mt-1 text-[24px] font-semibold tracking-[-0.02em]">
-              {t("Buka shift dulu", "Open shift first")}
-            </h2>
-            <p className="ink-soft mt-1 text-sm">
-              {t(
-                "Hitung uang di laci, lalu isi modal awalnya. Penjualan baru bisa diterima setelah shift dibuka.",
-                "Count the cash in the drawer and enter the opening float. Sales can only be taken once a shift is open."
-              )}
-            </p>
-            <label className="mt-5 block">
-              <span className="text-[13px] font-medium">{t("Modal awal di laci (Rp)", "Opening drawer float (Rp)")}</span>
-              <MoneyInput
-                autoFocus
-                value={shiftAmount}
-                onValue={setShiftAmount}
-                onKeyDown={(e) => e.key === "Enter" && void openShiftNow()}
-                className="field mt-1 py-3 text-2xl font-semibold tabular-nums"
-                placeholder="0" aria-required="true"
-              />
-            </label>
-            {shiftError && <p className="notice notice-bad mt-3">{shiftError}</p>}
-            <button onClick={() => void openShiftNow()} disabled={busy || shiftAmount === ""} className="btn-accent mt-5 w-full py-3.5 text-base">
-              {busy ? t("Membuka…", "Opening…") : t("Buka shift", "Open shift")}
-            </button>
-            <FormHint missing={shiftAmount === "" ? t("Isi modal awal — tulis 0 kalau laci kosong", "Enter opening float — type 0 if drawer is empty") : null} />
-            <button onClick={onLock} className="ink-soft mt-4 flex min-h-[2.75rem] w-full items-center justify-center gap-1.5 rounded-xl text-sm">
-              <IconLock className="h-4 w-4" /> {t(`Bukan ${staffName}? Kunci kasir`, `Not ${staffName}? Lock POS`)}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {shiftResult && (
-        <div className="sheet-scrim" onClick={() => setShiftResult(null)}>
-          <div className="sheet-panel block px-6 pb-8 pt-5 sm:max-w-sm" onClick={(e) => e.stopPropagation()}>
-            <p className="text-[19px] font-semibold tracking-[-0.015em]">{t("Shift ditutup", "Shift closed")} · {shiftResult.staff_name}</p>
-            <dl className="mt-4 space-y-2 text-sm">
-              <Row label={t("Kas seharusnya", "Expected cash")} value={formatRupiah(shiftResult.expected_cash ?? 0)} />
-              <Row label={t("Uang dihitung", "Counted cash")} value={formatRupiah(shiftResult.counted_cash ?? 0)} />
-              <div className="flex justify-between">
-                <dt className="ink-soft">{t("Selisih", "Variance")}</dt>
-                <dd className={`font-semibold tabular-nums ${Number(shiftResult.variance) < 0 ? "text-[color:var(--bad)]" : ""}`}>
-                  {Number(shiftResult.variance) > 0 ? "+" : ""}
-                  {formatRupiah(shiftResult.variance ?? 0)}
-                </dd>
-              </div>
-            </dl>
-            <button onClick={() => setShiftResult(null)} className="btn-accent mt-6 w-full py-3">
-              {t("Oke", "OK")}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {cashSheet && (
-        <div className="sheet-scrim" onClick={() => !busy && setCashSheet(false)}>
-          <div className="sheet-panel block overflow-y-auto px-6 pb-8 pt-5 sm:max-w-md" onClick={(e) => e.stopPropagation()}>
-            <p className="text-[19px] font-semibold tracking-[-0.015em]">{t("Kas masuk / keluar", "Cash in / out")}</p>
-            <p className="ink-soft text-sm">{t("Uang laci di luar penjualan. Semua masuk pembukuan.", "Drawer cash outside sales. Every entry posts to the ledger.")}</p>
-            <div className="mt-4 grid grid-cols-2 gap-2">
-              {(
-                [
-                  ["petty_cash", t("Kas keluar (beli kecil)", "Petty cash out")],
-                  ["cash_in", t("Kas masuk", "Cash in")],
-                  ["supplier_payment", t("Bayar supplier", "Pay supplier")],
-                  ["bank_drop", t("Setor ke bank", "Bank drop")],
-                ] as [CashKind, string][]
-              ).map(([kind, label]) => (
-                <button key={kind} onClick={() => setCashKind(kind)} aria-pressed={cashKind === kind} className="choice-card min-h-[2.75rem] px-3 py-2.5 text-sm">
-                  {label}
-                </button>
-              ))}
+          <div className="glass-card pos-pane w-full max-w-[29rem] overflow-hidden">
+            <div className="hairline-b flex items-center justify-between gap-3 px-6 py-4">
+              <h2 id="shift-gate-title" className="text-[22px] font-semibold leading-tight tracking-[-0.02em]">
+                {t("Buka shift dulu", "Open shift first")}
+              </h2>
+              <span className="pill-quiet shrink-0">{staffName}</span>
             </div>
-            <label className="mt-4 block">
-              <span className="text-[13px] font-medium">{t("Jumlah (Rp)", "Amount (Rp)")}</span>
-              <MoneyInput autoFocus value={cashInput} onValue={setCashInput} className="field mt-1 py-3 text-2xl font-semibold" placeholder="0" aria-required="true" />
-            </label>
-            <input
-              value={cashReason}
-              onChange={(e) => setCashReason(e.target.value)}
-              className="field mt-3 text-sm"
-              placeholder={cashKind === "petty_cash" ? t("Beli apa? (mis. es batu)", "What was bought? (e.g. ice cubes)") : t("Alasan", "Reason")}
-              aria-required="true"
-            />
-            {cashKind === "petty_cash" && (
-              <div className="mt-3 flex flex-wrap gap-2">
-                {(
-                  [
-                    ["bahan baku", t("bahan baku", "ingredients")],
-                    ["operasional", t("operasional", "operations")],
-                    ["lainnya", t("lainnya", "other")],
-                  ] as const
-                ).map(([cat, label]) => (
-                  <button key={cat} onClick={() => setCashCategory(cat)} aria-pressed={cashCategory === cat} className="choice-card px-3 py-1.5 text-xs">
-                    {label}
+            <div className="px-6 pb-6 pt-4">
+              <p className="ink-soft text-[14.5px] leading-relaxed">
+                {t(
+                  "Hitung uang di laci, lalu isi modal awalnya. Penjualan baru bisa diterima setelah shift dibuka.",
+                  "Count the cash in the drawer and enter the opening float. Sales can only be taken once a shift is open."
+                )}
+              </p>
+              <label className="mt-4 block">
+                <span className="ink-soft text-[13px] font-medium">{t("Modal awal di laci", "Opening drawer float")}</span>
+                <div className="relative mt-1.5">
+                  <span className="ink-soft pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-lg font-medium">Rp</span>
+                  <MoneyInput
+                    autoFocus
+                    value={shiftAmount}
+                    onValue={(v) => {
+                      setShiftAmount(v);
+                      setShiftAttempted(false);
+                    }}
+                    onKeyDown={(e) => e.key === "Enter" && void openShiftNow()}
+                    className="field h-14 rounded-2xl pl-12 text-2xl font-semibold tabular-nums"
+                    placeholder="0"
+                    aria-required="true"
+                    data-invalid={(shiftAttempted && shiftAmount === "") || undefined}
+                  />
+                </div>
+              </label>
+              <div className="mt-2.5 flex flex-wrap gap-1.5" role="group" aria-label={t("Pilihan cepat modal awal", "Quick opening float")}>
+                {[0, 100000, 200000, 300000, 500000].map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    aria-pressed={shiftAmount === String(v)}
+                    onClick={() => {
+                      setShiftAmount(String(v));
+                      setShiftAttempted(false);
+                    }}
+                    className="choice-chip min-h-[2.5rem] px-3 text-[13px] tabular-nums"
+                  >
+                    {v === 0 ? "Rp 0" : formatRupiah(v, lang)}
                   </button>
                 ))}
               </div>
-            )}
-            {cashKind === "supplier_payment" && (
-              <Select
-                variant="field"
-                className="mt-3"
-                placeholder={t("Pilih supplier…", "Select supplier…")}
-                ariaLabel="Supplier"
-                options={suppliers.map((sp) => ({ value: sp.id, label: sp.name }))}
-                value={cashSupplier}
-                onChange={setCashSupplier}
-              />
-            )}
-            {cashError && <p className="notice notice-bad mt-3">{cashError}</p>}
-            <div className="mt-5 flex gap-3">
-              <button onClick={() => setCashSheet(false)} className="btn-quiet flex-1 py-3">
-                {t("Batal", "Cancel")}
+              {shiftError && <p className="notice notice-bad mt-3 text-sm">{shiftError}</p>}
+              <button
+                type="button"
+                onClick={() => void openShiftNow()}
+                disabled={busy}
+                aria-disabled={shiftAmount === "" || undefined}
+                className={`btn-accent mt-5 min-h-[3.25rem] w-full text-base ${shiftAmount === "" ? "opacity-55" : ""}`}
+              >
+                {busy ? t("Membuka…", "Opening…") : t("Buka shift", "Open shift")}
               </button>
-              <button onClick={submitCash} disabled={busy || !!cashMissing} className="btn-accent flex-1 py-3">
-                {t("Catat", "Record")}
+              <FormHint
+                missing={shiftAmount === "" ? t("Isi modal awal — tulis 0 kalau laci kosong", "Enter opening float — type 0 if drawer is empty") : null}
+                className={shiftAttempted ? "!font-semibold !text-[color:var(--bad)]" : ""}
+              />
+              <button
+                type="button"
+                onClick={onLock}
+                className="ink-soft mt-3 flex min-h-[2.75rem] w-full items-center justify-center gap-1.5 rounded-xl text-sm font-medium transition-colors hover:bg-[color:var(--row-hover)] hover:text-[color:var(--ink)]"
+              >
+                <IconLock className="h-4 w-4" /> {t(`Bukan ${staffName}? Kunci kasir`, `Not ${staffName}? Lock POS`)}
               </button>
             </div>
-            <FormHint missing={cashMissing} />
+          </div>
+        </div>
+      )}
+
+      {shiftResult && (() => {
+        const v = Number(shiftResult.variance ?? 0);
+        const exact = v === 0;
+        const short = v < 0;
+        return (
+        <div className="sheet-scrim" onClick={() => setShiftResult(null)}>
+          <div className="sheet-panel block overflow-hidden sm:max-w-[25rem]" onClick={(e) => e.stopPropagation()}>
+            <div className="px-6 py-5" style={{ background: exact ? "var(--good-bg)" : short ? "var(--bad-bg)" : "var(--warn-bg)" }}>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-[20px] font-semibold tracking-[-0.015em]">{t("Shift ditutup", "Shift closed")}</h2>
+                <span className={exact ? "pill-good" : short ? "pill-bad" : "pill-warn"}>
+                  {exact ? t("Pas", "Exact") : short ? t("Kurang", "Short") : t("Lebih", "Over")}
+                </span>
+              </div>
+              <p className="ink-soft mt-0.5 text-sm">{shiftResult.staff_name}</p>
+              <p
+                className="mt-3 text-[30px] font-semibold leading-none tabular-nums tracking-[-0.025em]"
+                style={{ color: exact ? "var(--good)" : short ? "var(--bad)" : "var(--warn)" }}
+              >
+                {v > 0 ? "+" : ""}
+                {formatRupiah(v)}
+              </p>
+              <p className="ink-soft mt-1 text-xs">{t("Selisih kas", "Cash variance")}</p>
+            </div>
+            <div className="px-6 pb-6 pt-4">
+              <dl className="surface-inset space-y-2 rounded-2xl px-4 py-3 text-sm">
+                <Row label={t("Kas seharusnya", "Expected cash")} value={formatRupiah(shiftResult.expected_cash ?? 0)} />
+                <Row label={t("Uang dihitung", "Counted cash")} value={formatRupiah(shiftResult.counted_cash ?? 0)} />
+              </dl>
+              <button type="button" onClick={() => setShiftResult(null)} className="btn-accent mt-5 min-h-[3.125rem] w-full text-base">
+                {t("Oke", "OK")}
+              </button>
+            </div>
+          </div>
+        </div>
+        );
+      })()}
+
+      {cashSheet && (
+        <div className="sheet-scrim" onClick={() => !busy && setCashSheet(false)}>
+          <div className="sheet-panel max-h-[min(92dvh,680px)] sm:max-w-[29rem]" onClick={(e) => e.stopPropagation()}>
+            <header className="hairline-b flex items-start justify-between gap-3 px-6 py-4">
+              <div>
+                <h2 className="text-[20px] font-semibold leading-tight tracking-[-0.015em]">{t("Kas masuk / keluar", "Cash in / out")}</h2>
+                <p className="ink-soft mt-0.5 text-sm">{t("Uang laci di luar penjualan. Semua masuk pembukuan.", "Drawer cash outside sales. Every entry posts to the ledger.")}</p>
+              </div>
+              <button type="button" onClick={() => !busy && setCashSheet(false)} aria-label={t("Tutup", "Close")} className="icon-btn -mr-1.5 -mt-1 h-10 w-10 shrink-0 rounded-full">
+                <IconClose className="h-5 w-5" />
+              </button>
+            </header>
+            <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+              <div className="grid grid-cols-2 gap-2">
+                {(
+                  [
+                    ["petty_cash", t("Kas keluar", "Petty cash out"), "out"],
+                    ["cash_in", t("Kas masuk", "Cash in"), "in"],
+                    ["supplier_payment", t("Bayar supplier", "Pay supplier"), "out"],
+                    ["bank_drop", t("Setor ke bank", "Bank drop"), "out"],
+                  ] as [CashKind, string, "in" | "out"][]
+                ).map(([kind, label, dir]) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    onClick={() => setCashKind(kind)}
+                    aria-pressed={cashKind === kind}
+                    className="pos-type-btn justify-start gap-2 px-3.5 text-left"
+                  >
+                    {dir === "in" ? <IconArrowDown className="h-4 w-4 shrink-0 opacity-80" /> : <IconArrowUp className="h-4 w-4 shrink-0 opacity-80" />}
+                    <span className="truncate">{label}</span>
+                  </button>
+                ))}
+              </div>
+              <label className="mt-4 block">
+                <span className="ink-soft text-[13px] font-medium">{t("Jumlah", "Amount")}</span>
+                <div className="relative mt-1.5">
+                  <span className="ink-soft pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-lg font-medium">Rp</span>
+                  <MoneyInput
+                    autoFocus
+                    value={cashInput}
+                    onValue={(v) => {
+                      setCashInput(v);
+                      setCashAttempted(false);
+                    }}
+                    className="field h-14 rounded-2xl pl-12 text-2xl font-semibold tabular-nums"
+                    placeholder="0"
+                    aria-required="true"
+                    data-invalid={(cashAttempted && !(Number(cashInput || 0) > 0)) || undefined}
+                  />
+                </div>
+              </label>
+              <label className="mt-3 block">
+                <span className="ink-soft text-[13px] font-medium">{t("Keterangan", "Reason")}</span>
+                <input
+                  value={cashReason}
+                  onChange={(e) => {
+                    setCashReason(e.target.value);
+                    setCashAttempted(false);
+                  }}
+                  className="field mt-1.5 h-11 rounded-xl text-sm"
+                  placeholder={cashKind === "petty_cash" ? t("Beli apa? (mis. es batu)", "What was bought? (e.g. ice cubes)") : t("Alasan", "Reason")}
+                  aria-required="true"
+                  data-invalid={(cashAttempted && !cashReason.trim()) || undefined}
+                />
+              </label>
+              {cashKind === "petty_cash" && (
+                <div className="mt-3">
+                  <span className="ink-soft text-[12.5px] font-medium">{t("Kategori", "Category")}</span>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        ["bahan baku", t("Bahan baku", "Ingredients")],
+                        ["operasional", t("Operasional", "Operations")],
+                        ["lainnya", t("Lainnya", "Other")],
+                      ] as const
+                    ).map(([cat, label]) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setCashCategory(cat)}
+                        aria-pressed={cashCategory === cat}
+                        className="choice-chip min-h-[2.5rem] px-3.5 text-[13px]"
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {cashKind === "supplier_payment" && (
+                <Select
+                  variant="field"
+                  className="mt-3"
+                  placeholder={t("Pilih supplier…", "Select supplier…")}
+                  ariaLabel="Supplier"
+                  options={suppliers.map((sp) => ({ value: sp.id, label: sp.name }))}
+                  value={cashSupplier}
+                  onChange={setCashSupplier}
+                />
+              )}
+              {cashError && <p className="notice notice-bad mt-3 text-sm">{cashError}</p>}
+            </div>
+            <footer className="hairline-t px-6 pb-5 pt-3.5">
+              <div className="flex gap-2.5">
+                <button type="button" onClick={() => setCashSheet(false)} className="btn-quiet min-h-[3.125rem] flex-1">
+                  {t("Batal", "Cancel")}
+                </button>
+                <button
+                  type="button"
+                  onClick={submitCash}
+                  disabled={busy}
+                  aria-disabled={!!cashMissing || undefined}
+                  className={`btn-accent min-h-[3.125rem] flex-1 ${cashMissing ? "opacity-55" : ""}`}
+                >
+                  {t("Catat", "Record")}
+                </button>
+              </div>
+              <FormHint missing={cashMissing} className={cashAttempted ? "!font-semibold !text-[color:var(--bad)]" : ""} />
+            </footer>
           </div>
         </div>
       )}
 
       {voiding && (
         <div className="sheet-scrim z-[60]" onClick={() => !busy && setVoiding(null)}>
-          <div role="dialog" aria-modal="true" aria-label={t("Batalkan item", "Void item")} className="sheet-panel block px-6 pb-8 pt-5 sm:max-w-sm" onClick={(e) => e.stopPropagation()}>
-            <p className="text-[19px] font-semibold tracking-[-0.015em]">{t("Batalkan", "Void")} {voiding.title}</p>
-            <p className="ink-soft text-sm">
+          <div role="dialog" aria-modal="true" aria-label={t("Batalkan item", "Void item")} className="sheet-panel block px-6 pb-6 pt-5 sm:max-w-md" onClick={(e) => e.stopPropagation()}>
+            <h2 className="text-[19px] font-semibold tracking-[-0.015em]">{t("Batalkan", "Void")} {voiding.title}</h2>
+            <p className="ink-soft mt-1 text-sm">
               {t(
                 "Sudah dikirim. Bar/dapur menerima slip BATAL dengan alasan di bawah; tagihan berkurang.",
                 "Already sent. Bar/kitchen gets a VOID slip with the reason below; the bill updates."
@@ -2439,32 +2773,54 @@ export function SellScreen({
               <div className="mt-4 flex items-center justify-between">
                 <span className="text-sm font-medium">{t("Jumlah dibatalkan", "Quantity to void")}</span>
                 <div className="surface-inset flex items-center rounded-xl p-0.5">
-                  <button onClick={() => setVoiding({ ...voiding, qty: Math.max(1, voiding.qty - 1) })} className="h-11 w-11 rounded-[10px] text-lg" aria-label={t("Kurangi", "Decrease")}>
+                  <button type="button" onClick={() => setVoiding({ ...voiding, qty: Math.max(1, voiding.qty - 1) })} className="h-11 w-11 rounded-[10px] text-lg" aria-label={t("Kurangi", "Decrease")}>
                     −
                   </button>
                   <span className="w-8 text-center text-sm font-semibold tabular-nums">{voiding.qty}</span>
-                  <button onClick={() => setVoiding({ ...voiding, qty: Math.min(voiding.max, voiding.qty + 1) })} className="h-11 w-11 rounded-[10px] text-lg" aria-label={t("Tambah", "Increase")}>
+                  <button type="button" onClick={() => setVoiding({ ...voiding, qty: Math.min(voiding.max, voiding.qty + 1) })} className="h-11 w-11 rounded-[10px] text-lg" aria-label={t("Tambah", "Increase")}>
                     +
                   </button>
                 </div>
               </div>
             )}
-            <label className="mt-4 block">
-              <span className="text-[13px] font-medium">{t("Alasan", "Reason")}</span>
+            <div className="mt-4">
+              <span className="ink-soft text-[13px] font-medium">{t("Alasan", "Reason")}</span>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {(isEn ? ["Wrong size", "Guest cancelled", "Wrong item"] : ["Salah ukuran", "Tamu tidak jadi", "Salah pesan"]).map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    aria-pressed={voiding.reason === r}
+                    onClick={() => setVoiding({ ...voiding, reason: r, error: null })}
+                    className="choice-chip min-h-[2.375rem] px-3 text-xs"
+                  >
+                    {r}
+                  </button>
+                ))}
+              </div>
               <input
                 autoFocus
                 value={voiding.reason}
                 onChange={(e) => setVoiding({ ...voiding, reason: e.target.value.slice(0, 200), error: null })}
-                className="field mt-1 text-sm"
-                placeholder={t("mis. salah ukuran, tamu tidak jadi", "e.g. wrong size, guest cancelled")} aria-required="true"
+                className="field mt-2 h-11 rounded-xl text-sm"
+                placeholder={t("Atau tulis alasan lain…", "Or enter another reason…")}
+                aria-label={t("Alasan", "Reason")}
+                aria-required="true"
+                data-invalid={Boolean(voiding.error && !voiding.reason.trim()) || undefined}
               />
-            </label>
+            </div>
             {voiding.error && <p className="notice notice-bad mt-3 text-sm">{voiding.error}</p>}
-            <div className="mt-5 flex gap-3">
-              <button onClick={() => setVoiding(null)} disabled={busy} className="btn-quiet flex-1 py-3">
+            <div className="mt-5 flex gap-2.5">
+              <button type="button" onClick={() => setVoiding(null)} disabled={busy} className="btn-quiet min-h-[3.125rem] flex-1">
                 {t("Kembali", "Back")}
               </button>
-              <button onClick={() => void submitVoid()} disabled={busy || !voiding.reason.trim() || dirty} className="btn-danger flex-1 py-3">
+              <button
+                type="button"
+                onClick={() => void submitVoid()}
+                disabled={busy || dirty}
+                aria-disabled={!voiding.reason.trim() || undefined}
+                className={`pos-btn-danger-solid min-h-[3.125rem] flex-1 ${!voiding.reason.trim() ? "opacity-55" : ""}`}
+              >
                 {t(`Batalkan ${voiding.qty} item`, `Void ${voiding.qty} ${voiding.qty === 1 ? "item" : "items"}`)}
               </button>
             </div>
