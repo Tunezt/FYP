@@ -10,7 +10,8 @@ import { Figure, SlideIndicator } from "@/components/motion";
 import { BrandMark } from "@/components/ui";
 import { useSectionSpy } from "@/components/SectionIndex";
 import { ProductPicker } from "@/components/ProductPicker";
-import { IconCheck, IconChevronLeft, IconClose, IconNote, IconSearch } from "@/components/icons";
+import { IconCheck, IconChevronLeft, IconChevronRight, IconClose, IconNote, IconPlus, IconSearch } from "@/components/icons";
+import { IconMinus, IconTrash } from "./menuIcons";
 import {
   displayName,
   freshSelection,
@@ -381,10 +382,14 @@ export default function MenuPage() {
   );
   // till-10: read by section like a printed menu; a search shows one flat list.
   const grouped = useMemo(() => groupByCategory(items, lang), [items, lang]);
-  const sections: { name: string | null; items: MenuItem[] }[] = useMemo(
-    () => (q || grouped.length < 2 ? [{ name: null, items }] : grouped),
-    [q, grouped, items]
-  );
+  const sections: { name: string | null; items: MenuItem[] }[] = useMemo(() => {
+    const raw = q || grouped.length < 2 ? [{ name: null, items }] : grouped;
+    // Keep available items first within each section; sold-out items stay visible below.
+    return raw.map((sec) => ({
+      name: sec.name,
+      items: [...sec.items].sort((a, b) => Number(b.available) - Number(a.available)),
+    }));
+  }, [q, grouped, items]);
   const spyEntries = useMemo(
     () => sections.filter((s): s is { name: string; items: MenuItem[] } => s.name !== null).map((s) => ({ id: `menu-${s.name}`, label: s.name })),
     [sections]
@@ -431,6 +436,13 @@ export default function MenuPage() {
     );
   }
 
+  function lineBrief(l: CartLine): string {
+    const parts: string[] = [];
+    if (l.variant && l.item.variants.length > 1) parts.push(l.variant.name);
+    if (l.modifiers.length > 0) parts.push(l.modifiers.map((m) => m.name).join(", "));
+    if (l.notes) parts.push(l.notes);
+    return parts.length ? `${l.qty}× ${parts.join(" · ")}` : "";
+  }
   const count = cart.reduce((n, l) => n + l.qty, 0);
   const estimate = cart.reduce((s, l) => s + linePrice(l) * l.qty, 0);
 
@@ -534,12 +546,17 @@ export default function MenuPage() {
       </div>
 
       {notice && (
-        <p role="status" className="notice notice-warn mt-2 flex items-start justify-between gap-3">
-          {notice}
-          <button onClick={() => setNotice(null)} aria-label={t("Tutup pemberitahuan", "Dismiss notice")} className="shrink-0">
+        <div role="status" className="notice notice-warn mt-3 flex items-center justify-between gap-2 py-2.5 pl-4 pr-2">
+          <p className="min-w-0 flex-1 text-[13.5px] leading-snug">{notice}</p>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            aria-label={t("Tutup pemberitahuan", "Dismiss notice")}
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-[color:var(--row-hover)] active:bg-[color:var(--row-press)]"
+          >
             <IconClose className="h-4 w-4" />
           </button>
-        </p>
+        </div>
       )}
 
       {menu === null ? (
@@ -555,78 +572,191 @@ export default function MenuPage() {
             : t("Menu belum diisi. Tanya kasir ya.", "No menu items yet. Please ask at the counter.")}
         </p>
       ) : (
-        sections.map((sec, si) => (
-        <section
-          key={sec.name ?? "*"}
-          id={sec.name ? `menu-${sec.name}` : undefined}
-          className={`pane-in focus:outline-none ${adding ? "scroll-mt-44" : "scroll-mt-36"}`}
-          style={{ ["--i" as string]: si }}
-        >
-        {sec.name && (
-          <h2 className="mb-2.5 mt-6 flex items-center gap-4 text-[12px] font-semibold uppercase tracking-[0.12em] text-[color:var(--ink-soft)]">
-            <span className="h-px flex-1 bg-[color:var(--border)]" aria-hidden />
-            {sec.name}
-            <span className="h-px flex-1 bg-[color:var(--border)]" aria-hidden />
-          </h2>
-        )}
-        <ul className={`glass-card overflow-hidden p-0 ${sec.name ? "" : "mt-3"}`}>
-          {sec.items.map((item, i) => {
-            const inCart = cart.filter((l) => l.item.id === item.id).reduce((n, l) => n + l.qty, 0);
-            const sized = item.variants.length > 1;
-            const from = sized ? Math.min(...item.variants.map((v) => Number(v.sell_price))) : Number(item.sell_price);
-            return (
-              <li key={item.id} className={i > 0 ? "hairline-t" : ""}>
-                <button
-                  disabled={!item.available}
-                  onClick={() => (isQuickAdd(item) ? putLine(item, freshSelection(item), null) : setPicker({ item, editUid: null, initial: freshSelection(item) }))}
-                  className="flex min-h-[4.25rem] w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-[color:var(--row-hover)] active:bg-[color:var(--row-press)] disabled:cursor-not-allowed"
+        <>
+          {q && (
+            <p className="ink-faint mt-3 px-0.5 text-[12px] font-medium tabular-nums">
+              {items.length} {isEn ? (items.length === 1 ? "result" : "results") : "menu ditemukan"}
+            </p>
+          )}
+          {sections.map((sec, si) => (
+            <section
+              key={sec.name ?? "*"}
+              id={sec.name ? `menu-${sec.name}` : undefined}
+              className={`pane-in focus:outline-none ${adding ? "scroll-mt-44" : "scroll-mt-36"}`}
+              style={{ ["--i" as string]: si }}
+            >
+              {sec.name && (
+                <h2
+                  className={`mb-2.5 flex items-center gap-3 text-[12px] font-semibold uppercase tracking-[0.1em] text-[color:var(--ink-soft)] ${
+                    si === 0 ? "mt-3" : "mt-7"
+                  }`}
                 >
-                  <div className={`min-w-0 flex-1 ${item.available ? "" : "opacity-50"}`}>
-                    <p className="text-[16px] font-semibold leading-snug">{item.name}</p>
-                    <p className="text-sm tabular-nums">
-                      {sized && <span className="ink-soft">{t("dari ", "from ")}</span>}
-                      {formatRupiah(from)}
-                      {!isQuickAdd(item) && item.available && (
-                        <span className="ink-faint">
-                          {" "}
-                          · {sized ? t("pilih ukuran", "choose size") : t("pilih varian", "options")}
-                        </span>
+                  <span>{sec.name}</span>
+                  <span className="h-px flex-1 bg-[color:var(--border)]" aria-hidden />
+                </h2>
+              )}
+              <ul className={`glass-card overflow-hidden p-0 ${sec.name ? "" : q ? "mt-2" : "mt-3"}`}>
+                {sec.items.map((item, i) => {
+                  const itemLines = cart.filter((l) => l.item.id === item.id);
+                  const inCart = itemLines.reduce((n, l) => n + l.qty, 0);
+                  const quick = isQuickAdd(item);
+                  const inlineStepper = quick && item.available && itemLines.length === 1;
+                  const singleLine = inlineStepper ? itemLines[0] : null;
+                  const sized = item.variants.length > 1;
+                  const from = sized ? Math.min(...item.variants.map((v) => Number(v.sell_price))) : Number(item.sell_price);
+                  const summaries = itemLines.map(lineBrief).filter(Boolean);
+                  const summaryText =
+                    summaries.length === 1
+                      ? summaries[0]
+                      : summaries.length > 1
+                        ? `${summaries[0]} · +${summaries.length - 1} ${t("lagi", "more")}`
+                        : null;
+
+                  const textBlock = (
+                    <div className={`min-w-0 flex-1 ${item.available ? "" : "opacity-65"}`}>
+                      <p
+                        className={`text-[16px] font-semibold leading-snug tracking-[-0.01em] ${
+                          item.available ? "" : "line-through decoration-[color:var(--hairline-strong)]"
+                        }`}
+                      >
+                        {item.name}
+                      </p>
+                      <p className="mt-1 flex flex-wrap items-baseline gap-x-1 text-[14px] leading-snug tabular-nums">
+                        {sized && <span className="ink-soft font-normal">{t("dari", "from")}</span>}
+                        <span className="font-medium text-[color:var(--ink)]">{formatRupiah(from)}</span>
+                        {!quick && item.available && (
+                          <span className="ink-faint font-normal">
+                            · {sized ? t("pilih ukuran", "choose size") : t("pilih varian", "options")}
+                          </span>
+                        )}
+                      </p>
+                      {summaryText && item.available && (
+                        <p className="mt-1.5 flex items-center gap-1.5 text-[12.5px] font-medium text-[color:var(--ink-soft)]">
+                          <IconCheck className="h-3.5 w-3.5 shrink-0 text-[color:var(--good)]" />
+                          <span className="truncate">{summaryText}</span>
+                        </p>
                       )}
-                    </p>
-                  </div>
-                  {!item.available ? (
-                    <span className="pill-quiet">{t("Habis", "Sold out")}</span>
-                  ) : (
-                    <span
-                      key={inCart}
-                      aria-hidden
-                      className={`${inCart > 0 ? "badge-pop " : ""}flex h-9 min-w-9 shrink-0 items-center justify-center rounded-full px-2.5 text-sm font-semibold tabular-nums ${inCart > 0 ? "toggle-on" : "toggle-off"}`}
-                    >
-                      {inCart > 0 ? inCart : "+"}
-                    </span>
-                  )}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-        </section>
-        ))
+                    </div>
+                  );
+
+                  if (singleLine) {
+                    return (
+                      <li key={item.id} className={`flex min-h-[4.5rem] items-center gap-3 pr-3 ${i > 0 ? "hairline-t" : ""}`}>
+                        <button
+                          type="button"
+                          onClick={() => setPicker({ item, editUid: singleLine.uid, initial: lineSelection(singleLine) })}
+                          className="min-w-0 flex-1 py-3.5 pl-4 pr-1 text-left transition-colors hover:bg-[color:var(--row-hover)] active:bg-[color:var(--row-press)]"
+                        >
+                          {textBlock}
+                        </button>
+                        <div
+                          role="group"
+                          aria-label={t(`Jumlah ${item.name}`, `${item.name} quantity`)}
+                          className="menu-stepper-in flex h-11 shrink-0 items-center rounded-full bg-[color:var(--surface-inset)] p-0.5"
+                          style={{ boxShadow: "inset 0 0 0 1px var(--border)" }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => changeQty(singleLine.uid, -1)}
+                            aria-label={
+                              singleLine.qty === 1
+                                ? t(`Kurangi ${item.name} (hapus)`, `Decrease ${item.name} (remove)`)
+                                : t(`Kurangi ${item.name}`, `Decrease ${item.name}`)
+                            }
+                            className="menu-press flex h-10 w-10 items-center justify-center rounded-full text-[color:var(--ink)] hover:bg-[color:var(--surface)]"
+                          >
+                            {singleLine.qty === 1 ? (
+                              <IconTrash className="h-4 w-4 text-[color:var(--ink-soft)]" />
+                            ) : (
+                              <IconMinus className="h-4 w-4" />
+                            )}
+                          </button>
+                          <span className="min-w-[1.5rem] text-center text-[14px] font-semibold tabular-nums text-[color:var(--ink)]">
+                            {singleLine.qty}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => changeQty(singleLine.uid, 1)}
+                            disabled={singleLine.qty >= 99}
+                            aria-label={t(`Tambah ${item.name}`, `Increase ${item.name}`)}
+                            className="menu-press flex h-10 w-10 items-center justify-center rounded-full bg-[color:var(--accent-fill)] text-[color:var(--on-accent)] disabled:opacity-35"
+                          >
+                            <IconPlus className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  }
+
+                  return (
+                    <li key={item.id} className={i > 0 ? "hairline-t" : ""}>
+                      <button
+                        type="button"
+                        disabled={!item.available}
+                        onClick={() =>
+                          quick
+                            ? putLine(item, freshSelection(item), null)
+                            : setPicker({ item, editUid: null, initial: freshSelection(item) })
+                        }
+                        className="flex min-h-[4.5rem] w-full items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-[color:var(--row-hover)] active:bg-[color:var(--row-press)] disabled:cursor-not-allowed"
+                      >
+                        {textBlock}
+                        {!item.available ? (
+                          <span className="pill-quiet shrink-0">{t("Habis", "Sold out")}</span>
+                        ) : inCart > 0 ? (
+                          <span
+                            key={inCart}
+                            aria-hidden
+                            className="badge-pop flex h-10 min-w-10 shrink-0 items-center justify-center rounded-full bg-[color:var(--accent-fill)] px-3 text-[14px] font-semibold tabular-nums text-[color:var(--on-accent)]"
+                          >
+                            {inCart}
+                          </span>
+                        ) : (
+                          <span
+                            aria-hidden
+                            className="toggle-off flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[color:var(--ink)]"
+                          >
+                            <IconPlus className="h-[18px] w-[18px]" />
+                          </span>
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ))}
+        </>
       )}
 
       {cart.length > 0 && !checkout && (
-        <div className="bar-rise fixed inset-x-0 bottom-0 z-20 px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <div className="bar-rise menu-bar-fade fixed inset-x-0 bottom-0 z-20 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-8">
           <button
+            type="button"
             onClick={() => {
               setSubmitError(null);
               setCheckout(true);
             }}
-            className="btn-accent mx-auto flex w-full max-w-lg items-center justify-between px-5 py-4 text-base"
+            className="btn-accent menu-floating-cta menu-press mx-auto flex min-h-[3.5rem] w-full max-w-lg items-center justify-between gap-3 px-4 py-3 text-[15px]"
           >
-            <span className="tabular-nums">
-              {count} {isEn ? (count === 1 ? "item" : "items") : "item"} · <Figure value={Number(estimate)} quick />
+            <span className="flex min-w-0 items-center gap-2.5">
+              <span
+                key={count}
+                className="badge-pop flex h-7 min-w-7 shrink-0 items-center justify-center rounded-full bg-[color:var(--shell-ink)] px-2 text-[13px] font-semibold tabular-nums text-[color:var(--shell-bg)]"
+              >
+                {count}
+              </span>
+              <span className="truncate font-semibold">{t("Lihat pesanan", "View order")}</span>
+              {adding?.table && (
+                <span className="hidden truncate text-[12px] font-normal text-[color:var(--shell-ink-soft)] min-[360px]:inline">
+                  · {adding.table}
+                </span>
+              )}
             </span>
-            <span>{t("Lihat pesanan", "View order")}</span>
+            <span className="flex shrink-0 items-center gap-1 font-semibold tabular-nums">
+              <Figure value={Number(estimate)} quick />
+              <IconChevronRight className="h-4 w-4 text-[color:var(--shell-ink-soft)]" />
+            </span>
           </button>
         </div>
       )}
