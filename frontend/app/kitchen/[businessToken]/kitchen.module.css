@@ -624,6 +624,496 @@
   color: var(--ink-faint);
 }
 
+/* ── Ticket card (2m legibility) ───────────────────────────────────────────── */
+
+.ticket {
+  border-radius: 1rem;
+  overflow: hidden;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  transition:
+    opacity 160ms ease-out,
+    border-color 160ms ease-out;
+}
+
+.ticketLong {
+  border-color: color-mix(in srgb, var(--warn) 48%, var(--border));
+}
+
+.ticketJustIn {
+  border-color: var(--ink);
+  animation: ticket-enter 240ms var(--ease-out) backwards;
+}
+
+.ticketFocused {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 1px var(--ink);
+}
+
+.ticketDimmed {
+  opacity: 0.34;
+}
+
+.ticketStrip {
+  height: 4px;
+  width: 100%;
+}
+
+.stripNew {
+  background: var(--ink);
+}
+
+.stripFresh {
+  background: var(--hairline-strong);
+}
+
+.stripWarm {
+  background: color-mix(in srgb, var(--warn) 65%, var(--canvas));
+}
+
+.stripLong {
+  background: var(--warn);
+}
+
+.stripReady {
+  background: var(--good);
+}
+
+.ticketHead {
+  padding: 0.625rem 0.875rem 0.625rem;
+  background: color-mix(in srgb, var(--surface-inset) 55%, var(--surface));
+}
+
+@media (min-width: 1280px) {
+  .ticketHead {
+    padding: 0.75rem 1rem 0.7rem;
+  }
+}
+
+.ageBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  height: 1.75rem;
+  padding-inline: 0.55rem;
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@media (min-width: 1280px) {
+  .ageBadge {
+    font-size: 0.875rem;
+    padding-inline: 0.625rem;
+  }
+}
+
+.ageFresh {
+  background: var(--fill);
+  color: var(--ink);
+}
+
+.ageWarm {
+  background: var(--warn-bg);
+  color: color-mix(in srgb, var(--warn) 88%, var(--ink));
+  border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
+}
+
+.ageLong {
+  background: var(--warn);
+  color: var(--on-accent);
+}
+
+.ageReady {
+  background: var(--good-bg);
+  color: color-mix(in srgb, var(--good) 88%, var(--ink));
+  border: 1px solid color-mix(in srgb, var(--good) 28%, transparent);
+}
+
+.serviceBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  height: 1.5625rem;
+  padding-inline: 0.5rem;
+  border-radius: 0.375rem;
+  font-size: 0.78125rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.serviceBadgeDine {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+}
+
+.serviceBadgePack {
+  background: var(--ink);
+  color: var(--on-accent);
+}
+
+.addonTag {
+  display: inline-flex;
+  align-items: center;
+  height: 1.5625rem;
+  padding-inline: 0.5rem;
+  border-radius: 0.375rem;
+  background: var(--warn-bg);
+  color: color-mix(in srgb, var(--warn) 88%, var(--ink));
+  border: 1px solid color-mix(in srgb, var(--warn) 28%, transparent);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.justInTag {
+  display: inline-flex;
+  align-items: center;
+  height: 1.5625rem;
+  padding-inline: 0.5rem;
+  border-radius: 0.375rem;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1.5px solid var(--ink);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.sourceTag {
+  display: inline-flex;
+  align-items: center;
+  height: 1.5625rem;
+  padding-inline: 0.45rem;
+  border-radius: 0.375rem;
+  background: var(--fill);
+  color: var(--ink-soft);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.lineRowDone {
+  background: color-mix(in srgb, var(--surface-inset) 78%, var(--surface));
+}
+
+.lineRowMatch {
+  background: color-mix(in srgb, var(--warn-bg) 52%, var(--surface));
+}
+
+.lineBtn,
+.lineStatic {
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  gap: 0.65rem;
+  padding: 0.55rem 0.875rem;
+  text-align: left;
+}
+
+@media (min-width: 1280px) {
+  .lineBtn,
+  .lineStatic {
+    gap: 0.75rem;
+    padding: 0.65rem 1rem;
+  }
+}
+
+.lineBtn {
+  min-height: 3.375rem;
+  cursor: pointer;
+  transition: background-color 120ms ease-out;
+}
+
+.lineBtn:hover {
+  background: var(--row-hover);
+}
+
+.lineBtn:active {
+  background: var(--row-press);
+}
+
+.lineBtn:disabled {
+  cursor: wait;
+}
+
+.qtyTile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.35rem;
+  height: 2.125rem;
+  padding-inline: 0.35rem;
+  border-radius: 0.5rem;
+  background: var(--surface-inset);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  font-size: 1.0625rem;
+  font-weight: 700;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+@media (min-width: 1280px) {
+  .qtyTile {
+    min-width: 2.5rem;
+    height: 2.25rem;
+    font-size: 1.125rem;
+  }
+}
+
+.qtyTileMulti {
+  background: var(--ink);
+  color: var(--on-accent);
+  border-color: var(--ink);
+}
+
+.qtyTileDone {
+  background: var(--fill);
+  color: var(--ink-faint);
+  border-color: var(--hairline);
+}
+
+.lineTextDone {
+  color: var(--ink-faint);
+}
+
+.sizeTag {
+  display: inline-block;
+  margin-left: 0.4rem;
+  padding: 0.08rem 0.4rem;
+  border-radius: 0.3125rem;
+  background: var(--surface-inset);
+  color: var(--ink-soft);
+  border: 1px solid var(--hairline);
+  font-size: 0.78125rem;
+  font-weight: 600;
+  vertical-align: 0.1em;
+}
+
+.sizeTagDone {
+  background: transparent;
+  color: var(--ink-faint);
+  border-color: var(--hairline);
+}
+
+.itemNote {
+  margin-top: 0.35rem;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.375rem;
+  border-radius: 0.5rem;
+  padding: 0.3rem 0.55rem;
+  background: var(--warn-bg);
+  color: color-mix(in srgb, var(--warn) 88%, var(--ink));
+  border: 1px solid color-mix(in srgb, var(--warn) 32%, transparent);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.itemNoteDone {
+  background: var(--fill);
+  color: var(--ink-faint);
+  border-color: var(--hairline);
+  font-weight: 500;
+}
+
+.checkBox {
+  margin-top: 0.1rem;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition:
+    background-color 130ms ease-out,
+    border-color 130ms ease-out,
+    transform 100ms var(--ease-out);
+}
+
+@media (min-width: 1280px) {
+  .checkBox {
+    width: 2.125rem;
+    height: 2.125rem;
+  }
+}
+
+.checkBoxActive {
+  background: var(--surface);
+  border: 2px solid var(--ink-soft);
+}
+
+.checkBoxQuiet {
+  background: transparent;
+  border: 1.5px solid var(--hairline-strong);
+}
+
+.checkBoxDone {
+  background: var(--good);
+  border: 2px solid var(--good);
+  color: var(--on-accent);
+}
+
+.orderNote {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  padding: 0.45rem 0.875rem;
+  background: var(--warn-bg);
+  border-top: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
+  color: color-mix(in srgb, var(--warn) 88%, var(--ink));
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.32;
+}
+
+@media (min-width: 1280px) {
+  .orderNote {
+    padding: 0.5rem 1rem;
+    font-size: 0.9375rem;
+  }
+}
+
+.ticketFoot {
+  padding: 0.6rem 0.75rem 0.65rem;
+  background: var(--surface);
+}
+
+@media (min-width: 1280px) {
+  .ticketFoot {
+    padding: 0.65rem 0.875rem 0.75rem;
+  }
+}
+
+.ctaPrimary,
+.ctaReady,
+.ctaProgress {
+  width: 100%;
+  min-height: 3.125rem;
+  border-radius: 0.75rem;
+  padding-inline: 1rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+@media (min-width: 1280px) {
+  .ctaPrimary,
+  .ctaReady,
+  .ctaProgress {
+    min-height: 3.375rem;
+    font-size: 1.0625rem;
+  }
+}
+
+.ctaPrimary {
+  background: var(--accent-fill);
+  color: var(--on-accent);
+  cursor: pointer;
+  transition:
+    background-color 130ms ease-out,
+    transform 90ms var(--ease-out),
+    opacity 130ms ease-out;
+}
+
+.ctaPrimary:hover:not(:disabled) {
+  background: var(--accent-fill-hover);
+}
+
+.ctaPrimary:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.ctaPrimary:disabled {
+  cursor: wait;
+  opacity: 0.72;
+}
+
+.ctaReady {
+  background: var(--good);
+  color: var(--on-accent);
+  cursor: pointer;
+  transition:
+    background-color 130ms ease-out,
+    transform 90ms var(--ease-out),
+    opacity 130ms ease-out;
+}
+
+.ctaReady:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--good) 86%, var(--ink));
+}
+
+.ctaReady:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.ctaReady:disabled {
+  cursor: wait;
+  opacity: 0.72;
+}
+
+.ctaProgress {
+  position: relative;
+  overflow: hidden;
+  background: var(--surface-inset);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  cursor: not-allowed;
+}
+
+.ctaProgressFill {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  background: color-mix(in srgb, var(--good) 18%, var(--surface-inset));
+  transition: width 220ms var(--ease-out);
+}
+
+.ctaProgressInner {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ctaProgressRatio {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 1.5rem;
+  padding-inline: 0.45rem;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
+@keyframes ticket-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
 @keyframes arrival-pop {
   from {
     opacity: 0;
@@ -640,7 +1130,13 @@
   .shellIconBtn,
   .shellLockBtn,
   .allDayChip,
-  .railClear {
+  .railClear,
+  .ticket,
+  .lineBtn,
+  .checkBox,
+  .ctaPrimary,
+  .ctaReady,
+  .ctaProgressFill {
     transition: none;
   }
 
@@ -649,11 +1145,14 @@
   .pinKeyUtil:active,
   .shellIconBtn:active,
   .shellLockBtn:active,
-  .allDayChip:active {
+  .allDayChip:active,
+  .ctaPrimary:active:not(:disabled),
+  .ctaReady:active:not(:disabled) {
     transform: none;
   }
 
-  .arrivalChip {
+  .arrivalChip,
+  .ticketJustIn {
     animation: none;
   }
 }

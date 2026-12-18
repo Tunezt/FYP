@@ -5,7 +5,7 @@ import { useParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import type { PosBusiness, StaffLite } from "@/components/pos/StaffDoor";
 import { KitchenBootError, KitchenLoading, KitchenPinPad, KitchenStaffPicker } from "./KitchenDoor";
-import { IconAlert, IconCheck, IconLock, IconNote, IconPlugOff } from "@/components/icons";
+import { IconAlert, IconLock, IconPlugOff } from "@/components/icons";
 import { SlideIndicator } from "@/components/motion";
 import { BrandMark } from "@/components/ui";
 import { formatQty } from "@/lib/format";
@@ -14,6 +14,7 @@ import { clockTime, minutesSince, orderHeading, orderLabel, serviceLabel, waitLa
 import { AllDayRail, allDayKey } from "./AllDayRail";
 import { IconVolumeOff, IconVolumeOn } from "./KitchenIcons";
 import { playCancelChime, playNewOrderChime, unlockAudio } from "./sound";
+import { TicketCard } from "./TicketCard";
 import styles from "./kitchen.module.css";
 
 // Kitchen display (M11-T2, svc-4/7). Same pairing link as the till, a
@@ -194,7 +195,7 @@ function Board({
   const [focusItemKey, setFocusItemKey] = useState<string | null>(null);
   const [recentNewCount, setRecentNewCount] = useState(0);
   const recentNewTimer = useRef<number | undefined>(undefined);
-  const [, setFreshIds] = useState<Record<string, boolean>>({});
+  const [freshIds, setFreshIds] = useState<Record<string, boolean>>({});
   const seenTicketIds = useRef<Set<string> | null>(null);
   const seenCancelIds = useRef<Set<string> | null>(null);
   const inFlight = useRef(false);
@@ -650,7 +651,16 @@ function Board({
                           <ul className="space-y-2.5 xl:space-y-3">
                             {inCol.map((tk) => (
                               <li key={tk.order_id}>
-                                <TicketCard ticket={tk} now={now} busy={!!busy[tk.order_id]} notice={notices[tk.order_id]} onMove={move} onToggle={toggleLine} />
+                                <TicketCard
+                                  ticket={tk}
+                                  now={now}
+                                  busy={!!busy[tk.order_id]}
+                                  notice={notices[tk.order_id]}
+                                  isFresh={Boolean(freshIds[tk.order_id])}
+                                  focusItemKey={activeFocusKey}
+                                  onMove={move}
+                                  onToggle={toggleLine}
+                                />
                               </li>
                             ))}
                           </ul>
@@ -670,165 +680,6 @@ function Board({
 
 function lineText(lines: KitchenLine[]) {
   return lines.map((l) => `${formatQty(l.quantity)}× ${l.size ? `${l.item_name} ${l.size}` : l.item_name || l.name}`).join(", ");
-}
-
-function TicketCard({
-  ticket: tk,
-  now,
-  busy,
-  notice,
-  onMove,
-  onToggle,
-}: {
-  ticket: KitchenTicket;
-  now: number;
-  busy: boolean;
-  notice?: string;
-  onMove: (t: KitchenTicket, s: PrepState) => void;
-  onToggle: (t: KitchenTicket, l: KitchenLine) => void;
-}) {
-  const { lang, isEn, t } = useLang();
-  const waited = minutesSince(tk.sold_at, now);
-  // Relative, never a promised time: the longest-waiting tickets are marked,
-  // the rest stay quiet.
-  const level = waited >= 20 ? "long" : waited >= 10 ? "warm" : "fresh";
-  const pending = tk.lines.filter((l) => !l.done).length;
-  const multi = tk.lines.length > 1;
-  const takeaway = tk.order_type !== "dine_in";
-  const head = orderHeading(tk, lang);
-
-  return (
-    <article
-      className="glass-card overflow-hidden p-0"
-      style={level === "long" && tk.state !== "ready" ? { boxShadow: "0 0 0 1.5px var(--warn), var(--shadow-card)" } : undefined}
-      aria-label={orderLabel(tk, lang)}
-    >
-      <div className="flex items-start justify-between gap-3 px-4 pb-2 pt-3.5">
-        <div className="min-w-0">
-          <p className="text-[30px] font-semibold leading-none tabular-nums tracking-[-0.025em]">{head.main}</p>
-          {head.sub && <p className="mt-1 text-[17px] font-semibold tabular-nums">{head.sub}</p>}
-          <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            <span
-              className="rounded-md px-2 py-0.5 text-[13px] font-semibold"
-              style={takeaway ? { background: "var(--ink)", color: "var(--surface)" } : { background: "var(--fill)", color: "var(--ink)" }}
-            >
-              {tk.order_type === "dine_in" ? tk.table_label || t("Makan di sini", "Dine-in") : serviceLabel(tk.order_type, lang)}
-            </span>
-            {tk.batch_no > 0 && <span className="pill-warn text-[13px]">{t("TAMBAHAN", "ADD-ON")}</span>}
-            {tk.guest_name && <span className="ink-soft truncate text-sm">{tk.guest_name}</span>}
-          </div>
-          {tk.delivery_address && <p className="ink-soft mt-1 text-sm">{tk.delivery_address}</p>}
-        </div>
-        <div className="shrink-0 text-right">
-          <p
-            className={`text-[17px] tabular-nums ${level === "fresh" ? "font-medium" : "font-semibold"}`}
-            style={level === "fresh" ? undefined : { color: "var(--warn)" }}
-          >
-            {waitLabel(waited, lang)}
-          </p>
-          <p className="ink-faint text-xs tabular-nums">{t("bayar", "paid")} {clockTime(tk.sold_at, lang)}</p>
-        </div>
-      </div>
-
-      <ul className="hairline-t">
-        {tk.lines.map((l, i) => {
-          const tickable = tk.state !== "ready" && !!l.line_id && multi;
-          const body = (
-            <>
-              <span className="w-9 shrink-0 text-[22px] font-semibold leading-tight tabular-nums">{formatQty(l.quantity)}×</span>
-              <span className="min-w-0 flex-1">
-                <span className={`block text-[19px] font-semibold leading-tight ${l.done && tk.state === "preparing" ? "ink-faint line-through decoration-2" : ""}`}>
-                  {l.item_name || l.name}
-                  {l.size && <span className="font-medium"> · {l.size}</span>}
-                </span>
-                {l.modifiers.length > 0 && <span className="mt-0.5 block text-[16px] leading-snug">{l.modifiers.join(" · ")}</span>}
-                {l.notes && (
-                  <span className="mt-1 flex items-start gap-1.5 rounded-lg px-2 py-1 text-[15px] font-semibold leading-snug" style={{ background: "var(--warn-bg)", color: "var(--warn)" }}>
-                    <IconNote className="mt-0.5 h-4 w-4 shrink-0" /> {l.notes}
-                  </span>
-                )}
-              </span>
-              {multi && tk.state !== "ready" && (
-                <span
-                  aria-hidden
-                  className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
-                  style={l.done ? { background: "var(--good)", color: "#fff" } : { boxShadow: "inset 0 0 0 2px var(--hairline-strong)" }}
-                >
-                  {l.done && <IconCheck className="h-4 w-4" />}
-                </span>
-              )}
-            </>
-          );
-          return (
-            <li key={l.line_id ?? i} className={i > 0 ? "hairline-t" : ""}>
-              {tickable ? (
-                <button
-                  role="checkbox"
-                  aria-checked={l.done}
-                  disabled={busy}
-                  onClick={() => onToggle(tk, l)}
-                  className="flex min-h-[3.5rem] w-full items-start gap-3 px-4 py-2.5 text-left transition-colors hover:bg-[color:var(--row-hover)] active:bg-[color:var(--row-press)] disabled:cursor-wait"
-                >
-                  {body}
-                </button>
-              ) : (
-                <div className="flex items-start gap-3 px-4 py-2.5">{body}</div>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      {tk.note && (
-        <p className="hairline-t px-4 py-2 text-[15px] font-semibold" style={{ color: "var(--warn)" }}>
-          {t("Catatan pesanan:", "Order note:")} {tk.note}
-        </p>
-      )}
-
-      <div className="hairline-t px-4 pb-4 pt-3">
-        {notice && (
-          <p role="alert" className="notice notice-warn mb-2 text-sm">
-            {notice}
-          </p>
-        )}
-        {tk.state === "new" && (
-          <button onClick={() => onMove(tk, "preparing")} disabled={busy} className="btn-accent min-h-[3.25rem] w-full text-base">
-            {busy ? t("Menyimpan…", "Saving…") : t("Mulai siapkan", "Start preparing")}
-          </button>
-        )}
-        {tk.state === "preparing" && (
-          <>
-            <button
-              onClick={() => onMove(tk, "ready")}
-              disabled={busy || (multi && pending > 0)}
-              className="btn-accent min-h-[3.25rem] w-full text-base"
-            >
-              {busy
-                ? t("Menyimpan…", "Saving…")
-                : multi && pending > 0
-                  ? isEn
-                    ? `${pending} ${pending === 1 ? "item" : "items"} remaining`
-                    : `${pending} item belum selesai`
-                  : t("Siap diambil", "Ready for pickup")}
-            </button>
-            {multi && pending > 0 && (
-              <p className="ink-faint mt-1.5 text-center text-xs">{t("Ketuk tiap item yang sudah jadi", "Tap each item as it finishes")}</p>
-            )}
-          </>
-        )}
-        {tk.state === "ready" && (
-          <>
-            <button onClick={() => onMove(tk, "done")} disabled={busy} className="btn-quiet min-h-[3.25rem] w-full text-base font-semibold" style={{ boxShadow: "0 0 0 1.5px var(--good)" }}>
-              {busy ? t("Menyimpan…", "Saving…") : t("Sudah diserahkan", "Handed over")}
-            </button>
-            <p className="ink-faint mt-1.5 text-center text-xs">
-              {t("Siap sejak", "Ready since")} {tk.state_since ? clockTime(tk.state_since, lang) : t("tadi", "earlier")}
-              {tk.state_by ? ` · ${tk.state_by}` : ""}
-            </p>
-          </>
-        )}
-      </div>
-    </article>
-  );
 }
 
 function History({ tickets, now }: { tickets: KitchenTicket[]; now: number }) {
