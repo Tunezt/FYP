@@ -30,7 +30,8 @@ import {
   orderLabel,
   paymentLabel,
   printKindLabel,
-  quickCash,
+  serviceLabel,
+  taxLineLabel,
   type ActiveLine,
   type ActiveOrder,
   type PosItem,
@@ -39,6 +40,7 @@ import { OrderPanel, type PanelContext, type SentPanelLine } from "@/components/
 import { ActiveOrders, type ActiveActions } from "@/components/pos/ActiveOrders";
 import { TransactionsView } from "@/components/pos/Receipts";
 import { ReceiptChoiceSheet } from "@/components/pos/ReceiptChoice";
+import { changeBreakdown, quickCashOptions, quickCashStyle } from "@/components/pos/posMoney";
 import {
   BrowserPrintSheet,
   printerLabel,
@@ -668,6 +670,7 @@ export function SellScreen({
   const [loyalty, setLoyalty] = useState<Loyalty | null>(null);
   const [usePoints, setUsePoints] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
+  const [payAttempted, setPayAttempted] = useState(false);
   const [flash, setFlash] = useState<(OrderResult & { paper: string }) | null>(null);
   // till-5b: a café that asks first shows the receipt choice instead of the toast.
   const [receiptAsk, setReceiptAsk] = useState<{ id: string; title: string; amount: string; change: number } | null>(null);
@@ -751,6 +754,7 @@ export function SellScreen({
       return;
     }
     setPayError(null);
+    setPayAttempted(false);
     // An ojol order is normally paid inside the app; anything else never is.
     if (orderType === "pickup") setPayMode("app");
     else if (payMode === "app") setPayMode("cash");
@@ -759,7 +763,11 @@ export function SellScreen({
   }
 
   async function confirmPay() {
-    if ((cart.length === 0 && sentLines.length === 0) || busy || payMissing) return;
+    if ((cart.length === 0 && sentLines.length === 0) || busy) return;
+    if (payMissing) {
+      setPayAttempted(true);
+      return;
+    }
     if (orderType === "delivery" && !deliveryAddress.trim()) return setPayError(t("Pesanan antar perlu alamat pengantaran.", "Delivery orders require an address."));
     if (orderType === "delivery" && !deliveryPhone.trim() && !customer?.phone) return setPayError(t("Pesanan antar perlu nomor HP penerima.", "Delivery orders require a recipient phone."));
     if (needsPin && managerPin.length < 4)
@@ -843,6 +851,7 @@ export function SellScreen({
         window.setTimeout(() => setFlash((f) => (f?.id === res.id ? null : f)), 6000);
       }
       setPaying(false);
+      setPayAttempted(false);
       setPayMode("cash");
       setCashPart("");
       setTendered("");
@@ -1770,235 +1779,453 @@ export function SellScreen({
         );
       })()}
 
-      {paying && (
+      {paying && (() => {
+        const totalItemCount = count + sentLines.reduce((n, l) => n + Number(l.quantity), 0);
+        const changeDue = payMode === "cash" && tenderedValue > cashAmount ? tenderedValue - cashAmount : 0;
+        const changeParts = changeDue > 0 ? changeBreakdown(changeDue, lang) : [];
+        const cashOptions = payMode === "cash" && cashAmount > 0 ? quickCashOptions(cashAmount) : [];
+        const splitPct = moneyDue > 0 ? Math.min(100, Math.max(0, Math.round((cashAmount / moneyDue) * 100))) : 0;
+        const totalSavings =
+          Number(quote?.discount_total ?? 0) + Number(quote?.promo_total ?? 0) + Number(quote?.voucher_total ?? 0) + pointsAmount;
+        return (
         <div className="sheet-scrim z-[55]" onClick={() => !busy && setPaying(false)}>
-          <div role="dialog" aria-modal="true" aria-label={t("Pembayaran", "Payment")} className="sheet-panel sm:max-w-md" onClick={(e) => e.stopPropagation()}>
-            <div className="overflow-y-auto px-6 pb-6 pt-5">
-              <p className="ink-soft text-[13px] font-medium">
-                {panelTitle} · {count + sentLines.reduce((n, l) => n + Number(l.quantity), 0)}{" "}
-                {isEn ? (count + sentLines.reduce((n, l) => n + Number(l.quantity), 0) === 1 ? "item" : "items") : "item"}
-              </p>
-              <p className="text-[32px] font-semibold tabular-nums tracking-[-0.025em]">{formatRupiah(cartTotal)}</p>
-              {quote && Number(quote.promo_total) > 0 && (
-                <p className="ink-soft text-sm">
-                  Promo: {quote.promos.map((p) => p.name).join(", ")} (− {formatRupiah(quote.promo_total)})
-                </p>
-              )}
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={t("Pembayaran", "Payment")}
+            className="sheet-panel max-h-[min(92dvh,690px)] sm:max-w-[54rem]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Pinned header (outside scroll so fade mask never clips it) */}
+            <header className="hairline-b flex items-center justify-between gap-3 px-6 py-3.5">
+              <div className="flex min-w-0 items-center gap-2">
+                <h2 className="truncate text-[17px] font-semibold tracking-[-0.015em]">{t("Pembayaran", "Payment")}</h2>
+                <span className="pill-quiet shrink-0 tabular-nums">
+                  {panelTitle} · {totalItemCount} {isEn ? (totalItemCount === 1 ? "item" : "items") : "item"}
+                </span>
+                {orderType && <span className="pill-quiet hidden shrink-0 sm:inline-flex">{serviceLabel(orderType, lang)}</span>}
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setPaying(false)}
+                aria-label={t("Tutup", "Close")}
+                className="icon-btn -mr-1.5 h-10 w-10 shrink-0 rounded-full"
+              >
+                <IconClose className="h-5 w-5" />
+              </button>
+            </header>
 
-              {orderType === "delivery" && (
-                <div className="mt-3 grid grid-cols-2 gap-2">
-                  <input
-                    inputMode="tel"
-                    value={deliveryPhone}
-                    onChange={(e) => setDeliveryPhone(e.target.value.slice(0, 32))}
-                    className="field col-span-2 text-sm tabular-nums"
-                    placeholder={customer?.phone ? `${t("HP", "Phone")}: ${customer.phone}` : t("Nomor HP penerima", "Recipient phone number")}
-                  />
-                  <input
-                    value={deliveryAddress}
-                    onChange={(e) => setDeliveryAddress(e.target.value.slice(0, 300))}
-                    className="field col-span-2 text-sm"
-                    placeholder={t("Alamat pengantaran", "Delivery address")}
-                  />
-                </div>
-              )}
+            {/* Two-column landscape tender layout: ledger & optional adjustments left, fast tender right */}
+            <div className="grid min-h-0 flex-1 overflow-y-auto md:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)] md:divide-x md:divide-[color:var(--hairline)]">
+              <div className="px-6 py-4">
+                <p className="ink-soft text-[12.5px] font-medium">{t("Total tagihan", "Amount due")}</p>
+                <p className="mt-0.5 text-[38px] font-semibold leading-none tabular-nums tracking-[-0.03em]">{formatRupiah(moneyDue)}</p>
+                {totalSavings > 0 && (
+                  <p className="mt-1.5 inline-flex items-center rounded-full px-2.5 py-0.5 text-[12px] font-semibold tabular-nums" style={{ background: "var(--good-bg)", color: "var(--good)" }}>
+                    {t("Hemat", "Saved")} {formatRupiah(totalSavings)}
+                    {quote && Number(quote.promo_total) > 0 ? ` · ${quote.promos.map((p) => p.name).join(", ")}` : ""}
+                  </p>
+                )}
 
-              <div className="mt-4">
-                <span className="text-[13px] font-medium">{t("Pelanggan terdaftar (opsional)", "Registered customer (optional)")}</span>
-                {customer ? (
-                  <div className="surface-inset mt-1 flex items-center justify-between rounded-2xl px-3 py-2 text-sm">
-                    <span className="truncate">
-                      <span className="font-semibold">{customer.name}</span>
-                      {customer.phone ? <span className="ink-faint"> · {customer.phone}</span> : null}
-                      {loyalty?.is_active ? <span className="ink-faint"> · {customer.points_balance} {t("poin", "pts")}</span> : null}
-                    </span>
-                    <button
-                      onClick={() => {
-                        setCustomer(null);
-                        setUsePoints(false);
-                      }}
-                      className="ink-soft ml-2 shrink-0 rounded-lg px-2 py-1 text-xs"
-                    >
-                      {t("ganti", "change")}
-                    </button>
+                {quote && Number(quote.subtotal) !== Number(quote.total) && (
+                  <dl className="surface-inset mt-3 space-y-1 rounded-xl px-3.5 py-2.5 text-[12.5px] tabular-nums">
+                    <div className="flex justify-between">
+                      <dt className="ink-soft">Subtotal</dt>
+                      <dd className="font-medium">{formatRupiah(quote.subtotal)}</dd>
+                    </div>
+                    {Number(quote.discount_total) > 0 && (
+                      <div className="flex justify-between">
+                        <dt className="ink-soft">{t("Diskon", "Discount")}</dt>
+                        <dd className="font-semibold text-[color:var(--good)]">−{formatRupiah(quote.discount_total)}</dd>
+                      </div>
+                    )}
+                    {Number(quote.promo_total) > 0 && (
+                      <div className="flex justify-between">
+                        <dt className="ink-soft">Promo</dt>
+                        <dd className="font-semibold text-[color:var(--good)]">−{formatRupiah(quote.promo_total)}</dd>
+                      </div>
+                    )}
+                    {Number(quote.voucher_total) > 0 && (
+                      <div className="flex justify-between">
+                        <dt className="ink-soft">Voucher {quote.voucher_code ?? ""}</dt>
+                        <dd className="font-semibold text-[color:var(--good)]">−{formatRupiah(quote.voucher_total)}</dd>
+                      </div>
+                    )}
+                    {Number(quote.service_charge) > 0 && (
+                      <div className="flex justify-between">
+                        <dt className="ink-soft">Service</dt>
+                        <dd className="font-medium">{formatRupiah(quote.service_charge)}</dd>
+                      </div>
+                    )}
+                    {Number(quote.tax_total) > 0 && (
+                      <div className="flex justify-between">
+                        <dt className="ink-soft">{taxLineLabel(quote.tax_label, quote.tax_rate, quote.tax_inclusive, lang)}</dt>
+                        <dd className="font-medium">{formatRupiah(quote.tax_total)}</dd>
+                      </div>
+                    )}
+                    {pointsAmount > 0 && (
+                      <div className="flex justify-between">
+                        <dt className="ink-soft">{t("Poin dipakai", "Points redeemed")}</dt>
+                        <dd className="font-semibold text-[color:var(--good)]">−{formatRupiah(pointsAmount)}</dd>
+                      </div>
+                    )}
+                  </dl>
+                )}
+
+                {orderType === "delivery" && (
+                  <div className="mt-3 grid grid-cols-2 gap-2">
+                    <input
+                      inputMode="tel"
+                      value={deliveryPhone}
+                      onChange={(e) => setDeliveryPhone(e.target.value.slice(0, 32))}
+                      className="field col-span-2 h-11 rounded-xl text-sm tabular-nums"
+                      placeholder={customer?.phone ? `${t("HP", "Phone")}: ${customer.phone}` : t("Nomor HP penerima", "Recipient phone number")}
+                    />
+                    <input
+                      value={deliveryAddress}
+                      onChange={(e) => setDeliveryAddress(e.target.value.slice(0, 300))}
+                      className="field col-span-2 h-11 rounded-xl text-sm"
+                      placeholder={t("Alamat pengantaran", "Delivery address")}
+                    />
                   </div>
-                ) : customerNew ? (
-                  <div className="mt-1 grid grid-cols-2 gap-2">
-                    <input autoFocus value={customerNew.name} onChange={(e) => setCustomerNew({ ...customerNew, name: e.target.value })} className="field text-sm" placeholder={t("Nama", "Name")} aria-required="true" />
-                    <input inputMode="tel" value={customerNew.phone} onChange={(e) => setCustomerNew({ ...customerNew, phone: e.target.value })} className="field text-sm tabular-nums" placeholder={t("Nomor HP", "Phone number")} />
-                    <button onClick={quickAddCustomer} disabled={!customerNew.name.trim()} className="btn-accent py-2 text-sm">
-                      {t("Simpan pelanggan", "Save customer")}
-                    </button>
-                    <button onClick={() => setCustomerNew(null)} className="btn-quiet py-2 text-sm">
-                      {t("Batal", "Cancel")}
-                    </button>
-                    <FormHint className="col-span-2 !mt-0" missing={!customerNew.name.trim() ? t("Isi nama pelanggan", "Enter customer name") : null} />
-                    {customerError && <p className="col-span-2 text-xs text-[color:var(--bad)]">{customerError}</p>}
-                  </div>
-                ) : (
-                  <div className="relative mt-1">
-                    <input value={customerQuery} onChange={(e) => setCustomerQuery(e.target.value)} className="field text-sm" placeholder={t("Cari nama atau nomor HP", "Search name or phone")} />
-                    {(customerMatches.length > 0 || customerQuery.trim().length >= 2) && (
-                      <ul className="popover-panel absolute left-0 right-0 top-full mt-1 text-sm" style={{ position: "absolute" }}>
-                        {customerMatches.map((m) => (
-                          <li key={m.id}>
+                )}
+
+                <div className="mt-3.5">
+                  <span className="ink-soft text-[12.5px] font-medium">{t("Pelanggan terdaftar (opsional)", "Registered customer (optional)")}</span>
+                  {customer ? (
+                    <div className="surface-inset mt-1 flex items-center justify-between rounded-xl px-3 py-2 text-sm">
+                      <span className="truncate">
+                        <span className="font-semibold">{customer.name}</span>
+                        {customer.phone ? <span className="ink-soft"> · {customer.phone}</span> : null}
+                        {loyalty?.is_active ? <span className="ink-soft"> · {customer.points_balance} {t("poin", "pts")}</span> : null}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCustomer(null);
+                          setUsePoints(false);
+                        }}
+                        className="ink-soft ml-2 shrink-0 rounded-lg px-2 py-1 text-xs font-medium hover:text-[color:var(--ink)]"
+                      >
+                        {t("ganti", "change")}
+                      </button>
+                    </div>
+                  ) : customerNew ? (
+                    <div className="mt-1 grid grid-cols-2 gap-2">
+                      <input autoFocus value={customerNew.name} onChange={(e) => setCustomerNew({ ...customerNew, name: e.target.value })} className="field h-11 rounded-xl text-sm" placeholder={t("Nama", "Name")} aria-required="true" />
+                      <input inputMode="tel" value={customerNew.phone} onChange={(e) => setCustomerNew({ ...customerNew, phone: e.target.value })} className="field h-11 rounded-xl text-sm tabular-nums" placeholder={t("Nomor HP", "Phone number")} />
+                      <button type="button" onClick={quickAddCustomer} disabled={!customerNew.name.trim()} className="btn-accent min-h-[2.75rem] py-2 text-sm">
+                        {t("Simpan pelanggan", "Save customer")}
+                      </button>
+                      <button type="button" onClick={() => setCustomerNew(null)} className="btn-quiet min-h-[2.75rem] py-2 text-sm">
+                        {t("Batal", "Cancel")}
+                      </button>
+                      <FormHint className="col-span-2 !mt-0" missing={!customerNew.name.trim() ? t("Isi nama pelanggan", "Enter customer name") : null} />
+                      {customerError && <p className="col-span-2 text-xs text-[color:var(--bad)]">{customerError}</p>}
+                    </div>
+                  ) : (
+                    <div className="relative mt-1">
+                      <input value={customerQuery} onChange={(e) => setCustomerQuery(e.target.value)} className="field h-11 rounded-xl text-sm" placeholder={t("Cari nama atau nomor HP", "Search name or phone")} />
+                      {(customerMatches.length > 0 || customerQuery.trim().length >= 2) && (
+                        <ul className="popover-panel absolute left-0 right-0 top-full mt-1 text-sm" style={{ position: "absolute" }}>
+                          {customerMatches.map((m) => (
+                            <li key={m.id}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCustomer(m);
+                                  setCustomerQuery("");
+                                }}
+                                className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left hover:bg-[color:var(--row-hover)]"
+                              >
+                                <span className="truncate">{m.name}</span>
+                                <span className="ink-soft ml-2 shrink-0 text-xs tabular-nums">{m.phone ?? ""}</span>
+                              </button>
+                            </li>
+                          ))}
+                          <li>
                             <button
+                              type="button"
                               onClick={() => {
-                                setCustomer(m);
-                                setCustomerQuery("");
+                                const q = customerQuery.trim();
+                                setCustomerNew(/^[\d+\s-]+$/.test(q) ? { name: "", phone: q } : { name: q, phone: "" });
                               }}
-                              className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left hover:bg-[color:var(--row-hover)]"
+                              className="ink-soft w-full rounded-xl px-3 py-2 text-left text-xs hover:bg-[color:var(--row-hover)]"
                             >
-                              <span className="truncate">{m.name}</span>
-                              <span className="ink-faint ml-2 shrink-0 text-xs tabular-nums">{m.phone ?? ""}</span>
+                              + {t("Pelanggan baru", "New customer")} &ldquo;{customerQuery.trim()}&rdquo;
                             </button>
                           </li>
-                        ))}
-                        <li>
-                          <button
-                            onClick={() => {
-                              const q = customerQuery.trim();
-                              setCustomerNew(/^[\d+\s-]+$/.test(q) ? { name: "", phone: q } : { name: q, phone: "" });
-                            }}
-                            className="ink-soft w-full rounded-xl px-3 py-2 text-left text-xs hover:bg-[color:var(--row-hover)]"
-                          >
-                            + {t("Pelanggan baru", "New customer")} &ldquo;{customerQuery.trim()}&rdquo;
-                          </button>
-                        </li>
-                      </ul>
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  <label className="block">
+                    <span className="ink-soft text-[12.5px] font-medium">{t("Kode voucher", "Voucher code")}</span>
+                    <input value={voucherCode} onChange={(e) => setVoucherCode(e.target.value.toUpperCase())} className="field mt-1 h-11 rounded-xl font-mono text-sm" placeholder={t("HEMAT5", "SAVE5")} />
+                  </label>
+                  <label className="block">
+                    <span className="ink-soft text-[12.5px] font-medium">{t("Diskon struk (Rp)", "Bill discount (Rp)")}</span>
+                    <div className="relative mt-1">
+                      <span className="ink-soft pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-medium">Rp</span>
+                      <MoneyInput value={billDiscount} onValue={setBillDiscount} className="field h-11 rounded-xl pl-8 text-sm font-medium" placeholder="0" />
+                    </div>
+                  </label>
+                  {quote?.voucher_error && voucherCode.trim() && (
+                    <p className="col-span-2 text-xs font-medium text-[color:var(--bad)]">{translateApiError(quote.voucher_error, lang)}</p>
+                  )}
+                  {needsPin && (
+                    <label className="col-span-2 block">
+                      <span className="ink-soft flex items-center gap-1.5 text-[12.5px] font-semibold">
+                        <IconLock className="h-3.5 w-3.5" />
+                        {t("PIN pemilik / manajer untuk diskon", "Owner / manager PIN for discount")}
+                      </span>
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        value={managerPin}
+                        onChange={(e) => {
+                          setManagerPin(e.target.value.replace(/[^0-9]/g, "").slice(0, 6));
+                          setPayAttempted(false);
+                        }}
+                        className="field mt-1 h-11 rounded-xl text-base font-semibold tabular-nums tracking-[0.3em]"
+                        placeholder="••••"
+                        aria-required="true"
+                        data-invalid={(payAttempted && managerPin.length < 4) || undefined}
+                      />
+                    </label>
+                  )}
+                </div>
+
+                {loyalty?.is_active && customer && customer.points_balance >= (loyalty.min_redeem_points || 1) && (
+                  <label className="surface-inset mt-3 flex cursor-pointer items-center justify-between rounded-xl px-3 py-2.5 text-sm">
+                    <span className="flex items-center gap-2">
+                      <input type="checkbox" checked={usePoints} onChange={(e) => setUsePoints(e.target.checked)} />
+                      {t("Pakai poin", "Use points")} <span className="ink-soft">({customer.points_balance} {t("poin", "pts")})</span>
+                    </span>
+                    {pointsAmount > 0 && <span className="font-semibold tabular-nums text-[color:var(--good)]">−{formatRupiah(pointsAmount)}</span>}
+                  </label>
+                )}
+              </div>
+
+              <div className="hairline-t flex flex-col px-6 py-4 md:border-t-0">
+                <p className="ink-soft text-[12.5px] font-medium">{t("Cara bayar", "Payment method")}</p>
+                <div className="segmented has-slide mt-1.5 flex w-full" role="group" aria-label={t("Cara bayar", "Payment method")}>
+                  <SlideIndicator className="segmented-thumb" watch={`${payMode}-${orderType}-${isEn}`} />
+                  {(
+                    [
+                      ...(orderType === "pickup" ? [["app", t("Via aplikasi", "Paid in app")]] : []),
+                      ["cash", t("Tunai", "Cash")],
+                      ["qris", "QRIS"],
+                      ...(orderType === "pickup" ? [] : [["split", t("Tunai + QRIS", "Cash + QRIS")]]),
+                    ] as [PayMode, string][]
+                  ).map(([mode, label]) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => setPayMode(mode)}
+                      aria-pressed={payMode === mode}
+                      data-slide-active={payMode === mode || undefined}
+                      className="segmented-item min-h-[2.875rem] flex-1 whitespace-nowrap px-3 text-[14px]"
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {payMode === "app" && (
+                  <div className="surface-inset mt-4 rounded-2xl p-4 text-sm leading-relaxed">
+                    <p className="font-semibold">{t("Sudah dibayar di aplikasi ojol", "Already paid in delivery app")}</p>
+                    <p className="ink-soft mt-1">
+                      {t(
+                        "Uang ini ditagih ke aplikasinya dan tidak masuk ke laci kas tunai.",
+                        "This settles with the delivery app and does not enter the cash drawer."
+                      )}
+                    </p>
+                  </div>
+                )}
+
+                {payMode === "qris" && (
+                  <div className="surface-inset mt-4 rounded-2xl p-4 text-center">
+                    <p className="ink-soft text-[13px]">{t("Minta pelanggan memindai QRIS sebesar", "Ask customer to scan QRIS for")}</p>
+                    <p className="mt-1 text-[28px] font-semibold tabular-nums tracking-[-0.02em]">{formatRupiah(qrisAmount)}</p>
+                    <p className="ink-soft mt-2 text-xs leading-snug">
+                      {t("Pastikan notifikasi dana masuk sudah muncul sebelum menekan Terima.", "Confirm the incoming payment notification before tapping Charge.")}
+                    </p>
+                  </div>
+                )}
+
+                {payMode === "split" && (
+                  <div className="mt-4">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <label className="ink-soft text-[12.5px] font-medium" htmlFor="cash-part">
+                        {t("Bagian tunai (sisanya QRIS)", "Cash portion (rest by QRIS)")}
+                      </label>
+                      {moneyDue >= 2000 && (
+                        <button
+                          type="button"
+                          onClick={() => setCashPart(String(Math.round(moneyDue / 2 / 1000) * 1000))}
+                          className="text-xs font-semibold text-[color:var(--ink)] underline underline-offset-2"
+                        >
+                          {t("Bagi 50 / 50", "Split 50 / 50")}
+                        </button>
+                      )}
+                    </div>
+                    <div className="relative mt-1.5">
+                      <span className="ink-soft pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-lg font-medium">Rp</span>
+                      <MoneyInput
+                        id="cash-part"
+                        value={cashPart}
+                        onValue={(v) => {
+                          setCashPart(v);
+                          setPayAttempted(false);
+                        }}
+                        placeholder="0"
+                        aria-required="true"
+                        data-invalid={(payAttempted && !splitValid) || undefined}
+                        className="field h-14 rounded-2xl pl-12 text-2xl font-semibold"
+                      />
+                    </div>
+                    <div className="mt-3 overflow-hidden rounded-full bg-[color:var(--fill)]" style={{ height: "6px" }} aria-hidden>
+                      <div className="h-full bg-[color:var(--accent-fill)] transition-[width] duration-150" style={{ width: `${splitPct}%` }} />
+                    </div>
+                    <div className="mt-2.5 grid grid-cols-2 gap-2 text-sm tabular-nums">
+                      <div className="surface-inset rounded-xl px-3.5 py-2.5">
+                        <p className="ink-soft text-[11.5px]">{t("Tunai", "Cash")}</p>
+                        <p className="mt-0.5 text-[16px] font-semibold">{formatRupiah(cashAmount)}</p>
+                      </div>
+                      <div className="surface-inset rounded-xl px-3.5 py-2.5">
+                        <p className="ink-soft text-[11.5px]">QRIS</p>
+                        <p className="mt-0.5 text-[16px] font-semibold">{formatRupiah(Math.max(0, qrisAmount))}</p>
+                      </div>
+                    </div>
+                    {!splitValid && cashPart !== "" && (
+                      <p className="mt-2 text-xs font-medium text-[color:var(--bad)]">
+                        {t("Bagian tunai harus di antara 0 dan total.", "Cash portion must be between 0 and the total.")}
+                      </p>
                     )}
                   </div>
                 )}
-              </div>
 
-              <div className="mt-3 grid grid-cols-2 gap-2">
-                <label className="block">
-                  <span className="text-[13px] font-medium">{t("Kode voucher", "Voucher code")}</span>
-                  <input value={voucherCode} onChange={(e) => setVoucherCode(e.target.value.toUpperCase())} className="field mt-1 font-mono text-sm" placeholder={t("HEMAT5", "SAVE5")} />
-                </label>
-                <label className="block">
-                  <span className="text-[13px] font-medium">{t("Diskon struk (Rp)", "Bill discount (Rp)")}</span>
-                  <MoneyInput value={billDiscount} onValue={setBillDiscount} className="field mt-1 text-sm" placeholder="0" />
-                </label>
-                {quote?.voucher_error && voucherCode.trim() && (
-                  <p className="col-span-2 text-xs text-[color:var(--bad)]">{translateApiError(quote.voucher_error, lang)}</p>
-                )}
-                {needsPin && (
-                  <label className="col-span-2 block">
-                    <span className="text-[13px] font-medium">{t("PIN pemilik / manajer untuk diskon", "Owner / manager PIN for discount")}</span>
-                    <input
-                      type="password"
-                      inputMode="numeric"
-                      value={managerPin}
-                      onChange={(e) => setManagerPin(e.target.value.replace(/[^0-9]/g, "").slice(0, 6))}
-                      className="field mt-1 text-sm tabular-nums"
-                      placeholder="••••" aria-required="true"
-                    />
-                  </label>
-                )}
-              </div>
+                {payMode === "cash" && cashAmount > 0 && (
+                  <div className="mt-4">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <label className="ink-soft text-[12.5px] font-medium" htmlFor="tendered">
+                        {t("Uang diterima", "Cash tendered")}{" "}
+                        <span className="font-normal opacity-80">{t("(opsional)", "(optional)")}</span>
+                      </label>
+                      {tendered && (
+                        <button
+                          type="button"
+                          onClick={() => setTendered("")}
+                          className="ink-soft text-xs font-medium underline underline-offset-2 hover:text-[color:var(--ink)]"
+                        >
+                          {t("Hapus", "Clear")}
+                        </button>
+                      )}
+                    </div>
+                    <div className="relative mt-1.5">
+                      <span className="ink-soft pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-lg font-medium">Rp</span>
+                      <MoneyInput
+                        id="tendered"
+                        value={tendered}
+                        onValue={(v) => {
+                          setTendered(v);
+                          setPayAttempted(false);
+                        }}
+                        placeholder={formatRupiah(cashAmount).replace(/^-?Rp\s*/, "")}
+                        className="field h-14 rounded-2xl pl-12 text-2xl font-semibold tabular-nums"
+                        aria-invalid={tenderedShort || undefined}
+                      />
+                    </div>
+                    <div className="mt-2.5 grid grid-cols-2 gap-2" role="group" aria-label={t("Uang diterima", "Cash tendered")}>
+                      {cashOptions.map((v) => (
+                        <button
+                          key={v}
+                          type="button"
+                          onClick={() => setTendered(String(v))}
+                          aria-pressed={tenderedValue === v}
+                          style={quickCashStyle(v, cashAmount)}
+                          className="choice-chip pos-cash-chip tabular-nums"
+                        >
+                          {v === cashAmount ? t("Uang pas", "Exact") : formatRupiah(v, lang)}
+                        </button>
+                      ))}
+                    </div>
 
-              {loyalty?.is_active && customer && customer.points_balance >= (loyalty.min_redeem_points || 1) && (
-                <label className="surface-inset mt-3 flex items-center justify-between rounded-2xl px-3 py-2.5 text-sm">
-                  <span className="flex items-center gap-2">
-                    <input type="checkbox" checked={usePoints} onChange={(e) => setUsePoints(e.target.checked)} />
-                    {t("Pakai poin", "Use points")} <span className="ink-faint">({customer.points_balance} {t("poin", "pts")})</span>
-                  </span>
-                  {pointsAmount > 0 && <span className="font-semibold tabular-nums">− {formatRupiah(pointsAmount)}</span>}
-                </label>
-              )}
-
-              <div className="segmented mt-4 flex w-full" role="group" aria-label={t("Cara bayar", "Payment method")}>
-                {(
-                  [
-                    ...(orderType === "pickup" ? [["app", t("Via aplikasi", "Paid in app")]] : []),
-                    ["cash", t("Tunai", "Cash")],
-                    ["qris", "QRIS"],
-                    // An ojol driver pays one way or the app does; no split.
-                    ...(orderType === "pickup" ? [] : [["split", t("Tunai + QRIS", "Cash + QRIS")]]),
-                  ] as [PayMode, string][]
-                ).map(([mode, label]) => (
-                  <button key={mode} onClick={() => setPayMode(mode)} aria-pressed={payMode === mode} className="segmented-item min-h-[2.75rem] flex-1">
-                    {label}
-                  </button>
-                ))}
-              </div>
-              {payMode === "app" && (
-                <p className="ink-soft mt-2 text-sm">
-                  {t(
-                    "Pelanggan sudah membayar di aplikasi ojol. Uang ini ditagih ke aplikasinya, tidak masuk laci kas.",
-                    "The customer already paid in the delivery app. This settles with the app and does not enter the cash drawer."
-                  )}
-                </p>
-              )}
-              {payMode === "split" && (
-                <div className="mt-3">
-                  <label className="text-[13px] font-medium" htmlFor="cash-part">
-                    {t("Bagian tunai (sisanya QRIS)", "Cash portion (rest by QRIS)")}
-                  </label>
-                  <MoneyInput id="cash-part" value={cashPart} onValue={setCashPart} placeholder="0" aria-required="true" className="field mt-1 py-3 text-xl font-semibold" />
-                  <p className="ink-soft mt-1 text-sm tabular-nums">
-                    {t("Tunai", "Cash")} {formatRupiah(cashAmount)} · QRIS {formatRupiah(Math.max(0, qrisAmount))}
-                    {!splitValid && cashPart !== "" && t(" — tunai harus di antara 0 dan total", " — cash must be between 0 and total")}
-                  </p>
-                </div>
-              )}
-              {payMode === "cash" && cashAmount > 0 && (
-                <div className="mt-3">
-                  <label className="text-[13px] font-medium" htmlFor="tendered">
-                    {t("Uang diterima", "Cash tendered")}{" "}
-                    <span className="ink-faint font-normal">{t("(opsional, untuk kembalian)", "(optional, for change)")}</span>
-                  </label>
-                  <MoneyInput
-                    id="tendered"
-                    value={tendered}
-                    onValue={setTendered}
-                    placeholder={formatRupiah(cashAmount)}
-                    className="field mt-1 py-3 text-xl font-semibold tabular-nums"
-                    aria-invalid={tenderedShort || undefined}
-                  />
-                  <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label={t("Uang diterima", "Cash tendered")}>
-                    {quickCash(cashAmount).map((v) => (
-                      <button
-                        key={v}
-                        type="button"
-                        onClick={() => setTendered(String(v))}
-                        aria-pressed={tenderedValue === v}
-                        className="choice-chip min-h-[2.75rem] tabular-nums"
-                      >
-                        {v === cashAmount ? t("Uang pas", "Exact") : formatRupiah(v)}
-                      </button>
-                    ))}
+                    {changeDue > 0 ? (
+                      <div className="mt-3.5 rounded-2xl px-4 py-3" style={{ background: "var(--good-bg)" }} role="status">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="text-[13px] font-semibold" style={{ color: "var(--good)" }}>
+                            {t("Kembalian", "Change")}
+                          </span>
+                          <span className="text-[26px] font-semibold leading-none tabular-nums tracking-[-0.02em] text-[color:var(--ink)]">
+                            {formatRupiah(changeDue)}
+                          </span>
+                        </div>
+                        {changeParts.length > 0 && (
+                          <div className="mt-2 flex flex-wrap gap-1" aria-label={t("Pecahan kembalian", "Change breakdown")}>
+                            {changeParts.map((cp, i) => (
+                              <span
+                                key={i}
+                                className="inline-flex rounded-md px-1.5 py-0.5 text-[11.5px] font-semibold tabular-nums"
+                                style={{
+                                  background: cp.token ? `var(--idr-${cp.token}-bg)` : "var(--surface)",
+                                  color: cp.token ? `var(--idr-${cp.token}-fg)` : "var(--ink)",
+                                  boxShadow: `inset 0 0 0 1px ${cp.token ? `var(--idr-${cp.token}-bd)` : "var(--border)"}`,
+                                }}
+                              >
+                                {cp.count}× {cp.label}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ) : tendered !== "" && tenderedValue === cashAmount ? (
+                      <p className="mt-3 rounded-xl px-3.5 py-2 text-center text-[13px] font-semibold" style={{ background: "var(--good-bg)", color: "var(--good)" }} role="status">
+                        {t("Uang pas — tidak ada kembalian", "Exact cash — no change due")}
+                      </p>
+                    ) : tenderedShort ? (
+                      <p className="mt-3 rounded-xl px-3.5 py-2 text-center text-[13px] font-semibold" style={{ background: "var(--bad-bg)", color: "var(--bad)" }} role="status">
+                        {t("Kurang", "Short by")} {formatRupiah(cashAmount - tenderedValue)}
+                      </p>
+                    ) : null}
                   </div>
-                  {tenderedValue > cashAmount && (
-                    <p className="mt-2 text-[17px] font-semibold tabular-nums" role="status">
-                      {t("Kembalian", "Change")} {formatRupiah(tenderedValue - cashAmount)}
-                    </p>
-                  )}
-                </div>
-              )}
-              {pointsAmount > 0 && <p className="ink-soft mt-2 text-sm">{t("Sisa dibayar", "Balance due")} {formatRupiah(moneyDue)}</p>}
+                )}
+              </div>
+            </div>
 
+            {/* Pinned footer — never scrolls or fades behind the edge mask */}
+            <footer className="hairline-t px-6 pb-4 pt-3.5">
               {payError && (
-                <p role="alert" className="notice notice-bad mt-4">
+                <p role="alert" className="notice notice-bad mb-3 text-sm">
                   {payError}
                 </p>
               )}
-              <div className="mt-5 flex gap-2">
-                {/* Not "Kembali": on a payment screen that word is the change
-                    handed back, and the receipt prints it that way. */}
-                <button onClick={() => setPaying(false)} disabled={busy} className="btn-quiet px-5 py-3.5">
+              <div className="flex gap-2.5">
+                {/* Not "Kembali": on a payment screen that word is the change handed back. */}
+                <button type="button" onClick={() => setPaying(false)} disabled={busy} className="btn-quiet min-h-[3.375rem] px-6 text-[15px]">
                   {t("Ubah pesanan", "Edit order")}
                 </button>
-                <button onClick={confirmPay} disabled={busy || !!payMissing} className="btn-accent flex-1 py-3.5 text-base">
+                <button
+                  type="button"
+                  onClick={confirmPay}
+                  disabled={busy}
+                  aria-disabled={!!payMissing || undefined}
+                  className={`btn-accent min-h-[3.375rem] flex-1 text-[17px] ${payMissing ? "opacity-55" : ""}`}
+                >
                   {busy ? t("Memproses…", "Processing…") : `${t("Terima", "Charge")} ${formatRupiah(moneyDue)}`}
                 </button>
               </div>
-              <FormHint missing={payMissing} />
-            </div>
+              <FormHint missing={payMissing} className={payAttempted ? "!font-semibold !text-[color:var(--bad)]" : ""} />
+            </footer>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {shiftSheet && (
         <div className="sheet-scrim" onClick={() => !busy && setShiftSheet(null)}>
@@ -2273,36 +2500,46 @@ export function SellScreen({
         </div>
       )}
 
-      {flash && (
-        <div className="fixed inset-x-0 bottom-24 z-40 flex justify-center px-4 lg:bottom-8" role="status">
-          <div className="dock flex max-w-xl animate-scale-in items-center gap-3 rounded-3xl px-5 py-3.5">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white" style={{ background: "var(--good)" }}>
+      {flash && (() => {
+        const flashChange = flash.payments.reduce(
+          (n, p) => n + (p.tendered && Number(p.tendered) > Number(p.amount) ? Number(p.tendered) - Number(p.amount) : 0),
+          0
+        );
+        return (
+        <div className="fixed inset-x-0 bottom-24 z-40 flex justify-center px-4 lg:bottom-6" role="status">
+          <div className="dock flex max-w-2xl animate-scale-in items-center gap-3.5 rounded-2xl border border-[color:var(--border)] px-4 py-3">
+            <span className="paid-check flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white" style={{ background: "var(--good)" }}>
               <IconCheck className="h-5 w-5" />
             </span>
             <div className="min-w-0">
-              <p className="truncate font-semibold tabular-nums">
-                {t("Pesanan", "Order")} {flash.order_no}
-                {flash.batch_no ? ` · ${t("Tambahan", "Add-on")} ${flash.batch_no}` : ""} · {t("lunas", "paid")} {formatRupiah(flash.total)}
-              </p>
-              <p className="ink-soft truncate text-xs">
-                {flash.payments.map((p) => `${paymentLabel(p, lang).toLowerCase()} ${formatRupiah(p.amount)}`).join(" + ")}
-                {flash.payments
-                  .filter((p) => p.tendered && Number(p.tendered) > Number(p.amount))
-                  .map((p) => ` · ${t("kembalian", "change")} ${formatRupiah(Number(p.tendered) - Number(p.amount))}`)
-                  .join("")}
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="truncate text-[15.5px] font-semibold tabular-nums">
+                  {t("Pesanan", "Order")} {flash.order_no}
+                  {flash.batch_no ? ` · ${t("Tambahan", "Add-on")} ${flash.batch_no}` : ""} · {formatRupiah(flash.total)}
+                </p>
+                <span className="pill-good">{t("Lunas", "Paid")}</span>
+                {flashChange > 0 && (
+                  <span className="pill-quiet tabular-nums">
+                    {t("Kembalian", "Change")} {formatRupiah(flashChange)}
+                  </span>
+                )}
+              </div>
+              <p className="ink-soft mt-0.5 truncate text-xs">
+                {flash.payments.map((p) => `${paymentLabel(p, lang)} ${formatRupiah(p.amount)}`).join(" + ")}
                 {" · "}
                 {flash.paper}
               </p>
             </div>
-            <button onClick={() => void printReceiptOf(flash.id)} className="btn-quiet ml-1 shrink-0 px-3 py-2 text-sm">
+            <button type="button" onClick={() => void printReceiptOf(flash.id)} className="btn-quiet ml-1 min-h-[2.75rem] shrink-0 px-3.5 py-2 text-sm">
               <IconPrinter className="h-4 w-4" /> {t("Struk", "Receipt")}
             </button>
-            <button onClick={() => setFlash(null)} className="icon-btn ink-soft h-11 w-11 shrink-0 rounded-full" aria-label={t("Tutup", "Close")}>
+            <button type="button" onClick={() => setFlash(null)} className="icon-btn ink-soft -mr-1 h-10 w-10 shrink-0 rounded-full" aria-label={t("Tutup", "Close")}>
               <IconClose className="h-5 w-5" />
             </button>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {receiptAsk && (
         <ReceiptChoiceSheet
