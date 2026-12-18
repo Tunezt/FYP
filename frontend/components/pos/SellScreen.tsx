@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, POS_TOKEN_KEY } from "@/lib/api";
 import { Select } from "@/components/Select";
 import { FormHint, missingText } from "@/components/FormHint";
-import { ProductPicker } from "@/components/ProductPicker";
+import { PosProductPicker } from "@/components/pos/PosProductPicker";
 import { IconCheck, IconChevronRight, IconClose, IconLock, IconNote, IconPrinter, IconSearch, IconTag, IconWallet } from "@/components/icons";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { formatQty, formatRupiah, initials } from "@/lib/format";
@@ -1556,7 +1556,7 @@ export function SellScreen({
       </main>
 
       {picker && (
-        <ProductPicker
+        <PosProductPicker
           key={`${picker.item.id}:${picker.editUid ?? "new"}`}
           product={picker.item}
           initial={picker.initial}
