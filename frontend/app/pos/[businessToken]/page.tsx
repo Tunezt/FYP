@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { POS_PAIRING_KEY } from "@/lib/api";
 import { useLang } from "@/lib/i18n";
+import { MoonSpinner } from "@/components/motion";
 
 /** The pairing link (kasir-1). Opening it once tells this browser which café
  *  it is the till for; from then on the till lives at the short address
@@ -22,8 +23,9 @@ export default function PairTillPage() {
   }, [params.businessToken, router]);
 
   return (
-    <main className="flex min-h-screen items-center justify-center">
-      <p className="ink-soft animate-pulse text-lg">{t("Menyiapkan kasir…", "Preparing POS…")}</p>
+    <main className="flex min-h-screen flex-col items-center justify-center gap-3 px-6">
+      <MoonSpinner className="h-7 w-7 text-[color:var(--ink)]" />
+      <p className="ink-soft text-base font-medium">{t("Menyiapkan kasir…", "Preparing POS…")}</p>
     </main>
   );
 }

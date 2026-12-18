@@ -1,0 +1,400 @@
+/* Scoped strictly to the cashier POS surface (/pos/* and /kasir/*).
+   Loaded only by frontend/app/pos/layout.tsx so shared globals.css stays
+   untouched and other units (menu, kitchen, dashboard, struk) cannot collide.
+
+   Preserves Poernama's "Porcelain & ink" palette and Outfit + Inter tokens;
+   sharpens counter contrast, touch ergonomics, tactile feedback, and Rupiah
+   banknote cues for arm's-length tablet use under daylight or evening shifts. */
+
+:root[data-surface="pos"] {
+  --pos-tile-bg: var(--surface);
+  --pos-tile-border: #d4d5cf;
+  --pos-tile-border-hover: #b8b9b2;
+  --pos-tile-lip: rgba(36, 36, 38, 0.08);
+  --pos-key-bg: var(--surface);
+  --pos-key-border: #cfcfc9;
+  --pos-key-lip: rgba(36, 36, 38, 0.14);
+  --pos-key-active: #e8e8e3;
+
+  /* Subtle, desaturated real Indonesian Rupiah banknote cues (owner preference,
+     builder-app.md): instant peripheral recognition without breaking porcelain. */
+  --idr-100k-bg: rgba(176, 56, 47, 0.1);
+  --idr-100k-fg: #8c2720;
+  --idr-100k-bd: rgba(176, 56, 47, 0.34);
+
+  --idr-50k-bg: rgba(38, 102, 168, 0.1);
+  --idr-50k-fg: #1d4e82;
+  --idr-50k-bd: rgba(38, 102, 168, 0.34);
+
+  --idr-20k-bg: rgba(44, 122, 79, 0.1);
+  --idr-20k-fg: #1f5c3a;
+  --idr-20k-bd: rgba(44, 122, 79, 0.34);
+
+  --idr-10k-bg: rgba(114, 72, 148, 0.1);
+  --idr-10k-fg: #543370;
+  --idr-10k-bd: rgba(114, 72, 148, 0.34);
+
+  --idr-5k-bg: rgba(148, 96, 44, 0.11);
+  --idr-5k-fg: #6b4219;
+  --idr-5k-bd: rgba(148, 96, 44, 0.34);
+
+  --idr-2k-bg: rgba(100, 104, 108, 0.11);
+  --idr-2k-fg: #44474a;
+  --idr-2k-bd: rgba(100, 104, 108, 0.32);
+
+  --idr-1k-bg: rgba(146, 134, 58, 0.12);
+  --idr-1k-fg: #5c531b;
+  --idr-1k-bd: rgba(146, 134, 58, 0.34);
+}
+
+:root[data-surface="pos"][data-theme="dark"] {
+  --pos-tile-bg: #262629;
+  --pos-tile-border: #3d3d42;
+  --pos-tile-border-hover: #56565d;
+  --pos-tile-lip: rgba(0, 0, 0, 0.45);
+  --pos-key-bg: #2b2b2f;
+  --pos-key-border: #48484f;
+  --pos-key-lip: rgba(0, 0, 0, 0.55);
+  --pos-key-active: #3a3a40;
+
+  --idr-100k-bg: rgba(240, 140, 126, 0.14);
+  --idr-100k-fg: #f6b0a6;
+  --idr-100k-bd: rgba(240, 140, 126, 0.38);
+
+  --idr-50k-bg: rgba(120, 178, 240, 0.14);
+  --idr-50k-fg: #a9d1fa;
+  --idr-50k-bd: rgba(120, 178, 240, 0.38);
+
+  --idr-20k-bg: rgba(114, 195, 147, 0.14);
+  --idr-20k-fg: #9bdab5;
+  --idr-20k-bd: rgba(114, 195, 147, 0.38);
+
+  --idr-10k-bg: rgba(190, 152, 224, 0.14);
+  --idr-10k-fg: #d5b9ef;
+  --idr-10k-bd: rgba(190, 152, 224, 0.38);
+
+  --idr-5k-bg: rgba(227, 172, 98, 0.14);
+  --idr-5k-fg: #ecc38a;
+  --idr-5k-bd: rgba(227, 172, 98, 0.38);
+
+  --idr-2k-bg: rgba(180, 182, 186, 0.14);
+  --idr-2k-fg: #d0d2d6;
+  --idr-2k-bd: rgba(180, 182, 186, 0.34);
+
+  --idr-1k-bg: rgba(214, 200, 118, 0.14);
+  --idr-1k-fg: #e2d896;
+  --idr-1k-bd: rgba(214, 200, 118, 0.36);
+}
+
+/* Owner rule (builder-app.md): till required fields turn red ONLY after a
+   blocked submit tap, never on initial untouched empty load. Use
+   data-invalid="true" or aria-invalid="true" once the cashier attempts submit. */
+:root[data-surface="pos"] .field[aria-required="true"]:placeholder-shown {
+  border-color: var(--border);
+}
+
+:root[data-surface="pos"] .field[aria-required="true"]:placeholder-shown::placeholder {
+  color: var(--ink-faint);
+  opacity: 1;
+}
+
+:root[data-surface="pos"] .field[aria-required="true"]:placeholder-shown:hover {
+  border-color: var(--hairline-strong);
+}
+
+:root[data-surface="pos"] .field[aria-required="true"]:placeholder-shown:focus,
+:root[data-surface="pos"] .field[aria-required="true"]:placeholder-shown:focus-visible {
+  border-color: var(--ink);
+}
+
+:root[data-surface="pos"] .field[data-invalid="true"],
+:root[data-surface="pos"] .field[aria-invalid="true"] {
+  border-color: var(--bad);
+  box-shadow: 0 0 0 3px var(--bad-bg);
+}
+
+:root[data-surface="pos"] .field[data-invalid="true"]::placeholder,
+:root[data-surface="pos"] .field[aria-invalid="true"]::placeholder {
+  color: var(--bad);
+  opacity: 0.9;
+}
+
+/* Keep disabled primary buttons legible at arm's length (never washed-out grey). */
+:root[data-surface="pos"] .btn-accent:disabled {
+  opacity: 0.42;
+}
+
+/* Crisp structural panes on the till (single hairline elevation, 16px-20px). */
+.pos-pane.glass-card {
+  border-radius: 1.25rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 2px rgba(24, 24, 26, 0.04);
+}
+
+/* Product grid tile: keeps .glass-card class for capture/hook compatibility,
+   replaces wide bubbly shadow with crisp 16px hairline + subtle tactile lip. */
+.pos-tile.glass-card {
+  border-radius: 1rem;
+  background: var(--pos-tile-bg);
+  border: 1px solid var(--pos-tile-border);
+  box-shadow: 0 2px 0 0 var(--pos-tile-lip);
+  transition: transform 80ms cubic-bezier(0.22, 1, 0.36, 1), border-color 120ms ease-out,
+    background-color 120ms ease-out, box-shadow 80ms ease-out;
+}
+
+.pos-tile.glass-card:hover:not(:disabled) {
+  border-color: var(--pos-tile-border-hover);
+}
+
+.pos-tile.glass-card:active:not(:disabled) {
+  transform: translateY(1.5px) scale(0.99);
+  box-shadow: 0 0 0 0 transparent;
+}
+
+.pos-tile.glass-card[data-selected="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 5%, var(--pos-tile-bg));
+  box-shadow: inset 0 0 0 0.75px var(--accent), 0 2px 0 0 var(--pos-tile-lip);
+}
+
+.pos-tile.glass-card[data-soldout="true"] {
+  background: var(--surface-inset);
+  border: 1px dashed var(--hairline-strong);
+  box-shadow: none;
+  opacity: 0.78;
+}
+
+/* Tactile circular PIN keypad button — true circle, high daylight contrast,
+   crisp 75ms press without cartoonish 3D wobble. */
+.pos-pin-key {
+  width: 5rem;
+  height: 5rem;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--pos-key-bg);
+  color: var(--ink);
+  border: 1px solid var(--pos-key-border);
+  box-shadow: 0 2px 0 0 var(--pos-key-lip);
+  font-size: 1.75rem;
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  transition: transform 75ms cubic-bezier(0.22, 1, 0.36, 1), background-color 90ms ease-out,
+    border-color 100ms ease-out, box-shadow 75ms ease-out, opacity 150ms ease-out;
+}
+
+.pos-pin-key:hover {
+  border-color: var(--hairline-strong);
+  background: var(--surface-inset);
+}
+
+.pos-pin-key:active {
+  transform: translateY(1.5px) scale(0.96);
+  background: var(--pos-key-active);
+  box-shadow: 0 0 0 0 transparent;
+}
+
+.pos-pin-key[data-muted="true"] {
+  opacity: 0.48;
+  box-shadow: none;
+}
+
+@media (max-height: 775px) {
+  .pos-pin-key {
+    width: 4.5rem;
+    height: 4.5rem;
+    font-size: 1.6rem;
+  }
+}
+
+/* Staff picker card — crisp 16px hairline card with tactile press. */
+.pos-staff-card.glass-card {
+  border-radius: 1.125rem;
+  background: var(--pos-tile-bg);
+  border: 1px solid var(--pos-tile-border);
+  box-shadow: 0 2px 0 0 var(--pos-tile-lip);
+  transition: transform 90ms cubic-bezier(0.22, 1, 0.36, 1), border-color 120ms ease-out,
+    box-shadow 90ms ease-out;
+}
+
+.pos-staff-card.glass-card:hover {
+  border-color: var(--accent);
+}
+
+.pos-staff-card.glass-card:active {
+  transform: translateY(1.5px) scale(0.985);
+  box-shadow: 0 0 0 0 transparent;
+}
+
+/* Wrong-PIN red dot feedback */
+.pin-dot[data-error="true"] {
+  border-color: var(--bad);
+  background: var(--bad);
+  transform: scale(1.06);
+}
+
+/* Solid active choice card (used for order type so active selection reads from
+   across the counter in 0.1s). */
+.pos-type-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 3rem;
+  border-radius: 0.875rem;
+  padding: 0.4rem 0.5rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.15;
+  text-align: center;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--pos-tile-border);
+  transition: background-color 120ms ease-out, color 120ms ease-out, border-color 120ms ease-out,
+    transform 80ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pos-type-btn:hover {
+  background: var(--surface-inset);
+  border-color: var(--hairline-strong);
+}
+
+.pos-type-btn:active {
+  transform: scale(0.98);
+}
+
+.pos-type-btn[aria-pressed="true"] {
+  background: var(--accent-fill);
+  color: var(--on-accent);
+  border-color: var(--accent-fill);
+}
+
+.pos-type-btn[data-invalid="true"] {
+  border-color: var(--bad);
+  background: var(--bad-bg);
+}
+
+/* Flat divider rows inside TransactionsView (keeps .surface-inset class for
+   capture harness compatibility while eliminating nested card-in-card look). */
+.pos-tx-row.surface-inset {
+  border-radius: 0;
+  background: transparent;
+  transition: background-color 120ms ease-out;
+}
+
+.pos-tx-row.surface-inset:hover {
+  background: var(--row-hover);
+}
+
+.pos-tx-row.surface-inset:active {
+  background: var(--row-press);
+}
+
+.pos-tx-row.surface-inset[aria-current="true"] {
+  background: var(--accent-soft);
+}
+
+/* Active order list row highlight (no thick border-left per craft floor). */
+.pos-active-row[aria-current="true"] {
+  background: var(--accent-soft);
+}
+
+/* Quick-cash banknote pill (keeps .choice-chip for capture compatibility). */
+.pos-cash-chip.choice-chip {
+  justify-content: center;
+  min-height: 3.125rem;
+  border-radius: 0.875rem;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  background: var(--chip-bg, var(--surface));
+  color: var(--chip-fg, var(--ink));
+  box-shadow: inset 0 0 0 1px var(--chip-bd, var(--pos-tile-border));
+  transition: transform 80ms cubic-bezier(0.22, 1, 0.36, 1), background-color 120ms ease-out,
+    color 120ms ease-out, box-shadow 120ms ease-out;
+}
+
+.pos-cash-chip.choice-chip:active {
+  transform: scale(0.975);
+}
+
+.pos-cash-chip.choice-chip[aria-pressed="true"] {
+  background: var(--accent-fill);
+  color: var(--on-accent);
+  box-shadow: inset 0 0 0 1.5px var(--accent-fill);
+}
+
+/* Ensure the inner scroll-fade mask does not fade clipped sticky headers/footers
+   and give sheets crisp solid elevation on the counter. */
+:root[data-surface="pos"] .sheet-panel {
+  border-radius: 1.5rem;
+  border: 1px solid var(--border);
+  box-shadow: 0 24px 48px -16px rgba(20, 20, 22, 0.28);
+}
+
+/* Disable pointer hover light overlay on flat POS tiles (touch device, crisp). */
+.pos-tile.glass-card::before,
+.pos-tile.glass-card::after,
+.pos-pane.glass-card::before,
+.pos-pane.glass-card::after,
+.pos-staff-card.glass-card::before,
+.pos-staff-card.glass-card::after {
+  display: none;
+}
+
+/* Avoid clipping box-shadow edges on horizontal category chip strips. */
+:root[data-surface="pos"] .chip-row {
+  padding-top: 0.25rem;
+  padding-bottom: 0.375rem;
+}
+
+/* Keep native search clear button hidden where POS renders its own 44px button. */
+.pos-search::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+/* Strong danger primary CTA for confirmed void/refund money actions. */
+.pos-btn-danger-solid {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 999px;
+  padding: 0.875rem 1.25rem;
+  font-size: 1rem;
+  font-weight: 600;
+  background: var(--bad);
+  color: #fcfcfa;
+  transition: filter 130ms ease-out, transform 100ms cubic-bezier(0.22, 1, 0.36, 1), opacity 130ms ease-out;
+}
+
+:root[data-surface="pos"][data-theme="dark"] .pos-btn-danger-solid {
+  color: #1c100f;
+}
+
+.pos-btn-danger-solid:hover:not(:disabled) {
+  filter: brightness(0.94);
+}
+
+.pos-btn-danger-solid:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.pos-btn-danger-solid:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pos-tile.glass-card,
+  .pos-pin-key,
+  .pos-staff-card.glass-card,
+  .pos-type-btn,
+  .pos-cash-chip.choice-chip,
+  .pos-btn-danger-solid {
+    transition: none;
+  }
+}

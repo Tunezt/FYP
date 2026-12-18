@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { POS_THEME_KEY } from "@/components/ThemeToggle";
+import "./pos.css";
 
 /** The POS runs at a shop counter, often in bright daylight — light and
  * high-contrast unless the cashier has chosen dark on this tablet (an evening

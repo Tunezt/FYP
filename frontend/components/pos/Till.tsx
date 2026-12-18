@@ -4,16 +4,19 @@ import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, POS_PAIRING_KEY, POS_TOKEN_KEY } from "@/lib/api";
 import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
 import { IconPlugOff } from "@/components/icons";
+import { MoonSpinner } from "@/components/motion";
 import { SellScreen } from "@/components/pos/SellScreen";
-import { Center, PinPad, StaffPicker, type PosBusiness, type StaffLite } from "@/components/pos/StaffDoor";
+import { PosDoorFrame, PosPinPad, PosStaffPicker } from "@/components/pos/PosStaffDoor";
+import type { PosBusiness, StaffLite } from "@/components/pos/StaffDoor";
+
 type Screen =
   | { kind: "loading" }
   | { kind: "error"; message: string }
   | { kind: "pick-staff"; business: PosBusiness }
-  // `notice` (M15-T12) is why the last attempt failed when it was not simply
-  // the wrong PIN — a cooldown that says how long to wait. Shaking the pad
-  // silently for the fifth time is how a cashier decides the tablet is broken.
-  | { kind: "pin"; business: PosBusiness; staff: StaffLite; pin: string; shake: boolean; notice?: string }
+  // `notice` (M15-T12) is a 429 cooldown that says how long to wait.
+  // `error` is a crisp inline line for a 401 wrong PIN so the pad never
+  // clears silently while a cashier looks away.
+  | { kind: "pin"; business: PosBusiness; staff: StaffLite; pin: string; shake: boolean; error?: string; notice?: string }
   | { kind: "sell"; staffName: string; businessName: string };
 
 /** The till: who is on shift, their PIN, then the selling screen. Shown at
@@ -63,15 +66,17 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
           setScreen({ kind: "error", message: e.detail });
           return;
         }
-        // A cooldown (M15-T12) is not a wrong PIN, and the difference matters:
-        // the right PIN will not work either until the wait is over, so say so
-        // rather than letting the cashier keep trying the one they know.
-        const notice = e instanceof ApiError && e.status === 429 ? e.detail : undefined;
-        setScreen({ kind: "pin", business, staff, pin: "", shake: true, notice });
-        setTimeout(
-          () =>
-            setScreen((s) => (s.kind === "pin" ? { ...s, shake: false } : s)),
-          500
+        const isCooldown = e instanceof ApiError && e.status === 429;
+        const notice = isCooldown ? e.detail : undefined;
+        const error = isCooldown
+          ? undefined
+          : getActiveLang() === "en"
+            ? "Wrong PIN — try again"
+            : "PIN salah — coba lagi";
+        setScreen({ kind: "pin", business, staff, pin: "", shake: true, error, notice });
+        window.setTimeout(
+          () => setScreen((s) => (s.kind === "pin" ? { ...s, shake: false } : s)),
+          480
         );
       }
     },
@@ -80,41 +85,47 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
 
   if (screen.kind === "loading") {
     return (
-      <Center>
-        <p className="ink-soft animate-pulse text-lg">{t("Menyiapkan kasir…", "Preparing POS…")}</p>
-      </Center>
+      <PosDoorFrame>
+        <div className="flex flex-col items-center gap-3 text-center">
+          <MoonSpinner className="h-7 w-7 text-[color:var(--ink)]" />
+          <p className="ink-soft text-base font-medium">{t("Menyiapkan kasir…", "Preparing POS…")}</p>
+        </div>
+      </PosDoorFrame>
     );
   }
 
   if (screen.kind === "error") {
     return (
-      <Center>
-        <div className="glass-card mx-6 max-w-md px-8 py-10 text-center">
-          <span className="surface-inset ink-faint mx-auto flex h-12 w-12 items-center justify-center rounded-2xl" style={{ boxShadow: "inset 0 0 0 1px var(--hairline)" }}>
+      <PosDoorFrame>
+        <div className="glass-card pos-pane w-full max-w-md px-8 py-9 text-center">
+          <span
+            className="surface-inset mx-auto flex h-14 w-14 items-center justify-center rounded-2xl text-[color:var(--ink-soft)]"
+            style={{ boxShadow: "inset 0 0 0 1px var(--border)" }}
+          >
             <IconPlugOff className="h-6 w-6" />
           </span>
           <h1 className="mt-4 text-xl font-semibold tracking-[-0.015em]">{t("Kasir belum terhubung", "POS not connected")}</h1>
-          <p className="ink-soft mt-2">{screen.message}</p>
+          <p className="ink-soft mt-2 text-[15px] leading-relaxed">{screen.message}</p>
           {/* kasir-3: a tablet set up for a café that has since been re-paired or
               rebuilt must not be stuck here: it can try again, or be set up anew. */}
-          <div className="mt-6 flex flex-col gap-2">
-            <button onClick={() => window.location.reload()} className="btn-quiet w-full py-3">
+          <div className="mt-6 flex flex-col gap-2.5">
+            <button onClick={() => window.location.reload()} className="btn-accent min-h-[3.125rem] w-full">
               {t("Coba lagi", "Try again")}
             </button>
             {onReset && (
-              <button onClick={onReset} className="btn-accent w-full py-3">
+              <button onClick={onReset} className="btn-quiet min-h-[3.125rem] w-full">
                 {t("Siapkan ulang kasir di perangkat ini", "Re-pair POS on this device")}
               </button>
             )}
           </div>
         </div>
-      </Center>
+      </PosDoorFrame>
     );
   }
 
   if (screen.kind === "pick-staff") {
     return (
-      <StaffPicker
+      <PosStaffPicker
         business={screen.business}
         title={t("Siapa yang jaga?", "Who's on shift?")}
         onPick={(s) => setScreen({ kind: "pin", business: screen.business, staff: s, pin: "", shake: false })}
@@ -124,10 +135,12 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
 
   if (screen.kind === "pin") {
     return (
-      <PinPad
+      <PosPinPad
+        business={screen.business}
         staff={screen.staff}
         pin={screen.pin}
         shake={screen.shake}
+        error={screen.error}
         notice={screen.notice}
         onBack={() => setScreen({ kind: "pick-staff", business: screen.business })}
         onDigit={(d) => {
@@ -135,12 +148,12 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
           const pin = screen.pin + d;
           if (pin.length === 4) {
             void tryPin(screen.staff, screen.business, pin);
-            setScreen({ ...screen, pin });
+            setScreen({ ...screen, pin, error: undefined });
           } else {
-            setScreen({ ...screen, pin });
+            setScreen({ ...screen, pin, error: undefined });
           }
         }}
-        onDelete={() => setScreen({ ...screen, pin: screen.pin.slice(0, -1) })}
+        onDelete={() => setScreen({ ...screen, pin: screen.pin.slice(0, -1), error: undefined })}
       />
     );
   }
@@ -160,9 +173,6 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
             setScreen({ kind: "pick-staff", business });
           })
           .catch((e: unknown) =>
-            // A device the owner has re-paired (M15-T8) answers with its own
-            // message; showing "Koneksi terputus" would send staff to check
-            // the WiFi for something the WiFi cannot fix.
             setScreen({
               kind: "error",
               message: e instanceof ApiError ? e.detail : t("Koneksi terputus.", "Connection lost."),
@@ -172,4 +182,3 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
     />
   );
 }
-

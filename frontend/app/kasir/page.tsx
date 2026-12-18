@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { api, ApiError, POS_PAIRING_KEY, POS_TOKEN_KEY } from "@/lib/api";
 import { FormHint, missingText } from "@/components/FormHint";
 import { Till } from "@/components/pos/Till";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { BrandMark } from "@/components/ui";
 import { useLang } from "@/lib/i18n";
 
@@ -53,7 +54,8 @@ function SetUpTill({ onPaired }: { onPaired: (token: string) => void }) {
     document.title = isEn ? "POS Setup" : "Kasir Poernama";
   }, [isEn]);
 
-  const ready = phone.replace(/\D/g, "").length >= 8 && pin.length >= 4;
+  const phoneDigits = phone.replace(/\D/g, "");
+  const ready = phoneDigits.length >= 8 && pin.length >= 4;
 
   async function pair() {
     if (!ready || busy) return;
@@ -74,89 +76,100 @@ function SetUpTill({ onPaired }: { onPaired: (token: string) => void }) {
       } catch {}
       onPaired(res.pairing_token);
     } catch (e) {
-      setError(e instanceof ApiError ? e.detail : t("Tidak bisa terhubung ke server. Periksa internet lalu coba lagi.", "Could not connect to the server. Check your internet and try again."));
+      setError(
+        e instanceof ApiError
+          ? e.detail
+          : t("Tidak bisa terhubung ke server. Periksa internet lalu coba lagi.", "Could not connect to the server. Check your internet and try again.")
+      );
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center px-4 py-10">
-      <div className="w-full max-w-sm animate-scale-in">
-        <div className="flex justify-center">
-          <BrandMark size="md" showWordmark={!isEn} name={isEn ? "POS Setup" : "Poernama"} />
-        </div>
-        <h1 className="mt-9 text-center text-[1.625rem] font-semibold tracking-[-0.022em]">{t("Siapkan kasir", "Set up POS")}</h1>
-        <p className="ink-soft mx-auto mt-1.5 max-w-[19rem] text-center text-[15px] leading-relaxed">
-          {t(
-            "Sekali saja di perangkat ini. Setelah itu kasir langsung terbuka di alamat ini.",
-            "One-time setup on this tablet. After this, the POS opens directly at this address."
-          )}
-        </p>
-
-        <div className="glass-card mt-6 select-text px-6 pb-6 pt-5">
-          <div className="mb-3 flex justify-end">
-            <div className="segmented grid grid-cols-2 gap-[2px]" role="group" aria-label={t("Bahasa", "Language")}>
-              <button type="button" onClick={() => setLang("id")} aria-pressed={!isEn} className="segmented-item px-2.5 py-1 text-xs">
-                ID
-              </button>
-              <button type="button" onClick={() => setLang("en")} aria-pressed={isEn} className="segmented-item px-2.5 py-1 text-xs">
-                EN
-              </button>
-            </div>
+    <div className="flex min-h-[100dvh] flex-col">
+      <header className="flex items-center justify-between px-6 py-4">
+        <span className="ink-soft text-sm font-medium">{t("Perangkat kasir", "POS terminal")}</span>
+        <div className="flex items-center gap-2">
+          <div className="segmented grid grid-cols-2 gap-[2px]" role="group" aria-label={t("Bahasa", "Language")}>
+            <button type="button" onClick={() => setLang("id")} aria-pressed={!isEn} className="segmented-item min-h-[2.25rem] px-3.5 text-xs font-semibold">
+              ID
+            </button>
+            <button type="button" onClick={() => setLang("en")} aria-pressed={isEn} className="segmented-item min-h-[2.25rem] px-3.5 text-xs font-semibold">
+              EN
+            </button>
           </div>
-          <label className="block">
-            <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nomor HP pemilik", "Owner phone number")}</span>
-            <input
-              className="field tabular-nums"
-              inputMode="tel"
-              autoComplete="off"
-              placeholder="0812 3456 7890"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              autoFocus
-            />
-          </label>
-          <label className="mt-4 block">
-            <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("PIN pemilik", "Owner PIN")}</span>
-            <input
-              className="field py-3 text-center text-2xl font-semibold tabular-nums tracking-[0.45em]"
-              inputMode="numeric"
-              type="password"
-              autoComplete="off"
-              maxLength={12}
-              placeholder="••••"
-              value={pin}
-              onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
-              onKeyDown={(e) => e.key === "Enter" && void pair()}
-            />
-          </label>
-          <button onClick={() => void pair()} disabled={busy || !ready} className="btn-accent mt-5 w-full py-3.5">
-            {busy ? t("Memeriksa…", "Checking…") : t("Jadikan perangkat ini kasir", "Pair this device as POS")}
-          </button>
-          {!busy && (
-            <FormHint
-              missing={missingText(
-                t("Isi", "Enter"),
-                [phone.replace(/\D/g, "").length < 8 && t("nomor HP", "phone number"), pin.length < 4 && t("PIN (4 angka)", "4-digit PIN")],
-                lang
-              )}
-            />
-          )}
-          {error && (
-            <p role="alert" className="notice notice-bad mt-4">
-              {error}
-            </p>
-          )}
+          <ThemeToggle scope="pos" className="h-11 w-11 rounded-xl" />
         </div>
+      </header>
 
-        <p className="ink-faint mx-auto mt-5 max-w-[19rem] text-center text-[13px] leading-relaxed">
-          {t(
-            "Staf tidak perlu tahu PIN ini. Setelah disiapkan, mereka masuk dengan nama dan PIN masing-masing.",
-            "Staff do not need this PIN. Once paired, they sign in with their own name and PIN."
-          )}
-        </p>
-      </div>
-    </main>
+      <main className="flex flex-1 items-center justify-center px-6 pb-14 pt-2">
+        <div className="w-full max-w-[26rem] animate-scale-in">
+          <div className="flex justify-center">
+            <BrandMark size="md" showWordmark={!isEn} name={isEn ? "POS Setup" : "Poernama"} />
+          </div>
+          <h1 className="mt-7 text-center text-[1.75rem] font-semibold tracking-[-0.024em]">{t("Siapkan kasir", "Set up POS")}</h1>
+          <p className="ink-soft mx-auto mt-1.5 max-w-[21rem] text-center text-[15px] leading-relaxed">
+            {t(
+              "Sekali saja di tablet ini. Setelah itu kasir langsung terbuka di alamat ini.",
+              "One-time setup on this tablet. After this, the POS opens directly at this address."
+            )}
+          </p>
+
+          <div className="glass-card pos-pane mt-6 select-text p-6">
+            <label className="block">
+              <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nomor HP pemilik", "Owner phone number")}</span>
+              <input
+                className="field h-[3.25rem] text-base font-medium tabular-nums"
+                inputMode="tel"
+                autoComplete="off"
+                placeholder="0812 3456 7890"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                autoFocus
+              />
+            </label>
+            <label className="mt-4 block">
+              <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("PIN pemilik", "Owner PIN")}</span>
+              <input
+                className="field h-[3.25rem] text-center text-xl font-semibold tabular-nums tracking-[0.42em]"
+                inputMode="numeric"
+                type="password"
+                autoComplete="off"
+                maxLength={12}
+                placeholder="••••"
+                value={pin}
+                onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
+                onKeyDown={(e) => e.key === "Enter" && void pair()}
+              />
+            </label>
+            <button onClick={() => void pair()} disabled={busy || !ready} className="btn-accent mt-5 min-h-[3.25rem] w-full text-[15px]">
+              {busy ? t("Memeriksa…", "Checking…") : t("Jadikan perangkat ini kasir", "Pair this device as POS")}
+            </button>
+            {!busy && (
+              <FormHint
+                missing={missingText(
+                  t("Isi", "Enter"),
+                  [phoneDigits.length < 8 && t("nomor HP", "phone number"), pin.length < 4 && t("PIN (4 angka)", "4-digit PIN")],
+                  lang
+                )}
+              />
+            )}
+            {error && (
+              <p role="alert" className="notice notice-bad mt-4">
+                {error}
+              </p>
+            )}
+          </div>
+
+          <p className="ink-soft mx-auto mt-5 max-w-[22rem] text-center text-[13px] leading-relaxed">
+            {t(
+              "Staf tidak perlu tahu PIN ini. Setelah disiapkan, mereka masuk dengan nama dan PIN masing-masing.",
+              "Staff do not need this PIN. Once paired, they sign in with their own name and PIN."
+            )}
+          </p>
+        </div>
+      </main>
+    </div>
   );
 }
