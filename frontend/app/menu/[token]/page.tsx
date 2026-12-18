@@ -11,6 +11,7 @@ import { IconCheck, IconChevronLeft, IconChevronRight, IconClose, IconPlus, Icon
 import { IconMinus, IconTrash } from "./menuIcons";
 import { MenuCartSheet } from "./MenuCartSheet";
 import { MenuItemSheet } from "./MenuItemSheet";
+import { OrderStatusView } from "./OrderStatusView";
 import {
   MenuBrand,
   lineKey,
@@ -286,6 +287,7 @@ export default function MenuPage() {
       store(CART_KEY, null);
       submitRef.current = null;
       setCart([]);
+      setNote("");
       setCheckout(false);
       setPlaced(saved);
     } catch (e: unknown) {
@@ -370,7 +372,7 @@ export default function MenuPage() {
 
   if (placed && !adding) {
     return (
-      <OrderStatus
+      <OrderStatusView
         token={token}
         placed={placed}
         businessName={menu?.business_name ?? ""}
@@ -756,206 +758,6 @@ export default function MenuPage() {
         onRetryQuote={() => setQuoteTick((n) => n + 1)}
         onSubmit={() => void send()}
       />
-    </main>
-  );
-}
-
-// Only what is known (bill-2): the cashier has or has not sent the items, and
-// the bill is or is not paid. No kitchen progress is claimed from a printer.
-const DINE_IN_STEPS_ID = ["Menunggu kasir", "Dikirim ke dapur/bar", "Lunas"];
-const DINE_IN_STEPS_EN = ["Waiting for cashier", "Sent to bar/kitchen", "Paid"];
-const TAKEAWAY_STEPS_ID = ["Bayar di kasir", "Lunas · dibuat"];
-const TAKEAWAY_STEPS_EN = ["Pay at counter", "Paid · preparing"];
-
-function OrderStatus({
-  token,
-  placed,
-  businessName,
-  onAgain,
-  onAdd,
-}: {
-  token: string;
-  placed: { id: string; key: string | null };
-  businessName: string;
-  onAgain: () => void;
-  onAdd: (table: string | null, orderNo?: string | null) => void;
-}) {
-  const { isEn, t } = useLang();
-  const [ticket, setTicket] = useState<Ticket | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [gone, setGone] = useState(false);
-
-  const load = useCallback(async () => {
-    try {
-      const tk = await api<Ticket>(`/menu/${token}/orders/${placed.id}${placed.key ? `?key=${encodeURIComponent(placed.key)}` : ""}`);
-      setTicket(tk);
-      setError(null);
-    } catch (e: unknown) {
-      if (e instanceof ApiError && e.status === 404) setGone(true);
-      else
-        setError(
-          t(
-            "Status belum bisa diperbarui — periksa sinyal. Nomor pesananmu tetap berlaku.",
-            "Could not refresh status — check your signal. Your order number is still valid."
-          )
-        );
-    }
-  }, [token, placed, t]);
-
-  const finished = ticket !== null && (ticket.stage === "paid" || ticket.stage === "cancelled");
-  useEffect(() => {
-    void load();
-    if (finished) return;
-    const id = setInterval(() => {
-      if (document.visibilityState === "visible") void load();
-    }, 6000);
-    return () => clearInterval(id);
-  }, [load, finished]);
-
-  if (gone) {
-    return (
-      <main className="mx-auto flex min-h-[100dvh] max-w-md flex-col items-center justify-center px-6 text-center">
-        <p className="text-lg font-semibold">{t("Pesanan tidak ditemukan", "Order not found")}</p>
-        <p className="ink-soft mt-1 text-sm">{t("Tanyakan ke kasir, atau buat pesanan baru.", "Ask at the counter, or place a new order.")}</p>
-        <button onClick={onAgain} className="btn-accent mt-5 px-6 py-3">
-          {t("Kembali ke menu", "Back to menu")}
-        </button>
-      </main>
-    );
-  }
-
-  const stage = ticket?.stage;
-  const dineIn = ticket?.order_type === "dine_in" && stage !== "pay";
-  const steps = dineIn ? (isEn ? DINE_IN_STEPS_EN : DINE_IN_STEPS_ID) : isEn ? TAKEAWAY_STEPS_EN : TAKEAWAY_STEPS_ID;
-  const stepIndex = !ticket ? -1 : dineIn ? (stage === "waiting" ? 0 : stage === "sent" ? 1 : 2) : stage === "pay" ? 0 : 1;
-  const cancelled = stage === "cancelled";
-  const paid = stage === "paid";
-
-  const headline = !ticket
-    ? t("Memuat pesanan…", "Loading order…")
-    : cancelled
-      ? ticket.status === "refunded"
-        ? t("Pesanan dikembalikan", "Order refunded")
-        : t("Pesanan dibatalkan", "Order cancelled")
-      : stage === "waiting"
-        ? t("Menunggu konfirmasi kasir", "Waiting for cashier confirmation")
-        : stage === "sent"
-          ? t("Pesanan dikirim ke dapur/bar", "Sent to bar/kitchen")
-          : stage === "pay"
-            ? t("Sebutkan nomor ini di kasir", "Give this number at the counter")
-            : ticket.order_type === "takeaway"
-              ? t("Sudah dibayar · sedang dibuat", "Paid · being prepared")
-              : t("Lunas · terima kasih!", "Paid · thank you!");
-
-  const sub = !ticket
-    ? ""
-    : cancelled
-      ? t("Kasir tidak memproses pesanan ini. Silakan tanya di kasir.", "This order was not processed. Please check with the counter.")
-      : stage === "waiting"
-        ? t(
-            "Kasir memeriksa pesananmu lalu mengirimnya ke dapur/bar. Nota akan diantar ke mejamu.",
-            "Staff are reviewing your order before sending it to the bar/kitchen. Your table bill will be brought over."
-          )
-        : stage === "sent"
-          ? t(
-              "Nota diantar ke mejamu sebagai tanda pesanan diterima. Bayar di kasir sebelum pulang.",
-              "A table bill confirms your order is in progress. Pay at the counter before leaving."
-            )
-          : stage === "pay"
-            ? t("Bayar di kasir dulu ya. Pesanan dibuat setelah dibayar.", "Please pay at the counter. Preparation begins once paid.")
-            : ticket.order_type === "takeaway"
-              ? t("Sebutkan nomor pesananmu saat mengambil.", "Give your order number when collecting.")
-              : t("Sampai jumpa lagi!", "See you again soon!");
-
-  const others = ticket ? ticket.lines.some((l) => !l.mine) && ticket.lines.some((l) => l.mine) : false;
-
-  return (
-    <main className="mx-auto min-h-[100dvh] max-w-md px-4 pb-10 pt-6">
-      <p className="ink-soft text-[13px] font-medium">{businessName}</p>
-      <section className="glass-card mt-3 px-6 pb-6 pt-7 text-center" aria-live="polite">
-        <p className="ink-soft text-sm">{t("Nomor pesanan", "Order number")}</p>
-        <p className="mt-1 text-[64px] font-semibold leading-none tabular-nums tracking-[-0.03em]">{ticket ? ticket.order_no ?? ticket.code : "…"}</p>
-        {ticket?.order_type === "dine_in" && ticket.table_label && <p className="mt-1 text-[17px] font-semibold">{ticket.table_label}</p>}
-        <h1 className="mt-4 text-[20px] font-semibold tracking-[-0.015em]">{headline}</h1>
-        <p className="ink-soft mx-auto mt-1 max-w-[19rem] text-[15px]">{sub}</p>
-        {ticket?.revised && !cancelled && !paid && (
-          <p className="notice notice-warn mt-3 text-sm">
-            {t("Kasir memperbarui pesananmu. Periksa isi dan totalnya di bawah.", "Staff updated your order. Please review the items and total below.")}
-          </p>
-        )}
-        {error && <p className="notice notice-warn mt-3 text-sm">{error}</p>}
-
-        {ticket && !cancelled && (
-          <ol className="mt-6 grid gap-1.5 text-left" style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }} aria-label={t("Langkah pesanan", "Order progress")}>
-            {steps.map((label, i) => {
-              const done = i < stepIndex || (paid && i === stepIndex);
-              const current = !done && i === stepIndex;
-              return (
-                <li key={label} aria-current={current ? "step" : undefined}>
-                  <span className="block h-1.5 rounded-full" style={{ background: done ? "var(--good)" : current ? "var(--ink)" : "var(--fill)" }} />
-                  <span className={`mt-1.5 flex items-center gap-1 text-[12px] leading-tight ${current ? "font-semibold" : done ? "ink-soft" : "ink-faint"}`}>
-                    {done && <IconCheck className="h-3 w-3 shrink-0" />}
-                    {label}
-                  </span>
-                </li>
-              );
-            })}
-          </ol>
-        )}
-      </section>
-
-      {ticket && ticket.can_add && dineIn && !paid && !cancelled && (
-        <button onClick={() => onAdd(ticket.table_label, ticket.order_no ?? ticket.code)} className="btn-accent mt-3 w-full py-3.5 text-base">
-          {t("Tambah pesanan", "Add more items")}
-        </button>
-      )}
-
-      {ticket && (
-        <section className="glass-card mt-3 overflow-hidden p-0" aria-label={t("Isi pesanan", "Order items")}>
-          <ul>
-            {ticket.lines.map((l, i) => (
-              <li key={i} className={`flex items-start justify-between gap-3 px-5 py-3 ${i > 0 ? "hairline-t" : ""}`}>
-                <div className="min-w-0">
-                  <p className="text-[15px] font-semibold">
-                    {Number(l.quantity)}× {l.name}
-                    {others && l.mine && <span className="ink-soft text-[13px] font-normal">{t(" · kamu", " · yours")}</span>}
-                  </p>
-                  {l.modifiers.length > 0 && <p className="ink-soft text-[13px]">{l.modifiers.join(", ")}</p>}
-                  {l.notes && <p className="ink-soft text-[13px]">{t("Catatan:", "Note:")} {l.notes}</p>}
-                  {dineIn && ticket.status === "open" && (
-                    <p className={`mt-0.5 text-[12px] font-medium ${l.sent ? "ink-soft" : ""}`} style={l.sent ? undefined : { color: "var(--warn)" }}>
-                      {l.sent ? t("Dikirim ke dapur/bar", "Sent to bar/kitchen") : t("Menunggu kasir", "Waiting for cashier")}
-                    </p>
-                  )}
-                </div>
-                <span className="shrink-0 text-sm tabular-nums">{formatRupiah(l.line_total)}</span>
-              </li>
-            ))}
-          </ul>
-          <div className="hairline-t flex items-baseline justify-between px-5 py-3">
-            <span className="ink-soft text-sm">
-              {!ticket.is_estimate
-                ? t("Total dibayar", "Total paid")
-                : dineIn
-                  ? t("Total meja sementara", "Estimated table bill")
-                  : t("Total dibayar di kasir", "Total due at counter")}
-            </span>
-            <span className="text-[21px] font-semibold tabular-nums">{formatRupiah(ticket.total)}</span>
-          </div>
-          {(ticket.table_label || ticket.guest_name) && (
-            <p className="ink-soft hairline-t px-5 py-2.5 text-[13px]">
-              {ticket.order_type === "takeaway" ? t("Bawa pulang", "Takeaway") : ticket.table_label}
-              {ticket.guest_name ? ` · ${ticket.guest_name}` : ""}
-            </p>
-          )}
-        </section>
-      )}
-
-      {finished && (
-        <button onClick={onAgain} className="btn-accent mt-5 w-full py-3.5 text-base">
-          {t("Pesan lagi", "Order again")}
-        </button>
-      )}
     </main>
   );
 }

@@ -1,0 +1,567 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { IconCheck, IconNote, IconPlus, IconReceipt } from "@/components/icons";
+import { MoonSpinner } from "@/components/motion";
+import { EmptyState, Skeleton } from "@/components/ui";
+import { api, ApiError } from "@/lib/api";
+import { formatQty, formatRupiah } from "@/lib/format";
+import { useLang } from "@/lib/i18n";
+import { clockTime, minutesSince, waitLabel } from "@/lib/pos";
+import { IconRefresh } from "./menuIcons";
+import { MenuBrand, type Ticket } from "./menuTypes";
+
+// Only what is known (bill-2): the cashier has or has not sent the items, and
+// the bill is or is not paid. No kitchen progress is claimed from a printer.
+const DINE_IN_STEPS_ID = ["Menunggu kasir", "Dikirim ke dapur/bar", "Lunas"];
+const DINE_IN_STEPS_EN = ["Waiting for cashier", "Sent to bar/kitchen", "Paid"];
+const TAKEAWAY_STEPS_ID = ["Bayar di kasir", "Lunas · dibuat"];
+const TAKEAWAY_STEPS_EN = ["Pay at counter", "Paid · preparing"];
+
+export function OrderStatusView({
+  token,
+  placed,
+  businessName,
+  onAgain,
+  onAdd,
+}: {
+  token: string;
+  placed: { id: string; key: string | null };
+  businessName: string;
+  onAgain: () => void;
+  onAdd: (table: string | null, orderNo?: string | null) => void;
+}) {
+  const { lang, isEn, t } = useLang();
+  const [ticket, setTicket] = useState<Ticket | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [gone, setGone] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const load = useCallback(
+    async (manual = false) => {
+      if (manual) setRefreshing(true);
+      try {
+        const tk = await api<Ticket>(
+          `/menu/${token}/orders/${placed.id}${placed.key ? `?key=${encodeURIComponent(placed.key)}` : ""}`
+        );
+        setTicket(tk);
+        setError(null);
+      } catch (e: unknown) {
+        if (e instanceof ApiError && e.status === 404) setGone(true);
+        else
+          setError(
+            t(
+              "Status belum bisa diperbarui — periksa sinyal. Nomor pesananmu tetap berlaku.",
+              "Could not refresh status — check your signal. Your order number is still valid."
+            )
+          );
+      } finally {
+        if (manual) setRefreshing(false);
+      }
+    },
+    [token, placed, t]
+  );
+
+  const finished = ticket !== null && (ticket.stage === "paid" || ticket.stage === "cancelled");
+  useEffect(() => {
+    void load(false);
+    if (finished) return;
+    const id = setInterval(() => {
+      if (document.visibilityState === "visible") void load(false);
+    }, 6000);
+    return () => clearInterval(id);
+  }, [load, finished]);
+
+  if (gone) {
+    return (
+      <main className="mx-auto flex min-h-[100dvh] max-w-md flex-col items-center justify-center px-5 py-10">
+        <div className="glass-card w-full px-2 py-4">
+          <EmptyState
+            icon={<IconReceipt className="h-5 w-5" />}
+            title={t("Pesanan tidak ditemukan", "Order not found")}
+            action={
+              <button
+                type="button"
+                onClick={onAgain}
+                className="btn-accent menu-press min-h-[3rem] px-6 text-[15px]"
+              >
+                {t("Kembali ke menu", "Back to menu")}
+              </button>
+            }
+          >
+            {t(
+              "Tanyakan ke kasir, atau buat pesanan baru dari menu.",
+              "Ask at the counter, or place a new order from the menu."
+            )}
+          </EmptyState>
+        </div>
+      </main>
+    );
+  }
+
+  const stage = ticket?.stage;
+  const dineIn = ticket?.order_type === "dine_in" && stage !== "pay";
+  const steps = dineIn
+    ? isEn
+      ? DINE_IN_STEPS_EN
+      : DINE_IN_STEPS_ID
+    : isEn
+      ? TAKEAWAY_STEPS_EN
+      : TAKEAWAY_STEPS_ID;
+  const stepIndex = !ticket
+    ? -1
+    : dineIn
+      ? stage === "waiting"
+        ? 0
+        : stage === "sent"
+          ? 1
+          : 2
+      : stage === "pay"
+        ? 0
+        : 1;
+  const cancelled = stage === "cancelled";
+  const paid = stage === "paid";
+
+  const headline = !ticket
+    ? t("Memuat pesanan…", "Loading order…")
+    : cancelled
+      ? ticket.status === "refunded"
+        ? t("Pesanan dikembalikan", "Order refunded")
+        : t("Pesanan dibatalkan", "Order cancelled")
+      : stage === "waiting"
+        ? t("Menunggu konfirmasi kasir", "Waiting for cashier confirmation")
+        : stage === "sent"
+          ? t("Pesanan dikirim ke dapur/bar", "Sent to bar/kitchen")
+          : stage === "pay"
+            ? t("Sebutkan nomor ini di kasir", "Give this number at the counter")
+            : ticket.order_type === "takeaway"
+              ? t("Sudah dibayar · sedang dibuat", "Paid · being prepared")
+              : t("Lunas · terima kasih!", "Paid · thank you!");
+
+  const sub = !ticket
+    ? ""
+    : cancelled
+      ? t(
+          "Kasir tidak memproses pesanan ini. Silakan tanya di kasir.",
+          "This order was not processed. Please check with the counter."
+        )
+      : stage === "waiting"
+        ? t(
+            "Kasir memeriksa pesananmu lalu mengirimnya ke dapur/bar. Nota akan diantar ke mejamu.",
+            "Staff are reviewing your order before sending it to the bar/kitchen. Your table bill will be brought over."
+          )
+        : stage === "sent"
+          ? t(
+              "Nota diantar ke mejamu sebagai tanda pesanan diterima. Bayar di kasir sebelum pulang.",
+              "A table bill confirms your order is in progress. Pay at the counter before leaving."
+            )
+          : stage === "pay"
+            ? t(
+                "Bayar di kasir dulu ya. Pesanan dibuat setelah dibayar.",
+                "Please pay at the counter. Preparation begins once paid."
+              )
+            : ticket.order_type === "takeaway"
+              ? t(
+                  "Sebutkan nomor pesananmu saat mengambil.",
+                  "Give your order number when collecting."
+                )
+              : t("Sampai jumpa lagi!", "See you again soon!");
+
+  const others = ticket
+    ? ticket.lines.some((l) => !l.mine) && ticket.lines.some((l) => l.mine)
+    : false;
+  const displayNo = ticket ? ticket.order_no ?? ticket.code : "";
+  const placedTime = ticket?.placed_at ? clockTime(ticket.placed_at, lang) : "";
+  const elapsed =
+    ticket?.placed_at && !finished ? waitLabel(minutesSince(ticket.placed_at), lang) : "";
+  const hasBottomBar =
+    ticket !== null && ((ticket.can_add && dineIn && !paid && !cancelled) || finished);
+  const itemCount = ticket
+    ? ticket.lines.reduce((s, l) => s + Number(l.quantity), 0)
+    : 0;
+  const hasExtras =
+    ticket !== null &&
+    (Number(ticket.service_charge) > 0 ||
+      Number(ticket.tax_total) > 0 ||
+      Number(ticket.rounding) !== 0);
+  const placeTag = ticket
+    ? ticket.order_type === "takeaway"
+      ? t("Bawa pulang", "Takeaway")
+      : ticket.table_label ?? t("Makan di sini", "Dine-in")
+    : "";
+
+  const totalLabel = !ticket
+    ? "Total"
+    : cancelled
+      ? t("Total pesanan", "Order total")
+      : !ticket.is_estimate
+        ? t("Total dibayar", "Total paid")
+        : dineIn
+          ? t("Total meja sementara", "Estimated table bill")
+          : t("Total dibayar di kasir", "Total due at counter");
+
+  return (
+    <main className={`mx-auto min-h-[100dvh] max-w-md px-4 pt-5 ${hasBottomBar ? "pb-28" : "pb-10"}`}>
+      <header className="flex min-h-[2.75rem] items-center justify-between gap-3">
+        <div className="min-w-0">
+          {businessName ? (
+            <MenuBrand name={businessName} compact />
+          ) : (
+            <Skeleton className="h-5 w-24 rounded-full" />
+          )}
+        </div>
+        {ticket && !finished && (
+          <button
+            type="button"
+            onClick={() => void load(true)}
+            disabled={refreshing}
+            aria-label={t("Perbarui status pesanan", "Refresh order status")}
+            className="menu-press inline-flex min-h-[2.75rem] items-center gap-1.5 rounded-full bg-[color:var(--surface)] px-3 py-1.5 text-[12px] font-medium text-[color:var(--ink-soft)] ring-1 ring-inset ring-[color:var(--border)] hover:text-[color:var(--ink)] disabled:opacity-60"
+          >
+            <span className="menu-live-dot h-1.5 w-1.5 rounded-full bg-[color:var(--good)]" aria-hidden />
+            <span>{elapsed || t("Otomatis", "Live")}</span>
+            <IconRefresh className={`h-3.5 w-3.5 ${refreshing ? "menu-spin" : ""}`} />
+          </button>
+        )}
+        {ticket && paid && (
+          <span className="pill-good gap-1">
+            <IconCheck className="h-3 w-3" />
+            {t("Selesai", "Done")}
+          </span>
+        )}
+      </header>
+
+      {!ticket ? (
+        <>
+          <section className="ink-card mt-3 px-5 pb-6 pt-5" aria-busy="true" aria-label={headline}>
+            <div className="flex items-center justify-between">
+              <div className="menu-ink-skeleton h-6 w-28 rounded-full" />
+              <div className="menu-ink-skeleton h-6 w-20 rounded-full" />
+            </div>
+            <div className="mt-6 flex flex-col items-center">
+              <MoonSpinner className="h-7 w-7 text-[color:var(--shell-ink-soft)]" />
+              <div className="menu-ink-skeleton mt-4 h-6 w-48 rounded-full" />
+              <div className="menu-ink-skeleton mt-2 h-4 w-56 rounded-full" />
+            </div>
+            <div className="mt-6 grid grid-cols-3 gap-2">
+              <div className="menu-ink-skeleton h-1.5 rounded-full" />
+              <div className="menu-ink-skeleton h-1.5 rounded-full" />
+              <div className="menu-ink-skeleton h-1.5 rounded-full" />
+            </div>
+          </section>
+          <section className="glass-card mt-3 space-y-4 p-5" aria-hidden>
+            <Skeleton className="h-4 w-32 rounded-full" />
+            <div className="flex justify-between gap-4">
+              <div className="space-y-2">
+                <Skeleton className="h-4 w-40 rounded-full" />
+                <Skeleton className="h-3 w-24 rounded-full" />
+              </div>
+              <Skeleton className="h-4 w-16 rounded-full" />
+            </div>
+            <div className="flex justify-between gap-4">
+              <Skeleton className="h-4 w-32 rounded-full" />
+              <Skeleton className="h-4 w-16 rounded-full" />
+            </div>
+          </section>
+        </>
+      ) : cancelled ? (
+        <section className="glass-card mt-3 px-6 pb-6 pt-6 text-center" aria-live="polite">
+          <span className="pill-bad">
+            {ticket.status === "refunded" ? t("Dikembalikan", "Refunded") : t("Dibatalkan", "Cancelled")}
+          </span>
+          <p className="mt-3 text-[60px] font-semibold leading-none tabular-nums tracking-[-0.03em] text-[color:var(--ink-soft)] line-through decoration-[color:var(--border)]">
+            {displayNo}
+          </p>
+          <p className="ink-faint mt-1.5 text-[13px]">
+            {t("Nomor pesanan", "Order number")}
+            {placeTag ? ` · ${placeTag}` : ""}
+            {placedTime ? ` · ${placedTime}` : ""}
+          </p>
+          <h1 className="mt-4 text-[20px] font-semibold leading-snug tracking-[-0.015em] text-[color:var(--ink)]">
+            {headline}
+          </h1>
+          <p className="ink-soft mx-auto mt-1.5 max-w-[19rem] text-[14.5px] leading-relaxed">{sub}</p>
+        </section>
+      ) : (
+        <section className="ink-card mt-3 px-5 pb-6 pt-5 text-center" aria-live="polite">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-left">
+            {stage === "waiting" ? (
+              <span className="menu-pass-pill menu-pass-pill-warn">
+                <MoonSpinner className="h-3.5 w-3.5" />
+                {t("Menunggu kasir", "Waiting")}
+              </span>
+            ) : stage === "sent" ? (
+              <span className="menu-pass-pill menu-pass-pill-good">
+                <span className="h-1.5 w-1.5 rounded-full bg-[color:var(--good)]" aria-hidden />
+                {t("Terkirim", "Sent")}
+              </span>
+            ) : stage === "pay" ? (
+              <span className="menu-pass-pill menu-pass-pill-neutral">
+                <IconReceipt className="h-3.5 w-3.5" />
+                {t("Bayar di kasir", "Pay at counter")}
+              </span>
+            ) : (
+              <span className="menu-pass-pill menu-pass-pill-good">
+                <IconCheck className="h-3.5 w-3.5" />
+                {t("Lunas", "Paid")}
+              </span>
+            )}
+            <span className="menu-pass-pill menu-pass-pill-muted tabular-nums">
+              {placeTag}
+              {placedTime ? ` · ${placedTime}` : ""}
+            </span>
+          </div>
+
+          <p className="mt-5 text-[68px] font-semibold leading-none tabular-nums tracking-[-0.03em] text-[color:var(--shell-ink)]">
+            {displayNo}
+          </p>
+          <p className="mt-1.5 text-[12.5px] font-medium tracking-[0.02em] text-[color:var(--shell-ink-soft)]">
+            {t("Nomor pesanan", "Order number")}
+          </p>
+
+          <div className="mt-4 flex items-center justify-center gap-2">
+            {paid && (
+              <span
+                className="paid-check flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
+                style={{ background: "color-mix(in srgb, var(--good) 20%, transparent)", color: "var(--good)" }}
+                aria-hidden
+              >
+                <IconCheck className="h-4 w-4" />
+              </span>
+            )}
+            <h1 className="text-[20px] font-semibold leading-snug tracking-[-0.015em] text-[color:var(--shell-ink)]">
+              {headline}
+            </h1>
+          </div>
+          <p className="mx-auto mt-1.5 max-w-[19rem] text-[14px] leading-relaxed text-[color:var(--shell-ink-soft)]">
+            {sub}
+          </p>
+
+          <ol
+            className="mt-6 grid gap-2 text-left"
+            style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }}
+            aria-label={t("Langkah pesanan", "Order progress")}
+          >
+            {steps.map((label, i) => {
+              const done = i < stepIndex || (paid && i === stepIndex);
+              const current = !done && i === stepIndex;
+              return (
+                <li key={label} aria-current={current ? "step" : undefined}>
+                  <span
+                    className={`block h-1.5 rounded-full ${
+                      current ? "menu-step-active" : ""
+                    }`}
+                    style={
+                      current
+                        ? undefined
+                        : { background: done ? "var(--good)" : "var(--shell-divider)" }
+                    }
+                  />
+                  <span
+                    className={`mt-2 flex items-start gap-1 text-[11.5px] leading-tight ${
+                      current
+                        ? "font-semibold text-[color:var(--shell-ink)]"
+                        : done
+                          ? "text-[color:var(--shell-ink-soft)]"
+                          : "text-[color:var(--shell-ink-soft)] opacity-60"
+                    }`}
+                  >
+                    {done && (
+                      <IconCheck className="mt-[1px] h-3 w-3 shrink-0 text-[color:var(--good)]" />
+                    )}
+                    <span>{label}</span>
+                  </span>
+                </li>
+              );
+            })}
+          </ol>
+        </section>
+      )}
+
+      {ticket?.revised && !cancelled && !paid && (
+        <p role="status" className="notice notice-warn mt-3 text-[13.5px] leading-snug">
+          {t(
+            "Kasir memperbarui pesananmu. Periksa isi dan totalnya di bawah.",
+            "Staff updated your order. Please review the items and total below."
+          )}
+        </p>
+      )}
+
+      {error && (
+        <div role="alert" className="notice notice-warn mt-3 flex items-center justify-between gap-2 text-[13.5px] leading-snug">
+          <span className="min-w-0 flex-1">{error}</span>
+          <button
+            type="button"
+            onClick={() => void load(true)}
+            className="btn-quiet menu-press min-h-[2.75rem] shrink-0 px-3.5 py-1.5 text-[12.5px] font-semibold"
+          >
+            {t("Coba lagi", "Retry")}
+          </button>
+        </div>
+      )}
+
+      {ticket && (
+        <section
+          className="glass-card mt-3 overflow-hidden p-0"
+          aria-label={t("Isi pesanan", "Order items")}
+        >
+          <div className="hairline-b flex items-center justify-between px-5 py-3">
+            <h2 className="text-[12px] font-semibold uppercase tracking-[0.09em] text-[color:var(--ink-soft)]">
+              {t("Rincian pesanan", "Order summary")}
+            </h2>
+            <span className="ink-faint text-[12.5px] tabular-nums">
+              {formatQty(itemCount, lang)} {isEn ? (itemCount === 1 ? "item" : "items") : "item"}
+            </span>
+          </div>
+
+          <ul>
+            {ticket.lines.map((l, i) => (
+              <li
+                key={i}
+                className={`flex items-start justify-between gap-3 px-5 py-3.5 ${
+                  i > 0 ? "hairline-t" : ""
+                }`}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                    <p className="text-[15px] font-semibold leading-snug text-[color:var(--ink)]">
+                      {formatQty(l.quantity, lang)}× {l.name}
+                    </p>
+                    {others && l.mine && (
+                      <span className="pill-quiet">{t("Kamu", "Yours")}</span>
+                    )}
+                  </div>
+                  {l.modifiers.length > 0 && (
+                    <p className="ink-soft mt-0.5 text-[13px] leading-snug">
+                      {l.modifiers.join(", ")}
+                    </p>
+                  )}
+                  {l.notes && (
+                    <p className="ink-soft mt-1 flex items-center gap-1 text-[13px] leading-snug">
+                      <IconNote className="h-3.5 w-3.5 shrink-0 text-[color:var(--ink-faint)]" />
+                      <span className="break-words">{l.notes}</span>
+                    </p>
+                  )}
+                  {dineIn && ticket.status === "open" && (
+                    <div className="mt-1.5">
+                      {l.sent ? (
+                        <span className="pill-good gap-1">
+                          <IconCheck className="h-3 w-3 shrink-0" />
+                          {t("Dikirim ke dapur/bar", "Sent to bar/kitchen")}
+                        </span>
+                      ) : (
+                        <span className="pill-warn">
+                          {t("Menunggu kasir", "Waiting for cashier")}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+                <span className="shrink-0 text-[14.5px] font-medium tabular-nums text-[color:var(--ink)]">
+                  {formatRupiah(l.line_total)}
+                </span>
+              </li>
+            ))}
+          </ul>
+
+          {ticket.note && (
+            <div className="hairline-t flex items-start gap-2 bg-[color:var(--surface-inset)] px-5 py-2.5 text-[13px] text-[color:var(--ink-soft)]">
+              <IconNote className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[color:var(--ink-faint)]" />
+              <span className="break-words">{ticket.note}</span>
+            </div>
+          )}
+
+          {hasExtras && (
+            <dl className="hairline-t space-y-1 px-5 py-3 text-[13px]">
+              <div className="flex justify-between gap-3">
+                <dt className="ink-soft">Subtotal</dt>
+                <dd className="tabular-nums text-[color:var(--ink)]">
+                  {formatRupiah(ticket.subtotal)}
+                </dd>
+              </div>
+              {Number(ticket.service_charge) > 0 && (
+                <div className="flex justify-between gap-3">
+                  <dt className="ink-soft">Service</dt>
+                  <dd className="tabular-nums text-[color:var(--ink)]">
+                    {formatRupiah(ticket.service_charge)}
+                  </dd>
+                </div>
+              )}
+              {Number(ticket.tax_total) > 0 && (
+                <div className="flex justify-between gap-3">
+                  <dt className="ink-soft">{t("Pajak", "Tax")}</dt>
+                  <dd className="tabular-nums text-[color:var(--ink)]">
+                    {formatRupiah(ticket.tax_total)}
+                  </dd>
+                </div>
+              )}
+              {Number(ticket.rounding) !== 0 && (
+                <div className="flex justify-between gap-3">
+                  <dt className="ink-soft">{t("Pembulatan", "Rounding")}</dt>
+                  <dd className="tabular-nums text-[color:var(--ink)]">
+                    {formatRupiah(ticket.rounding)}
+                  </dd>
+                </div>
+              )}
+            </dl>
+          )}
+
+          <div className="hairline-t flex items-baseline justify-between gap-3 px-5 py-3.5">
+            <span className="ink-soft text-[14px] font-medium">{totalLabel}</span>
+            <span
+              className={`text-[21px] font-semibold tabular-nums tracking-[-0.02em] ${
+                cancelled ? "ink-soft line-through" : "text-[color:var(--ink)]"
+              }`}
+            >
+              {formatRupiah(ticket.total)}
+            </span>
+          </div>
+
+          <p className="ink-faint hairline-t flex items-center justify-between gap-2 px-5 py-2.5 text-[12.5px]">
+            <span className="truncate">
+              {placeTag}
+              {ticket.guest_name ? ` · ${ticket.guest_name}` : ""}
+            </span>
+            {ticket.code && ticket.code !== ticket.order_no && (
+              <span className="shrink-0 tabular-nums">Ref {ticket.code}</span>
+            )}
+          </p>
+        </section>
+      )}
+
+      {ticket && stage === "pay" && (
+        <p className="ink-faint mt-4 text-center text-[12.5px]">
+          {t(
+            `Simpan halaman ini dan tunjukkan nomor ${displayNo} di kasir.`,
+            `Keep this page open and show number ${displayNo} at the counter.`
+          )}
+        </p>
+      )}
+
+      {hasBottomBar && ticket && (
+        <div className="menu-bar-fade fixed inset-x-0 bottom-0 z-20 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-8">
+          <div className="mx-auto max-w-md">
+            {ticket.can_add && dineIn && !paid && !cancelled ? (
+              <button
+                type="button"
+                onClick={() => onAdd(ticket.table_label, ticket.order_no ?? ticket.code)}
+                className="btn-accent menu-floating-cta menu-press min-h-[3.5rem] w-full text-[15.5px]"
+              >
+                <IconPlus className="h-[18px] w-[18px]" />
+                <span>{t("Tambah pesanan", "Add more items")}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onAgain}
+                className="btn-accent menu-floating-cta menu-press min-h-[3.5rem] w-full text-[15.5px]"
+              >
+                {t("Pesan lagi", "Order again")}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}
