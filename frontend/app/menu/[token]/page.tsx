@@ -471,7 +471,11 @@ export default function MenuPage() {
             : t("Pesan dari meja · bayar di kasir", "Order from your table · pay at the counter")}
         </p>
       </header>
-      <div className="menu-sticky-bar sticky top-0 z-10 -mx-4 px-4 pb-2 pt-2" data-scrolled={scrolled ? "true" : "false"}>
+      <div
+        className="menu-sticky-bar sticky top-0 z-10 -mx-4 px-4 pb-2 pt-2"
+        data-scrolled={scrolled ? "true" : "false"}
+        data-sheet-open={checkout && cart.length > 0 ? "true" : "false"}
+      >
         {adding && (
           <div className="mb-2 flex items-center justify-between gap-2 rounded-full bg-[color:var(--fill)] py-1 pl-1.5 pr-3.5">
             <button
@@ -526,7 +530,7 @@ export default function MenuPage() {
             <Skeleton className="h-9 w-20 shrink-0 rounded-full" />
           </div>
         ) : sections.length > 1 && (
-          <nav className="mt-2" aria-label={t("Kategori menu", "Menu categories")}>
+          <nav className="menu-chip-nav mt-2" aria-label={t("Kategori menu", "Menu categories")}>
             <div ref={chipRowRef} className="chip-row has-slide menu-chip-track">
               <SlideIndicator
                 key={adding ? "add" : "main"}

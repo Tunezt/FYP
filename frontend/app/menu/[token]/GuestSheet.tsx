@@ -132,7 +132,7 @@ export function GuestSheet({
   return (
     <Portal>
       <div
-        className={`sheet-scrim ${zIndexClass}`}
+        className={`sheet-scrim menu-sheet-scrim ${zIndexClass}`}
         data-closing={closing ? "" : undefined}
         inert={closing}
         onClick={() => !busy && onClose()}

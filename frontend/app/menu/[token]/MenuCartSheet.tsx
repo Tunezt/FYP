@@ -4,13 +4,12 @@ import { useEffect, useRef, useState } from "react";
 import { FormHint } from "@/components/FormHint";
 import { IconClock, IconNote, IconPlus } from "@/components/icons";
 import { Figure, MoonSpinner, SlideIndicator, shake } from "@/components/motion";
-import { EmptyState } from "@/components/ui";
 import { displayName, isQuickAdd } from "@/lib/choices";
 import { formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import { taxLineLabel } from "@/lib/pos";
 import { GuestSheet } from "./GuestSheet";
-import { IconBag, IconMinus, IconTrash } from "./menuIcons";
+import { IconMinus, IconTrash } from "./menuIcons";
 import { linePrice, type CartLine, type OrderType, type Quote } from "./menuTypes";
 
 export function MenuCartSheet({
@@ -246,15 +245,17 @@ export function MenuCartSheet({
       bodyClassName={empty ? "pb-2" : "pb-4"}
     >
       {empty ? (
-        <EmptyState
-          icon={<IconBag className="h-5 w-5" />}
-          title={t("Pesananmu masih kosong", "Your order is empty")}
-        >
-          {t(
-            "Kembali ke menu untuk memilih makanan atau minuman.",
-            "Go back to the menu to pick food or drinks."
-          )}
-        </EmptyState>
+        <div className="py-6 text-left">
+          <p className="text-[16px] font-semibold tracking-[-0.015em] text-[color:var(--ink)]">
+            {t("Pesananmu masih kosong", "Your order is empty")}
+          </p>
+          <p className="ink-soft mt-1 text-[14px] leading-relaxed">
+            {t(
+              "Kembali ke menu untuk memilih makanan atau minuman.",
+              "Go back to the menu to pick food or drinks."
+            )}
+          </p>
+        </div>
       ) : (
         <>
           <ul className="hairline-t">
@@ -299,7 +300,7 @@ export function MenuCartSheet({
                     <p className="text-[15px] font-semibold tabular-nums text-[color:var(--ink)]">
                       {formatRupiah(unit * l.qty)}
                     </p>
-                    <div className="surface-inset flex h-11 items-center rounded-full p-0.5 ring-1 ring-inset ring-[color:var(--border)]">
+                    <div className="surface-inset flex h-11 items-center rounded-full ring-1 ring-inset ring-[color:var(--border)]">
                       <button
                         type="button"
                         onClick={() => onChangeQty(l.uid, -1)}
@@ -308,7 +309,7 @@ export function MenuCartSheet({
                             ? t(`Kurangi ${l.item.name} (hapus)`, `Decrease ${l.item.name} (remove)`)
                             : t(`Kurangi ${l.item.name}`, `Decrease ${l.item.name}`)
                         }
-                        className="menu-press flex h-10 w-10 items-center justify-center rounded-full text-[color:var(--ink)] hover:bg-[color:var(--surface)]"
+                        className="menu-press flex h-11 w-11 items-center justify-center rounded-full text-[color:var(--ink)] hover:bg-[color:var(--surface)]"
                       >
                         {l.qty === 1 ? (
                           <IconTrash className="h-4 w-4 text-[color:var(--ink-soft)]" />
@@ -324,7 +325,7 @@ export function MenuCartSheet({
                         onClick={() => onChangeQty(l.uid, 1)}
                         disabled={l.qty >= 99}
                         aria-label={t(`Tambah ${l.item.name}`, `Increase ${l.item.name}`)}
-                        className="menu-press flex h-10 w-10 items-center justify-center rounded-full text-[color:var(--ink)] hover:bg-[color:var(--surface)] disabled:opacity-30"
+                        className="menu-press flex h-11 w-11 items-center justify-center rounded-full text-[color:var(--ink)] hover:bg-[color:var(--surface)] disabled:opacity-30"
                       >
                         <IconPlus className="h-4 w-4" />
                       </button>
