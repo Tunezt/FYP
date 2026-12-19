@@ -85,6 +85,51 @@ def test_receipt_text_includes_subtotal_promo_name_savings_and_reversal():
     assert "Dikembalikan: Tunai Rp 20.100 · Neto Rp 0" in refunded
 
 
+def test_receipt_lines_add_up_to_subtotal_when_a_line_has_a_discount():
+    """Subtotal is gross (unit price x qty); a line discount must show on the
+    line, so a guest adding up the lines gets the Subtotal, not Rp 2.200 less."""
+    def line(name, qty, unit, total, modifiers=()):
+        return SimpleNamespace(name=name, size=None, quantity=D(qty), unit_price=D(unit), line_total=D(total),
+                               modifiers=list(modifiers), notes=None)
+
+    oat = SimpleNamespace(name="Oat milk", price_delta=D("5000"))
+    view = SimpleNamespace(
+        business_name="Sunbrew Cafe", business_address=None, business_phone=None, business_instagram=None,
+        order_type="takeaway", table_label=None, order_no="047", batch_no=0,
+        sold_at=datetime(2026, 12, 18, 7, 52, tzinfo=timezone.utc), status="completed",
+        lines=[
+            line("Americano Large", "1.000", "22000", "19800"),       # Rp 2.200 line discount
+            line("Croissant", "2.000", "20000", "40000"),             # no discount
+            line("Latte", "1.000", "27000", "27000", [oat]),         # all-in price, no discount
+        ],
+        subtotal=D("89000"), discount_total=D("2200"), promo_total=D("0"), promo_names=[],
+        voucher_total=D("0"), voucher_code=None, service_charge=D("0"), delivery_fee=D("0"),
+        tax_total=D("0"), tax_label=None, tax_rate=D("0"), tax_inclusive=False, rounding=D("0"),
+        total=D("86800"),
+        payments=[SimpleNamespace(method="cash", amount=D("86800"), reference=None, tendered=None)],
+        receipt_footer=None, number="A1B2C3D4",
+    )
+    for lang, gross_line, disc, latte in (
+        ("en", "1× Americano Large — Rp 22,000", "_discount -Rp 2,200_", "1× Latte — Rp 27,000"),
+        ("id", "1× Americano Large — Rp 22.000", "_diskon -Rp 2.200_", "1× Latte — Rp 27.000"),
+    ):
+        text = wa_receipts.receipt_text(view, None, lang=lang)
+        assert gross_line in text
+        assert disc in text
+        assert latte in text                   # a paid modifier is not mistaken for a discount
+        assert text.count("discount -" if lang == "en" else "diskon -") == 1
+        # every line amount adds up to the Subtotal printed below them
+        amounts = [int(l.rsplit("Rp ", 1)[1].replace(",", "").replace(".", ""))
+                   for l in text.splitlines() if "× " in l and " — Rp " in l]
+        assert sum(amounts) == 89000
+        assert ("Subtotal: Rp 89,000" if lang == "en" else "Subtotal: Rp 89.000") in text
+
+    view.lines = [line("Croissant", "2.000", "20000", "40000")]
+    plain = wa_receipts.receipt_text(view, None, lang="id")
+    assert "2× Croissant — Rp 40.000" in plain
+    assert "_2 × Rp 20.000_" in plain
+
+
 def test_single_alert_strips_trailing_period_to_avoid_double_dot():
     out_id = wa_client._alert_text("id", "margin turun", "Poernama", "Cek harga bahan.")
     assert ".." not in out_id
@@ -103,6 +148,28 @@ def test_locale_decimal_helpers_strip_trailing_zeros():
     assert rules_job._num(Decimal("14.8"), "id") == "14,8"
     assert rules_job._num(20.0, "id") == "20"
     assert rules_job._num(4.7, "en") == "4.7"
+    # a non-zero value below 1 never reads as 0 (2 significant digits, ID comma kept)
+    assert rules_job._num(D("0.03"), "id") == "0,03"
+    assert rules_job._num(D("0.034"), "en") == "0.034"
+    assert velocity_svc._fmt_num(D("0.04"), "id") == "0,04"
+    assert velocity_svc._fmt_num(D("0.456"), "id") == "0,46"
+    assert velocity_svc._fmt_num(D("0"), "id") == "0"
+    assert rules_job._num(D("1.04"), "id") == "1"
+
+
+def test_backup_alert_states_what_is_at_risk_and_the_action():
+    from app.jobs.backup import BackupResult, alert_message
+
+    started = datetime(2026, 12, 18, 19, 0, tzinfo=timezone.utc)
+    for lang, risk, act in (
+        ("id", "kalau server rusak, data sejak 18/12 02:00 bisa hilang", "Segera hubungi teknisi."),
+        ("en", "if the server fails, data since 18/12 02:00 could be lost", "Please contact support now."),
+    ):
+        biz = Business(name="Poernama", owner_phone="628120001111", timezone="Asia/Jakarta", language_preference=lang)
+        result = BackupResult(ok=False, started_at=started, finished_at=started,
+                              last_success_before="2026-12-17T19:00:00+00:00")
+        msg = alert_message(result, biz)
+        assert risk in msg and act in msg and ".." not in msg
 
 
 async def test_low_stock_alert_message_is_clean_and_actionable():

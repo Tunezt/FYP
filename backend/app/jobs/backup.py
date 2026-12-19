@@ -451,18 +451,21 @@ def alert_message(result: BackupResult, business: Business) -> str:
             if en else
             f"Backup terakhir yang berhasil: {previous.strftime('%d/%m %H:%M')}."
         )
+        since_en = f"data since {previous.strftime('%d/%m %H:%M')}"
+        since_id = f"data sejak {previous.strftime('%d/%m %H:%M')}"
     else:
         tail = "No successful backup has completed yet." if en else "Belum pernah ada backup yang berhasil."
+        since_en, since_id = "business data", "data usaha"
     if en:
         return (
             f"Automatic database backup FAILED at {when}. {tail} "
-            "Today's data is still on the main server, but not yet copied off-server — "
-            "please contact support to check the backup."
+            "Data is still on the main server but has no off-server copy: "
+            f"if the server fails, {since_en} could be lost. Please contact support now."
         )
     return (
         f"Backup otomatis database GAGAL pada {when}. {tail} "
-        "Data hari ini masih ada di server utama, tapi belum tersalin ke luar server — "
-        "segera hubungi teknisi untuk cek backup."
+        "Data masih ada di server utama, tapi belum ada salinan di luar server: "
+        f"kalau server rusak, {since_id} bisa hilang. Segera hubungi teknisi."
     )
 
 

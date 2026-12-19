@@ -56,6 +56,9 @@ async def compute_item_velocity(session: AsyncSession, item: Item) -> VelocityRe
 
 def _fmt_num(value, lang: str = "id", decimals: int = 1) -> str:
     d = Decimal(str(value))
+    if d and abs(d) < 1:
+        # Below 1, keep two significant digits so 0.03 kg never reads as "0".
+        decimals = min(6, max(decimals, 1 - d.adjusted()))
     text = f"{d:.{decimals}f}".rstrip("0").rstrip(".")
     if text in ("", "-0"):
         text = "0"
