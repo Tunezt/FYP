@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { formatQty, formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
@@ -128,6 +128,8 @@ export function TransactionsView({
   const [pin, setPin] = useState("");
   const [note, setNote] = useState("");
   const [attempted, setAttempted] = useState(false);
+  const noteRef = useRef<HTMLInputElement>(null);
+  const pinRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<{ result: ReversalResult; receipt: Receipt } | null>(null);
@@ -182,6 +184,8 @@ export function TransactionsView({
     if (!open || !mode || busy) return;
     if (pin.length < 4 || !note.trim()) {
       setAttempted(true);
+      if (!note.trim()) noteRef.current?.focus();
+      else pinRef.current?.focus();
       return;
     }
     setBusy(true);
@@ -517,6 +521,7 @@ export function TransactionsView({
                   <label className="block min-w-0">
                     <span className="ink-soft block text-[12px] font-semibold">{t("Alasan", "Reason")}</span>
                     <input
+                      ref={noteRef}
                       value={note}
                       onChange={(e) => {
                         setNote(e.target.value.slice(0, 200));
@@ -526,12 +531,14 @@ export function TransactionsView({
                       placeholder={t("cth. salah pencet menu", "e.g. wrong item tapped")}
                       aria-label={t("Alasan", "Reason")}
                       aria-required="true"
+                      aria-invalid={(attempted && !note.trim()) || undefined}
                       data-invalid={(attempted && !note.trim()) || undefined}
                     />
                   </label>
                   <label className="block min-w-0">
                     <span className="ink-soft block truncate text-[12px] font-semibold">{t("PIN pemilik / manajer", "Owner / manager PIN")}</span>
                     <input
+                      ref={pinRef}
                       type="password"
                       inputMode="numeric"
                       value={pin}
@@ -542,6 +549,7 @@ export function TransactionsView({
                       className="field mt-1 h-11 w-full rounded-xl text-center text-base font-semibold tabular-nums tracking-[0.28em]"
                       placeholder="••••"
                       aria-required="true"
+                      aria-invalid={(attempted && pin.length < 4) || undefined}
                       data-invalid={(attempted && pin.length < 4) || undefined}
                     />
                   </label>

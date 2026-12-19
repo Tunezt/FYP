@@ -602,9 +602,11 @@ export function SellScreen({
 
   // ── Taking a sent item off a bill (bill-1: a reason, no PIN) ─────────────
   const [voiding, setVoiding] = useState<{ uid: string; title: string; max: number; qty: number; reason: string; error: string | null } | null>(null);
+  const voidReasonRef = useRef<HTMLInputElement>(null);
   async function submitVoid() {
     if (!voiding || ctx.kind !== "open") return;
-    if (!voiding.reason.trim())
+    if (!voiding.reason.trim()) {
+      voidReasonRef.current?.focus();
       return setVoiding({
         ...voiding,
         error: t(
@@ -612,6 +614,7 @@ export function SellScreen({
           "Enter a reason — bar/kitchen gets a VOID slip with this reason."
         ),
       });
+    }
     if (dirty)
       return setVoiding({
         ...voiding,
@@ -664,10 +667,14 @@ export function SellScreen({
   const [tendered, setTendered] = useState("");
   const [deliveryAddress, setDeliveryAddress] = useState("");
   const [deliveryPhone, setDeliveryPhone] = useState("");
+  const deliveryPhoneRef = useRef<HTMLInputElement>(null);
+  const deliveryAddressRef = useRef<HTMLInputElement>(null);
   const [customer, setCustomer] = useState<CustomerLite | null>(null);
   const [customerQuery, setCustomerQuery] = useState("");
   const [customerMatches, setCustomerMatches] = useState<CustomerLite[]>([]);
   const [customerNew, setCustomerNew] = useState<{ name: string; phone: string } | null>(null);
+  const [customerAttempted, setCustomerAttempted] = useState(false);
+  const customerNameRef = useRef<HTMLInputElement>(null);
   const [customerError, setCustomerError] = useState<string | null>(null);
   const [loyalty, setLoyalty] = useState<Loyalty | null>(null);
   const [usePoints, setUsePoints] = useState(false);
@@ -678,6 +685,7 @@ export function SellScreen({
   const [receiptAsk, setReceiptAsk] = useState<{ id: string; title: string; amount: string; change: number } | null>(null);
   const [lineDiscountFor, setLineDiscountFor] = useState<string | null>(null);
   const [lineDiscountDraft, setLineDiscountDraft] = useState("");
+  const [lineDiscountAttempted, setLineDiscountAttempted] = useState(false);
   const [noteFor, setNoteFor] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState("");
 
@@ -698,7 +706,12 @@ export function SellScreen({
   }, [customerQuery, paying, customer, token]);
 
   async function quickAddCustomer() {
-    if (!customerNew || !customerNew.name.trim()) return;
+    if (!customerNew) return;
+    if (!customerNew.name.trim()) {
+      setCustomerAttempted(true);
+      customerNameRef.current?.focus();
+      return;
+    }
     setCustomerError(null);
     try {
       const row = await api<CustomerLite>("/pos/customers", {
@@ -707,6 +720,7 @@ export function SellScreen({
       });
       setCustomer(row);
       setCustomerNew(null);
+      setCustomerAttempted(false);
       setCustomerQuery("");
     } catch (e: unknown) {
       setCustomerError(e instanceof ApiError ? e.detail : t("Gagal menyimpan pelanggan.", "Could not save customer."));
@@ -768,11 +782,17 @@ export function SellScreen({
     if ((cart.length === 0 && sentLines.length === 0) || busy) return;
     if (payMissing) {
       setPayAttempted(true);
-      const earlierMissing =
-        !orderType ||
-        (orderType === "pickup" && !externalRef.trim()) ||
-        (orderType === "delivery" && (!deliveryAddress.trim() || (!deliveryPhone.trim() && !customer?.phone)));
-      if (!earlierMissing && needsPin && managerPin.length < 4) managerPinRef.current?.focus();
+      if (orderType === "delivery" && !deliveryPhone.trim() && !customer?.phone) {
+        deliveryPhoneRef.current?.focus();
+      } else if (orderType === "delivery" && !deliveryAddress.trim()) {
+        deliveryAddressRef.current?.focus();
+      } else if (needsPin && managerPin.length < 4) {
+        managerPinRef.current?.focus();
+      } else if (!splitValid) {
+        document.getElementById("cash-part")?.focus();
+      } else if (tenderedShort) {
+        document.getElementById("tendered")?.focus();
+      }
       return;
     }
     if (orderType === "delivery" && !deliveryAddress.trim()) return setPayError(t("Pesanan antar perlu alamat pengantaran.", "Delivery orders require an address."));
@@ -1003,6 +1023,7 @@ export function SellScreen({
     if (busy) return;
     if (shiftAmount === "") {
       setShiftAttempted(true);
+      document.getElementById("shift-gate-amount")?.focus();
       return;
     }
     setBusy(true);
@@ -1027,6 +1048,7 @@ export function SellScreen({
   async function submitShift() {
     if (shiftMissing) {
       setShiftAttempted(true);
+      document.getElementById("shift-amount")?.focus();
       return;
     }
     const amount = Number(shiftAmount || 0);
@@ -1063,6 +1085,7 @@ export function SellScreen({
   const [suppliers, setSuppliers] = useState<SupplierLite[]>([]);
   const [cashError, setCashError] = useState<string | null>(null);
   const [cashAttempted, setCashAttempted] = useState(false);
+  const cashReasonRef = useRef<HTMLInputElement>(null);
   function openCashSheet() {
     setCashError(null);
     setCashAttempted(false);
@@ -1078,6 +1101,8 @@ export function SellScreen({
   async function submitCash() {
     if (cashMissing) {
       setCashAttempted(true);
+      if (!(Number(cashInput || 0) > 0)) document.getElementById("cash-amount")?.focus();
+      else if (!cashReason.trim()) cashReasonRef.current?.focus();
       return;
     }
     const amount = Number(cashInput || 0);
@@ -1263,6 +1288,7 @@ export function SellScreen({
               const l = cart.find((x) => x.uid === uid);
               setLineDiscountFor(uid);
               setLineDiscountDraft(l?.discount ? String(l.discount) : "");
+              setLineDiscountAttempted(false);
             }
       }
       onCancelSent={(uid) => {
@@ -1698,10 +1724,16 @@ export function SellScreen({
           .map((a) => ({ label: formatRupiah(a, lang), amount: a }));
         const presets = [...pctPresets, ...fixedPresets].slice(0, 6);
         const save = () => {
-          if (discountMissing) return;
+          if (discountMissing) {
+            setLineDiscountAttempted(true);
+            document.getElementById("line-discount-amount")?.focus();
+            return;
+          }
           setCart((c) => c.map((l) => (l.uid === lineDiscountFor ? { ...l, discount: value } : l)));
           setLineDiscountFor(null);
+          setLineDiscountAttempted(false);
         };
+        const showDiscountError = lineDiscountAttempted && !!discountMissing;
         return (
         <div className="sheet-scrim z-[60]" onClick={() => setLineDiscountFor(null)}>
           <div role="dialog" aria-modal="true" aria-label={t("Diskon item", "Item discount")} className="sheet-panel block px-6 pb-6 pt-5 sm:max-w-md" onClick={(e) => e.stopPropagation()}>
@@ -1724,14 +1756,21 @@ export function SellScreen({
             <label className="relative mt-4 block">
               <span className="ink-soft pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-lg font-medium">Rp</span>
               <MoneyInput
+                id="line-discount-amount"
                 autoFocus
                 maxDigits={9}
                 value={lineDiscountDraft}
-                onValue={setLineDiscountDraft}
+                onValue={(v) => {
+                  setLineDiscountDraft(v);
+                  setLineDiscountAttempted(false);
+                }}
                 onKeyDown={(e) => e.key === "Enter" && save()}
                 className="field h-14 rounded-2xl pl-12 text-2xl font-semibold tabular-nums"
                 placeholder="0"
                 aria-label={t("Diskon dalam rupiah", "Discount in rupiah")}
+                aria-required="true"
+                aria-invalid={showDiscountError || undefined}
+                data-invalid={showDiscountError || undefined}
               />
             </label>
             {presets.length > 0 && (
@@ -1741,7 +1780,10 @@ export function SellScreen({
                     key={p.label}
                     type="button"
                     aria-pressed={value === p.amount}
-                    onClick={() => setLineDiscountDraft(String(p.amount))}
+                    onClick={() => {
+                      setLineDiscountDraft(String(p.amount));
+                      setLineDiscountAttempted(false);
+                    }}
                     className="choice-chip min-h-[2.75rem] justify-center px-2.5 text-[13px] tabular-nums"
                   >
                     {p.label}
@@ -1773,11 +1815,11 @@ export function SellScreen({
               <button onClick={() => setLineDiscountFor(null)} className="btn-quiet min-h-[3rem] px-4">
                 {t("Batal", "Cancel")}
               </button>
-              <button onClick={save} disabled={!!discountMissing} className="btn-accent min-h-[3rem] flex-1">
+              <button onClick={save} aria-disabled={!!discountMissing || undefined} className="btn-accent min-h-[3rem] flex-1">
                 {t("Simpan", "Save")}
               </button>
             </div>
-            <FormHint missing={discountMissing} />
+            <FormHint missing={discountMissing} className={showDiscountError ? "!font-semibold !text-[color:var(--bad)]" : ""} />
           </div>
         </div>
         );
@@ -1954,17 +1996,31 @@ export function SellScreen({
                 {orderType === "delivery" && (
                   <div className="mt-3 grid grid-cols-2 gap-2">
                     <input
+                      ref={deliveryPhoneRef}
                       inputMode="tel"
                       value={deliveryPhone}
-                      onChange={(e) => setDeliveryPhone(e.target.value.slice(0, 32))}
+                      onChange={(e) => {
+                        setDeliveryPhone(e.target.value.slice(0, 32));
+                        setPayAttempted(false);
+                      }}
                       className="field col-span-2 h-11 rounded-xl text-sm tabular-nums"
                       placeholder={customer?.phone ? `${t("HP", "Phone")}: ${customer.phone}` : t("Nomor HP penerima", "Recipient phone number")}
+                      aria-required={!customer?.phone || undefined}
+                      aria-invalid={(payAttempted && !deliveryPhone.trim() && !customer?.phone) || undefined}
+                      data-invalid={(payAttempted && !deliveryPhone.trim() && !customer?.phone) || undefined}
                     />
                     <input
+                      ref={deliveryAddressRef}
                       value={deliveryAddress}
-                      onChange={(e) => setDeliveryAddress(e.target.value.slice(0, 300))}
+                      onChange={(e) => {
+                        setDeliveryAddress(e.target.value.slice(0, 300));
+                        setPayAttempted(false);
+                      }}
                       className="field col-span-2 h-11 rounded-xl text-sm"
                       placeholder={t("Alamat pengantaran", "Delivery address")}
+                      aria-required="true"
+                      aria-invalid={(payAttempted && !deliveryAddress.trim()) || undefined}
+                      data-invalid={(payAttempted && !deliveryAddress.trim()) || undefined}
                     />
                   </div>
                 )}
@@ -1991,15 +2047,38 @@ export function SellScreen({
                     </div>
                   ) : customerNew ? (
                     <div className="mt-1 grid grid-cols-2 gap-2">
-                      <input autoFocus value={customerNew.name} onChange={(e) => setCustomerNew({ ...customerNew, name: e.target.value })} className="field h-11 rounded-xl text-sm" placeholder={t("Nama", "Name")} aria-required="true" />
+                      <input
+                        ref={customerNameRef}
+                        autoFocus
+                        value={customerNew.name}
+                        onChange={(e) => {
+                          setCustomerNew({ ...customerNew, name: e.target.value });
+                          setCustomerAttempted(false);
+                        }}
+                        className="field h-11 rounded-xl text-sm"
+                        placeholder={t("Nama", "Name")}
+                        aria-required="true"
+                        aria-invalid={(customerAttempted && !customerNew.name.trim()) || undefined}
+                        data-invalid={(customerAttempted && !customerNew.name.trim()) || undefined}
+                      />
                       <input inputMode="tel" value={customerNew.phone} onChange={(e) => setCustomerNew({ ...customerNew, phone: e.target.value })} className="field h-11 rounded-xl text-sm tabular-nums" placeholder={t("Nomor HP", "Phone number")} />
-                      <button type="button" onClick={quickAddCustomer} disabled={!customerNew.name.trim()} className="btn-accent min-h-[2.75rem] py-2 text-sm">
+                      <button type="button" onClick={quickAddCustomer} aria-disabled={!customerNew.name.trim() || undefined} className="btn-accent min-h-[2.75rem] py-2 text-sm">
                         {t("Simpan pelanggan", "Save customer")}
                       </button>
-                      <button type="button" onClick={() => setCustomerNew(null)} className="btn-quiet min-h-[2.75rem] py-2 text-sm">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCustomerNew(null);
+                          setCustomerAttempted(false);
+                        }}
+                        className="btn-quiet min-h-[2.75rem] py-2 text-sm"
+                      >
                         {t("Batal", "Cancel")}
                       </button>
-                      <FormHint className="col-span-2 !mt-0" missing={!customerNew.name.trim() ? t("Isi nama pelanggan", "Enter customer name") : null} />
+                      <FormHint
+                        className={`col-span-2 !mt-0 ${customerAttempted && !customerNew.name.trim() ? "!font-semibold !text-[color:var(--bad)]" : ""}`}
+                        missing={!customerNew.name.trim() ? t("Isi nama pelanggan", "Enter customer name") : null}
+                      />
                       {customerError && <p className="col-span-2 text-xs text-[color:var(--bad)]">{customerError}</p>}
                     </div>
                   ) : (
@@ -2055,13 +2134,15 @@ export function SellScreen({
                   {quote?.voucher_error && voucherCode.trim() && (
                     <p className="col-span-2 text-xs font-medium text-[color:var(--bad)]">{translateApiError(quote.voucher_error, lang)}</p>
                   )}
-                  {needsPin && (
+                  {needsPin && (() => {
+                    const showPinError = payAttempted && managerPin.length < 4;
+                    return (
                     <label className="col-span-2 block">
                       <span className="ink-soft flex flex-wrap items-center gap-1.5 text-[12.5px] font-semibold">
-                        <IconLock className={`h-3.5 w-3.5 ${managerPin.length < 4 ? "text-[color:var(--bad)]" : ""}`} />
+                        <IconLock className={`h-3.5 w-3.5 ${showPinError ? "text-[color:var(--bad)]" : ""}`} />
                         {t("PIN pemilik / manajer untuk diskon", "Owner / manager PIN for discount")}
                         {managerPin.length < 4 && (
-                          <span className="font-semibold text-[color:var(--bad)]">{t("· wajib", "· required")}</span>
+                          <span className={showPinError ? "font-semibold text-[color:var(--bad)]" : "font-normal"}>{t("· wajib", "· required")}</span>
                         )}
                       </span>
                       <input
@@ -2076,11 +2157,12 @@ export function SellScreen({
                         className="field mt-1 h-11 rounded-xl text-base font-semibold tabular-nums tracking-[0.3em]"
                         placeholder="••••"
                         aria-required="true"
-                        aria-invalid={managerPin.length < 4 || undefined}
-                        data-invalid={(payAttempted && managerPin.length < 4) || undefined}
+                        aria-invalid={showPinError || undefined}
+                        data-invalid={showPinError || undefined}
                       />
                     </label>
-                  )}
+                    );
+                  })()}
                 </div>
 
                 {loyalty?.is_active && customer && customer.points_balance >= (loyalty.min_redeem_points || 1) && (
@@ -2109,7 +2191,10 @@ export function SellScreen({
                     <button
                       key={mode}
                       type="button"
-                      onClick={() => setPayMode(mode)}
+                      onClick={() => {
+                        setPayMode(mode);
+                        setPayAttempted(false);
+                      }}
                       aria-pressed={payMode === mode}
                       data-slide-active={payMode === mode || undefined}
                       className="segmented-item min-h-[2.875rem] flex-1 whitespace-nowrap px-3 text-[14px]"
@@ -2168,7 +2253,7 @@ export function SellScreen({
                         }}
                         placeholder="0"
                         aria-required="true"
-                        aria-invalid={((!splitValid && cashPart !== "") || (payAttempted && !splitValid)) || undefined}
+                        aria-invalid={(payAttempted && !splitValid) || undefined}
                         data-invalid={(payAttempted && !splitValid) || undefined}
                         className="field h-14 rounded-2xl pl-12 text-2xl font-semibold"
                       />
@@ -2187,7 +2272,7 @@ export function SellScreen({
                       </div>
                     </div>
                     {!splitValid && cashPart !== "" && (
-                      <p className="mt-2 text-xs font-medium text-[color:var(--bad)]">
+                      <p className={`mt-2 text-xs font-medium ${payAttempted ? "text-[color:var(--bad)]" : "ink-soft"}`}>
                         {t("Bagian tunai harus di antara 0 dan total.", "Cash portion must be between 0 and the total.")}
                       </p>
                     )}
@@ -2222,7 +2307,8 @@ export function SellScreen({
                         }}
                         placeholder={formatRupiah(cashAmount).replace(/^-?Rp\s*/, "")}
                         className="field h-14 rounded-2xl pl-12 text-2xl font-semibold tabular-nums"
-                        aria-invalid={tenderedShort || undefined}
+                        aria-invalid={(payAttempted && tenderedShort) || undefined}
+                        data-invalid={(payAttempted && tenderedShort) || undefined}
                       />
                     </div>
                     <div className="mt-2.5 grid grid-cols-2 gap-2" role="group" aria-label={t("Uang diterima", "Cash tendered")}>
@@ -2273,7 +2359,11 @@ export function SellScreen({
                         {t("Uang pas — tidak ada kembalian", "Exact cash — no change due")}
                       </p>
                     ) : tenderedShort ? (
-                      <p className="mt-3 rounded-xl px-3.5 py-2 text-center text-[13px] font-semibold" style={{ background: "var(--bad-bg)", color: "var(--bad)" }} role="status">
+                      <p
+                        className={`mt-3 rounded-xl px-3.5 py-2 text-center text-[13px] ${payAttempted ? "font-semibold" : "surface-inset ink-soft font-medium"}`}
+                        style={payAttempted ? { background: "var(--bad-bg)", color: "var(--bad)" } : undefined}
+                        role="status"
+                      >
                         {t("Kurang", "Short by")} {formatRupiah(cashAmount - tenderedValue)}
                       </p>
                     ) : null}
@@ -2408,6 +2498,7 @@ export function SellScreen({
                     className="field h-14 rounded-2xl pl-12 text-2xl font-semibold tabular-nums"
                     placeholder="0"
                     aria-required="true"
+                    aria-invalid={(shiftAttempted && shiftAmount === "") || undefined}
                     data-invalid={(shiftAttempted && shiftAmount === "") || undefined}
                   />
                 </div>
@@ -2577,6 +2668,7 @@ export function SellScreen({
                 <div className="relative mt-1.5">
                   <span className="ink-soft pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-lg font-medium">Rp</span>
                   <MoneyInput
+                    id="shift-gate-amount"
                     autoFocus
                     value={shiftAmount}
                     onValue={(v) => {
@@ -2587,6 +2679,7 @@ export function SellScreen({
                     className="field h-14 rounded-2xl pl-12 text-2xl font-semibold tabular-nums"
                     placeholder="0"
                     aria-required="true"
+                    aria-invalid={(shiftAttempted && shiftAmount === "") || undefined}
                     data-invalid={(shiftAttempted && shiftAmount === "") || undefined}
                   />
                 </div>
@@ -2710,6 +2803,7 @@ export function SellScreen({
                 <div className="relative mt-1.5">
                   <span className="ink-soft pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-lg font-medium">Rp</span>
                   <MoneyInput
+                    id="cash-amount"
                     autoFocus
                     value={cashInput}
                     onValue={(v) => {
@@ -2719,6 +2813,7 @@ export function SellScreen({
                     className="field h-14 rounded-2xl pl-12 text-2xl font-semibold tabular-nums"
                     placeholder="0"
                     aria-required="true"
+                    aria-invalid={(cashAttempted && !(Number(cashInput || 0) > 0)) || undefined}
                     data-invalid={(cashAttempted && !(Number(cashInput || 0) > 0)) || undefined}
                   />
                 </div>
@@ -2726,6 +2821,7 @@ export function SellScreen({
               <label className="mt-3 block">
                 <span className="ink-soft text-[13px] font-medium">{t("Keterangan", "Reason")}</span>
                 <input
+                  ref={cashReasonRef}
                   value={cashReason}
                   onChange={(e) => {
                     setCashReason(e.target.value);
@@ -2734,6 +2830,7 @@ export function SellScreen({
                   className="field mt-1.5 h-11 rounded-xl text-sm"
                   placeholder={cashKind === "petty_cash" ? t("Beli apa? (mis. es batu)", "What was bought? (e.g. ice cubes)") : t("Alasan", "Reason")}
                   aria-required="true"
+                  aria-invalid={(cashAttempted && !cashReason.trim()) || undefined}
                   data-invalid={(cashAttempted && !cashReason.trim()) || undefined}
                 />
               </label>
@@ -2835,6 +2932,7 @@ export function SellScreen({
                 ))}
               </div>
               <input
+                ref={voidReasonRef}
                 autoFocus
                 value={voiding.reason}
                 onChange={(e) => setVoiding({ ...voiding, reason: e.target.value.slice(0, 200), error: null })}
@@ -2842,6 +2940,7 @@ export function SellScreen({
                 placeholder={t("Atau tulis alasan lain…", "Or enter another reason…")}
                 aria-label={t("Alasan", "Reason")}
                 aria-required="true"
+                aria-invalid={Boolean(voiding.error && !voiding.reason.trim()) || undefined}
                 data-invalid={Boolean(voiding.error && !voiding.reason.trim()) || undefined}
               />
             </div>

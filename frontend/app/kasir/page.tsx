@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, ApiError, POS_PAIRING_KEY, POS_TOKEN_KEY } from "@/lib/api";
 import { FormHint, missingText } from "@/components/FormHint";
 import { Till } from "@/components/pos/Till";
@@ -47,18 +47,29 @@ function SetUpTill({ onPaired }: { onPaired: (token: string) => void }) {
   const { lang, isEn, setLang, t } = useLang();
   const [phone, setPhone] = useState("");
   const [pin, setPin] = useState("");
+  const [attempted, setAttempted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const phoneRef = useRef<HTMLInputElement>(null);
+  const pinRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     document.title = isEn ? "POS Setup" : "Kasir Poernama";
   }, [isEn]);
 
   const phoneDigits = phone.replace(/\D/g, "");
+  const phoneInvalid = attempted && phoneDigits.length < 8;
+  const pinInvalid = attempted && pin.length < 4;
   const ready = phoneDigits.length >= 8 && pin.length >= 4;
 
   async function pair() {
-    if (!ready || busy) return;
+    if (busy) return;
+    if (!ready) {
+      setAttempted(true);
+      if (phoneDigits.length < 8) phoneRef.current?.focus();
+      else pinRef.current?.focus();
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -122,18 +133,26 @@ function SetUpTill({ onPaired }: { onPaired: (token: string) => void }) {
             <label className="block">
               <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nomor HP pemilik", "Owner phone number")}</span>
               <input
+                ref={phoneRef}
                 className="field h-[3.25rem] text-base font-medium tabular-nums"
                 inputMode="tel"
                 autoComplete="off"
                 placeholder="0812 3456 7890"
                 value={phone}
-                onChange={(e) => setPhone(e.target.value)}
+                onChange={(e) => {
+                  setPhone(e.target.value);
+                  setAttempted(false);
+                }}
+                aria-required="true"
+                aria-invalid={phoneInvalid || undefined}
+                data-invalid={phoneInvalid || undefined}
                 autoFocus
               />
             </label>
             <label className="mt-4 block">
               <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("PIN pemilik", "Owner PIN")}</span>
               <input
+                ref={pinRef}
                 className="field h-[3.25rem] text-center text-xl font-semibold tabular-nums tracking-[0.42em]"
                 inputMode="numeric"
                 type="password"
@@ -141,11 +160,17 @@ function SetUpTill({ onPaired }: { onPaired: (token: string) => void }) {
                 maxLength={12}
                 placeholder="••••"
                 value={pin}
-                onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
+                onChange={(e) => {
+                  setPin(e.target.value.replace(/\D/g, ""));
+                  setAttempted(false);
+                }}
                 onKeyDown={(e) => e.key === "Enter" && void pair()}
+                aria-required="true"
+                aria-invalid={pinInvalid || undefined}
+                data-invalid={pinInvalid || undefined}
               />
             </label>
-            <button onClick={() => void pair()} disabled={busy || !ready} className="btn-accent mt-5 min-h-[3.25rem] w-full text-[15px]">
+            <button onClick={() => void pair()} disabled={busy} aria-disabled={!ready || undefined} className="btn-accent mt-5 min-h-[3.25rem] w-full text-[15px]">
               {busy ? t("Memeriksa…", "Checking…") : t("Jadikan perangkat ini kasir", "Pair this device as POS")}
             </button>
             {!busy && (
@@ -155,6 +180,7 @@ function SetUpTill({ onPaired }: { onPaired: (token: string) => void }) {
                   [phoneDigits.length < 8 && t("nomor HP", "phone number"), pin.length < 4 && t("PIN (4 angka)", "4-digit PIN")],
                   lang
                 )}
+                className={attempted ? "!font-semibold !text-[color:var(--bad)]" : ""}
               />
             )}
             {error && (

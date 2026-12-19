@@ -513,6 +513,7 @@ function OrderDetail({
                 className="field mt-2 h-11 rounded-xl text-sm"
                 placeholder={t("Atau tulis alasan lain…", "Or enter another reason…")}
                 aria-required={reasonNeeded}
+                aria-invalid={(attemptedCancel && reasonNeeded && !reason.trim()) || undefined}
                 data-invalid={(attemptedCancel && reasonNeeded && !reason.trim()) || undefined}
               />
               <p className="ink-soft mt-1.5 text-xs leading-snug">

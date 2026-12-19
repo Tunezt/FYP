@@ -139,11 +139,13 @@ export function OrderPanel({
     if (empty || (!payMissing && !sendMissing)) setAttempted(false);
   }, [empty, payMissing, sendMissing]);
 
+  useEffect(() => {
+    setAttempted(false);
+  }, [orderType]);
+
   const showTypeError = attempted && !empty && noType;
   const showTableError = attempted && bill && !tableLabel.trim();
   const showOjolError = attempted && ojol && !externalRef.trim();
-  const tableBlocking = (!empty || attempted) && bill && !tableLabel.trim();
-  const ojolBlocking = (!empty || attempted) && ojol && !externalRef.trim();
 
   function handlePayClick() {
     if (busy) return;
@@ -244,7 +246,7 @@ export function OrderPanel({
             <legend className="mb-1.5 flex items-baseline gap-1.5 text-[12.5px] font-semibold">
               {t("Jenis pesanan", "Order type")}
               {noType ? (
-                <span className="text-[12.5px] font-semibold text-[color:var(--bad)]">
+                <span className={showTypeError ? "text-[12.5px] font-semibold text-[color:var(--bad)]" : "ink-soft text-[12.5px] font-normal"}>
                   {showTypeError ? t("· pilih dulu", "· required") : t("· wajib dipilih", "· required")}
                 </span>
               ) : (
@@ -278,7 +280,7 @@ export function OrderPanel({
               placeholder={t("No. meja", "Table no.")}
               aria-label={t("Nomor meja", "Table number")}
               aria-required="true"
-              aria-invalid={tableBlocking || undefined}
+              aria-invalid={showTableError || undefined}
               data-invalid={showTableError || undefined}
             />
           )}
@@ -291,7 +293,7 @@ export function OrderPanel({
               placeholder={t("Kode pesanan ojol", "App order code")}
               aria-label={t("Kode pesanan ojol", "Delivery app order code")}
               aria-required="true"
-              aria-invalid={ojolBlocking || undefined}
+              aria-invalid={showOjolError || undefined}
               data-invalid={showOjolError || undefined}
               title={t("Nomor pesanan dari aplikasi GoFood / GrabFood / ShopeeFood", "Order number from GoFood / GrabFood / ShopeeFood")}
             />
