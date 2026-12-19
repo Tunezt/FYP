@@ -583,7 +583,7 @@ function ItemRows({
     const half = Math.ceil(items.length / 2);
     const singleRow = items.length === 2;
     return (
-      <div className={`grid grid-cols-2 gap-5 ${singleRow ? "items-stretch" : "items-start"}`}>
+      <div className={`grid grid-cols-2 gap-5 [&>.group-card]:!mt-0 ${singleRow ? "items-stretch" : "items-start"}`}>
         <ItemRows items={items.slice(0, half)} onEdit={onEdit} showMeter={showMeter} stretch={singleRow} />
         <ItemRows items={items.slice(half)} onEdit={onEdit} showMeter={showMeter} stretch={singleRow} />
       </div>
