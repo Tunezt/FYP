@@ -27,6 +27,7 @@ import {
   type Ticket,
 } from "./menuTypes";
 import {
+  displayName,
   freshSelection,
   isQuickAdd,
   selectedModifiers,
@@ -100,6 +101,13 @@ export default function MenuPage() {
   // but the checkout adds to that bill instead of starting a new order.
   const [adding, setAdding] = useState<{ table: string | null; orderNo: string | null } | null>(null);
   const [scrolled, setScrolled] = useState(false);
+  // The cart bar names what was just added for a moment: the guest sees it landed.
+  const [justAdded, setJustAdded] = useState<{ n: number; text: string } | null>(null);
+  useEffect(() => {
+    if (!justAdded) return;
+    const h = setTimeout(() => setJustAdded(null), 2400);
+    return () => clearTimeout(h);
+  }, [justAdded]);
   const submitRef = useRef<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const chipRowRef = useRef<HTMLDivElement>(null);
@@ -203,6 +211,7 @@ export default function MenuPage() {
       const at = replaceUid ? prev.findIndex((l) => l.uid === replaceUid) : -1;
       return at >= 0 ? [...base.slice(0, at), draft, ...base.slice(at)] : [...base, draft];
     });
+    if (!replaceUid) setJustAdded({ n: Date.now(), text: `+${sel.qty} ${displayName(item, selectedVariant(item, sel))}` });
   }
 
   function changeQty(uid: string, delta: number) {
@@ -812,6 +821,10 @@ export default function MenuPage() {
               setSubmitError(null);
               setCheckout(true);
             }}
+            aria-label={t(
+              `Lihat pesanan, ${count} item, ${formatRupiah(estimate)}`,
+              `View order, ${count} ${count === 1 ? "item" : "items"}, ${formatRupiah(estimate)}`
+            )}
             className="btn-accent menu-floating-cta menu-press mx-auto flex min-h-[3.5rem] w-full max-w-lg items-center justify-between gap-3 px-4 py-3 text-[15px]"
           >
             <span className="flex min-w-0 items-center gap-2.5">
@@ -821,8 +834,15 @@ export default function MenuPage() {
               >
                 {count}
               </span>
-              <span className="truncate font-semibold">{t("Lihat pesanan", "View order")}</span>
-              {adding?.table && (
+              {justAdded ? (
+                <span key={justAdded.n} className="menu-added-in flex min-w-0 items-center gap-1.5">
+                  <IconCheck className="h-4 w-4 shrink-0 text-[color:var(--shell-ink)]" />
+                  <span className="truncate font-semibold">{justAdded.text}</span>
+                </span>
+              ) : (
+                <span key="view" className="menu-added-in truncate font-semibold">{t("Lihat pesanan", "View order")}</span>
+              )}
+              {!justAdded && adding?.table && (
                 <span className="hidden truncate text-[12px] font-normal text-[color:var(--shell-ink-soft)] min-[360px]:inline">
                   · {adding.table}
                 </span>
@@ -835,6 +855,10 @@ export default function MenuPage() {
           </button>
         </div>
       )}
+
+      <p className="sr-only" aria-live="polite">
+        {justAdded ? t(`${justAdded.text} ditambahkan`, `${justAdded.text} added`) : ""}
+      </p>
 
       {lastPicker.current && (
         <MenuItemSheet

@@ -127,25 +127,6 @@
   }
 }
 
-/* Keep required checkout inputs calm until the guest attempts a blocked submit,
- * matching the repo's deferred-validation rule without altering POS fields. */
-.menu-field-calm[aria-required="true"]:placeholder-shown:not([aria-invalid="true"]) {
-  border-color: var(--border);
-}
-
-.menu-field-calm[aria-required="true"]:placeholder-shown:not([aria-invalid="true"]):hover {
-  border-color: var(--hairline-strong);
-}
-
-.menu-field-calm[aria-required="true"]:placeholder-shown:not([aria-invalid="true"]):focus {
-  border-color: var(--ink);
-}
-
-.menu-field-calm[aria-required="true"]:placeholder-shown:not([aria-invalid="true"])::placeholder {
-  color: var(--ink-faint);
-  opacity: 1;
-}
-
 /* Active order-progress segment on the charcoal ink pass: a calm travelling sheen. */
 .menu-step-active {
   position: relative;
@@ -251,7 +232,20 @@
   color: var(--shell-ink-soft);
 }
 
+/* Cart bar label swap ("+1 Croissant" then back to "View order"): a short rise. */
+.menu-added-in {
+  animation: menu-added-in 240ms var(--ease-out);
+}
+
+@keyframes menu-added-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .menu-added-in,
   .menu-stepper-in,
   .menu-step-active::after,
   .menu-live-dot,
