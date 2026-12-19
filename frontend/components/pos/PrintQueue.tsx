@@ -526,15 +526,15 @@ export function BrowserPrintSheet({
         )}
         <div className="px-5 pb-4 pt-3.5 print:hidden">
           {previewOnly ? (
-            <button type="button" onClick={onDone} className="btn-quiet w-full py-2.5 text-sm">
+            <button type="button" onClick={onDone} className="btn-quiet min-h-12 w-full py-3">
               {t("Tutup", "Close")}
             </button>
           ) : !asked ? (
             <div className="flex gap-2">
-              <button type="button" onClick={onDone} className="btn-quiet px-4 py-2.5 text-sm" disabled={busy}>
+              <button type="button" onClick={onDone} className="btn-quiet min-h-12 px-4 py-3" disabled={busy}>
                 {t("Tutup", "Close")}
               </button>
-              <button type="button" onClick={() => void openDialog()} disabled={!doc || busy} className="btn-accent flex-1 py-2.5 text-sm">
+              <button type="button" onClick={() => void openDialog()} disabled={!doc || busy} className="btn-accent min-h-12 flex-1 py-3">
                 {t("Buka dialog cetak", "Open print dialog")}
               </button>
             </div>
@@ -542,10 +542,10 @@ export function BrowserPrintSheet({
             <>
               <p className="text-[15px] font-semibold">{t("Apakah kertasnya keluar dengan benar?", "Did the paper print properly?")}</p>
               <div className="mt-2 flex gap-2">
-                <button type="button" onClick={() => answer(false)} disabled={busy} className="btn-quiet flex-1 py-2.5 text-sm">
+                <button type="button" onClick={() => answer(false)} disabled={busy} className="btn-quiet min-h-12 flex-1 py-3">
                   {t("Tidak keluar", "Did not print")}
                 </button>
-                <button type="button" onClick={() => answer(true)} disabled={busy} className="btn-accent flex-1 py-2.5 text-sm">
+                <button type="button" onClick={() => answer(true)} disabled={busy} className="btn-accent min-h-12 flex-1 py-3">
                   {t("Ya, sudah tercetak", "Yes, printed")}
                 </button>
               </div>

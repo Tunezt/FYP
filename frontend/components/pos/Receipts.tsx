@@ -519,7 +519,7 @@ export function ReceiptSheet({ receipt, onClose }: { receipt: Receipt; onClose: 
                   {l.name}
                   {l.size ? ` (${l.size})` : ""}
                 </p>
-                <div className="flex items-baseline justify-between gap-3 pl-3 tabular-nums">
+                <div className="flex items-baseline justify-between gap-3 pl-3">
                   <span className="min-w-0">
                     {formatQty(l.quantity, lang)} x @{formatRupiah(l.unit_price, lang).replace(/Rp\s*/g, "").trim()}
                   </span>
@@ -582,7 +582,7 @@ export function ReceiptSheet({ receipt, onClose }: { receipt: Receipt; onClose: 
               </div>
             )}
             <hr className="my-2 h-[5px] border-x-0 border-y border-solid border-black" />
-            <div className="flex items-baseline justify-between gap-3 text-[15px] font-bold tabular-nums">
+            <div className="flex items-baseline justify-between gap-3 text-[15px] font-bold">
               <span>TOTAL</span>
               <span className="shrink-0 whitespace-nowrap text-right">{formatRupiah(receipt.total, lang)}</span>
             </div>
@@ -604,7 +604,7 @@ export function ReceiptSheet({ receipt, onClose }: { receipt: Receipt; onClose: 
                 </div>
               ))}
             {(receipt.points_earned > 0 || receipt.points_redeemed > 0) && (
-              <p className="mt-2 text-center text-[11px] tabular-nums">
+              <p className="mt-2 text-center text-[11px]">
                 {receipt.points_redeemed > 0 ? `${t("Poin dipakai", "Points redeemed")}: ${receipt.points_redeemed}` : ""}
                 {receipt.points_redeemed > 0 && receipt.points_earned > 0 ? " · " : ""}
                 {receipt.points_earned > 0 ? `${t("Poin didapat", "Points earned")}: +${receipt.points_earned}` : ""}
@@ -618,7 +618,7 @@ export function ReceiptSheet({ receipt, onClose }: { receipt: Receipt; onClose: 
             )}
             {receipt.receipt_footer && <p className="mt-0.5 text-balance text-center">{receipt.receipt_footer}</p>}
             <p className="mt-1 text-center font-bold">{t("Terima kasih!", "Thank you!")}</p>
-            <p className="text-center text-[11px] tabular-nums">
+            <p className="text-center text-[11px]">
               Ref {receipt.number}
               {receipt.service_date ? ` · ${serviceDateLabel(receipt.service_date, lang)}` : ""}
             </p>
@@ -626,10 +626,10 @@ export function ReceiptSheet({ receipt, onClose }: { receipt: Receipt; onClose: 
         </div>
 
         <div className="flex gap-2 px-5 pb-3.5 pt-3 print:hidden">
-          <button type="button" onClick={onClose} className="btn-quiet flex-1 py-2.5 text-sm">
+          <button type="button" onClick={onClose} className="btn-quiet min-h-12 flex-1 py-3">
             {t("Tutup", "Close")}
           </button>
-          <button type="button" onClick={() => window.print()} className="btn-accent flex-1 py-2.5 text-sm">
+          <button type="button" onClick={() => window.print()} className="btn-accent min-h-12 flex-1 py-3">
             {t("Cetak", "Print")}
           </button>
         </div>
@@ -645,7 +645,7 @@ function SlipRow({ label, sub, value }: { label: string; sub?: string; value: st
         {label}
         {sub && <span className="block text-[10.5px] leading-snug text-neutral-600">{sub}</span>}
       </span>
-      <span className="shrink-0 whitespace-nowrap text-right tabular-nums">{value}</span>
+      <span className="shrink-0 whitespace-nowrap text-right">{value}</span>
     </div>
   );
 }
@@ -654,7 +654,7 @@ function Kv({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex items-baseline justify-between gap-3">
       <span className="shrink-0">{label}</span>
-      <span className="min-w-0 text-right tabular-nums">{value}</span>
+      <span className="min-w-0 text-right">{value}</span>
     </div>
   );
 }
