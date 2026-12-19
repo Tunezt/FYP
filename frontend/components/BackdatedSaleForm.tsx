@@ -18,10 +18,11 @@ import { DateRangePicker } from "@/components/DateRangePicker";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { FormHint, missingText } from "@/components/FormHint";
 import { formatRupiah } from "@/lib/format";
+import { todayIso } from "@/lib/photo";
 import { translateApiError, useLang } from "@/lib/i18n";
 import { ApiError } from "@/lib/api";
 import type { InventoryItem, OrderRow, StaffMember } from "@/lib/types";
-import { EmptyState, Sheet, Skeleton } from "@/components/ui";
+import { EmptyState, Plate, Sheet, Skeleton } from "@/components/ui";
 import { HelpTip } from "@/components/HelpTip";
 import { IconBox, IconClose, IconPlus } from "@/components/icons";
 
@@ -116,8 +117,8 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
   }
 
   return (
-    <section>
-      <div className="flex items-center justify-between gap-3">
+    <Plate className="p-5">
+      <div className="flex items-start justify-between gap-3">
         <h2 className="flex items-center gap-2 section-title">
           {t("Catat penjualan dari nota kertas", "Record sale from paper slip")}
           <HelpTip title={t("Kalau tablet mati", "When the tablet goes offline")}>
@@ -176,6 +177,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
                   variant="field"
                   since={when.slice(0, 10)}
                   until={when.slice(0, 10)}
+                  max={todayIso()}
                   onChange={(day) => day && setWhen(`${day}T${when.slice(11, 16)}`)}
                   className="w-full"
                 />
@@ -319,6 +321,6 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
           </div>
         )}
       </Sheet>
-    </section>
+    </Plate>
   );
 }
