@@ -27,13 +27,14 @@ from app.models import Business
 logger = logging.getLogger("ai.router")
 
 RECEIPT_CHECK_FAILED_REPLY = (
-    "Maaf, catatan nota belum bisa kucek sekarang: layanan AI-nya lagi sibuk.\n"
-    "Coba tanya lagi sebentar ya 🙏\n"
-    "_(I can't check your receipts right now, please try again in a minute.)_"
+    "⚠️ *Catatan nota belum bisa kucek sekarang*\n\n"
+    "Layanan AI sedang sibuk — data notamu aman. Coba tanya lagi sekitar *1 menit* lagi.\n"
+    "_Atau lihat catatan nota di dashboard: Keuangan › Nota terakhir._"
 )
 RECEIPT_CHECK_FAILED_REPLY_EN = (
-    "Sorry, I can't check your receipts right now: the AI service is busy.\n"
-    "Please try asking again in a minute."
+    "⚠️ *Can't check your receipts right now*\n\n"
+    "The AI service is busy — your receipt data is safe. Please try again in about *1 minute*.\n"
+    "_Or view saved receipts on the dashboard: Finances > Recent receipts._"
 )
 
 CLARIFY = types.FunctionDeclaration(
@@ -187,7 +188,7 @@ async def _answer(session: AsyncSession, business: Business, text: str, call) ->
     facts = await executor(session, business, dict(call.args or {}))
     if facts.get("receipt_check_failed"):
         # Deterministic: "no receipt found" here would be a silent false negative (fin-rag-judge).
-        en = getattr(business, "language_preference", "id") == "en"
+        en = resolve_reply_language(text, getattr(business, "language_preference", "id") or "id") == "en"
         return RoutedReply(intent="rag_unavailable", reply=RECEIPT_CHECK_FAILED_REPLY_EN if en else RECEIPT_CHECK_FAILED_REPLY)
     reply = await compose_reply(business, text, call.name, facts)
     # request_logs vocabulary: the RAG path is logged as 'rag' (per Section 6),
