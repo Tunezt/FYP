@@ -234,7 +234,7 @@ export default function AlertsPage() {
                           <button
                             onClick={() => acknowledge(alert.id)}
                             disabled={leaving.has(alert.id)}
-                            className="btn-quiet shrink-0 px-3 py-2 text-xs font-semibold"
+                            className="btn-quiet min-h-[44px] shrink-0 px-3.5 py-2 text-xs font-semibold xl:min-h-[34px] xl:px-3"
                             title={t("Tandai sudah dibaca", "Mark as resolved")}
                           >
                             <IconCheck className="h-4 w-4" /> {t("beres", "done")}
