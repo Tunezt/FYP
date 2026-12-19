@@ -186,9 +186,9 @@ export function MenuCartSheet({
         onClick={handlePrimaryClick}
         disabled={busy || quoting || !quote}
         aria-disabled={needsTable || undefined}
-        className={`btn-accent menu-press mt-3 min-h-[3.25rem] w-full text-[15.5px] ${
-          needsTable && !busy && quote ? "!opacity-55" : ""
-        }`}
+        className={`${
+          needsTable && !busy && quote ? "menu-cta-pending font-semibold" : "btn-accent"
+        } menu-press mt-3 min-h-[3.25rem] w-full px-5 py-3 text-[15.5px]`}
       >
         {busy ? (
           <>
@@ -266,11 +266,11 @@ export function MenuCartSheet({
                   ? t("Tambah catatan", "Add note")
                   : t("Ubah", "Edit");
               return (
-                <li key={l.uid} className="hairline-b flex items-start gap-3 py-2.5">
+                <li key={l.uid} className="hairline-b flex items-start gap-3 py-2">
                   <button
                     type="button"
                     onClick={() => onEditLine(l)}
-                    className="min-w-0 flex-1 text-left"
+                    className="flex min-h-[3rem] min-w-0 flex-1 flex-col justify-center py-1 text-left"
                   >
                     <p className="text-[15.5px] font-semibold leading-snug text-[color:var(--ink)]">
                       {displayName(l.item, l.variant)}
@@ -296,11 +296,11 @@ export function MenuCartSheet({
                       </span>
                     </p>
                   </button>
-                  <div className="flex shrink-0 flex-col items-end gap-2">
+                  <div className="flex shrink-0 flex-col items-end gap-2 pt-0.5">
                     <p className="text-[15px] font-semibold tabular-nums text-[color:var(--ink)]">
                       {formatRupiah(unit * l.qty)}
                     </p>
-                    <div className="surface-inset flex h-11 items-center rounded-full ring-1 ring-inset ring-[color:var(--border)]">
+                    <div className="surface-inset flex h-12 items-center overflow-hidden rounded-full ring-1 ring-inset ring-[color:var(--border)]">
                       <button
                         type="button"
                         onClick={() => onChangeQty(l.uid, -1)}
@@ -309,15 +309,20 @@ export function MenuCartSheet({
                             ? t(`Kurangi ${l.item.name} (hapus)`, `Decrease ${l.item.name} (remove)`)
                             : t(`Kurangi ${l.item.name}`, `Decrease ${l.item.name}`)
                         }
-                        className="menu-press flex h-11 w-11 items-center justify-center rounded-full text-[color:var(--ink)] hover:bg-[color:var(--surface)]"
+                        className="menu-stepper-btn menu-press flex h-12 w-12 items-center justify-center rounded-full text-[color:var(--ink)]"
                       >
-                        {l.qty === 1 ? (
-                          <IconTrash className="h-4 w-4 text-[color:var(--ink-soft)]" />
-                        ) : (
-                          <IconMinus className="h-4 w-4" />
-                        )}
+                        <span
+                          aria-hidden
+                          className="menu-stepper-disc flex h-10 w-10 items-center justify-center rounded-full"
+                        >
+                          {l.qty === 1 ? (
+                            <IconTrash className="h-4 w-4 text-[color:var(--ink-soft)]" />
+                          ) : (
+                            <IconMinus className="h-4 w-4" />
+                          )}
+                        </span>
                       </button>
-                      <span className="min-w-[1.5rem] text-center text-[14px] font-semibold tabular-nums text-[color:var(--ink)]">
+                      <span className="min-w-[1.5rem] text-center text-[14.5px] font-semibold tabular-nums text-[color:var(--ink)]">
                         {l.qty}
                       </span>
                       <button
@@ -325,9 +330,14 @@ export function MenuCartSheet({
                         onClick={() => onChangeQty(l.uid, 1)}
                         disabled={l.qty >= 99}
                         aria-label={t(`Tambah ${l.item.name}`, `Increase ${l.item.name}`)}
-                        className="menu-press flex h-11 w-11 items-center justify-center rounded-full text-[color:var(--ink)] hover:bg-[color:var(--surface)] disabled:opacity-30"
+                        className="menu-stepper-btn menu-press flex h-12 w-12 items-center justify-center rounded-full text-[color:var(--ink)] disabled:cursor-not-allowed disabled:opacity-30"
                       >
-                        <IconPlus className="h-4 w-4" />
+                        <span
+                          aria-hidden
+                          className="menu-stepper-disc flex h-10 w-10 items-center justify-center rounded-full"
+                        >
+                          <IconPlus className="h-4 w-4" />
+                        </span>
                       </button>
                     </div>
                   </div>
@@ -363,7 +373,7 @@ export function MenuCartSheet({
                       onClick={() => onOrderType(kind)}
                       aria-pressed={orderType === kind}
                       data-slide-active={orderType === kind}
-                      className="segmented-item min-h-[2.75rem]"
+                      className="segmented-item min-h-[3rem]"
                     >
                       {label}
                     </button>

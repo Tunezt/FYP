@@ -568,7 +568,7 @@ export default function MenuPage() {
             type="button"
             onClick={() => setNotice(null)}
             aria-label={t("Tutup pemberitahuan", "Dismiss notice")}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-[color:var(--row-hover)] active:bg-[color:var(--row-press)]"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-[color:var(--row-hover)] active:bg-[color:var(--row-press)]"
           >
             <IconClose className="h-4 w-4" />
           </button>
@@ -743,7 +743,7 @@ export default function MenuPage() {
                         <div
                           role="group"
                           aria-label={t(`Jumlah ${item.name}`, `${item.name} quantity`)}
-                          className="menu-stepper-in flex h-11 shrink-0 items-center rounded-full bg-[color:var(--surface-inset)] ring-1 ring-inset ring-[color:var(--border)]"
+                          className="menu-stepper-in flex h-11 shrink-0 items-center overflow-hidden rounded-full bg-[color:var(--surface-inset)] ring-1 ring-inset ring-[color:var(--border)]"
                         >
                           <button
                             type="button"
@@ -753,13 +753,18 @@ export default function MenuPage() {
                                 ? t(`Kurangi ${item.name} (hapus)`, `Decrease ${item.name} (remove)`)
                                 : t(`Kurangi ${item.name}`, `Decrease ${item.name}`)
                             }
-                            className="menu-press flex h-11 w-11 items-center justify-center rounded-full text-[color:var(--ink)] hover:bg-[color:var(--surface)]"
+                            className="menu-stepper-btn menu-press flex h-11 w-11 items-center justify-center rounded-full text-[color:var(--ink)]"
                           >
-                            {singleLine.qty === 1 ? (
-                              <IconTrash className="h-4 w-4 text-[color:var(--ink-soft)]" />
-                            ) : (
-                              <IconMinus className="h-4 w-4" />
-                            )}
+                            <span
+                              aria-hidden
+                              className="menu-stepper-disc flex h-9 w-9 items-center justify-center rounded-full"
+                            >
+                              {singleLine.qty === 1 ? (
+                                <IconTrash className="h-4 w-4 text-[color:var(--ink-soft)]" />
+                              ) : (
+                                <IconMinus className="h-4 w-4" />
+                              )}
+                            </span>
                           </button>
                           <span className="min-w-[1.5rem] text-center text-[14px] font-semibold tabular-nums text-[color:var(--ink)]">
                             {singleLine.qty}
