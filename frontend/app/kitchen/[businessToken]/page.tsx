@@ -5,7 +5,7 @@ import { useParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import type { PosBusiness, StaffLite } from "@/components/pos/StaffDoor";
 import { KitchenBootError, KitchenLoading, KitchenPinPad, KitchenStaffPicker } from "./KitchenDoor";
-import { IconAlert, IconCheck, IconChevronRight, IconLock, IconPlugOff } from "@/components/icons";
+import { IconAlert, IconChevronRight, IconLock, IconPlugOff } from "@/components/icons";
 import { SlideIndicator } from "@/components/motion";
 import { BrandMark } from "@/components/ui";
 import { formatQty } from "@/lib/format";
@@ -751,24 +751,16 @@ function Board({
             {tickets.length === 0 && board.cancellations.length === 0 ? (
               <div className="flex flex-1 items-center justify-center px-4 py-8">
                 <div className="w-full max-w-[30rem] text-center">
-                  <span className={`${styles.emptyDisc} ${stale ? styles.emptyDiscWarn : ""}`}>
-                    {stale ? <IconPlugOff className="h-8 w-8" /> : <IconCheck className="h-8 w-8" />}
-                  </span>
-                  <h1 className="display-voice mt-5 text-[1.875rem] font-semibold leading-tight tracking-[-0.025em] xl:text-[2.125rem]">
-                    {t("Antrean kosong", "Queue is empty")}
-                  </h1>
-                  <p className="ink-soft mt-2 text-balance text-base leading-relaxed">
-                    {t(
-                      "Pesanan yang sudah dibayar muncul di sini otomatis, yang terlama di atas.",
-                      "Paid orders appear here automatically, oldest first."
-                    )}
-                  </p>
+                  {/* Live status leads (it is the point of an idle kitchen screen), then the quiet title. */}
                   {stale ? (
                     <p className={`${styles.emptyMetaPill} ${styles.emptyMetaPillWarn}`} role="status">
-                      {t(
-                        "Koneksi terputus — pesanan baru mungkin belum tampil",
-                        "Connection lost — newer orders may not be shown yet"
-                      )}
+                      <IconPlugOff className="h-4 w-4 shrink-0" />
+                      <span>
+                        {t(
+                          "Koneksi terputus — pesanan baru mungkin belum tampil",
+                          "Connection lost — newer orders may not be shown yet"
+                        )}
+                      </span>
                     </p>
                   ) : (
                     <p className={`${styles.emptyMetaPill} ${soundOn ? "" : styles.emptyMetaPillWarn}`} role="status">
@@ -780,6 +772,15 @@ function Board({
                       </span>
                     </p>
                   )}
+                  <h1 className="display-voice mt-4 text-[2.25rem] font-normal leading-tight tracking-[-0.02em] xl:text-[2.625rem]">
+                    {t("Antrean kosong", "Queue is empty")}
+                  </h1>
+                  <p className="ink-soft mt-2 text-balance text-base leading-relaxed">
+                    {t(
+                      "Pesanan yang sudah dibayar muncul di sini otomatis, yang terlama di atas.",
+                      "Paid orders appear here automatically, oldest first."
+                    )}
+                  </p>
                   {board.history.length > 0 ? (() => {
                     const last = board.history[0];
                     const lastHead = orderHeading(last, lang);
@@ -787,7 +788,7 @@ function Board({
                       <button type="button" onClick={() => setTab("history")} className={styles.lastRecallBtn}>
                         <div className="min-w-0 flex-1">
                           <p className="flex items-center gap-2 text-[15px] font-semibold tabular-nums">
-                            <span className="truncate font-bold">{lastHead.main}</span>
+                            <span className={`${styles.brandNum} truncate font-bold`}>{lastHead.main}</span>
                             <span className="ink-faint shrink-0 text-xs font-medium">
                               {t("Terakhir diserahkan", "Last handed over")}
                             </span>

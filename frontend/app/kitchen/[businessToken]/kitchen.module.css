@@ -1378,27 +1378,8 @@
   opacity: 0.72;
 }
 
-.emptyDisc {
-  width: 4rem;
-  height: 4rem;
-  border-radius: 999px;
-  margin-inline: auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--good-bg);
-  color: var(--good);
-  border: 1px solid color-mix(in srgb, var(--good) 28%, transparent);
-}
-
-.emptyDiscWarn {
-  background: var(--warn-bg);
-  color: var(--warn);
-  border-color: color-mix(in srgb, var(--warn) 32%, transparent);
-}
-
 .emptyMetaPill {
-  margin-top: 1.125rem;
+  margin-top: 0;
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
