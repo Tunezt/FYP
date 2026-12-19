@@ -97,6 +97,7 @@ export function AllDayRail({
             {items.map((item) => {
               const active = selectedKey === item.key;
               const multi = item.totalQty > 1;
+              const fullName = item.size ? `${item.name} · ${item.size}` : item.name;
               return (
                 <button
                   key={item.key}
@@ -106,8 +107,8 @@ export function AllDayRail({
                   className={`${styles.allDayChip} ${active ? styles.allDayChipActive : ""}`}
                   title={
                     item.hasNotes
-                      ? t("Ada catatan atau pilihan khusus di tiket — ketuk untuk sorot", "Includes modifiers or notes on tickets — tap to highlight")
-                      : t("Ketuk untuk sorot tiket dengan item ini", "Tap to highlight tickets with this item")
+                      ? `${fullName} — ${t("ada catatan atau pilihan khusus di tiket; ketuk untuk sorot", "includes modifiers or notes on tickets; tap to highlight")}`
+                      : `${fullName} — ${t("ketuk untuk sorot tiket", "tap to highlight tickets")}`
                   }
                 >
                   <span
@@ -117,7 +118,7 @@ export function AllDayRail({
                   >
                     {formatQty(item.totalQty, lang)}×
                   </span>
-                  <span className="whitespace-nowrap text-[14px] font-semibold tracking-[-0.01em]">
+                  <span className="min-w-0 truncate text-[14px] font-semibold tracking-[-0.01em]">
                     {item.name}
                     {item.size ? (
                       <span className={active ? "font-normal opacity-80" : "ink-soft font-medium"}>

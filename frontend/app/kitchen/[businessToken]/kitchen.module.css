@@ -231,7 +231,7 @@
 }
 
 .shellBar {
-  height: 3.5rem;
+  height: 4rem;
   flex-shrink: 0;
   position: sticky;
   top: 0;
@@ -265,8 +265,8 @@
   align-items: center;
   justify-content: center;
   gap: 0.45rem;
-  min-height: 2.25rem;
-  padding-inline: 0.9rem;
+  min-height: 2.75rem;
+  padding-inline: 0.8rem;
   border-radius: 999px;
   font-size: 0.875rem;
   font-weight: 600;
@@ -350,8 +350,19 @@
 }
 
 .shellIconBtnMuted {
-  color: var(--shell-ink-soft);
-  background: color-mix(in srgb, var(--shell-active) 55%, transparent);
+  width: auto;
+  gap: 0.4rem;
+  padding-inline: 0.8rem;
+  color: var(--shell-ink);
+  background: color-mix(in srgb, var(--warn) 48%, var(--shell-bg));
+  border-color: color-mix(in srgb, var(--warn) 74%, var(--shell-ink));
+  font-size: 0.8125rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.shellIconBtnMuted:hover {
+  background: color-mix(in srgb, var(--warn) 62%, var(--shell-bg));
 }
 
 .statusPill {
@@ -420,7 +431,7 @@
 /* ── All-Day Prep Strip ────────────────────────────────────────────────────── */
 
 .allDayRail {
-  height: 2.625rem;
+  height: 3.375rem;
   flex-shrink: 0;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
@@ -451,8 +462,10 @@
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
-  height: 2.125rem;
-  padding: 0 0.65rem 0 0.25rem;
+  min-height: 2.75rem;
+  height: 2.75rem;
+  max-width: 16.5rem;
+  padding: 0 0.75rem 0 0.35rem;
   border-radius: 999px;
   background: var(--surface-inset);
   color: var(--ink);
@@ -464,6 +477,12 @@
     border-color 130ms ease-out,
     color 130ms ease-out,
     transform 80ms var(--ease-out);
+}
+
+@media (min-width: 1280px) {
+  .allDayChip {
+    max-width: 19rem;
+  }
 }
 
 .allDayChip:hover {
@@ -488,15 +507,16 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 1.625rem;
-  height: 1.625rem;
-  padding-inline: 0.35rem;
+  min-width: 1.875rem;
+  height: 1.875rem;
+  padding-inline: 0.4rem;
   border-radius: 999px;
   background: var(--surface);
   color: var(--ink);
   border: 1px solid var(--border);
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
   font-weight: 600;
+  flex-shrink: 0;
 }
 
 .allDayQtyMulti {
@@ -526,14 +546,16 @@
 .railClear {
   display: inline-flex;
   align-items: center;
-  gap: 0.3rem;
-  height: 2rem;
-  padding-inline: 0.65rem;
+  justify-content: center;
+  gap: 0.35rem;
+  min-height: 2.75rem;
+  height: 2.75rem;
+  padding-inline: 0.85rem;
   border-radius: 999px;
   background: var(--fill);
   color: var(--ink);
   border: 1px solid var(--border);
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
   font-weight: 600;
   flex-shrink: 0;
   cursor: pointer;
@@ -1286,6 +1308,10 @@
   border-radius: 999px;
   background: var(--good);
   flex-shrink: 0;
+}
+
+.emptyLiveDotWarn {
+  background: var(--warn);
 }
 
 .lastRecallBtn {

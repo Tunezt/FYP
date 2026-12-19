@@ -409,8 +409,8 @@ function Board({
   return (
     <main className={styles.boardShell}>
       <header className={styles.shellBar}>
-        <div className="mx-auto flex h-full max-w-[1720px] items-center gap-3 px-3 sm:px-4 xl:gap-5 xl:px-5">
-          <div className="flex min-w-0 items-center gap-2.5 xl:gap-3">
+        <div className="mx-auto flex h-full max-w-[1720px] items-center gap-2.5 px-3 sm:px-4 xl:gap-5 xl:px-5">
+          <div className="flex min-w-0 items-center gap-2 xl:gap-3">
             {businessName ? (
               <BrandMark
                 name={businessName}
@@ -418,13 +418,13 @@ function Board({
                 size="sm"
                 className={
                   isPoernama
-                    ? "!w-[104px] shrink-0 text-[color:var(--shell-ink)] xl:!w-[122px]"
-                    : "max-w-[9.5rem] shrink-0 !text-[1.0625rem] text-[color:var(--shell-ink)] xl:max-w-[12rem] xl:!text-[1.2rem]"
+                    ? "!w-[98px] shrink-0 text-[color:var(--shell-ink)] xl:!w-[122px]"
+                    : "max-w-[9rem] shrink-0 !text-[1.0625rem] text-[color:var(--shell-ink)] xl:max-w-[12rem] xl:!text-[1.2rem]"
                 }
               />
             ) : null}
             <span className={styles.shellDivider} aria-hidden />
-            <p className="max-w-[9.5rem] truncate text-[14px] text-[color:var(--shell-ink-soft)] xl:max-w-[14rem] xl:text-[15px]">
+            <p className="min-w-0 max-w-[9.5rem] truncate text-[14px] text-[color:var(--shell-ink-soft)] xl:max-w-[14rem] xl:text-[15px]">
               {t("Dapur", "Kitchen")} · <span className="font-semibold text-[color:var(--shell-ink)]">{staffName}</span>
             </p>
           </div>
@@ -479,11 +479,18 @@ function Board({
               type="button"
               onClick={toggleSound}
               aria-pressed={soundOn}
-              aria-label={soundOn ? t("Suara pesanan aktif — ketuk untuk bisukan", "Order chime on — tap to mute") : t("Suara pesanan bisu — ketuk untuk aktifkan", "Order chime muted — tap to enable")}
-              title={soundOn ? t("Suara aktif", "Chime on") : t("Suara bisu", "Chime muted")}
+              aria-label={soundOn ? t("Suara pesanan aktif — ketuk untuk bisukan", "Order chime on — tap to mute") : t("Suara mati — ketuk untuk aktifkan suara pesanan", "Sound off — tap to enable order chime")}
+              title={soundOn ? t("Suara aktif", "Chime on") : t("Suara mati — ketuk untuk aktifkan", "Sound off — tap to enable")}
               className={`${styles.shellIconBtn} ${soundOn ? "" : styles.shellIconBtnMuted}`}
             >
-              {soundOn ? <IconVolumeOn className="h-[19px] w-[19px]" /> : <IconVolumeOff className="h-[19px] w-[19px]" />}
+              {soundOn ? (
+                <IconVolumeOn className="h-[19px] w-[19px] shrink-0" />
+              ) : (
+                <>
+                  <IconVolumeOff className="h-[18px] w-[18px] shrink-0" />
+                  <span>{t("Suara mati", "Sound off")}</span>
+                </>
+              )}
             </button>
             <p
               className={`${styles.statusPill} ${stale ? styles.statusPillStale : ""}`}
@@ -668,12 +675,12 @@ function Board({
                       )}
                     </p>
                   ) : (
-                    <p className={styles.emptyMetaPill} role="status">
-                      <span className={styles.emptyLiveDot} aria-hidden />
+                    <p className={`${styles.emptyMetaPill} ${soundOn ? "" : styles.emptyMetaPillWarn}`} role="status">
+                      <span className={`${styles.emptyLiveDot} ${soundOn ? "" : styles.emptyLiveDotWarn}`} aria-hidden />
                       <span>
                         {t("Siap menerima pesanan", "Listening for paid orders")}
                         {" · "}
-                        {soundOn ? t("Suara aktif", "Chime on") : t("Suara bisu", "Chime muted")}
+                        {soundOn ? t("Suara aktif", "Chime on") : t("Suara mati", "Sound off")}
                       </span>
                     </p>
                   )}
