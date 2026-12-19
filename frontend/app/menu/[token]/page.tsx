@@ -6,9 +6,10 @@ import { useParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { formatRupiah } from "@/lib/format";
 import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
-import { Figure } from "@/components/motion";
+import { Figure, MoonSpinner } from "@/components/motion";
 import { ProductPicker } from "@/components/ProductPicker";
-import { IconCheck, IconClose, IconNote, IconSearch } from "@/components/icons";
+import { BrandMark, EmptyState, Skeleton } from "@/components/ui";
+import { IconCatCoffee, IconCheck, IconClose, IconNote, IconPlugOff, IconRefresh, IconSearch } from "@/components/icons";
 import {
   displayName,
   freshSelection,
@@ -112,7 +113,8 @@ export default function MenuPage() {
   const CART_KEY = `wp_menu_cart:${suffix}`;
 
   const [menu, setMenu] = useState<Menu | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<{ kind: "network" | "api"; message: string } | null>(null);
+  const [retrying, setRetrying] = useState(false);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [search, setSearch] = useState("");
   const [picker, setPicker] = useState<{ item: MenuItem; editUid: string | null; initial: Selection } | null>(null);
@@ -133,6 +135,7 @@ export default function MenuPage() {
   const submitRef = useRef<string | null>(null);
 
   const loadMenu = useCallback(async () => {
+    setRetrying(true);
     try {
       const m = await api<Menu>(`/menu/${token}`);
       syncLang(m.language_preference);
@@ -142,14 +145,20 @@ export default function MenuPage() {
       setLoadError(null);
       return m;
     } catch (e: unknown) {
-      setLoadError(
-        e instanceof ApiError
-          ? e.detail
-          : getActiveLang() === "en"
-            ? "Could not load menu — check your signal and try again."
-            : "Menu belum bisa dimuat — periksa sinyal, lalu coba lagi."
-      );
+      if (e instanceof ApiError) {
+        setLoadError({ kind: "api", message: e.detail });
+      } else {
+        setLoadError({
+          kind: "network",
+          message:
+            getActiveLang() === "en"
+              ? "Check your phone signal and try reloading, or order directly at the counter."
+              : "Periksa sinyal HP kamu lalu coba lagi, atau pesan langsung ke kasir.",
+        });
+      }
       return null;
+    } finally {
+      setRetrying(false);
     }
   }, [token, syncLang]);
   useEffect(() => {
@@ -379,13 +388,41 @@ export default function MenuPage() {
   }
 
   if (loadError && !menu) {
+    const isNet = loadError.kind === "network";
     return (
-      <main className="mx-auto flex min-h-[100dvh] max-w-md items-center justify-center px-6 text-center">
-        <div>
-          <p className="text-lg font-semibold">{t("Menu belum bisa dibuka", "Menu unavailable")}</p>
-          <p className="ink-soft mt-1 text-sm">{loadError}</p>
-          <button onClick={() => void loadMenu()} className="btn-accent mt-5 px-6 py-3">
-            {t("Coba lagi", "Try again")}
+      <main className="mx-auto flex min-h-[100dvh] max-w-md flex-col items-center justify-center px-5 py-10">
+        <div className="mb-6 flex justify-center">
+          <BrandMark size="sm" showWordmark={!isEn} name={isEn ? "Table Menu" : "Poernama"} className="!w-[136px]" />
+        </div>
+        <div className="glass-card w-full px-6 py-8 text-center" role="alert">
+          <span
+            className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl"
+            style={{ background: "var(--bad-bg)", color: "var(--bad)" }}
+            aria-hidden
+          >
+            <IconPlugOff className="h-6 w-6" />
+          </span>
+          <h1 className="mt-4 text-[1.25rem] font-semibold tracking-[-0.015em]">
+            {isNet
+              ? t("Sambungan terputus", "Connection lost")
+              : t("Menu belum bisa dibuka", "Menu unavailable")}
+          </h1>
+          <p className="ink-soft mx-auto mt-2 max-w-xs text-sm leading-relaxed">{loadError.message}</p>
+          <button
+            type="button"
+            onClick={() => void loadMenu()}
+            disabled={retrying}
+            className="btn-accent mt-6 w-full py-3.5"
+          >
+            {retrying ? (
+              <>
+                <MoonSpinner /> {t("Memuat ulang…", "Retrying…")}
+              </>
+            ) : (
+              <>
+                <IconRefresh className="h-4 w-4" /> {t("Coba lagi", "Try again")}
+              </>
+            )}
           </button>
         </div>
       </main>
@@ -413,7 +450,11 @@ export default function MenuPage() {
         ) : (
           <p className="ink-soft text-[13px] font-medium">{t("Pesan dari meja · bayar di kasir", "Order from your table · pay at the counter")}</p>
         )}
-        <h1 className="mt-0.5 text-[26px] font-semibold tracking-[-0.025em]">{menu?.business_name ?? " "}</h1>
+        {menu ? (
+          <h1 className="mt-0.5 text-[26px] font-semibold tracking-[-0.025em]">{menu.business_name}</h1>
+        ) : (
+          <Skeleton className="mt-1.5 h-8 w-44 rounded-xl" />
+        )}
       </header>
       <div className="sticky-bar sticky top-0 z-10 -mx-4 px-4 py-2">
         <label className="relative block">
@@ -447,17 +488,56 @@ export default function MenuPage() {
       )}
 
       {menu === null ? (
-        <ul className="mt-3 space-y-2" aria-busy>
-          {Array.from({ length: 6 }).map((_, i) => (
-            <li key={i} className="glass-card h-[4.5rem] animate-pulse" />
-          ))}
-        </ul>
+        <div className="mt-2 space-y-4" aria-busy="true">
+          <div className="flex gap-2 overflow-hidden">
+            {["w-16", "w-24", "w-20", "w-24"].map((w, i) => (
+              <Skeleton key={i} className={`h-10 shrink-0 rounded-full ${w}`} />
+            ))}
+          </div>
+          <Skeleton className="h-3 w-20 rounded" />
+          <ul className="space-y-2.5">
+            {["w-36", "w-28", "w-40", "w-32", "w-36"].map((w, i) => (
+              <li key={i} className="glass-card flex items-center gap-3.5 px-4 py-3.5">
+                <Skeleton className="h-12 w-12 shrink-0 rounded-2xl" />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <Skeleton className={`h-4 max-w-full rounded-lg ${w}`} />
+                  <Skeleton className="h-3.5 w-20 rounded-lg" />
+                </div>
+                <Skeleton className="h-9 w-9 shrink-0 rounded-full" />
+              </li>
+            ))}
+          </ul>
+        </div>
       ) : items.length === 0 ? (
-        <p className="ink-soft mt-10 text-center text-sm">
-          {q
-            ? t(`Tidak ada menu "${search}".`, `No items matching "${search}".`)
-            : t("Menu belum diisi. Tanya kasir ya.", "No menu items yet. Please ask at the counter.")}
-        </p>
+        <div className="glass-card mt-5">
+          <EmptyState
+            icon={q ? <IconSearch className="h-5 w-5" /> : <IconCatCoffee className="h-5 w-5" />}
+            title={
+              q
+                ? t("Menu tidak ditemukan", "No matching items")
+                : t("Menu sedang disiapkan", "Menu is being prepared")
+            }
+            action={
+              q ? (
+                <button type="button" onClick={() => setSearch("")} className="btn-quiet px-5 py-2.5 text-sm">
+                  {t("Hapus pencarian", "Clear search")}
+                </button>
+              ) : (
+                <button type="button" onClick={() => void loadMenu()} disabled={retrying} className="btn-quiet px-5 py-2.5 text-sm">
+                  <IconRefresh className="h-4 w-4" />
+                  {t("Muat ulang menu", "Reload menu")}
+                </button>
+              )
+            }
+          >
+            {q
+              ? t(`Tidak ada menu yang cocok dengan "${search}". Coba kata kunci lain.`, `No items match "${search}". Try another keyword.`)
+              : t(
+                  "Daftar menu untuk kode QR ini belum terisi. Kamu tetap bisa memesan langsung ke kasir.",
+                  "This QR menu has no items listed yet. You can still order directly at the counter."
+                )}
+          </EmptyState>
+        </div>
       ) : (
         sections.map((sec, si) => (
         <section

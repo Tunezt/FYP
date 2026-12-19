@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { formatQty, formatRupiah } from "@/lib/format";
@@ -8,9 +8,10 @@ import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
 import { orderHeading, paymentLabel, serviceDateLabel, taxLineLabel } from "@/lib/pos";
 import { orderTypeLabel, type OrderType } from "@/lib/types";
 import type { Receipt } from "@/components/pos/Receipts";
+import { BrandMark, Skeleton } from "@/components/ui";
 import { Wordmark } from "@/components/Wordmark";
 import { MoonSpinner } from "@/components/motion";
-import { IconAlert, IconCheck, IconUpload } from "@/components/icons";
+import { IconCheck, IconPlugOff, IconReceipt, IconRefresh, IconUpload } from "@/components/icons";
 
 /** The receipt a customer opens by scanning the QR the till showed (till-5b,
  *  decision 4). No login: the unguessable code in the address is the key. The
@@ -19,7 +20,8 @@ export default function ReceiptPage() {
   const { lang, isEn, syncLang, t } = useLang();
   const { code } = useParams<{ code: string }>();
   const [receipt, setReceipt] = useState<Receipt | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ kind: "not_found" | "network"; message: string } | null>(null);
+  const [retrying, setRetrying] = useState(false);
   const [shared, setShared] = useState<"copied" | null>(null);
 
   /** Keep the receipt: the phone's own share sheet (WhatsApp, saved notes,
@@ -42,46 +44,112 @@ export default function ReceiptPage() {
     } catch {}
   }
 
-  useEffect(() => {
-    api<Receipt>(`/public/struk/${encodeURIComponent(code)}`)
-      .then((data) => {
-        syncLang(data.language_preference);
-        const en = normalizeLang(data.language_preference) === "en";
-        document.title = en ? `${data.business_name} Receipt` : `Struk ${data.business_name}`;
-        setReceipt(data);
-      })
-      .catch((e: unknown) =>
-        setError(
-          e instanceof ApiError
-            ? e.detail
-            : getActiveLang() === "en"
-              ? "Could not load receipt — check your connection and reload."
-              : "Struk belum bisa dimuat — periksa koneksi, lalu muat ulang."
-        )
-      );
+  const loadReceipt = useCallback(async () => {
+    setRetrying(true);
+    try {
+      const data = await api<Receipt>(`/public/struk/${encodeURIComponent(code)}`);
+      syncLang(data.language_preference);
+      const en = normalizeLang(data.language_preference) === "en";
+      document.title = en ? `${data.business_name} Receipt` : `Struk ${data.business_name}`;
+      setReceipt(data);
+      setError(null);
+    } catch (e: unknown) {
+      if (e instanceof ApiError) {
+        setError({ kind: e.status === 404 ? "not_found" : "network", message: e.detail });
+      } else {
+        setError({
+          kind: "network",
+          message:
+            getActiveLang() === "en"
+              ? "Check your phone signal and try loading the receipt again."
+              : "Periksa sinyal HP kamu, lalu coba muat ulang struk ini.",
+        });
+      }
+    } finally {
+      setRetrying(false);
+    }
   }, [code, syncLang]);
 
+  useEffect(() => {
+    void loadReceipt();
+  }, [loadReceipt]);
+
   if (error) {
+    const isNotFound = error.kind === "not_found";
     return (
-      <main className="flex min-h-screen items-center justify-center px-4">
-        <div className="glass-card max-w-sm px-6 py-8 text-center">
+      <main className="flex min-h-screen flex-col items-center justify-center px-5 py-10">
+        <div className="mb-6 flex justify-center">
+          <BrandMark size="sm" showWordmark={!isEn} name={isEn ? "Digital Receipt" : "Poernama"} className="!w-[136px]" />
+        </div>
+        <div className="glass-card w-full max-w-sm px-6 py-8 text-center" role="alert">
           <span
-            className="surface-inset ink-faint mx-auto flex h-11 w-11 items-center justify-center rounded-2xl"
-            style={{ boxShadow: "inset 0 0 0 1px var(--hairline)" }}
+            className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl"
+            style={
+              isNotFound
+                ? { background: "var(--surface-inset)", color: "var(--ink-soft)", boxShadow: "inset 0 0 0 1px var(--hairline)" }
+                : { background: "var(--bad-bg)", color: "var(--bad)" }
+            }
             aria-hidden
           >
-            <IconAlert className="h-5 w-5" />
+            {isNotFound ? <IconReceipt className="h-6 w-6" /> : <IconPlugOff className="h-6 w-6" />}
           </span>
-          <p className="mt-3 text-lg font-semibold">{t("Struk tidak bisa dibuka", "Receipt unavailable")}</p>
-          <p className="ink-soft mt-1 text-sm">{error}</p>
+          <h1 className="mt-4 text-[1.25rem] font-semibold tracking-[-0.015em]">
+            {isNotFound
+              ? t("Struk tidak ditemukan", "Receipt not found")
+              : t("Struk belum bisa dimuat", "Receipt unavailable")}
+          </h1>
+          <p className="ink-soft mx-auto mt-2 max-w-xs text-sm leading-relaxed">{error.message}</p>
+          <button
+            type="button"
+            onClick={() => void loadReceipt()}
+            disabled={retrying}
+            className={`${isNotFound ? "btn-quiet" : "btn-accent"} mt-6 w-full py-3.5`}
+          >
+            {retrying ? (
+              <>
+                <MoonSpinner /> {t("Memuat ulang…", "Reloading…")}
+              </>
+            ) : (
+              <>
+                <IconRefresh className="h-4 w-4" /> {t("Coba lagi", "Try again")}
+              </>
+            )}
+          </button>
         </div>
       </main>
     );
   }
   if (!receipt) {
     return (
-      <main className="flex min-h-screen items-center justify-center px-4">
-        <p className="ink-soft flex items-center gap-2 text-sm" role="status">
+      <main className="flex min-h-screen flex-col items-center justify-center px-4 py-8">
+        <div className="receipt-shadow w-full max-w-sm" aria-busy="true">
+          <div className="receipt-paper px-5 pb-10 pt-7">
+            <div className="flex flex-col items-center space-y-2">
+              <Skeleton className="h-6 w-36 rounded-lg" />
+              <Skeleton className="h-3 w-44 rounded" />
+            </div>
+            <div className="hairline-t mt-6 flex items-center justify-between pt-4">
+              <Skeleton className="h-3.5 w-24 rounded" />
+              <Skeleton className="h-3.5 w-20 rounded" />
+            </div>
+            <div className="mt-5 space-y-3.5">
+              {["w-36", "w-28", "w-32"].map((w, i) => (
+                <div key={i} className="flex items-center justify-between gap-3">
+                  <div className="space-y-1.5">
+                    <Skeleton className={`h-3.5 rounded ${w}`} />
+                    <Skeleton className="h-2.5 w-20 rounded" />
+                  </div>
+                  <Skeleton className="h-3.5 w-16 rounded" />
+                </div>
+              ))}
+            </div>
+            <div className="hairline-t mt-6 flex items-center justify-between pt-4">
+              <Skeleton className="h-4 w-16 rounded" />
+              <Skeleton className="h-5 w-24 rounded-lg" />
+            </div>
+          </div>
+        </div>
+        <p className="ink-soft mt-6 flex items-center gap-2 text-sm" role="status">
           <MoonSpinner /> {t("Membuka struk…", "Opening receipt…")}
         </p>
       </main>
