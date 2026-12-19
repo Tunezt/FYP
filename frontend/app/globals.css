@@ -668,7 +668,10 @@ table {
 
   .btn-accent:disabled {
     @apply cursor-not-allowed;
-    opacity: 0.32;
+    background: var(--fill);
+    color: var(--ink-faint);
+    box-shadow: none;
+    opacity: 1;
     transform: none;
   }
 
@@ -1032,7 +1035,7 @@ table {
   /* ── Floating layer ──────────────────────────────────────────────────── */
   .popover-panel {
     @apply fixed z-[60] max-h-72 overflow-auto rounded-2xl p-1.5;
-    background: var(--surface-float);
+    background: color-mix(in srgb, var(--surface) 97%, transparent);
     -webkit-backdrop-filter: var(--float-blur);
     backdrop-filter: var(--float-blur);
     box-shadow: var(--shadow-float);
@@ -1370,9 +1373,9 @@ table {
   }
 
   /* The opened receipt under a transaction row: set in from the row's text
-     column on a recessed ground, so the items read as belonging to it. */
+     column on wider screens, full-width on narrow phones so item names fit. */
   .receipt-lines {
-    @apply mb-3 ml-[4.25rem] mr-4 rounded-2xl px-3.5 py-2.5 md:mr-5;
+    @apply mb-3 ml-3 mr-3 rounded-2xl px-3.5 py-2.5 sm:ml-[4.25rem] sm:mr-5;
     background: var(--surface-inset);
   }
 
@@ -1664,6 +1667,26 @@ table {
   shape-rendering: crispEdges;
 }
 
+.chart-avg {
+  stroke: var(--ink-faint);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+  opacity: 0.65;
+  shape-rendering: crispEdges;
+}
+
+.chart-avg-label {
+  font-family: var(--font-inter), sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  fill: var(--ink-soft);
+  paint-order: stroke;
+  stroke: var(--surface);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+
 .chart-tick {
   font-family: var(--font-inter), sans-serif;
   font-size: 11px;
@@ -1823,6 +1846,15 @@ table {
 
 .chart-net-down {
   fill: var(--bad);
+}
+
+.chart-net-zero {
+  fill: var(--ink-faint);
+  font-weight: 400;
+}
+
+.chart-stub {
+  fill: var(--border);
 }
 
 .chart-key {
@@ -2276,30 +2308,47 @@ html.theme-vt::view-transition-new(root) {
   }
 }
 
-/* driver.js tour popover — restyled to the float material. */
+/* driver.js tour popover — opaque surface so background text never bleeds through. */
 .driver-popover {
-  background: var(--surface-float) !important;
-  -webkit-backdrop-filter: var(--float-blur);
-  backdrop-filter: var(--float-blur);
+  background: var(--surface) !important;
   color: var(--ink) !important;
   border: none;
   border-radius: 1.25rem !important;
   box-shadow: var(--shadow-float) !important;
   font-family: inherit;
-  padding: 18px 18px 14px !important;
+  padding: 20px 20px 16px !important;
+}
+
+.driver-popover-close-btn {
+  width: 28px !important;
+  height: 28px !important;
+  top: 12px !important;
+  right: 12px !important;
+  border-radius: 999px !important;
+  color: var(--ink-soft) !important;
+  font-size: 18px !important;
+  line-height: 1 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+
+.driver-popover-close-btn:hover {
+  background: var(--row-hover) !important;
+  color: var(--ink) !important;
 }
 
 .driver-popover-arrow-side-left.driver-popover-arrow {
-  border-left-color: var(--surface-float) !important;
+  border-left-color: var(--surface) !important;
 }
 .driver-popover-arrow-side-right.driver-popover-arrow {
-  border-right-color: var(--surface-float) !important;
+  border-right-color: var(--surface) !important;
 }
 .driver-popover-arrow-side-top.driver-popover-arrow {
-  border-top-color: var(--surface-float) !important;
+  border-top-color: var(--surface) !important;
 }
 .driver-popover-arrow-side-bottom.driver-popover-arrow {
-  border-bottom-color: var(--surface-float) !important;
+  border-bottom-color: var(--surface) !important;
 }
 
 .driver-popover-title {
@@ -2335,6 +2384,10 @@ html.theme-vt::view-transition-new(root) {
   background: var(--accent-fill) !important;
   color: var(--on-accent) !important;
   box-shadow: none;
+}
+
+.driver-popover-navigation-btns button.driver-popover-btn-disabled {
+  display: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -84,11 +84,14 @@ const dayFull = (iso: string, lang: Lang) =>
 export function TrendChart({
   points,
   axis = true,
+  showAverage = false,
   label,
 }: {
   points: TrendPoint[];
   /** Draw the value axis on the left. */
   axis?: boolean;
+  /** Draw a dashed reference hairline at the completed-days average. */
+  showAverage?: boolean;
   label?: string;
 }) {
   const { lang, t } = useLang();
@@ -99,12 +102,12 @@ export function TrendChart({
 
   const geo = useMemo(() => {
     if (w === 0 || h === 0 || n === 0) return null;
-    const left = axis ? 52 : 20;
-    const right = 24;
+    const left = axis ? 48 : 16;
+    const right = 22;
     const top = 18;
     const bottom = 34;
-    const x0 = left + 12;
-    const x1 = w - right - 12;
+    const x0 = left + 10;
+    const x1 = w - right - 10;
     const yBase = h - bottom;
     const ticks = niceScale(Math.max(...points.map((p) => p.revenue)));
     const yMax = ticks[ticks.length - 1] || 1;
@@ -116,11 +119,18 @@ export function TrendChart({
     const [line, today = ""] = monotonePath(xy, n - 2).split("|");
     const whole = monotonePath(xy);
     const area = `${whole}L${xy[n - 1][0].toFixed(2)},${yBase}L${xy[0][0].toFixed(2)},${yBase}Z`;
+    // Average across completed days (excluding the final in-progress day) so an
+    // early morning Rp 0 never drags the reference line down.
+    const completed = n >= 3 ? points.slice(0, -1) : points;
+    const avg =
+      showAverage && n >= 3
+        ? completed.reduce((sum, p) => sum + p.revenue, 0) / completed.length
+        : null;
     // As many date labels as fit, counted back from today so today is always named.
     const every = Math.max(1, Math.ceil(n / Math.max(2, Math.floor((x1 - x0) / 68))));
     const labels = points.map((_, i) => i).filter((i) => (n - 1 - i) % every === 0);
-    return { left, right, top, yBase, x0, x1, ticks, y, xy, line, today, area, labels };
-  }, [w, h, n, points, axis]);
+    return { left, right, top, yBase, x0, x1, ticks, y, xy, line, today, area, labels, avg };
+  }, [w, h, n, points, axis, showAverage]);
 
   // A new period is a new drawing: forget where the pointer was.
   const identity = `${n}:${points[0]?.date ?? ""}`;
@@ -171,16 +181,29 @@ export function TrendChart({
             </linearGradient>
           </defs>
 
-          {geo.ticks.map((t) => (
-            <g key={t}>
-              <line x1={geo.left} x2={w - geo.right} y1={geo.y(t)} y2={geo.y(t)} className="chart-grid" />
+          {geo.ticks.map((tick) => (
+            <g key={tick}>
+              <line x1={geo.left} x2={w - geo.right} y1={geo.y(tick)} y2={geo.y(tick)} className="chart-grid" />
               {axis && (
-                <text x={geo.left - 10} y={geo.y(t)} dy="0.32em" textAnchor="end" className="chart-tick">
-                  {formatCompactRupiah(t, lang)}
+                <text x={geo.left - 10} y={geo.y(tick)} dy="0.32em" textAnchor="end" className="chart-tick">
+                  {formatCompactRupiah(tick, lang)}
                 </text>
               )}
             </g>
           ))}
+          {geo.avg !== null && geo.avg > 0 && (
+            <g>
+              <line x1={geo.left} x2={w - geo.right} y1={geo.y(geo.avg)} y2={geo.y(geo.avg)} className="chart-avg" />
+              <text
+                x={geo.left + 4}
+                y={Math.max(geo.top + 8, geo.y(geo.avg) - 6)}
+                textAnchor="start"
+                className="chart-avg-label"
+              >
+                {t("Rata-rata", "Avg")} {formatCompactRupiah(Math.round(geo.avg), lang)}
+              </text>
+            </g>
+          )}
           {geo.labels.map((i) => (
             <text key={points[i].date} x={geo.xy[i][0]} y={geo.yBase + 22} textAnchor="middle" className="chart-tick">
               {dayShort(points[i].date, lang)}
@@ -246,8 +269,6 @@ const MONTHS_LONG_EN = [
   "July", "August", "September", "October", "November", "December",
 ];
 const monthIndex = (ym: string) => Number(ym.slice(5)) - 1;
-const compactId = new Intl.NumberFormat("id-ID", { notation: "compact" });
-const compactEn = new Intl.NumberFormat("en-US", { notation: "compact" });
 
 /** A column with a rounded cap and a square foot, standing on the baseline. */
 function column(x: number, yBase: number, width: number, height: number): string {
@@ -258,28 +279,29 @@ function column(x: number, yBase: number, width: number, height: number): string
 
 /** Money in beside money out, month by month, with what was left written
  * under each pair. Point at a month (or arrow to it) for the three figures. */
-export function PnlBars({ months }: { months: PnlMonth[] }) {
+export function PnlBars({ months, axis = true }: { months: PnlMonth[]; axis?: boolean }) {
   const { lang, isEn, t } = useLang();
   const monthsShort = isEn ? MONTHS_EN : MONTHS_ID;
   const monthsLong = isEn ? MONTHS_LONG_EN : MONTHS_LONG_ID;
-  const compact = isEn ? compactEn : compactId;
   const [ref, { w, h }] = useSize<HTMLDivElement>();
   const [active, setActive] = useState<number | null>(null);
   const n = months.length;
 
   const geo = useMemo(() => {
     if (w === 0 || h === 0 || n === 0) return null;
+    const left = axis ? 44 : 0;
+    const plotW = Math.max(1, w - left);
     const top = 12;
     const bottom = 52;
     const yBase = h - bottom;
-    const band = w / n;
-    const bar = Math.min(24, Math.max(8, band / 5));
-    const ticks = niceScale(Math.max(1, ...months.map((m) => Math.max(m.revenue, m.expenses))));
+    const band = plotW / n;
+    const bar = Math.min(24, Math.max(7, band / 4.6));
+    const ticks = niceScale(Math.max(1, ...months.map((m) => Math.max(m.revenue, m.expenses))), 3);
     const yMax = ticks[ticks.length - 1];
     const height = (v: number) => Math.max(0, ((yBase - top) * v) / yMax);
-    const centre = (i: number) => band * i + band / 2;
-    return { top, yBase, band, bar, ticks, yMax, height, centre };
-  }, [w, h, n, months]);
+    const centre = (i: number) => left + band * i + band / 2;
+    return { left, top, yBase, band, bar, ticks, yMax, height, centre };
+  }, [w, h, n, months, axis]);
 
   function onKey(e: React.KeyboardEvent) {
     const at = active ?? n - 1;
@@ -304,7 +326,7 @@ export function PnlBars({ months }: { months: PnlMonth[] }) {
       onBlur={() => setActive(null)}
       onPointerMove={(e) => {
         if (!geo || !ref.current) return;
-        const px = e.clientX - ref.current.getBoundingClientRect().left;
+        const px = e.clientX - ref.current.getBoundingClientRect().left - geo.left;
         setActive(clamp(Math.floor(px / geo.band), 0, n - 1));
       }}
       onPointerLeave={() => setActive(null)}
@@ -312,9 +334,18 @@ export function PnlBars({ months }: { months: PnlMonth[] }) {
     >
       {geo && (
         <svg width={w} height={h} className="absolute inset-0" aria-hidden>
-          {geo.ticks.map((t) => {
-            const y = geo.yBase - geo.height(t);
-            return <line key={t} x1={0} x2={w} y1={y} y2={y} className="chart-grid" />;
+          {geo.ticks.map((tick) => {
+            const y = geo.yBase - geo.height(tick);
+            return (
+              <g key={tick}>
+                <line x1={geo.left} x2={w} y1={y} y2={y} className="chart-grid" />
+                {axis && (
+                  <text x={geo.left - 8} y={y} dy="0.32em" textAnchor="end" className="chart-tick">
+                    {formatCompactRupiah(tick, lang)}
+                  </text>
+                )}
+              </g>
+            );
           })}
           {active !== null && (
             <rect
@@ -329,18 +360,32 @@ export function PnlBars({ months }: { months: PnlMonth[] }) {
           {months.map((m, i) => {
             const cx = geo.centre(i);
             const delay = { animationDelay: `${i * 55}ms` };
+            const empty = m.revenue === 0 && m.expenses === 0;
             return (
               <g key={m.month} data-dim={active !== null && active !== i} className="chart-month">
-                <path
-                  d={column(cx - geo.bar - 1, geo.yBase, geo.bar, geo.height(m.revenue))}
-                  className="chart-bar chart-bar-in"
-                  style={delay}
-                />
-                <path
-                  d={column(cx + 1, geo.yBase, geo.bar, geo.height(m.expenses))}
-                  className="chart-bar chart-bar-out"
-                  style={{ animationDelay: `${i * 55 + 90}ms` }}
-                />
+                {empty ? (
+                  <rect
+                    x={cx - geo.bar}
+                    y={geo.yBase - 2}
+                    width={geo.bar * 2}
+                    height={2}
+                    rx={1}
+                    className="chart-stub"
+                  />
+                ) : (
+                  <>
+                    <path
+                      d={column(cx - geo.bar - 1, geo.yBase, geo.bar, geo.height(m.revenue))}
+                      className="chart-bar chart-bar-in"
+                      style={delay}
+                    />
+                    <path
+                      d={column(cx + 1, geo.yBase, geo.bar, geo.height(m.expenses))}
+                      className="chart-bar chart-bar-out"
+                      style={{ animationDelay: `${i * 55 + 90}ms` }}
+                    />
+                  </>
+                )}
                 <text x={cx} y={geo.yBase + 22} textAnchor="middle" className="chart-tick chart-tick-lg">
                   {monthsShort[monthIndex(m.month)] ?? m.month}
                 </text>
@@ -348,10 +393,11 @@ export function PnlBars({ months }: { months: PnlMonth[] }) {
                   x={cx}
                   y={geo.yBase + 42}
                   textAnchor="middle"
-                  className={`chart-net ${m.net >= 0 ? "chart-net-up" : "chart-net-down"}`}
+                  className={`chart-net ${empty ? "chart-net-zero" : m.net >= 0 ? "chart-net-up" : "chart-net-down"}`}
                 >
-                  {m.net >= 0 ? "+" : "−"}
-                  {compact.format(Math.abs(m.net))}
+                  {empty
+                    ? "—"
+                    : `${m.net >= 0 ? "+" : "−"}${formatCompactRupiah(Math.abs(m.net), lang)}`}
                 </text>
               </g>
             );
@@ -363,13 +409,15 @@ export function PnlBars({ months }: { months: PnlMonth[] }) {
         <div
           className="chart-tip chart-tip-float min-w-[11.5rem]"
           role="status"
-          // Beside the month it describes, on whichever side has the room, so
-          // it never sits on the bars it is reading out.
+          // Beside the month it describes, clamped so it never leaves the card on narrow phones.
           style={{
-            transform:
+            transform: `translate(${clamp(
               geo.centre(active) > w / 2
-                ? `translate(${geo.centre(active) - geo.bar - 14}px, ${geo.top}px) translate(-100%, 0)`
-                : `translate(${geo.centre(active) + geo.bar + 14}px, ${geo.top}px)`,
+                ? geo.centre(active) - geo.bar - 14 - 188
+                : geo.centre(active) + geo.bar + 14,
+              8,
+              Math.max(8, w - 196)
+            )}px, ${geo.top}px)`,
           }}
         >
           <p className="ink-soft">
@@ -409,11 +457,13 @@ export function Spark({ values }: { values: number[] }) {
   const hi = Math.max(...values);
   const span = hi - lo || 1;
   const xy = values.map(
-    (v, i) => [2 + ((W - 4) * i) / (values.length - 1), H - 3 - ((H - 6) * (v - lo)) / span] as [number, number]
+    (v, i) => [3 + ((W - 8) * i) / (values.length - 1), H - 4 - ((H - 8) * (v - lo)) / span] as [number, number]
   );
+  const last = xy[xy.length - 1];
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="spark h-full w-full" aria-hidden>
+    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMaxYMid meet" className="spark h-full w-full" aria-hidden>
       <path d={monotonePath(xy)} vectorEffect="non-scaling-stroke" />
+      {last && <circle cx={last[0]} cy={last[1]} r={2.25} fill="var(--chart-1)" />}
     </svg>
   );
 }
