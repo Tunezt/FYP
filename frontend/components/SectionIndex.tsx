@@ -7,9 +7,9 @@ import { useLang } from "@/lib/i18n";
 export type IndexEntry = { id: string; label: string };
 
 /** Which section of a long page is being read, and a way to jump to one.
- * The section in view is the last one whose heading has passed the upper
- * third of the screen; a jump scrolls smoothly and lands focus on the
- * section for keyboard and screen-reader users. */
+ * The section in view is the last one whose heading has passed the reading
+ * line just below the section scroll margin; a jump scrolls smoothly and lands
+ * focus on the section for keyboard and screen-reader users. */
 export function useSectionSpy(entries: IndexEntry[]) {
   const [current, setCurrent] = useState(entries[0]?.id ?? "");
   // While a jump is scrolling (or sitting still at a bottom anchor the user
@@ -31,7 +31,9 @@ export function useSectionSpy(entries: IndexEntry[]) {
         }
         pinned.current = null;
       }
-      const line = Math.min(window.innerHeight * 0.28, 240);
+      // Sit just below scroll-margin-top (32px on xl desktop, 76px below xl) so
+      // compact sections like #menu-qr are not overtaken by the next heading.
+      const line = window.innerWidth >= 1280 ? 100 : 140;
       let next = entries[0]?.id ?? "";
       for (const e of entries) {
         const el = document.getElementById(e.id);
@@ -55,12 +57,18 @@ export function useSectionSpy(entries: IndexEntry[]) {
     };
     onHash();
     measure();
+    // Re-measure when a section expands or collapses (e.g. revealing a QR code
+    // or loading staff/printer rows above the current anchor).
+    const flow = document.querySelector(".settings-flow") ?? document.body;
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => schedule()) : null;
+    if (ro && flow) ro.observe(flow);
     // Capture, so a scrolling panel is heard as well as the page itself.
     document.addEventListener("scroll", schedule, { capture: true, passive: true });
     window.addEventListener("resize", schedule);
     window.addEventListener("hashchange", onHash);
     return () => {
       if (frame !== 0) window.cancelAnimationFrame(frame);
+      ro?.disconnect();
       document.removeEventListener("scroll", schedule, { capture: true });
       window.removeEventListener("resize", schedule);
       window.removeEventListener("hashchange", onHash);

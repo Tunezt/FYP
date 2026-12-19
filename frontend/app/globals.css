@@ -2008,7 +2008,7 @@ table {
 /* A long page's contents (components/SectionIndex.tsx). Sections land a
    little below the top edge, clear of the sticky chip row on a phone. */
 .settings-flow {
-  padding-bottom: 48vh;
+  padding-bottom: 58vh;
 }
 
 .settings-flow > * {
@@ -2018,7 +2018,7 @@ table {
 
 @media (min-width: 1280px) {
   .settings-flow {
-    padding-bottom: 65vh;
+    padding-bottom: 68vh;
   }
 
   .settings-flow > * {
