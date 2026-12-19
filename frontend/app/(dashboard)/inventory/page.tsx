@@ -569,33 +569,36 @@ function ItemRows({
   onEdit,
   splitMin = 0,
   showMeter = false,
+  stretch = false,
 }: {
   items: InventoryItem[];
   onEdit: (i: InventoryItem) => void;
   splitMin?: number;
   showMeter?: boolean;
+  stretch?: boolean;
 }) {
   const { lang, t } = useLang();
   const wide = useMinWidth(1280);
   if (splitMin > 0 && wide && items.length >= splitMin) {
     const half = Math.ceil(items.length / 2);
+    const singleRow = items.length === 2;
     return (
-      <div className="grid grid-cols-2 items-start gap-5">
-        <ItemRows items={items.slice(0, half)} onEdit={onEdit} showMeter={showMeter} />
-        <ItemRows items={items.slice(half)} onEdit={onEdit} showMeter={showMeter} />
+      <div className={`grid grid-cols-2 gap-5 ${singleRow ? "items-stretch" : "items-start"}`}>
+        <ItemRows items={items.slice(0, half)} onEdit={onEdit} showMeter={showMeter} stretch={singleRow} />
+        <ItemRows items={items.slice(half)} onEdit={onEdit} showMeter={showMeter} stretch={singleRow} />
       </div>
     );
   }
   return (
-    <ul className="group-card group-body">
+    <ul className={`group-card group-body ${stretch ? "flex h-full flex-col" : ""}`}>
       {items.map((item) => {
         const pill = riskPill(item, lang);
         const meter = showMeter ? stockMeter(item) : null;
         return (
-          <li key={item.id}>
+          <li key={item.id} className={stretch ? "flex flex-1" : undefined}>
             <button
               onClick={() => onEdit(item)}
-              className="list-row list-row-action"
+              className={`list-row list-row-action ${stretch ? "h-full min-w-0 flex-1" : ""}`}
               style={{ ["--row-inset" as string]: "4.25rem" }}
             >
               <ItemIcon name={item.name} />
