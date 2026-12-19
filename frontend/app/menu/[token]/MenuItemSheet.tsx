@@ -104,7 +104,7 @@ export function MenuItemSheet({
     <>
       <div className="flex items-center justify-between gap-3">
         <div
-          className="surface-inset flex h-11 shrink-0 items-center gap-0.5 rounded-full p-0.5 ring-1 ring-inset ring-[color:var(--border)]"
+          className="surface-inset flex h-12 shrink-0 items-center rounded-full ring-1 ring-inset ring-[color:var(--border)]"
           role="group"
           aria-label={t("Jumlah", "Quantity")}
         >
@@ -115,12 +115,12 @@ export function MenuItemSheet({
             }
             disabled={cappedQty <= 1}
             aria-label={t("Kurangi jumlah", "Decrease quantity")}
-            className="menu-press flex h-10 w-10 items-center justify-center rounded-full text-[color:var(--ink)] hover:bg-[color:var(--surface)] disabled:opacity-30"
+            className="menu-press flex h-12 w-12 items-center justify-center rounded-full text-[color:var(--ink)] hover:bg-[color:var(--surface)] disabled:opacity-30"
           >
             <IconMinus className="h-4 w-4" />
           </button>
           <span
-            className="min-w-[2rem] text-center text-[16px] font-semibold tabular-nums text-[color:var(--ink)]"
+            className="min-w-[2.25rem] text-center text-[16px] font-semibold tabular-nums text-[color:var(--ink)]"
             aria-live="polite"
           >
             {cappedQty}
@@ -132,7 +132,7 @@ export function MenuItemSheet({
             }
             disabled={cappedQty >= maxQty}
             aria-label={t("Tambah jumlah", "Increase quantity")}
-            className="menu-press flex h-10 w-10 items-center justify-center rounded-full text-[color:var(--ink)] hover:bg-[color:var(--surface)] disabled:opacity-30"
+            className="menu-press flex h-12 w-12 items-center justify-center rounded-full text-[color:var(--ink)] hover:bg-[color:var(--surface)] disabled:opacity-30"
           >
             <IconPlus className="h-4 w-4" />
           </button>
@@ -441,8 +441,8 @@ function ChoiceGroup({
         <h3 className="text-[15px] font-semibold text-[color:var(--ink)]">{label}</h3>
         {required ? (
           answered ? (
-            <span className="pill-good gap-1">
-              <IconCheck className="h-3 w-3 shrink-0" />
+            <span className="pill-quiet gap-1 !font-semibold !text-[color:var(--ink)]">
+              <IconCheck className="h-3 w-3 shrink-0 text-[color:var(--ink)]" />
               {t("Terpilih", "Selected")}
             </span>
           ) : (
