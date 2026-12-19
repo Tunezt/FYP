@@ -26,13 +26,15 @@ _BOLD2 = re.compile(r"\*\*(?=\S)(.+?)(?<=\S)\*\*")
 _BOLD_UNDER = re.compile(r"(?<!\w)__(?=\S)(.+?)(?<=\S)__(?!\w)")
 _STRIKE2 = re.compile(r"~~(?=\S)(.+?)(?<=\S)~~")
 _LINK = re.compile(r"\[([^\]\n]+)\]\((https?://[^)\s]+)\)")
-_RUPIAH = re.compile(r"\bRp\.?\s*(\d[\d.,]*\d|\d)")
+_RUPIAH_NEG = re.compile(r"\bRp\.?(\u00a0|[ \t]*)-\s*(\d)")
+_RUPIAH = re.compile(r"\bRp\.?(\u00a0|[ \t]*)(\d[\d.,]*\d|\d)")
+_FENCE_TAG = re.compile(r"^```(?:text|txt|plaintext|plain|md|markdown)[ \t]*\n", re.I)
 
 # One emoji with its skin tone, variation selector and ZWJ joins. Arrows, "•",
 # "·", "…" and "—" are not emoji and never match.
 _E = "[\U0001F000-\U0001FAFF☀-➿⭐⭕⌚⌛⏩-⏺]"
 _EMOJI = re.compile(f"{_E}[\U0001F3FB-\U0001F3FF]?️?(?:‍{_E}[\U0001F3FB-\U0001F3FF]?️?)*")
-_MARKER = re.compile(r"^\s*(?:- )?" + _EMOJI.pattern)
+_MARKER = re.compile(r"^\s*(?:[-*>] )?" + _EMOJI.pattern)
 # A title or nickname used to address the owner ("Siap Boss!", "Halo Kak, ...",
 # "oke bos."): only after a greeting or reply word, a comma or at a line start, and
 # only when it closes the phrase, so an item named "Roti Gan" or "Kopi Bos Besar" stays.
@@ -83,7 +85,8 @@ def _line(line: str, lang: str = "id") -> str | None:
         line = f"*{title}*"
     line = _BULLET.sub("- ", line, count=1)
     line = _NUMBERED.sub(r"\1. ", line, count=1)
-    line = _RUPIAH.sub(lambda m: "Rp " + _rupiah_number(m[1], lang=lang), line)
+    line = _RUPIAH_NEG.sub(lambda m: "-Rp" + ("\u00a0" if m[1] == "\u00a0" else " ") + m[2], line)
+    line = _RUPIAH.sub(lambda m: "Rp" + ("\u00a0" if m[1] == "\u00a0" else " ") + _rupiah_number(m[2], lang=lang), line)
     return line.rstrip()
 
 
@@ -117,6 +120,20 @@ def _one_emoji(text: str) -> str:
     return "\n".join(out)
 
 
+def _clean_fence(fence: str) -> str:
+    """WhatsApp shows a Markdown info string (```text) literally; strip only a
+    known plain-text tag and redundant boundary newlines on multi-line blocks."""
+    cleaned = _FENCE_TAG.sub("```\n", fence)
+    if "\n" in cleaned:
+        inner = cleaned[3:-3]
+        if inner.startswith("\n"):
+            inner = inner[1:]
+        if inner.endswith("\n"):
+            inner = inner[:-1]
+        return f"```{inner}```"
+    return cleaned
+
+
 def to_whatsapp(text: str, lang: str = "id") -> str:
     """The text as WhatsApp should show it. Code fences are left untouched."""
     if not text:
@@ -125,5 +142,5 @@ def to_whatsapp(text: str, lang: str = "id") -> str:
     fences = _FENCE.findall(text)
     out = _segment(pieces[0], lang=lang)
     for fence, piece in zip(fences, pieces[1:]):
-        out += fence + _segment(piece, lang=lang)
+        out += _clean_fence(fence) + _segment(piece, lang=lang)
     return _one_emoji(_NICKNAME.sub(_no_nickname, re.sub(r"\n{3,}", "\n\n", out).strip("\n")))
