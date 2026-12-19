@@ -147,9 +147,9 @@ export default function ReceiptPage() {
               {t("Struk tidak bisa dibuka", "Receipt unavailable")}
             </h1>
             <p className="ink-soft mt-1.5 text-balance text-sm leading-relaxed">{error}</p>
-            <ul className="struk-rule-dashed ink-soft mt-5 space-y-1.5 pt-4 text-left text-[13px] leading-snug">
-              <li>• {t("Pastikan tautan struk terbuka lengkap, tidak terpotong.", "Make sure the full receipt link was opened without being cut off.")}</li>
-              <li>• {t("Atau minta kasir menampilkan ulang kode QR struk.", "Or ask the cashier to display the receipt QR code again.")}</li>
+            <ul className="struk-rule-dashed ink-soft mt-5 list-disc space-y-1.5 pl-4 pt-4 text-left text-[13px] leading-snug">
+              <li>{t("Pastikan tautan struk terbuka lengkap, tidak terpotong.", "Make sure the full receipt link was opened without being cut off.")}</li>
+              <li>{t("Atau minta kasir menampilkan ulang kode QR struk.", "Or ask the cashier to display the receipt QR code again.")}</li>
             </ul>
             <button
               type="button"
@@ -253,34 +253,34 @@ export default function ReceiptPage() {
   const reversalReasons = isReversed ? reversalReasonsOf(r.lines) : [];
 
   return (
-    <main className="struk-main px-4 py-4 sm:py-10">
+    <main className="struk-main px-4 py-3 sm:py-10">
       <div className="receipt-shadow mx-auto w-full max-w-[24rem]">
         <article
           className="receipt-paper struk-sheet"
           aria-label={t(`Struk ${r.business_name}`, `${r.business_name} receipt`)}
         >
           {/* Top stub: café identity + order callout + status */}
-          <div className="struk-stub px-5 pb-4 pt-5">
+          <div className="struk-stub px-5 pb-3 pt-4">
             <header className="text-center">
               {r.business_logo ? (
                 <h1>
-                  <Wordmark className="mx-auto w-[66%] max-w-[216px]" title={r.business_name} />
+                  <Wordmark className="mx-auto w-[62%] max-w-[206px]" title={r.business_name} />
                 </h1>
               ) : (
-                <h1 className="text-[21px] font-semibold uppercase tracking-[0.06em]">{r.business_name}</h1>
+                <h1 className="text-[20px] font-semibold uppercase tracking-[0.06em]">{r.business_name}</h1>
               )}
               {r.business_address && (
-                <p className="ink-soft mx-auto mt-1.5 max-w-[34ch] text-balance text-[12.5px] leading-snug">
+                <p className="ink-soft mx-auto mt-1 max-w-[36ch] text-[12.5px] leading-snug">
                   {r.business_address}
                 </p>
               )}
-              {contact && <p className="ink-soft mt-0.5 text-[12.5px]">{contact}</p>}
+              {contact && <p className="ink-soft mt-0.5 text-[12px]">{contact}</p>}
             </header>
 
-            <div className="hairline-t mt-3.5 pt-3.5 text-center">
-              <p className="text-[30px] font-semibold leading-[1.06] tracking-[-0.025em]">{head.main}</p>
-              {head.sub && <p className="ink-soft mt-0.5 text-[14px] font-medium">{head.sub}</p>}
-              <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5">
+            <div className="hairline-t mt-2.5 pt-2.5 text-center">
+              <p className="text-[28px] font-semibold leading-[1.06] tracking-[-0.025em] sm:text-[30px]">{head.main}</p>
+              {head.sub && <p className="ink-soft mt-0.5 text-[13.5px] font-medium">{head.sub}</p>}
+              <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1.5">
                 {isVoided ? (
                   <span className="pill-bad inline-flex items-center gap-1">
                     <IconAlert className="h-3.5 w-3.5" /> {t("Dibatalkan", "Voided")}
@@ -296,15 +296,15 @@ export default function ReceiptPage() {
                 )}
                 <span className="pill-quiet">{orderTypeLabel(r.order_type as OrderType, activeLang)}</span>
               </div>
-              <p className="ink-faint mt-1.5 text-[12.5px] tabular-nums">
+              <p className="ink-faint mt-1 text-[12px] tabular-nums">
                 {whenDate} · {whenTime}
               </p>
             </div>
           </div>
 
           {/* Ledger body: items + accounting + payments + footer */}
-          <div className="struk-body px-5 pb-8 pt-4">
-            <ul className="space-y-2.5" aria-label={t("Daftar pesanan", "Order items")}>
+          <div className="struk-body px-5 pb-6 pt-3.5">
+            <ul className="space-y-2" aria-label={t("Daftar pesanan", "Order items")}>
               {positiveLines.map((l, i) => {
                 const qty = Number(l.quantity);
                 const unitPrice = Number(l.unit_price);
@@ -368,7 +368,7 @@ export default function ReceiptPage() {
               })}
             </ul>
 
-            <dl className="struk-rule-dashed mt-3.5 space-y-1.5 pt-3.5 text-[14px]">
+            <dl className="struk-rule-dashed mt-3 space-y-1 pt-3 text-[13.5px]">
               {extras.length > 0 && (
                 <Row label={`Subtotal (${totalItemsLabel})`} value={formatRupiah(r.subtotal, activeLang)} />
               )}
@@ -399,14 +399,14 @@ export default function ReceiptPage() {
             </dl>
 
             {!isReversed && totalSavings > 0 && (
-              <div className="struk-savings mt-2.5 flex items-center justify-between rounded-xl px-3 py-1.5 text-[12.5px] font-medium">
+              <div className="struk-savings mt-2 flex items-center justify-between rounded-xl px-3 py-1 text-[12px] font-medium">
                 <span>{t("Total hemat", "You saved")}</span>
                 <span className="whitespace-nowrap tabular-nums">{formatRupiah(totalSavings, activeLang)}</span>
               </div>
             )}
 
             {positivePayments.length > 0 && (
-              <dl className="hairline-t mt-3 space-y-1 pt-2.5 text-[13.5px]">
+              <dl className="hairline-t mt-2.5 space-y-1 pt-2 text-[13.5px]">
                 {positivePayments.map((p, i) => (
                   <div key={i} className="space-y-1">
                     <Row label={paymentLabel(p, activeLang)} value={formatRupiah(p.amount, activeLang)} />
@@ -460,18 +460,18 @@ export default function ReceiptPage() {
               </div>
             )}
 
-            <footer className="struk-rule-dashed mt-3.5 pt-3.5 text-center">
+            <footer className="struk-rule-dashed mt-3 pt-2.5 text-center">
               {r.receipt_footer && (
-                <p className="ink-soft mx-auto max-w-[32ch] text-balance text-[13px] leading-snug">
+                <p className="ink-soft mx-auto max-w-[34ch] text-balance text-[12.5px] leading-snug">
                   {r.receipt_footer}
                 </p>
               )}
-              <p className="mt-1.5 text-[13.5px] font-medium">
+              <p className="mt-1 text-[13px] font-medium">
                 {isReversed
                   ? t("Struk ini sudah tidak berlaku.", "This receipt is no longer active.")
                   : t("Terima kasih sudah mampir!", "Thank you for visiting!")}
               </p>
-              <div className="mt-1.5 flex items-center justify-center">
+              <div className="mt-0.5 flex items-center justify-center">
                 <button
                   type="button"
                   onClick={() => void copyRef(r.number)}
@@ -487,7 +487,7 @@ export default function ReceiptPage() {
                   </span>
                 </button>
               </div>
-              <p className="ink-faint mt-2 inline-flex items-center justify-center gap-1 text-[11px]">
+              <p className="ink-faint mt-1 inline-flex items-center justify-center gap-1 text-[11px]">
                 <IconLeaf className="h-3 w-3" />
                 {t("Struk digital · bebas kertas", "Digital receipt · paperless")}
               </p>
@@ -496,7 +496,7 @@ export default function ReceiptPage() {
         </article>
       </div>
 
-      <div className="receipt-after mx-auto mt-4 flex w-full max-w-[24rem] flex-col items-center gap-2.5">
+      <div className="receipt-after mx-auto mt-3 flex w-full max-w-[24rem] flex-col items-center gap-2">
         <div className="flex w-full items-center gap-2">
           <button
             type="button"
