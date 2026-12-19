@@ -1,15 +1,12 @@
 """Formatters for write actions: `correct_stock` (action-stock-fix) and `record_expense`."""
 from __future__ import annotations
 
-from decimal import Decimal
-
 from app.ai.reply_format.core import (
     ReplySpec,
     _dec,
     _kv_table,
     _not_found_spec,
     _t,
-    fmt_num,
     fmt_qty,
     fmt_rp,
     register,
@@ -68,7 +65,23 @@ def format_correct_stock(facts: dict, _user_message: str, lang: str, _tz_name: s
         diff_qty = fmt_qty(diff, unit, lang) if diff != 0 else f"0 {unit}".strip()
         rows.append(None)
         rows.append((_t(lang, "Selisih", "Change", "Beza"), f"{sign}{diff_qty}" if diff > 0 else diff_qty))
-    return ReplySpec(fallback_lead=lead, block=_kv_table(rows, width=26), lock_lead=True)
+    minimum = _dec(facts.get("reorder_threshold"))
+    status = ""
+    if minimum is not None and new_d is not None:
+        limit = fmt_qty(minimum, unit, lang)
+        if new_d < minimum:
+            status = _t(lang, f"⚠️ Stok sudah di bawah batas minimum *{limit}*.",
+                        f"⚠️ Stock is below the *{limit}* minimum.",
+                        f"⚠️ Stok di bawah paras minimum *{limit}*.")
+        elif new_d == minimum:
+            status = _t(lang, f"⚠️ Stok tepat di batas minimum *{limit}*.",
+                        f"⚠️ Stock is at the *{limit}* minimum.",
+                        f"⚠️ Stok pada paras minimum *{limit}*.")
+        else:
+            status = _t(lang, f"Stok masih di atas batas minimum *{limit}*.",
+                        f"Stock is above the *{limit}* minimum.",
+                        f"Stok melebihi paras minimum *{limit}*.")
+    return ReplySpec(fallback_lead=lead, block=_kv_table(rows, width=26), footnote=status, lock_lead=True)
 
 
 @register("record_expense")

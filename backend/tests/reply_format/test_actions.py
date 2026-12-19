@@ -33,3 +33,21 @@ def test_correct_stock_is_locked_shows_delta_and_never_invents_warning():
     out_en = build_reply_spec("correct_stock", {**facts, "item": "Palm Sugar"}, "palm sugar is 3 kg", "en").render("")
     assert "Change" in out_en and "-2 kg" in out_en
     _assert_mono_fits(out_en)
+
+
+async def test_stock_correction_reports_the_actual_minimum_including_equality():
+    from decimal import Decimal
+    from app.ai import tools
+
+    item = SimpleNamespace(name="Gula Aren", unit="kg", current_stock=Decimal("5"),
+                           reorder_threshold=Decimal("2"))
+    with patch.object(tools, "_match_items", new=AsyncMock(return_value=[item])), \
+            patch("app.services.stock.set_absolute_stock", new=AsyncMock()):
+        facts = await tools.correct_stock(None, _biz(), {"item_name": item.name, "new_quantity": 3})
+    assert facts["reorder_threshold"] == 2
+    for qty, label_id, label_en in [(3, "di atas", "above"), (2, "tepat di", "at"), (1, "di bawah", "below")]:
+        change = {**facts, "new_stock": qty}
+        for lang, phrase in [("id", f"{label_id} batas minimum *2 kg*"), ("en", f"{label_en} the *2 kg* minimum")]:
+            out = build_reply_spec("correct_stock", change, "", lang).render("")
+            assert phrase in out.splitlines()[-1] and ("⚠️" in out) == (qty <= 2)
+            assert f"{qty - 5} kg" in out

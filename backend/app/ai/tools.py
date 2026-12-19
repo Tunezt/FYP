@@ -306,6 +306,7 @@ async def correct_stock(session: AsyncSession, business: Business, args: dict) -
         "unit": item.unit,
         "old_stock": _num(old),
         "new_stock": _num(new_qty),
+        "reorder_threshold": _num(item.reorder_threshold),
     }
 
 
