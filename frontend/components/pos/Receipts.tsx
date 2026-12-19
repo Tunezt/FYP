@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { formatQty, formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
@@ -117,8 +117,10 @@ export function TransactionsView({
   const { lang, isEn, t } = useLang();
   const [asking, setAsking] = useState<Receipt | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [rows, setRows] = useState<OrderRow[] | null>(null);
   const [query, setQuery] = useState("");
+  const [result, setResult] = useState<(OrdersPage & { query: string }) | null>(null);
+  const page = result?.query === query ? result : null;
+  const rows = page?.rows ?? null;
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [open, setOpen] = useState<Receipt | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
@@ -144,21 +146,36 @@ export function TransactionsView({
     return () => mq.removeEventListener("change", sync);
   }, []);
 
-  const load = useCallback(
-    (q: string) => {
-      api<OrdersPage>(`/pos/orders?q=${encodeURIComponent(q)}`, { token })
-        .then((page) => setRows(page.rows))
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    let current = true;
+    const id = setTimeout(() => {
+      api<OrdersPage>(`/pos/orders?q=${encodeURIComponent(query)}&limit=100`, { token })
+        .then((data) => {
+          if (current) setResult({ ...data, query });
+        })
         .catch((e: unknown) => {
-          setRows([]);
+          if (!current) return;
+          setResult({ total: 0, rows: [], query });
           setError(e instanceof ApiError ? e.detail : t("Tidak bisa memuat transaksi.", "Could not load transactions."));
         });
-    },
-    [token, t]
-  );
-  useEffect(() => {
-    const id = setTimeout(() => load(query), query ? 250 : 0);
-    return () => clearTimeout(id);
-  }, [load, query]);
+    }, query ? 250 : 0);
+    return () => {
+      current = false;
+      clearTimeout(id);
+    };
+  }, [token, t, query, revision]);
+
+  function selectMode(next: "void" | "refund") {
+    if (mode === next || busy) return;
+    setMode(next);
+    setShowReceiptInMode(false);
+    setPin("");
+    setNote("");
+    setRestock(true);
+    setAttempted(false);
+    setError(null);
+  }
 
   async function openOrder(row: OrderRow) {
     setError(null);
@@ -202,7 +219,7 @@ export function TransactionsView({
       setPin("");
       setAttempted(false);
       onReversed();
-      load(query);
+      setRevision((n) => n + 1);
     } catch (e) {
       setError(e instanceof ApiError ? e.detail : t("Gagal memproses — coba lagi.", "Could not process — please try again."));
     } finally {
@@ -256,7 +273,7 @@ export function TransactionsView({
           type="button"
           onClick={() => {
             setDone(null);
-            load(query);
+            setRevision((n) => n + 1);
           }}
           className="btn-accent min-h-[3rem] flex-1"
         >
@@ -454,12 +471,8 @@ export function TransactionsView({
               <button
                 type="button"
                 aria-pressed={mode === "void"}
-                onClick={() => {
-                  setMode("void");
-                  setShowReceiptInMode(false);
-                  setAttempted(false);
-                  setError(null);
-                }}
+                onClick={() => selectMode("void")}
+                disabled={busy}
                 className="choice-card flex min-h-[3.25rem] flex-col items-start justify-center gap-0.5 rounded-2xl px-3 py-1.5 text-left"
               >
                 <span className="text-[14.5px] font-semibold">{t("Batalkan", "Void")}</span>
@@ -470,12 +483,8 @@ export function TransactionsView({
               <button
                 type="button"
                 aria-pressed={mode === "refund"}
-                onClick={() => {
-                  setMode("refund");
-                  setShowReceiptInMode(false);
-                  setAttempted(false);
-                  setError(null);
-                }}
+                onClick={() => selectMode("refund")}
+                disabled={busy}
                 className="choice-card flex min-h-[3.25rem] flex-col items-start justify-center gap-0.5 rounded-2xl px-3 py-1.5 text-left"
               >
                 <span className="text-[14.5px] font-semibold">{t("Kembalikan", "Refund")}</span>
@@ -506,10 +515,7 @@ export function TransactionsView({
                         key={r}
                         type="button"
                         aria-pressed={note === r}
-                        onClick={() => {
-                          setNote(r);
-                          setAttempted(false);
-                        }}
+                        onClick={() => setNote(r)}
                         className="choice-chip min-h-[2.75rem] justify-center px-2.5 text-center text-[12.5px]"
                       >
                         {r}
@@ -523,10 +529,7 @@ export function TransactionsView({
                     <input
                       ref={noteRef}
                       value={note}
-                      onChange={(e) => {
-                        setNote(e.target.value.slice(0, 200));
-                        setAttempted(false);
-                      }}
+                      onChange={(e) => setNote(e.target.value.slice(0, 200))}
                       className="field mt-1 h-11 w-full rounded-xl text-sm"
                       placeholder={t("cth. salah pencet menu", "e.g. wrong item tapped")}
                       aria-label={t("Alasan", "Reason")}
@@ -542,12 +545,9 @@ export function TransactionsView({
                       type="password"
                       inputMode="numeric"
                       value={pin}
-                      onChange={(e) => {
-                        setPin(e.target.value.replace(/[^0-9]/g, "").slice(0, 6));
-                        setAttempted(false);
-                      }}
-                      className="field mt-1 h-11 w-full rounded-xl text-center text-base font-semibold tabular-nums tracking-[0.28em]"
-                      placeholder="••••"
+                      onChange={(e) => setPin(e.target.value.replace(/[^0-9]/g, "").slice(0, 6))}
+                      className="field mt-1 h-11 w-full rounded-xl text-center text-base font-semibold tabular-nums tracking-[0.28em] placeholder:text-sm placeholder:font-normal placeholder:tracking-normal"
+                      placeholder={t("Masukkan PIN", "Enter PIN")}
                       aria-required="true"
                       aria-invalid={(attempted && pin.length < 4) || undefined}
                       data-invalid={(attempted && pin.length < 4) || undefined}
@@ -607,11 +607,17 @@ export function TransactionsView({
               )}
             </p>
           </div>
-          {rows && rows.length > 0 && (
+          {page && page.total > page.rows.length ? (
+            <p className="ink-soft shrink-0 text-right text-[13px] font-medium">
+              {t(`${page.rows.length} terbaru dari ${page.total}`, `Latest ${page.rows.length} of ${page.total}`)}
+            </p>
+          ) : rows && rows.length > 0 && (
             <div className="flex shrink-0 items-center gap-2 rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] px-3.5 py-2 text-right">
               <div>
                 <p className="ink-soft whitespace-nowrap text-[12px] font-medium leading-tight">
-                  {t(`${completedRows.length} lunas hari ini`, `${completedRows.length} paid today`)}
+                  {query.trim()
+                    ? t(`${completedRows.length} lunas di hasil`, `${completedRows.length} paid matches`)
+                    : t(`${completedRows.length} lunas hari ini`, `${completedRows.length} paid today`)}
                 </p>
                 <p className="whitespace-nowrap text-[16px] font-semibold leading-tight tabular-nums">{formatRupiah(completedSum)}</p>
               </div>
@@ -626,8 +632,9 @@ export function TransactionsView({
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              className="field pos-search h-11 w-full rounded-xl pl-10 pr-11 text-sm"
-              placeholder={t("No. pesanan atau struk", "Order or receipt no.")}
+              maxLength={40}
+              className={`field pos-search h-11 w-full rounded-xl pl-10 ${query ? "pr-11" : "pr-3"} text-sm`}
+              placeholder={t("Pesanan (042) atau struk", "Order (042) or receipt")}
               type="search"
             />
             {query && (
