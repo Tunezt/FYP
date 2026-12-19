@@ -188,7 +188,7 @@ export function MenuCartSheet({
         aria-disabled={needsTable || undefined}
         className={`${
           needsTable && !busy && quote ? "menu-cta-pending font-semibold" : "btn-accent"
-        } menu-press mt-3 min-h-[3.25rem] w-full px-5 py-3 text-[15.5px]`}
+        } menu-press mt-3 inline-flex min-h-[3.25rem] w-full items-center justify-center gap-2 px-5 py-3 text-[15.5px]`}
       >
         {busy ? (
           <>
@@ -242,7 +242,7 @@ export function MenuCartSheet({
       }
       closeLabel={t("Kembali ke menu", "Back to menu")}
       footer={footer}
-      bodyClassName={empty ? "pb-2" : "pb-4"}
+      bodyClassName={empty ? "pb-2" : "pb-3"}
     >
       {empty ? (
         <div className="py-6 text-left">
@@ -266,7 +266,7 @@ export function MenuCartSheet({
                   ? t("Tambah catatan", "Add note")
                   : t("Ubah", "Edit");
               return (
-                <li key={l.uid} className="hairline-b flex items-start gap-3 py-2">
+                <li key={l.uid} className="hairline-b flex items-start gap-3 py-1.5">
                   <button
                     type="button"
                     onClick={() => onEditLine(l)}
@@ -296,7 +296,7 @@ export function MenuCartSheet({
                       </span>
                     </p>
                   </button>
-                  <div className="flex shrink-0 flex-col items-end gap-2 pt-0.5">
+                  <div className="flex shrink-0 flex-col items-end gap-1.5 pt-0.5">
                     <p className="text-[15px] font-semibold tabular-nums text-[color:var(--ink)]">
                       {formatRupiah(unit * l.qty)}
                     </p>
@@ -346,7 +346,7 @@ export function MenuCartSheet({
             })}
           </ul>
 
-          <div className="mt-3">
+          <div className="mt-2.5">
             {adding ? (
               <p className="rounded-2xl bg-[color:var(--surface-inset)] px-4 py-3 text-[13.5px] font-medium text-[color:var(--ink-soft)]">
                 {isEn

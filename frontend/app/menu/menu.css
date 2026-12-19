@@ -129,11 +129,7 @@
  * unmistakably "not yet" (matte stone fill, no lift shadow) yet fully legible
  * (#3a3b39 on #e3e3df = 8.7:1; secondary price #4f504d = 6.3:1). */
 .menu-cta-pending {
-  display: inline-flex;
   user-select: none;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
   border-radius: 999px;
   background: var(--fill);
   color: #3a3b39;

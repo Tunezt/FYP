@@ -191,8 +191,8 @@ export function MenuItemSheet({
           disabled={maxQty <= 0}
           aria-disabled={!ready || undefined}
           className={`${
-            ready && maxQty > 0 ? "btn-accent" : "menu-cta-pending"
-          } menu-press flex min-h-[3.25rem] flex-1 items-center justify-between gap-3 px-5 py-3 text-[14.5px]`}
+            ready && maxQty > 0 ? "btn-accent px-5 text-[15px]" : "menu-cta-pending px-4 text-[14px]"
+          } menu-press flex min-h-[3.25rem] flex-1 items-center justify-between gap-2 py-3`}
         >
           <span className="min-w-0 text-left font-semibold leading-tight">
             {maxQty <= 0
