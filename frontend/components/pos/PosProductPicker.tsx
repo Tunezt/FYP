@@ -17,16 +17,16 @@ import {
   type Selection,
 } from "@/lib/choices";
 
-const QUICK_NOTES_ID = ["Es sedikit", "Tanpa es", "Pisah es", "Hangatkan", "Tidak pedas"];
-const QUICK_NOTES_EN = ["Less ice", "No ice", "Ice separate", "Warm up", "Not spicy"];
+import { itemNoteKind, quickNotesFor, toggleQuickNote } from "@/components/pos/posNotes";
 
 /** Till-only product options sheet (leaves shared ProductPicker.tsx untouched
  *  for the guest QR menu in U1). Uses the exact same @/lib/choices rules,
  *  tuned for landscape tablet speed: 3-column grids for 3-option groups (no
- *  orphaned row), 1-tap quick-note chips, 48px+ tactile option targets, and
- *  compact header/footer so the note input never clips at 1024x768. */
+ *  orphaned row), category-aware 1-tap quick-note chips, 44–48px tactile
+ *  targets, and compact header/footer so the note input never clips at 1024x768. */
 export function PosProductPicker({
   product,
+  category,
   initial,
   editing = false,
   maxQty = 99,
@@ -36,6 +36,7 @@ export function PosProductPicker({
   onClose,
 }: {
   product: Product;
+  category?: string | null;
   initial: Selection;
   editing?: boolean;
   maxQty?: number;
@@ -44,7 +45,7 @@ export function PosProductPicker({
   onRemove?: () => void;
   onClose: () => void;
 }) {
-  const { lang, isEn, t } = useLang();
+  const { lang, t } = useLang();
   const [sel, setSel] = useState<Selection>(initial);
   const titleId = useId();
   const noteId = useId();
@@ -63,19 +64,8 @@ export function PosProductPicker({
   const cappedQty = Math.min(sel.qty, Math.max(1, maxQty));
   const ready = missing.length === 0 && maxQty > 0;
   const base = Number(variant?.sell_price ?? product.sell_price);
-  const quickNotes = isEn ? QUICK_NOTES_EN : QUICK_NOTES_ID;
-
-  function toggleQuickNote(phrase: string) {
-    setSel((cur) => {
-      const parts = cur.notes
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const exists = parts.some((p) => p.toLowerCase() === phrase.toLowerCase());
-      const next = exists ? parts.filter((p) => p.toLowerCase() !== phrase.toLowerCase()) : [...parts, phrase];
-      return { ...cur, notes: next.join(", ").slice(0, 200) };
-    });
-  }
+  const noteKind = itemNoteKind({ name: product.name, menu_category: category, modifier_groups: product.modifier_groups });
+  const { chips: quickNotes, placeholder: notePlaceholder } = quickNotesFor(noteKind, lang);
 
   return (
     <div className="sheet-scrim z-[55]" onClick={onClose}>
@@ -189,8 +179,8 @@ export function PosProductPicker({
                     key={phrase}
                     type="button"
                     aria-pressed={active}
-                    onClick={() => toggleQuickNote(phrase)}
-                    className="choice-chip min-h-[2.25rem] px-3 py-1 text-[12.5px]"
+                    onClick={() => setSel((cur) => ({ ...cur, notes: toggleQuickNote(cur.notes, phrase) }))}
+                    className="choice-chip min-h-[2.75rem] px-3 text-[13px]"
                   >
                     {phrase}
                   </button>
@@ -203,7 +193,7 @@ export function PosProductPicker({
               maxLength={200}
               onChange={(e) => setSel((cur) => ({ ...cur, notes: e.target.value.slice(0, 200) }))}
               className="field mt-2 h-11 select-text text-sm"
-              placeholder={t("mis. es sedikit, tanpa gula", "e.g. less ice, no sugar")}
+              placeholder={notePlaceholder}
             />
           </div>
         </div>
