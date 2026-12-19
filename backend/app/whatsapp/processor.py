@@ -107,7 +107,15 @@ async def _send(to: str, body: str, lang: str = "id") -> None:
         await send_text(to, body)
 
 
-async def _resolve_business(sender: str, text: str | None = None) -> tuple[Business | None, str | None, str | None]:
+def _pick_choices(count: int) -> str:
+    if count <= 3:
+        return ", ".join(f"*{i}*" for i in range(1, count + 1))
+    return f"*1*–*{count}*"
+
+
+async def _resolve_business(
+    sender: str, text: str | None = None, *, photo_held: bool = False
+) -> tuple[Business | None, str | None, str | None]:
     """(business, header, reply). The cafe whose owner_phone, or one of whose
     extra owner numbers (wa-gw-4), is the sender; header None.
 
@@ -144,25 +152,57 @@ async def _resolve_business(sender: str, text: str | None = None) -> tuple[Busin
         elif current is None and (picked := pick_from_reply(found, said)) is not None:
             choose_business(found, phone, picked)
             if _lang(picked) == "en":
-                return None, None, f"Got it — now using *{picked.name}* ✅\nType *switch business* anytime to change."
-            return None, None, f"Oke, sekarang pakai data *{picked.name}* ✅\nKetik *ganti toko* kapan saja untuk pindah."
+                return None, None, (
+                    f"✅ Now using *{picked.name}*.\n"
+                    "All questions and photos go to this business.\n\n"
+                    "_Type *switch business* anytime to change._"
+                )
+            return None, None, (
+                f"Oke, sekarang pakai data *{picked.name}*.\n"
+                "Pertanyaan dan foto nota sekarang masuk ke usaha ini.\n\n"
+                "_Ketik *ganti toko* kapan saja untuk pindah._"
+            )
         if current is None:
             listing = "\n".join(f"{i}. {b.name}" for i, b in enumerate(found, 1))
+            choices = _pick_choices(len(found))
             all_en = all(_lang(b) == "en" for b in found)
-            if all_en:
-                unclear = "I wasn't sure which one you meant. " if said and said not in SWITCH_COMMANDS and was_asked(found, phone) else ""
-                mark_asked(found, phone)
-                return None, None, (
-                    f"{unclear}This number is linked to multiple businesses. Which one should I use?\n\n"
-                    f"{listing}\n\nReply with a number or the business name. Type *switch business* anytime to change."
-                )
             # Only a reply to a list we already showed can be "unclear"; the first message never is.
-            unclear = "Belum jelas yang mana. " if said and said not in SWITCH_COMMANDS and was_asked(found, phone) else ""
+            is_unclear = bool(said and said not in SWITCH_COMMANDS and was_asked(found, phone))
             mark_asked(found, phone)
+            if all_en:
+                if photo_held:
+                    return None, None, (
+                        "📷 *Photo saved — pick a business*\n\n"
+                        f"{listing}\n\n"
+                        f"Reply {choices}, or the business name and I'll read it right away.\n"
+                        "_Type *switch business* anytime to change._"
+                    )
+                if is_unclear:
+                    head = "⚠️ *Not sure which business you meant*"
+                else:
+                    head = f"*Choose a business*\nThis number is linked to {len(found)} businesses:"
+                return None, None, (
+                    f"{head}\n\n"
+                    f"{listing}\n\n"
+                    f"Reply {choices}, or the business name.\n"
+                    "_Type *switch business* anytime to change._"
+                )
+            if photo_held:
+                return None, None, (
+                    "📷 *Fotonya kusimpan — ini untuk usaha yang mana?*\n\n"
+                    f"{listing}\n\n"
+                    f"Balas {choices}, atau nama usahanya, langsung kubaca.\n"
+                    "_Ketik *ganti toko* kapan saja untuk pindah._"
+                )
+            if is_unclear:
+                head = "Belum jelas yang mana — *pilih salah satu:*"
+            else:
+                head = f"*Pilih usaha dulu*\nNomor ini terhubung ke {len(found)} usaha:"
             return None, None, (
-                f"{unclear}Nomor ini terhubung ke beberapa usaha. Mau pakai data yang mana?\n\n"
-                f"{listing}\n\nBalas angka atau nama usahanya. Ketik *ganti toko* kapan saja untuk pindah.\n"
-                "_(This number reaches several businesses: reply with a number or the name; type *switch business* to change.)_"
+                f"{head}\n\n"
+                f"{listing}\n\n"
+                f"Balas {choices}, atau nama usahanya.\n"
+                "_Ketik *ganti toko* kapan saja untuk pindah._"
             )
         return current, f"🏪 {current.name}", None
 
@@ -190,22 +230,16 @@ async def _process_message(message: dict, held_since: float | None = None) -> No
             return
 
     text = message.get("text", {}).get("body", "") if msg_type == "text" else None
-    business, header, pick_reply = await _resolve_business(sender, text)
+    business, header, pick_reply = await _resolve_business(sender, text, photo_held=(msg_type == "image"))
 
     if pick_reply is not None:
         # wa-gw-5: a number on several cafes picking one; no cafe's data is read.
         phone = normalize_phone(sender)
-        is_en_pick = pick_reply.startswith(("Got it —", "This number is linked", "I wasn't sure"))
+        is_en_pick = pick_reply.startswith(("✅ Now using", "*Choose a business*", "⚠️ *Not sure which", "📷 *Photo saved"))
         if msg_type == "image":
             _held_photos[phone] = (held_since if held_since is not None else time.monotonic(), message)
             if held_since is not None:
                 return  # still no cafe after a reply: the list was just sent, keep waiting quietly
-            pick_reply += (
-                "\n\n📷 I kept your photo and will read it as soon as you pick."
-                if is_en_pick else
-                "\n\n📷 Fotonya kusimpan dulu, kubaca begitu kamu pilih.\n"
-                "_(I kept your photo and will read it as soon as you pick.)_"
-            )
         if is_en_pick:
             await send_text(sender, pick_reply, lang="en")
         else:
