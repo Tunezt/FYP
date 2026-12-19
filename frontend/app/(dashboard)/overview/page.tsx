@@ -12,11 +12,16 @@ import {
   IconArrowUp,
   IconArrowUpRight,
   IconBell,
+  IconBox,
   IconChart,
+  IconCheck,
   IconChevronRight,
   IconGear,
   IconLeaf,
   IconPlus,
+  IconReceipt,
+  IconShield,
+  IconShop,
 } from "@/components/icons";
 import { HelpTip } from "@/components/HelpTip";
 import { OnboardingTour } from "@/components/OnboardingTour";
@@ -86,6 +91,10 @@ export default function OverviewPage() {
   const previousTotal = previous.reduce((s, p) => s + p.revenue, 0);
   const trendDelta = previousTotal > 0 ? ((visibleTotal - previousTotal) / previousTotal) * 100 : null;
   const chartReady = visible.length >= 2;
+  const allZeroTrend = trend.data !== null && visibleTotal === 0 && previousTotal === 0;
+  const hasZeroItems = !items.loading && items.data !== null && items.data.length === 0;
+  const isFirstRun =
+    o !== null && hasZeroItems && o.today_revenue === 0 && o.month_net === 0 && visibleTotal === 0;
 
   const months = pnl.data ?? [];
 
@@ -112,12 +121,19 @@ export default function OverviewPage() {
 
   if (overview.error && !overview.data) {
     return (
-      <div className="animate-fade-up">
+      <div className="animate-fade-up space-y-6">
+        <header>
+          <h1 className="page-title">{t("Ringkasan", "Overview")}</h1>
+        </header>
         <Glass>
           <ErrorState onRetry={reloadAll} />
         </Glass>
       </div>
     );
+  }
+
+  if (!o && overview.loading) {
+    return <OverviewSkeleton />;
   }
 
   return (
@@ -132,6 +148,7 @@ export default function OverviewPage() {
           </h1>
           <OperationalSummary
             loading={items.loading || alerts.loading}
+            firstRun={isFirstRun}
             lowStock={atRisk.length}
             openAlerts={unacked.length}
             alertsCapped={(alerts.data?.length ?? 0) >= 100}
@@ -151,6 +168,8 @@ export default function OverviewPage() {
           </span>
         </p>
       </header>
+
+      {isFirstRun && <FirstRunChecklist />}
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-6 xl:grid-cols-12 xl:gap-5">
         <div className="pane-in md:col-span-6 xl:col-span-12" style={pane(1)} data-tour="today">
@@ -246,10 +265,10 @@ export default function OverviewPage() {
             <Segmented options={[...periods]} value={period} onChange={setPeriod} className="shrink-0 max-sm:w-full [&>button]:max-sm:px-1.5 [&>button]:max-sm:text-[13px]" />
           </div>
           <div
-            className={`refetch ${chartReady || !trend.data ? "mt-2 h-56 w-full shrink-0 md:h-72 xl:h-auto xl:min-h-[18rem] xl:flex-1" : "w-full"}`}
+            className={`refetch ${chartReady && !allZeroTrend || !trend.data ? "mt-2 h-56 w-full shrink-0 md:h-72 xl:h-auto xl:min-h-[18rem] xl:flex-1" : "w-full"}`}
             data-stale={trendStale}
           >
-            {!trend.data && trend.loading && <Skeleton className="mx-6 mt-4 h-44" />}
+            {!trend.data && trend.loading && <ChartBodySkeleton />}
             {!trend.data && !trend.loading && trend.error && <ErrorState onRetry={trend.reload} />}
             {trend.data && !chartReady && (
               <div className="surface-inset mx-5 mb-5 mt-4 flex flex-col gap-3 rounded-2xl px-4 py-4 sm:flex-row sm:items-center md:mx-6 md:mb-6">
@@ -285,7 +304,25 @@ export default function OverviewPage() {
                 )}
               </div>
             )}
-            {trend.data && chartReady && <TrendChart points={visible} />}
+            {trend.data && chartReady && allZeroTrend && (
+              <div className="flex min-h-[14rem] items-center justify-center px-4 py-4">
+                <EmptyState
+                  icon={<IconChart className="h-5 w-5" />}
+                  title={t("Belum ada penjualan di periode ini", "No sales in this period yet")}
+                  action={
+                    <Link href="/settings" className="btn-quiet px-4 py-2 text-sm">
+                      {t("Buka tautan kasir", "Open POS till link")}
+                    </Link>
+                  }
+                >
+                  {t(
+                    "Grafik tren langsung terisi otomatis begitu kasir mencatat transaksi pertama.",
+                    "The trend line fills in automatically as soon as staff ring up the first order."
+                  )}
+                </EmptyState>
+              </div>
+            )}
+            {trend.data && chartReady && !allZeroTrend && <TrendChart points={visible} />}
           </div>
         </Glass>
 
@@ -299,10 +336,28 @@ export default function OverviewPage() {
             )}
           </div>
           {items.loading && !items.data ? (
-            <Skeleton className="mt-2 h-48" />
+            <CardRowSkeletons rows={4} />
+          ) : hasZeroItems ? (
+            <div className="flex flex-1 items-center justify-center">
+              <EmptyState
+                icon={<IconBox className="h-5 w-5" />}
+                title={t("Belum ada barang tercatat", "No items tracked yet")}
+                action={
+                  <Link href="/inventory" className="btn-accent px-4 py-2 text-sm">
+                    <IconPlus className="h-4 w-4" />
+                    {t("Tambah barang", "Add item")}
+                  </Link>
+                }
+              >
+                {t(
+                  "Tambahkan menu atau bahan baku pertama agar stok bisa dipantau otomatis.",
+                  "Add your first menu or ingredient items to track stock levels automatically."
+                )}
+              </EmptyState>
+            </div>
           ) : atRisk.length === 0 ? (
             <div className="flex flex-1 items-center justify-center">
-              <EmptyState icon={<IconLeaf className="h-5 w-5" />} title={t("Stok aman semua", "All stock healthy")}>
+              <EmptyState tone="good" icon={<IconLeaf className="h-5 w-5" />} title={t("Stok aman semua", "All stock healthy")}>
                 {t(
                   "Tidak ada barang di bawah batas minimum. Sistem cek ulang tiap malam.",
                   "No items below reorder threshold. Checked automatically every night."
@@ -359,10 +414,10 @@ export default function OverviewPage() {
             )}
           </div>
           {alerts.loading && !alerts.data ? (
-            <Skeleton className="mt-2 h-40" />
+            <CardRowSkeletons rows={3} round />
           ) : unacked.length === 0 ? (
             <div className="flex flex-1 items-center justify-center">
-              <EmptyState icon={<IconBell className="h-5 w-5" />} title={t("Tidak ada peringatan", "No open alerts")}>
+              <EmptyState tone="good" icon={<IconShield className="h-5 w-5" />} title={t("Tidak ada peringatan", "No open alerts")}>
                 {t(
                   "Kalau ada penjualan yang aneh atau stok kritis, kabarnya muncul di sini dan di WhatsApp.",
                   "Unusual sales trends or critical stock warnings will appear here and on WhatsApp."
@@ -461,11 +516,13 @@ function QuickAction({ href, icon, label, hint }: { href: string; icon: React.Re
 
 function OperationalSummary({
   loading,
+  firstRun,
   lowStock,
   openAlerts,
   alertsCapped,
 }: {
   loading: boolean;
+  firstRun: boolean;
   lowStock: number;
   openAlerts: number;
   alertsCapped: boolean;
@@ -475,6 +532,20 @@ function OperationalSummary({
 
   const link =
     "font-medium text-[color:var(--ink)] underline decoration-[color:var(--hairline-strong)] underline-offset-[3px] transition-colors hover:decoration-[color:var(--ink)]";
+
+  if (firstRun) {
+    return (
+      <p className="ink-soft mt-3 flex flex-wrap items-center gap-2 text-[15px]">
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: "var(--accent)" }} aria-hidden />
+        <span>
+          {t(
+            "Usaha baru siap dimulai — lengkapi langkah awal di bawah untuk membuka kasir.",
+            "New business ready — finish the quick setup steps below to start selling."
+          )}
+        </span>
+      </p>
+    );
+  }
 
   return (
     <p className="ink-soft mt-3 flex flex-col gap-x-2 gap-y-1 text-[15px] sm:flex-row sm:flex-wrap sm:items-center">
@@ -513,5 +584,181 @@ function OperationalSummary({
         )}
       </span>
     </p>
+  );
+}
+
+/** Toast Now-inspired go-live checklist shown only when a newly created
+ * business has 0 items and 0 sales, giving the owner 3 concrete next taps. */
+function FirstRunChecklist() {
+  const { t } = useLang();
+  const tasks = [
+    {
+      href: "/inventory",
+      icon: <IconBox className="h-[18px] w-[18px]" />,
+      title: t("Tambah barang & menu", "Add menu & stock items"),
+      desc: t("Ketik langsung di Stok, impor Excel, atau kirim foto buku stok lewat WhatsApp.", "Add manually in Inventory, import Excel, or send a stock-sheet photo on WhatsApp."),
+      cta: t("Isi stok", "Add items"),
+    },
+    {
+      href: "/settings",
+      icon: <IconShop className="h-[18px] w-[18px]" />,
+      title: t("Pasangkan layar kasir & staf", "Pair POS till & staff"),
+      desc: t("Buka tautan kasir sekali di tablet toko dan buat PIN untuk tiap kasir.", "Open the POS link once on the shop tablet and set a 4-digit PIN for each cashier."),
+      cta: t("Buka Pengaturan", "Open Settings"),
+    },
+    {
+      href: "/sales",
+      icon: <IconReceipt className="h-[18px] w-[18px]" />,
+      title: t("Catat penjualan pertama", "Record your first sale"),
+      desc: t("Penjualan dari kasir atau nota kertas langsung mengisi grafik dan laporan harian.", "Orders from the till or paper slips immediately populate your charts and reports."),
+      cta: t("Ke Penjualan", "Go to Sales"),
+    },
+  ];
+
+  return (
+    <section className="group-card pane-in" style={pane(1)} aria-label={t("Langkah mulai usaha", "Getting started checklist")}>
+      <div className="day-header flex-wrap gap-2">
+        <div className="min-w-0 flex-1">
+          <h2 className="section-title">{t("Langkah mulai usaha", "Get your shop live")}</h2>
+          <p className="ink-soft mt-0.5 text-xs">
+            {t("Selesaikan 3 hal ini agar kasir, stok, dan laporan mulai berjalan.", "Complete these 3 steps so your till, inventory, and daily reports come alive.")}
+          </p>
+        </div>
+        <span className="pill-quiet gap-1 tabular-nums">
+          <IconCheck className="h-3.5 w-3.5" /> {t("0 dari 3 selesai", "0 of 3 done")}
+        </span>
+      </div>
+      <ul className="group-body">
+        {tasks.map((item) => (
+          <li key={item.href}>
+            <Link
+              href={item.href}
+              className="list-row list-row-action py-3.5"
+              style={{ ["--row-inset" as string]: "4.25rem" }}
+            >
+              <span
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full"
+                style={{ boxShadow: "inset 0 0 0 1.5px var(--hairline-strong)" }}
+                aria-hidden
+              />
+              <span className="icon-seat h-10 w-10">{item.icon}</span>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold">{item.title}</p>
+                <p className="ink-soft mt-0.5 text-xs leading-relaxed">{item.desc}</p>
+              </div>
+              <span className="chip-btn hidden shrink-0 sm:inline-flex">{item.cta}</span>
+              <RowChevron />
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function CardRowSkeletons({ rows = 4, round = false }: { rows?: number; round?: boolean }) {
+  const widths = ["w-32", "w-40", "w-28", "w-36"];
+  return (
+    <ul className="mt-1" aria-busy="true">
+      {Array.from({ length: rows }).map((_, i) => (
+        <li key={i} className="list-row">
+          <Skeleton className={`h-10 w-10 shrink-0 ${round ? "rounded-full" : "rounded-xl"}`} />
+          <div className="min-w-0 flex-1 space-y-2">
+            <Skeleton className={`h-3.5 max-w-full rounded-lg ${widths[i % widths.length]}`} />
+            <Skeleton className="h-3 w-20 rounded-lg" />
+          </div>
+          <Skeleton className="h-6 w-14 shrink-0 rounded-full" />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ChartBodySkeleton() {
+  const heights = ["h-16", "h-24", "h-20", "h-32", "h-28", "h-36", "h-24"];
+  return (
+    <div className="flex h-full min-h-[13rem] flex-col justify-end px-5 pb-5 pt-4 md:px-6" aria-busy="true">
+      <div className="grid h-40 grid-cols-7 items-end gap-3 border-b border-[color:var(--hairline)] pb-3 sm:gap-5">
+        {heights.map((h, i) => (
+          <Skeleton key={i} className={`w-full rounded-t-xl rounded-b-md ${h}`} />
+        ))}
+      </div>
+      <div className="mt-3 flex justify-between gap-2">
+        {Array.from({ length: 5 }).map((_, i) => (
+          <Skeleton key={i} className="h-2.5 w-10 rounded" />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function OverviewSkeleton() {
+  return (
+    <div className="space-y-6 xl:space-y-7" aria-busy="true">
+      <header className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
+        <div className="min-w-0 space-y-3">
+          <Skeleton className="h-9 w-56 max-w-full rounded-2xl sm:w-72" />
+          <Skeleton className="h-4 w-64 max-w-full rounded-lg sm:w-80" />
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <Skeleton className="h-5 w-36 rounded-lg" />
+          <Skeleton className="h-8 w-44 rounded-full" />
+        </div>
+      </header>
+
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-6 xl:grid-cols-12 xl:gap-5">
+        <div className="glass-card grid divide-y divide-[color:var(--hairline)] md:col-span-6 lg:grid-cols-3 lg:divide-x lg:divide-y-0 xl:col-span-12">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="space-y-3 px-5 py-5 md:px-6 md:py-6">
+              <Skeleton className="h-4 w-32 rounded-lg" />
+              <Skeleton className="h-9 w-40 rounded-xl" />
+              <Skeleton className="h-3.5 w-36 rounded-lg" />
+            </div>
+          ))}
+        </div>
+
+        <Glass className="flex flex-col overflow-hidden md:col-span-6 xl:col-span-8">
+          <div className="flex flex-wrap items-start justify-between gap-4 px-5 pt-5 md:px-6 md:pt-6">
+            <div className="space-y-2.5">
+              <Skeleton className="h-5 w-32 rounded-lg" />
+              <Skeleton className="h-9 w-44 rounded-xl" />
+            </div>
+            <Skeleton className="h-10 w-64 max-w-full rounded-full" />
+          </div>
+          <ChartBodySkeleton />
+        </Glass>
+
+        <Glass className="flex flex-col px-5 py-5 md:col-span-3 md:px-6 xl:col-span-4">
+          <div className="mb-2 flex items-center justify-between gap-3">
+            <Skeleton className="h-5 w-28 rounded-lg" />
+            <Skeleton className="h-5 w-14 rounded-full" />
+          </div>
+          <CardRowSkeletons rows={4} />
+        </Glass>
+
+        <Glass className="flex flex-col px-5 py-5 md:col-span-3 md:px-6 xl:col-span-7">
+          <div className="mb-2 flex items-center justify-between gap-3">
+            <Skeleton className="h-5 w-28 rounded-lg" />
+            <Skeleton className="h-4 w-20 rounded-lg" />
+          </div>
+          <CardRowSkeletons rows={3} round />
+        </Glass>
+
+        <div className="grid grid-cols-2 gap-4 md:col-span-6 md:grid-cols-4 xl:col-span-5 xl:grid-cols-2 xl:gap-5">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="glass-card flex min-h-[7.25rem] flex-col justify-between p-4">
+              <div className="flex items-start justify-between">
+                <Skeleton className="h-10 w-10 rounded-full" />
+                <Skeleton className="h-4 w-4 rounded" />
+              </div>
+              <div className="mt-4 space-y-1.5">
+                <Skeleton className="h-4 w-24 rounded-lg" />
+                <Skeleton className="h-3 w-20 rounded-lg" />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }
