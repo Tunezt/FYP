@@ -274,17 +274,37 @@ export default function PromosPage() {
       </header>
 
       {promos.loading && !promos.data ? (
-        <Skeleton className="h-56" />
+        <ul className="grid gap-4 md:grid-cols-2 min-[1500px]:grid-cols-3" aria-busy="true">
+          {[0, 1, 2].map((i) => (
+            <li key={i} className="glass-card space-y-3 px-5 py-4">
+              <Skeleton className="h-4 w-36 rounded-lg" />
+              <Skeleton className="h-3.5 w-48 rounded-lg" />
+              <div className="hairline-t grid grid-cols-2 gap-3 pt-3">
+                <Skeleton className="h-7 w-16 rounded-lg" />
+                <Skeleton className="h-7 w-20 rounded-lg" />
+              </div>
+            </li>
+          ))}
+        </ul>
       ) : promos.error && !promos.data ? (
         <Glass>
           <ErrorState onRetry={promos.reload} />
         </Glass>
       ) : !promos.data || promos.data.length === 0 ? (
         <Plate>
-          <EmptyState icon={<IconSpark className="h-5 w-5" />} title={t("Belum ada promo", "No promos yet")}>
+          <EmptyState
+            icon={<IconSpark className="h-5 w-5" />}
+            title={t("Belum ada promo", "No promos yet")}
+            action={
+              <button type="button" onClick={() => open("new")} className="btn-accent px-5 py-2.5 text-sm">
+                <IconPlus className="h-4 w-4" />
+                {t("Buat promo pertama", "Create first promo")}
+              </button>
+            }
+          >
             {t(
-              "Buat beli 1 gratis 1, diskon jam sepi, atau potongan untuk belanja di atas nominal tertentu.",
-              "Create buy-1-get-1 deals, off-peak discounts, or savings above a minimum spend."
+              "Buat beli 1 gratis 1, diskon jam sepi, atau potongan untuk belanja di atas nominal tertentu. Promo menyala otomatis di kasir.",
+              "Create buy-1-get-1 deals, off-peak discounts, or savings above a minimum spend. Promos apply automatically at the till."
             )}
           </EmptyState>
         </Plate>
@@ -381,11 +401,50 @@ export default function PromosPage() {
           </Glass>
         )}
         {vouchers.loading && !vouchers.data ? (
-          <Skeleton className="h-32" />
+          <div className="group-card" aria-busy="true">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className={`list-row px-5 ${i > 0 ? "hairline-t" : ""}`}>
+                <Skeleton className="h-4 w-24 rounded-lg" />
+                <Skeleton className="h-3.5 w-32 rounded-lg" />
+                <Skeleton className="ml-auto h-6 w-16 rounded-full" />
+              </div>
+            ))}
+          </div>
         ) : !vouchers.data || vouchers.data.length === 0 ? (
           <Plate>
-            <EmptyState icon={<IconTicket className="h-5 w-5" />} title={t("Belum ada voucher", "No vouchers yet")}>
-              {t("Buat satu kode, atau sekaligus banyak untuk dibagikan.", "Create a single code or generate a batch to hand out.")}
+            <EmptyState
+              icon={<IconTicket className="h-5 w-5" />}
+              title={
+                voucherQuery
+                  ? t("Kode voucher tidak ditemukan", "No matching voucher code")
+                  : t("Belum ada voucher", "No vouchers yet")
+              }
+              action={
+                voucherQuery ? (
+                  <button type="button" onClick={() => setVoucherQuery("")} className="btn-quiet px-4 py-2 text-sm">
+                    {t("Hapus pencarian", "Clear search")}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVerror(null);
+                      setVoucherSheet(true);
+                    }}
+                    className="btn-quiet px-4 py-2 text-sm"
+                  >
+                    <IconPlus className="h-4 w-4" />
+                    {t("Buat voucher", "Create voucher")}
+                  </button>
+                )
+              }
+            >
+              {voucherQuery
+                ? t("Coba cari potongan kode lain atau hapus pencarian.", "Try a different code or clear your search.")
+                : t(
+                    "Buat satu kode promo, atau cetak sekaligus banyak kode untuk dibagikan ke pelanggan.",
+                    "Create a single code or generate a batch of codes to hand out to customers."
+                  )}
             </EmptyState>
           </Plate>
         ) : (

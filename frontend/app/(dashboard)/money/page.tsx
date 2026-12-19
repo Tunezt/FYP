@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useOwnerData } from "@/lib/hooks";
 import { formatRupiah } from "@/lib/format";
 import { dayLabel, daySubLabel, groupByDay, isRecentDayLabel, timeLabel } from "@/lib/dates";
@@ -15,10 +16,10 @@ import type {
   ReceiptRow,
   ShiftRow,
 } from "@/lib/types";
-import { DayGroup, EmptyState, ErrorState, Glass, Plate, Skeleton } from "@/components/ui";
+import { DayGroup, EmptyState, ErrorState, Glass, ListSkeleton, Plate, Skeleton } from "@/components/ui";
 import { HistoryFilters } from "@/components/HistoryFilters";
 import { HelpTip } from "@/components/HelpTip";
-import { IconCamera, IconChevronLeft, IconChevronRight, IconNote, IconPlus, IconReceipt, IconShield } from "@/components/icons";
+import { IconCamera, IconChart, IconChevronLeft, IconChevronRight, IconNote, IconPlus, IconReceipt, IconShield } from "@/components/icons";
 import { AddExpenseSheet, expenseCategoriesFor, expenseCategoryLabel, NotaScanButton } from "@/components/ExpenseSheets";
 import type { Photo } from "@/lib/photo";
 import { Figure } from "@/components/motion";
@@ -186,9 +187,37 @@ export default function MoneyPage() {
         </div>
         <div className="mt-3 h-64 w-full md:h-72">
           {pnl.data ? (
-            <PnlBars months={pnl.data} />
+            pnl.data.every((m) => m.revenue === 0 && m.expenses === 0) ? (
+              <div className="flex h-full items-center justify-center">
+                <EmptyState
+                  icon={<IconChart className="h-5 w-5" />}
+                  title={t("Belum ada pemasukan atau pengeluaran", "No revenue or expenses yet")}
+                >
+                  {t(
+                    "Grafik untung/rugi 6 bulan mulai terisi setelah penjualan kasir atau pengeluaran pertama dicatat.",
+                    "Your 6-month profit & loss bars appear once sales or expenses are recorded."
+                  )}
+                </EmptyState>
+              </div>
+            ) : (
+              <PnlBars months={pnl.data} />
+            )
           ) : (
-            <Skeleton className="h-44" />
+            <div className="flex h-full flex-col justify-end pt-4" aria-busy="true">
+              <div className="grid h-44 grid-cols-6 items-end gap-4 border-b border-[color:var(--hairline)] pb-3">
+                {["h-16", "h-24", "h-20", "h-32", "h-28", "h-36"].map((h, i) => (
+                  <div key={i} className="flex items-end justify-center gap-1.5">
+                    <Skeleton className={`w-4 rounded-t-md ${h}`} />
+                    <Skeleton className="h-12 w-4 rounded-t-md" />
+                  </div>
+                ))}
+              </div>
+              <div className="mt-3 grid grid-cols-6 gap-4">
+                {[0, 1, 2, 3, 4, 5].map((i) => (
+                  <Skeleton key={i} className="mx-auto h-3 w-8 rounded" />
+                ))}
+              </div>
+            </div>
           )}
         </div>
       </Glass>
@@ -207,14 +236,22 @@ export default function MoneyPage() {
           </HelpTip>
         </h2>
         {shifts.loading && !shifts.data ? (
-          <Skeleton className="mt-3 h-40" />
+          <ListSkeleton rows={3} className="mt-3" />
         ) : shifts.error && !shifts.data ? (
           <Plate className="mt-3">
             <ErrorState onRetry={shifts.reload} />
           </Plate>
         ) : !shifts.data || shifts.data.length === 0 ? (
           <Plate className="mt-3">
-            <EmptyState icon={<IconReceipt className="h-5 w-5" />} title={t("Belum ada shift", "No shifts yet")}>
+            <EmptyState
+              icon={<IconReceipt className="h-5 w-5" />}
+              title={t("Belum ada shift", "No shifts yet")}
+              action={
+                <Link href="/settings" className="btn-quiet px-4 py-2 text-sm">
+                  {t("Siapkan layar kasir", "Set up POS till")}
+                </Link>
+              }
+            >
               {t(
                 "Kasir membuka shift dari kios POS dengan modal awal, lalu menghitung uang laci saat tutup. Hasilnya muncul di sini.",
                 "Cashiers open a shift on the POS tablet with an opening float and count the drawer at close. Results appear here."
@@ -326,10 +363,10 @@ export default function MoneyPage() {
           </HelpTip>
         </h2>
         {approvals.loading && !approvals.data ? (
-          <Skeleton className="mt-3 h-32" />
+          <ListSkeleton rows={3} className="mt-3" />
         ) : (approvals.data ?? []).length === 0 ? (
           <Plate className="mt-3">
-            <EmptyState icon={<IconShield className="h-5 w-5" />} title={t("Belum ada otorisasi", "No overrides yet")}>
+            <EmptyState tone="good" icon={<IconShield className="h-5 w-5" />} title={t("Belum ada otorisasi", "No overrides yet")}>
               {t(
                 "Belum ada transaksi yang dibatalkan, direfund, atau didiskon dengan PIN. Kalau nanti ada, semuanya muncul di sini.",
                 "No transactions have been voided, refunded, or discounted with a PIN yet. Any future approvals will appear here."
@@ -397,7 +434,7 @@ export default function MoneyPage() {
             }}
           />
           {expenses.loading && !expenses.data ? (
-            <Skeleton className="mt-3 h-56" />
+            <ListSkeleton rows={4} withHeader className="mt-3" />
           ) : expenses.error && !expenses.data ? (
             <Plate className="mt-3">
               <ErrorState onRetry={expenses.reload} />
@@ -411,21 +448,42 @@ export default function MoneyPage() {
                     ? t("Tidak ada pengeluaran yang cocok", "No matching expenses")
                     : t("Belum ada pengeluaran", "No expenses yet")
                 }
+                action={
+                  expensesFiltered ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExpensePage(1);
+                        setCategory("");
+                        setSince("");
+                        setUntil("");
+                      }}
+                      className="btn-quiet px-4 py-2 text-sm"
+                    >
+                      {t("Reset saringan", "Reset filters")}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddPhoto(null);
+                        setAddOpen(true);
+                      }}
+                      className="btn-accent px-4 py-2 text-sm"
+                    >
+                      <IconPlus className="h-4 w-4" />
+                      {t("Tambah pengeluaran", "Add expense")}
+                    </button>
+                  )
+                }
               >
                 {expensesFiltered ? (
                   t("Coba ubah tanggal atau pilih jenis lain.", "Try changing the dates or picking another category.")
-                ) : isEn ? (
-                  <>
-                    Tap <span className="font-semibold">Scan receipt</span> to read a supplier bill, or{" "}
-                    <span className="font-semibold">Add expense</span> to enter one manually. Everything posts to your
-                    books.
-                  </>
                 ) : (
-                  <>
-                    Tekan <span className="font-semibold">Foto nota</span> untuk membaca nota belanja, atau{" "}
-                    <span className="font-semibold">Tambah pengeluaran</span> untuk mengetiknya. Semua masuk
-                    pembukuan.
-                  </>
+                  t(
+                    "Foto nota belanja untuk diisi otomatis, atau catat manual langsung dari sini. Semua masuk pembukuan.",
+                    "Scan a supplier bill to extract it automatically, or add an expense manually. Everything posts to your books."
+                  )
                 )}
               </EmptyState>
             </Plate>
@@ -495,14 +553,30 @@ export default function MoneyPage() {
         <section className="lg:col-span-2">
           <h2 className="section-title">{t("Nota terakhir", "Recent receipts")}</h2>
           {receipts.loading && !receipts.data ? (
-            <Skeleton className="mt-3 h-56" />
+            <ListSkeleton rows={4} className="mt-3" />
           ) : receipts.error && !receipts.data ? (
             <Plate className="mt-3">
               <ErrorState onRetry={receipts.reload} />
             </Plate>
           ) : !receipts.data || receipts.data.rows.length === 0 ? (
             <Plate className="mt-3">
-              <EmptyState icon={<IconCamera className="h-5 w-5" />} title={t("Belum ada nota", "No receipts yet")}>
+              <EmptyState
+                icon={<IconCamera className="h-5 w-5" />}
+                title={t("Belum ada nota", "No receipts yet")}
+                action={
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddPhoto(null);
+                      setAddOpen(true);
+                    }}
+                    className="btn-quiet px-4 py-2 text-sm"
+                  >
+                    <IconPlus className="h-4 w-4" />
+                    {t("Catat manual", "Add manually")}
+                  </button>
+                }
+              >
                 {t(
                   "Nota yang difoto di sini atau lewat WhatsApp tampil di sini lengkap dengan hasil bacaannya.",
                   "Supplier bills photographed here or sent via WhatsApp appear here with their extracted details."

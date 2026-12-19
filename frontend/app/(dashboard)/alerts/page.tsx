@@ -5,10 +5,10 @@ import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { daySubLabel, groupByDay, isRecentDayLabel } from "@/lib/dates";
 import { useLang } from "@/lib/i18n";
 import type { AlertRow, Business } from "@/lib/types";
-import { AlertIcon, DayGroup, EmptyState, ErrorState, Glass, SeverityBadge, Skeleton } from "@/components/ui";
+import { AlertIcon, DayGroup, EmptyState, ErrorState, Glass, ListSkeleton, SeverityBadge } from "@/components/ui";
 import { HistoryFilters } from "@/components/HistoryFilters";
 import { HelpTip } from "@/components/HelpTip";
-import { IconBell, IconCheck } from "@/components/icons";
+import { IconBell, IconCheck, IconShield } from "@/components/icons";
 
 const ALERT_LABEL_ID: Record<string, string> = {
   anomaly: "anomali penjualan",
@@ -132,7 +132,7 @@ export default function AlertsPage() {
       )}
 
       {alerts.loading && !alerts.data ? (
-        <Skeleton className="h-64" />
+        <ListSkeleton rows={4} withHeader />
       ) : alerts.error && !alerts.data ? (
         <Glass>
           <ErrorState onRetry={alerts.reload} />
@@ -140,14 +140,35 @@ export default function AlertsPage() {
       ) : open.length === 0 && done.length === 0 ? (
         <Glass>
           <EmptyState
-            icon={<IconBell className="h-5 w-5" />}
+            tone={filtered ? "default" : "good"}
+            icon={filtered ? <IconBell className="h-5 w-5" /> : <IconShield className="h-5 w-5" />}
             title={filtered ? t("Tidak ada peringatan yang cocok", "No matching alerts") : t("Belum ada peringatan", "No alerts yet")}
+            action={
+              filtered ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSeverity("");
+                    setSince("");
+                    setUntil("");
+                  }}
+                  className="btn-quiet px-4 py-2 text-sm"
+                >
+                  {t("Reset saringan", "Reset filters")}
+                </button>
+              ) : (
+                <span className="pill-good gap-1.5 px-3 py-1">
+                  <IconCheck className="h-3.5 w-3.5" />
+                  {t("Pemantauan otomatis aktif tiap malam", "Nightly checks active")}
+                </span>
+              )
+            }
           >
             {filtered
               ? t("Coba ubah tanggal atau pilih tingkat lain.", "Try changing the dates or selecting another severity.")
               : t(
-                  "Kalau ada penjualan yang aneh atau stok yang menipis, kabarnya muncul di sini dan di WhatsApp.",
-                  "Unusual sales or low stock warnings will appear here and on WhatsApp."
+                  "Semua berjalan normal. Kalau ada penjualan yang aneh atau stok yang menipis, kabarnya muncul di sini dan dikirim ke WhatsApp.",
+                  "Everything looks normal. Unusual sales or low stock warnings will appear here and on WhatsApp."
                 )}
           </EmptyState>
         </Glass>

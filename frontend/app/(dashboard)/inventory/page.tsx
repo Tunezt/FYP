@@ -1,11 +1,12 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { useMinWidth, useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { formatQty, formatRupiah } from "@/lib/format";
 import { useLang, type Lang } from "@/lib/i18n";
 import { PREP_STATION_LABEL, prepStationLabel, runsOutBeforeDelivery, type InventoryItem, type PrepStation } from "@/lib/types";
-import { EmptyState, ErrorState, Glass, ItemIcon, MoneyInput, RowChevron, Sheet, Skeleton } from "@/components/ui";
+import { EmptyState, ErrorState, Glass, ItemIcon, ListSkeleton, MoneyInput, RowChevron, Sheet, Skeleton } from "@/components/ui";
 import { HelpTip } from "@/components/HelpTip";
 import { FormHint } from "@/components/FormHint";
 import { menuCategorySuggestionsFor } from "@/lib/pos";
@@ -185,17 +186,41 @@ export default function InventoryPage() {
       </header>
 
       {items.loading && !items.data ? (
-        <Skeleton className="h-72" />
+        <div className="space-y-6" aria-busy="true">
+          <div className="glass-card grid divide-y divide-[color:var(--hairline)] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="space-y-2.5 px-5 py-4 md:px-6 md:py-5">
+                <Skeleton className="h-3.5 w-28 rounded-lg" />
+                <Skeleton className="h-8 w-36 rounded-xl" />
+              </div>
+            ))}
+          </div>
+          <ListSkeleton rows={6} withHeader />
+        </div>
       ) : items.error && !items.data ? (
         <Glass>
           <ErrorState onRetry={items.reload} />
         </Glass>
       ) : !items.data || items.data.length === 0 ? (
         <Glass>
-          <EmptyState icon={<IconBox className="h-5 w-5" />} title={t("Stok masih kosong", "No items yet")}>
+          <EmptyState
+            icon={<IconBox className="h-5 w-5" />}
+            title={t("Stok masih kosong", "No items yet")}
+            action={
+              <>
+                <button type="button" onClick={openAdd} className="btn-accent px-5 py-2.5 text-sm">
+                  <IconPlus className="h-4 w-4" />
+                  {t("Tambah barang pertama", "Add first item")}
+                </button>
+                <Link href="/settings" className="btn-quiet px-4 py-2.5 text-sm">
+                  {t("Impor Excel di Pengaturan", "Import Excel in Settings")}
+                </Link>
+              </>
+            }
+          >
             {t(
-              "Tambah barang di sini, atau kirim foto buku stok / file Excel ke asisten WhatsApp — nanti terisi otomatis.",
-              "Add items here, or send a stock-sheet photo or Excel file to the WhatsApp assistant to import them automatically."
+              "Tambah barang satu per satu di sini, impor file Excel, atau kirim foto buku stok ke asisten WhatsApp agar terisi otomatis.",
+              "Add items manually here, import an Excel sheet, or send a stock-sheet photo to the WhatsApp assistant to import them automatically."
             )}
           </EmptyState>
         </Glass>

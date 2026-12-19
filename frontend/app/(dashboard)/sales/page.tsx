@@ -5,8 +5,8 @@ import { useOwnerData } from "@/lib/hooks";
 import { formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import type { Business, OrdersPage, StaffMember, TrendPoint } from "@/lib/types";
-import { ErrorState, Glass, Segmented, Skeleton } from "@/components/ui";
-import { IconChevronLeft, IconChevronRight } from "@/components/icons";
+import { EmptyState, ErrorState, Glass, Segmented, Skeleton } from "@/components/ui";
+import { IconChart, IconChevronLeft, IconChevronRight } from "@/components/icons";
 import { TransactionHistory } from "@/components/TransactionHistory";
 import { HistoryFilters } from "@/components/HistoryFilters";
 import { ReversalPanel } from "@/components/ReversalPanel";
@@ -113,16 +113,49 @@ export default function SalesPage() {
               </dl>
             </>
           ) : (
-            <Skeleton className="mt-4 h-40" />
+            <div className="mt-4 flex flex-1 flex-col" aria-busy="true">
+              <Skeleton className="h-10 w-44 rounded-xl" />
+              <div className="mt-auto space-y-3 pt-6">
+                {[0, 1, 2, 3].map((i) => (
+                  <div key={i} className={`flex items-center justify-between gap-3 ${i > 0 ? "hairline-t pt-3" : ""}`}>
+                    <Skeleton className="h-3.5 w-28 rounded-lg" />
+                    <Skeleton className="h-3.5 w-20 rounded-lg" />
+                  </div>
+                ))}
+              </div>
+            </div>
           )}
         </Glass>
 
         <Glass className="flex flex-col overflow-hidden pt-5 xl:order-1 xl:col-span-8">
           <div className="h-60 w-full shrink-0 md:h-72 xl:h-auto xl:min-h-[20rem] xl:flex-1">
             {trend.loading && !trend.data ? (
-              <Skeleton className="mx-6 h-44" />
+              <div className="flex h-full flex-col justify-end px-6 pb-6 pt-4" aria-busy="true">
+                <div className="grid h-44 grid-cols-7 items-end gap-3 border-b border-[color:var(--hairline)] pb-3 sm:gap-5">
+                  {["h-14", "h-24", "h-20", "h-36", "h-28", "h-32", "h-24"].map((h, i) => (
+                    <Skeleton key={i} className={`w-full rounded-t-xl rounded-b-md ${h}`} />
+                  ))}
+                </div>
+                <div className="mt-3 flex justify-between gap-2">
+                  {[0, 1, 2, 3, 4].map((i) => (
+                    <Skeleton key={i} className="h-2.5 w-10 rounded" />
+                  ))}
+                </div>
+              </div>
             ) : trend.error && !trend.data ? (
               <ErrorState onRetry={trend.reload} />
+            ) : trend.data && rangeTotal === 0 && rangeTx === 0 ? (
+              <div className="flex h-full items-center justify-center px-4 pb-5">
+                <EmptyState
+                  icon={<IconChart className="h-5 w-5" />}
+                  title={t("Belum ada penjualan di rentang ini", "No sales in this range yet")}
+                >
+                  {t(
+                    "Grafik tren langsung muncul begitu transaksi pertama tercatat dari kasir atau nota kertas.",
+                    "The sales curve appears automatically once the first order is recorded at the till or from a paper slip."
+                  )}
+                </EmptyState>
+              </div>
             ) : trend.data ? (
               <TrendChart points={trend.data} axis={false} />
             ) : (
@@ -177,6 +210,12 @@ export default function SalesPage() {
             error={sales.error}
             onRetry={sales.reload}
             filtered={filtered}
+            onReset={() => {
+              setPage(1);
+              setStaffId("");
+              setSince("");
+              setUntil("");
+            }}
             tz={tz}
             dayStart={dayStart}
           />
