@@ -5,7 +5,7 @@ import { api, ApiError } from "@/lib/api";
 import { formatQty, formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import { orderTypeLabel, type OrderType } from "@/lib/types";
-import { orderHeading, orderLabel, paymentLabel, serviceDateLabel, taxLineLabel, withSize } from "@/lib/pos";
+import { lineSummary, orderHeading, orderLabel, paymentLabel, serviceDateLabel, taxLineLabel, withSize } from "@/lib/pos";
 import { Wordmark } from "@/components/Wordmark";
 import { FormHint, missingText } from "@/components/FormHint";
 import { ReceiptChoiceSheet } from "@/components/pos/ReceiptChoice";
@@ -123,6 +123,7 @@ export function TransactionsView({
   const [open, setOpen] = useState<Receipt | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [mode, setMode] = useState<"void" | "refund" | null>(null);
+  const [showReceiptInMode, setShowReceiptInMode] = useState(false);
   const [restock, setRestock] = useState(true);
   const [pin, setPin] = useState("");
   const [note, setNote] = useState("");
@@ -165,6 +166,7 @@ export function TransactionsView({
     try {
       setOpen(await api<Receipt>(`/pos/orders/${row.id}/receipt`, { token }));
       setMode(null);
+      setShowReceiptInMode(false);
       setPin("");
       setNote("");
       setRestock(true);
@@ -192,6 +194,7 @@ export function TransactionsView({
       setDone({ result, receipt });
       setOpen(null);
       setMode(null);
+      setShowReceiptInMode(false);
       setPin("");
       setAttempted(false);
       onReversed();
@@ -222,6 +225,9 @@ export function TransactionsView({
     { id: "completed", label: t("Selesai", "Completed"), count: completedRows.length },
     { id: "reversed", label: t("Batal / refund", "Void / refund"), count: reversedRows.length },
   ];
+
+  const positiveLines = open ? open.lines.filter((l) => Number(l.quantity) > 0) : [];
+  const compactMode = mode !== null;
 
   const detailContent = done ? (
     <div className="flex h-full flex-col justify-between p-5">
@@ -262,13 +268,13 @@ export function TransactionsView({
     </div>
   ) : open ? (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="hairline-b px-5 pb-3 pt-3.5">
+      <header className={`hairline-b px-5 ${compactMode ? "pb-2.5 pt-3" : "pb-3 pt-3.5"}`}>
         <div className="flex items-start gap-2.5">
           <button
             type="button"
             onClick={() => setOpen(null)}
             aria-label={t("Kembali ke daftar transaksi", "Back to transactions")}
-            className="icon-btn ink-soft -ml-2 -mt-0.5 h-10 w-10 shrink-0 rounded-full"
+            className="icon-btn ink-soft -ml-2 -mt-0.5 h-11 w-11 shrink-0 rounded-full"
           >
             <IconChevronLeft className="h-5 w-5" />
           </button>
@@ -280,7 +286,7 @@ export function TransactionsView({
           </div>
           <p className="shrink-0 text-[22px] font-semibold leading-tight tabular-nums tracking-[-0.02em]">{formatRupiah(open.total)}</p>
         </div>
-        <div className="mt-2 flex flex-wrap gap-1.5">
+        <div className={`flex flex-wrap gap-1.5 ${compactMode ? "mt-1.5" : "mt-2"}`}>
           {open.status === "completed" ? (
             <span className="pill-good">{t("Lunas", "Paid")}</span>
           ) : (
@@ -293,84 +299,139 @@ export function TransactionsView({
         </div>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3">
+      <div className={`min-h-0 flex-1 overflow-y-auto px-5 ${compactMode ? "py-2.5" : "py-3"}`}>
         {error && (
           <p role="alert" className="notice notice-bad mb-3 text-sm">
             {error}
           </p>
         )}
-        {/* Toast-Now check ledger */}
-        <div className="surface-inset rounded-2xl px-3.5 py-2.5">
-          <ul className="space-y-2 text-sm">
-            {open.lines
-              .filter((l) => Number(l.quantity) > 0)
-              .map((l, i) => (
-                <li key={i} className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="font-medium leading-snug">
-                      <span className="font-semibold tabular-nums">{formatQty(l.quantity)}×</span> {withSize(l.name, l.size)}
-                    </p>
-                    {l.modifiers.length > 0 && (
-                      <p className="ink-soft text-[12px]">{l.modifiers.map((m) => m.name).join(", ")}</p>
-                    )}
-                    {l.notes && (
-                      <p className="text-[12px]" style={{ color: "var(--warn)" }}>
-                        “{l.notes}”
+        {/* While reversing a sale, collapse the receipt into a compact strip so
+            reason, PIN, and the confirm CTA fit above the fold at 1024x768. */}
+        {compactMode && !showReceiptInMode ? (
+          <div className="surface-inset flex items-center justify-between gap-2.5 rounded-2xl px-3.5 py-2">
+            <div className="min-w-0">
+              <p className="truncate text-[13.5px] font-semibold">
+                {lineSummary(
+                  positiveLines.map((l) => ({ name: l.name, size: l.size ?? null, quantity: l.quantity })),
+                  2,
+                  lang
+                )}
+              </p>
+              <p className="ink-soft truncate text-[12px] tabular-nums">
+                {open.payments
+                  .filter((p) => Number(p.amount) > 0)
+                  .map((p) => `${paymentLabel(p, lang)} ${formatRupiah(p.amount)}`)
+                  .join(" + ")}
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {(positiveLines.length > 2 || Number(open.subtotal) !== Number(open.total)) && (
+                <button
+                  type="button"
+                  onClick={() => setShowReceiptInMode(true)}
+                  className="btn-quiet min-h-[2.75rem] px-3 py-1.5 text-[12.5px]"
+                >
+                  {t("Rincian", "Items")}
+                </button>
+              )}
+              {open.status === "completed" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotice(null);
+                    setAsking(open);
+                  }}
+                  className="btn-quiet min-h-[2.75rem] gap-1.5 px-3 py-1.5 text-[12.5px]"
+                >
+                  <IconPrinter className="h-4 w-4" />
+                  {t("Struk", "Receipt")}
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* Toast-Now check ledger */}
+            <div className="surface-inset rounded-2xl px-3.5 py-2.5">
+              <ul className="space-y-2 text-sm">
+                {positiveLines.map((l, i) => (
+                  <li key={i} className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="font-medium leading-snug">
+                        <span className="font-semibold tabular-nums">{formatQty(l.quantity)}×</span> {withSize(l.name, l.size)}
                       </p>
-                    )}
+                      {l.modifiers.length > 0 && (
+                        <p className="ink-soft text-[12px]">{l.modifiers.map((m) => m.name).join(", ")}</p>
+                      )}
+                      {l.notes && (
+                        <p className="text-[12px]" style={{ color: "var(--warn)" }}>
+                          “{l.notes}”
+                        </p>
+                      )}
+                    </div>
+                    <span className="shrink-0 font-semibold tabular-nums">{formatRupiah(l.line_total)}</span>
+                  </li>
+                ))}
+              </ul>
+              <dl className="hairline-t mt-2 space-y-1 pt-2 text-[12.5px] tabular-nums">
+                {Number(open.subtotal) !== Number(open.total) && (
+                  <div className="flex justify-between">
+                    <dt className="ink-soft">Subtotal</dt>
+                    <dd className="ink-soft font-medium">{formatRupiah(open.subtotal)}</dd>
                   </div>
-                  <span className="shrink-0 font-semibold tabular-nums">{formatRupiah(l.line_total)}</span>
-                </li>
-              ))}
-          </ul>
-          <dl className="hairline-t mt-2 space-y-1 pt-2 text-[12.5px] tabular-nums">
-            {Number(open.subtotal) !== Number(open.total) && (
-              <div className="flex justify-between">
-                <dt className="ink-soft">Subtotal</dt>
-                <dd className="ink-soft font-medium">{formatRupiah(open.subtotal)}</dd>
-              </div>
-            )}
-            {Number(open.discount_total) > 0 && (
-              <div className="flex justify-between">
-                <dt className="ink-soft">{t("Diskon", "Discount")}</dt>
-                <dd className="font-semibold text-[color:var(--good)]">−{formatRupiah(open.discount_total)}</dd>
-              </div>
-            )}
-            {Number(open.promo_total) > 0 && (
-              <div className="flex justify-between">
-                <dt className="ink-soft">Promo</dt>
-                <dd className="font-semibold text-[color:var(--good)]">−{formatRupiah(open.promo_total)}</dd>
-              </div>
-            )}
-            {Number(open.tax_total) > 0 && (
-              <div className="flex justify-between">
-                <dt className="ink-soft">{taxLineLabel(open.tax_label, open.tax_rate, open.tax_inclusive, lang)}</dt>
-                <dd className="ink-soft font-medium">{formatRupiah(open.tax_total)}</dd>
-              </div>
-            )}
-            {open.payments
-              .filter((p) => Number(p.amount) > 0)
-              .map((p, i) => (
-                <div key={i} className="flex justify-between">
-                  <dt className="ink-soft">{paymentLabel(p, lang)}</dt>
-                  <dd className="font-semibold">{formatRupiah(p.amount)}</dd>
-                </div>
-              ))}
-          </dl>
-        </div>
+                )}
+                {Number(open.discount_total) > 0 && (
+                  <div className="flex justify-between">
+                    <dt className="ink-soft">{t("Diskon", "Discount")}</dt>
+                    <dd className="font-semibold text-[color:var(--good)]">−{formatRupiah(open.discount_total)}</dd>
+                  </div>
+                )}
+                {Number(open.promo_total) > 0 && (
+                  <div className="flex justify-between">
+                    <dt className="ink-soft">Promo</dt>
+                    <dd className="font-semibold text-[color:var(--good)]">−{formatRupiah(open.promo_total)}</dd>
+                  </div>
+                )}
+                {Number(open.tax_total) > 0 && (
+                  <div className="flex justify-between">
+                    <dt className="ink-soft">{taxLineLabel(open.tax_label, open.tax_rate, open.tax_inclusive, lang)}</dt>
+                    <dd className="ink-soft font-medium">{formatRupiah(open.tax_total)}</dd>
+                  </div>
+                )}
+                {open.payments
+                  .filter((p) => Number(p.amount) > 0)
+                  .map((p, i) => (
+                    <div key={i} className="flex justify-between">
+                      <dt className="ink-soft">{paymentLabel(p, lang)}</dt>
+                      <dd className="font-semibold">{formatRupiah(p.amount)}</dd>
+                    </div>
+                  ))}
+              </dl>
+              {compactMode && (
+                <button
+                  type="button"
+                  onClick={() => setShowReceiptInMode(false)}
+                  className="ink-soft mt-1.5 inline-flex min-h-[2.75rem] items-center text-[12.5px] font-semibold underline underline-offset-2"
+                >
+                  {t("Ringkas rincian", "Collapse items")}
+                </button>
+              )}
+            </div>
 
-        {open.status === "completed" && (
-          <button
-            type="button"
-            onClick={() => {
-              setNotice(null);
-              setAsking(open);
-            }}
-            className="btn-quiet mt-2.5 min-h-[2.75rem] w-full text-sm font-semibold"
-          >
-            <IconPrinter className="h-4 w-4" />
-            {t("Struk pelanggan — kertas atau QR", "Customer receipt — paper or QR")}
-          </button>
+            {open.status === "completed" && !compactMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  setNotice(null);
+                  setAsking(open);
+                }}
+                className="btn-quiet mt-2.5 min-h-[2.75rem] w-full text-sm font-semibold"
+              >
+                <IconPrinter className="h-4 w-4" />
+                {t("Struk pelanggan — kertas atau QR", "Customer receipt — paper or QR")}
+              </button>
+            )}
+          </>
         )}
         {notice && <p className="notice notice-good mt-2.5 text-sm">{notice}</p>}
 
@@ -381,7 +442,7 @@ export function TransactionsView({
               : `Transaksi ini ${open.status === "voided" ? "sudah dibatalkan" : "sudah dikembalikan"} — tidak bisa dibalik lagi.`}
           </p>
         ) : (
-          <div className="mt-3">
+          <div className={compactMode ? "mt-2.5" : "mt-3"}>
             <p className="ink-soft mb-1.5 text-[12.5px] font-semibold">
               {t("Perlu membalik transaksi? (perlu PIN pemilik/manajer)", "Need to reverse this sale? (owner/manager PIN required)")}
             </p>
@@ -391,13 +452,14 @@ export function TransactionsView({
                 aria-pressed={mode === "void"}
                 onClick={() => {
                   setMode("void");
+                  setShowReceiptInMode(false);
                   setAttempted(false);
                   setError(null);
                 }}
-                className="choice-card flex min-h-[3.5rem] flex-col items-start justify-center gap-0.5 rounded-2xl px-3 py-1.5 text-left"
+                className="choice-card flex min-h-[3.25rem] flex-col items-start justify-center gap-0.5 rounded-2xl px-3 py-1.5 text-left"
               >
                 <span className="text-[14.5px] font-semibold">{t("Batalkan", "Void")}</span>
-                <span className="ink-soft text-[11.5px] font-normal leading-snug">
+                <span className="ink-soft text-[12px] font-normal leading-snug">
                   {t("Salah pencet, belum diambil", "Wrong entry, not handed out")}
                 </span>
               </button>
@@ -406,13 +468,14 @@ export function TransactionsView({
                 aria-pressed={mode === "refund"}
                 onClick={() => {
                   setMode("refund");
+                  setShowReceiptInMode(false);
                   setAttempted(false);
                   setError(null);
                 }}
-                className="choice-card flex min-h-[3.5rem] flex-col items-start justify-center gap-0.5 rounded-2xl px-3 py-1.5 text-left"
+                className="choice-card flex min-h-[3.25rem] flex-col items-start justify-center gap-0.5 rounded-2xl px-3 py-1.5 text-left"
               >
                 <span className="text-[14.5px] font-semibold">{t("Kembalikan", "Refund")}</span>
-                <span className="ink-soft text-[11.5px] font-normal leading-snug">
+                <span className="ink-soft text-[12px] font-normal leading-snug">
                   {t("Uang kembali ke pembeli", "Money returned to buyer")}
                 </span>
               </button>
@@ -421,10 +484,10 @@ export function TransactionsView({
             {mode && (
               <div className="mt-2.5 space-y-2">
                 {mode === "refund" && (
-                  <label className="surface-inset flex cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2 text-sm">
+                  <label className="surface-inset flex min-h-[3rem] cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2 text-sm">
                     <span>
                       <span className="font-semibold">{t("Barang kembali ke stok", "Return items to stock")}</span>
-                      <span className="ink-soft mt-0.5 block text-[11.5px] leading-snug">
+                      <span className="ink-soft mt-0.5 block text-[12px] leading-snug">
                         {t("Matikan jika terpakai, tumpah, atau dibuang", "Turn off if consumed, spilled, or discarded")}
                       </span>
                     </span>
@@ -443,14 +506,14 @@ export function TransactionsView({
                           setNote(r);
                           setAttempted(false);
                         }}
-                        className="choice-chip min-h-[2.25rem] justify-center px-2.5 py-1 text-center text-xs"
+                        className="choice-chip min-h-[2.75rem] justify-center px-2.5 text-center text-[12.5px]"
                       >
                         {r}
                       </button>
                     ))}
                   </div>
                 </div>
-                <div className="grid grid-cols-[minmax(0,1fr)_9.5rem] items-end gap-2">
+                <div className="grid grid-cols-[minmax(0,1fr)_10rem] items-end gap-2">
                   <label className="block min-w-0">
                     <span className="ink-soft block text-[12px] font-semibold">{t("Alasan", "Reason")}</span>
                     <input
@@ -459,7 +522,7 @@ export function TransactionsView({
                         setNote(e.target.value.slice(0, 200));
                         setAttempted(false);
                       }}
-                      className="field mt-1 h-10 w-full rounded-xl text-sm"
+                      className="field mt-1 h-11 w-full rounded-xl text-sm"
                       placeholder={t("cth. salah pencet menu", "e.g. wrong item tapped")}
                       aria-label={t("Alasan", "Reason")}
                       aria-required="true"
@@ -476,7 +539,7 @@ export function TransactionsView({
                         setPin(e.target.value.replace(/[^0-9]/g, "").slice(0, 6));
                         setAttempted(false);
                       }}
-                      className="field mt-1 h-10 w-full rounded-xl text-center text-base font-semibold tabular-nums tracking-[0.28em]"
+                      className="field mt-1 h-11 w-full rounded-xl text-center text-base font-semibold tabular-nums tracking-[0.28em]"
                       placeholder="••••"
                       aria-required="true"
                       data-invalid={(attempted && pin.length < 4) || undefined}
@@ -495,7 +558,7 @@ export function TransactionsView({
             onClick={submit}
             disabled={busy}
             aria-disabled={(pin.length < 4 || !note.trim()) || undefined}
-            className={`pos-btn-danger-solid min-h-[3.125rem] w-full ${pin.length < 4 || !note.trim() ? "opacity-55" : ""}`}
+            className="pos-btn-danger-solid min-h-[3.125rem] w-full"
           >
             {busy
               ? t("Memproses…", "Processing…")
@@ -526,8 +589,8 @@ export function TransactionsView({
   return (
     <div className="grid min-h-0 gap-4 lg:grid-cols-[minmax(0,1fr)_420px] xl:grid-cols-[minmax(0,1fr)_450px]">
       <div className="min-w-0">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
+        <div className="flex flex-wrap items-center justify-between gap-3 lg:flex-nowrap">
+          <div className="min-w-0">
             <h1 className="text-[22px] font-semibold leading-tight tracking-[-0.02em]">{t("Riwayat transaksi hari ini", "Today's transactions")}</h1>
             <p className="ink-soft mt-0.5 text-[13.5px]">
               {t(
@@ -537,26 +600,26 @@ export function TransactionsView({
             </p>
           </div>
           {rows && rows.length > 0 && (
-            <div className="flex items-center gap-2 rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] px-3.5 py-2 text-right">
+            <div className="flex shrink-0 items-center gap-2 rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] px-3.5 py-2 text-right">
               <div>
-                <p className="ink-soft text-[11px] font-medium leading-tight">
+                <p className="ink-soft whitespace-nowrap text-[12px] font-medium leading-tight">
                   {t(`${completedRows.length} lunas hari ini`, `${completedRows.length} paid today`)}
                 </p>
-                <p className="text-[16px] font-semibold leading-tight tabular-nums">{formatRupiah(completedSum)}</p>
+                <p className="whitespace-nowrap text-[16px] font-semibold leading-tight tabular-nums">{formatRupiah(completedSum)}</p>
               </div>
             </div>
           )}
         </div>
 
         <div className="mt-3 flex flex-wrap items-center gap-2.5">
-          <label className="relative block min-w-[14rem] flex-1">
+          <label className="relative block min-w-[13rem] flex-1">
             <span className="sr-only">{t("Cari transaksi", "Search transactions")}</span>
             <IconSearch className="ink-soft pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2" />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              className="field pos-search h-11 w-full rounded-xl pl-10 pr-10 text-sm"
-              placeholder={t("Cari nomor pesanan (042) atau nomor struk", "Search order number (042) or receipt number")}
+              className="field pos-search h-11 w-full rounded-xl pl-10 pr-11 text-sm"
+              placeholder={t("No. pesanan atau struk", "Order or receipt no.")}
               type="search"
             />
             {query && (
@@ -564,7 +627,7 @@ export function TransactionsView({
                 type="button"
                 onClick={() => setQuery("")}
                 aria-label={t("Hapus pencarian", "Clear search")}
-                className="icon-btn absolute right-1 top-1/2 h-9 w-9 -translate-y-1/2 rounded-lg"
+                className="icon-btn absolute right-0 top-1/2 h-11 w-11 -translate-y-1/2 rounded-xl"
               >
                 <IconClose className="h-4 w-4" />
               </button>
@@ -581,7 +644,7 @@ export function TransactionsView({
                   aria-selected={active}
                   data-slide-active={active || undefined}
                   onClick={() => setStatusFilter(f.id)}
-                  className="segmented-item flex min-h-[2.375rem] items-center gap-1.5 whitespace-nowrap px-3 text-[13px]"
+                  className="segmented-item flex min-h-[2.75rem] items-center gap-1.5 whitespace-nowrap px-3 text-[13px]"
                 >
                   {f.label}
                   <span className={`tabular-nums ${active ? "font-semibold" : "ink-soft"}`}>{f.count}</span>
@@ -619,7 +682,7 @@ export function TransactionsView({
                   setQuery("");
                   setStatusFilter("all");
                 }}
-                className="btn-quiet mt-3 px-4 py-2 text-sm"
+                className="btn-quiet mt-3 min-h-[2.75rem] px-4 py-2 text-sm"
               >
                 {t("Tampilkan semua", "Show all")}
               </button>
@@ -670,13 +733,13 @@ export function TransactionsView({
 
       {isWide ? (
         <aside className="hidden lg:block">
-          <div className="glass-card pos-pane sticky top-[4.5rem] flex h-[calc(100dvh-5.5rem)] flex-col overflow-hidden p-0">
+          <div className="glass-card pos-pane sticky top-[4.25rem] flex h-[calc(100dvh-5rem)] flex-col overflow-hidden p-0 xl:top-[4.5rem] xl:h-[calc(100dvh-5.25rem)]">
             {detailContent}
           </div>
         </aside>
       ) : (open || done) ? (
         <div className="sheet-scrim lg:hidden" onClick={() => { setOpen(null); setDone(null); }}>
-          <div className="sheet-panel h-[86dvh] sm:max-w-lg" onClick={(e) => e.stopPropagation()}>
+          <div role="dialog" aria-modal="true" aria-label={t("Rincian transaksi", "Transaction details")} className="sheet-panel h-[86dvh] sm:max-w-lg" onClick={(e) => e.stopPropagation()}>
             {detailContent}
           </div>
         </div>
