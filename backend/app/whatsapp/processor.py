@@ -8,6 +8,7 @@ Pipeline per message:
   → persist a request_logs row (raw query, classified intent, latency, status)
 """
 import logging
+import re
 import time
 from datetime import timedelta, timezone
 
@@ -277,10 +278,17 @@ async def _process_message(message: dict, held_since: float | None = None) -> No
             intent, reply = await _handle_document(business, message)
         else:
             reply = (
-                "Sorry, I can only handle text messages, receipt photos, and Excel files."
+                "*I can't read that message type yet*\n\n"
+                "You can send:\n"
+                "- Text questions\n"
+                "- Receipt, stock-book, or menu photos\n"
+                "- Stock Excel files (.xlsx)"
                 if en else
-                "Maaf, aku baru bisa baca teks, foto struk/nota, dan file Excel.\n"
-                "_(I can handle text, receipt photos, and Excel files.)_"
+                "*Jenis pesan ini belum bisa kubaca*\n\n"
+                "Yang bisa kamu kirim:\n"
+                "- Pertanyaan teks\n"
+                "- Foto nota, buku stok, atau papan menu\n"
+                "- File Excel stok (.xlsx)"
             )
         if reply:
             await _send(sender, f"{header}\n{reply}" if header else reply, lang=out_lang)
@@ -297,10 +305,13 @@ async def _process_message(message: dict, held_since: float | None = None) -> No
         logger.exception("Error handling %s message from %s", msg_type, sender)
         try:
             err_msg = (
-                "Something went wrong for a moment. Please send that again."
+                "⚠️ *Couldn't finish that request*\n\n"
+                "Nothing was changed and your data is safe. Please send your message again in a moment.\n"
+                "_If this keeps happening, you can check live numbers on the dashboard._"
                 if en else
-                "Waduh, ada gangguan sebentar. Coba kirim lagi ya.\n"
-                "_(Something went wrong, please try again.)_"
+                "⚠️ *Pesan belum berhasil diproses*\n\n"
+                "Tidak ada data yang berubah dan data kamu aman. Coba kirim ulang pesannya sebentar lagi.\n"
+                "_Kalau masih berulang, angka harian tetap bisa dicek langsung di dashboard._"
             )
             await _send(sender, err_msg, lang=out_lang)
         except Exception:
@@ -627,12 +638,14 @@ async def _handle_document(business: Business, message: dict) -> tuple[str, str 
         return (
             "document",
             (
-                "I can't read that file type.\n"
-                "Please send an Excel (.xlsx) file using the stock template from the dashboard 📄"
+                "*I can't read that file type*\n\n"
+                "Please send an Excel (.xlsx) file using the stock template.\n"
+                "_Download it from the dashboard: Settings > Stock template._"
             )
             if en else (
-                "File itu belum bisa kubaca.\n"
-                "Kirim file Excel (.xlsx) pakai template stok ya. Templatnya bisa diunduh dari dashboard 📄"
+                "*File ini belum bisa kubaca*\n\n"
+                "Kirim file Excel (.xlsx) pakai template stok ya.\n"
+                "_Templatenya bisa diunduh di dashboard: Pengaturan › Template stok._"
             ),
         )
 
@@ -643,13 +656,14 @@ async def _handle_document(business: Business, message: dict) -> tuple[str, str 
         return (
             "document",
             (
-                "I opened the Excel file, but couldn't find *name* and *quantity* columns.\n"
-                "Use the template from the dashboard, or make sure the first row has column headers."
+                "*Missing name and quantity columns*\n\n"
+                "I opened the Excel file, but couldn't find *name* and *quantity* headers in the first row.\n"
+                "_Use the stock template from Settings > Stock template._"
             )
             if en else (
-                "Excelnya kebuka, tapi aku nggak nemu kolom *nama* dan *jumlah*.\n"
-                "Pakai template dari dashboard ya, atau pastikan baris pertama berisi "
-                "judul kolom."
+                "*Kolom nama dan jumlah tidak ditemukan*\n\n"
+                "Excelnya kebuka, tapi baris pertama belum punya kolom *nama* dan *jumlah*.\n"
+                "_Pakai template dari Pengaturan › Template stok. Atau tambahkan judul kolom di baris pertama._"
             ),
         )
 
@@ -666,15 +680,42 @@ async def _handle_document(business: Business, message: dict) -> tuple[str, str 
     return "document", reply
 
 
+_WARN_NEG_RE = re.compile(r"^row\s+(\d+):\s*negative quantity for '(.+?)' skipped$", re.I)
+_WARN_EMPTY_RE = re.compile(r"^row\s+(\d+)\s+empty$", re.I)
+_WARN_ROW_RE = re.compile(r"^row\s+(\d+)\b", re.I)
+
+
+def _localize_import_warning(raw: str, lang: str) -> str:
+    s = str(raw).strip()
+    if lang == "en":
+        return s
+    if m := _WARN_NEG_RE.match(s):
+        return f"Baris {m.group(1)}: jumlah negatif untuk '{m.group(2)}' dilewati"
+    if m := _WARN_EMPTY_RE.match(s):
+        return f"Baris {m.group(1)} kosong"
+    return _WARN_ROW_RE.sub(r"Baris \1", s)
+
+
 def stock_import_reply(facts: dict, warnings: list, lang: str = "id") -> str:
     """Fixed confirmation of a committed stock import (no AI)."""
     made, updated = len(facts.get("items_created", [])), len(facts.get("items_updated", []))
-    if lang == "en":
-        text = f"✅ *Stock from Excel saved*\n- {updated} items updated\n- {made} new items"
-        if warnings:
-            text += f"\n\n⚠️ {len(warnings)} row(s) need attention."
-        return text
-    text = f"✅ *Stok dari Excel sudah tersimpan*\n- {updated} barang diperbarui\n- {made} barang baru"
+    en = lang == "en"
+    if en:
+        u_word = "item" if updated == 1 else "items"
+        m_word = "item" if made == 1 else "items"
+        text = f"✅ *Stock from Excel saved*\n- {updated} {u_word} updated\n- {made} new {m_word}"
+    else:
+        text = f"✅ *Stok dari Excel sudah tersimpan*\n- {updated} barang diperbarui\n- {made} barang baru"
     if warnings:
-        text += f"\n\n⚠️ Ada {len(warnings)} baris yang perlu dicek."
+        n = len(warnings)
+        head = (f"⚠️ {n} {'row needs' if n == 1 else 'rows need'} attention:" if en else f"⚠️ Ada {n} baris yang perlu dicek:")
+        details = []
+        for w in warnings[:2]:
+            s = _localize_import_warning(str(w), lang)
+            if len(s) > 70:
+                s = s[:69].rstrip() + "…"
+            details.append(f"- {s}")
+        if n > 2:
+            details.append(f"_+{n - 2} more_" if en else f"_+{n - 2} lainnya_")
+        text += "\n\n" + head + "\n" + "\n".join(details)
     return text
