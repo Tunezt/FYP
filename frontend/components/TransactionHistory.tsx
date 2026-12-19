@@ -34,23 +34,17 @@ function TransactionRow({ order, tz }: { order: OrderRow; tz?: string }) {
           {timeLabel(new Date(order.sold_at), tz, lang)}
         </span>
         <div className="min-w-0 flex-1">
-          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
-            {order.order_no ? (
-              <>
-                <span className="tabular-nums">
-                  {t("Pesanan", "Order")} {order.order_no}
-                </span>
-                <span className="ink-faint tabular-nums">#{order.number}</span>
-              </>
-            ) : (
-              <span className="tabular-nums">#{order.number}</span>
-            )}
-            {chip && <span className={chip.cls}>{chip.text}</span>}
+          <p className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
+            <span className="truncate tabular-nums">
+              {order.order_no ? `${t("Pesanan", "Order")} ${order.order_no}` : `#${order.number}`}
+            </span>
+            {chip && <span className={`${chip.cls} shrink-0`}>{chip.text}</span>}
             {order.entry_source === "manual_backdated" && (
-              <span className="pill-quiet">{t("dari nota kertas", "from paper slip")}</span>
+              <span className="pill-quiet shrink-0">{t("dari nota kertas", "from paper slip")}</span>
             )}
           </p>
-          <p className="ink-faint truncate text-xs">
+          <p className="ink-faint truncate text-xs tabular-nums">
+            {order.order_no ? `#${order.number} · ` : ""}
             {order.line_count} {t("item", order.line_count === 1 ? "item" : "items")}
             {order.staff_name ? ` · ${t("oleh", "by")} ${order.staff_name}` : ""}
             {order.customer_name ? ` · ${order.customer_name}` : ""}
@@ -82,37 +76,135 @@ function TransactionRow({ order, tz }: { order: OrderRow; tz?: string }) {
               </button>
             </p>
           )}
-          {!receipt.loading && receipt.data && (
-            <ul>
-              {receipt.data.lines.map((line, i) => (
-                <li key={`${line.name}-${i}`} className="flex items-center gap-3 py-1.5">
-                  <ItemIcon name={line.name} className="h-7 w-7 rounded-lg text-[10px]" />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm">
-                      {formatQty(line.quantity, lang)}× {line.name}
-                      {line.size ? ` · ${line.size}` : ""}
-                    </p>
-                    {line.modifiers.length > 0 && (
-                      <p className="ink-faint truncate text-xs">
-                        {line.modifiers.map((m) => m.name).join(", ")}
-                      </p>
+          {!receipt.loading && receipt.data && (() => {
+            const r = receipt.data;
+            const reversed = order.status === "refunded" || order.status === "voided";
+            const discountAmt = Number(r.discount_total ?? 0);
+            const promoAmt = Number(r.promo_total ?? 0);
+            const voucherAmt = Number(r.voucher_total ?? 0);
+            const serviceAmt = Number(r.service_charge ?? 0);
+            const deliveryAmt = Number(r.delivery_fee ?? 0);
+            const taxAmt = Number(r.tax_total ?? 0);
+            const roundingAmt = Number(r.rounding ?? 0);
+            const netPaid = r.payments
+              ? r.payments.reduce((sum, p) => sum + Number(p.amount), 0)
+              : reversed
+                ? 0
+                : Number(r.total);
+            return (
+              <ul>
+                {r.lines.map((line, i) => {
+                  const neg = Number(line.quantity) < 0 || Number(line.line_total) < 0;
+                  return (
+                    <li key={`${line.name}-${i}`} className="flex items-center gap-3 py-1.5">
+                      <ItemIcon name={line.name} className="h-7 w-7 rounded-lg text-[10px]" />
+                      <div className="min-w-0 flex-1">
+                        <p className={`truncate text-sm ${neg ? "ink-soft" : ""}`}>
+                          {neg ? "−" : ""}
+                          {formatQty(Math.abs(Number(line.quantity)), lang)}× {line.name}
+                          {line.size ? ` · ${line.size}` : ""}
+                        </p>
+                        {line.modifiers.length > 0 && (
+                          <p className="ink-faint truncate text-xs">
+                            {line.modifiers.map((m) => m.name).join(", ")}
+                          </p>
+                        )}
+                        {line.notes && <p className="ink-faint truncate text-xs">“{line.notes}”</p>}
+                      </div>
+                      <span
+                        className={`shrink-0 text-xs tabular-nums ${
+                          neg ? "font-medium text-[color:var(--bad)]" : "ink-soft"
+                        }`}
+                      >
+                        {neg ? `− ${formatRupiah(Math.abs(Number(line.line_total)), lang)}` : formatRupiah(line.line_total, lang)}
+                      </span>
+                    </li>
+                  );
+                })}
+                {(discountAmt > 0 || promoAmt > 0 || voucherAmt > 0 || serviceAmt > 0 || deliveryAmt > 0 || (taxAmt > 0 && !r.tax_inclusive) || roundingAmt !== 0) && (
+                  <li
+                    className="mt-1 space-y-1 border-t py-1.5 text-xs"
+                    style={{ borderColor: "var(--hairline)" }}
+                  >
+                    {discountAmt > 0 && (
+                      <div className="ink-soft flex justify-between gap-2">
+                        <span>{t("Diskon", "Discount")}</span>
+                        <span className="tabular-nums">− {formatRupiah(discountAmt, lang)}</span>
+                      </div>
                     )}
-                    {line.notes && <p className="ink-faint truncate text-xs">“{line.notes}”</p>}
-                  </div>
-                  <span className="ink-soft shrink-0 text-xs tabular-nums">
-                    {formatRupiah(line.line_total, lang)}
-                  </span>
-                </li>
-              ))}
-              <li
-                className="mt-1 flex items-center justify-between border-t pt-2 text-sm font-semibold"
-                style={{ borderColor: "var(--hairline)" }}
-              >
-                <span>Total</span>
-                <span className="tabular-nums">{formatRupiah(receipt.data.total, lang)}</span>
-              </li>
-            </ul>
-          )}
+                    {promoAmt > 0 && (
+                      <div className="ink-soft flex justify-between gap-2">
+                        <span>{t("Promo", "Promo")}</span>
+                        <span className="tabular-nums">− {formatRupiah(promoAmt, lang)}</span>
+                      </div>
+                    )}
+                    {voucherAmt > 0 && (
+                      <div className="ink-soft flex justify-between gap-2">
+                        <span>{t("Voucher", "Voucher")}</span>
+                        <span className="tabular-nums">− {formatRupiah(voucherAmt, lang)}</span>
+                      </div>
+                    )}
+                    {serviceAmt > 0 && (
+                      <div className="ink-soft flex justify-between gap-2">
+                        <span>{t("Service charge", "Service charge")}</span>
+                        <span className="tabular-nums">{formatRupiah(serviceAmt, lang)}</span>
+                      </div>
+                    )}
+                    {deliveryAmt > 0 && (
+                      <div className="ink-soft flex justify-between gap-2">
+                        <span>{t("Ongkir", "Delivery fee")}</span>
+                        <span className="tabular-nums">{formatRupiah(deliveryAmt, lang)}</span>
+                      </div>
+                    )}
+                    {taxAmt > 0 && !r.tax_inclusive && (
+                      <div className="ink-soft flex justify-between gap-2">
+                        <span>{r.tax_label || t("Pajak", "Tax")}</span>
+                        <span className="tabular-nums">{formatRupiah(taxAmt, lang)}</span>
+                      </div>
+                    )}
+                    {roundingAmt !== 0 && (
+                      <div className="ink-soft flex justify-between gap-2">
+                        <span>{t("Pembulatan", "Rounding")}</span>
+                        <span className="tabular-nums">
+                          {roundingAmt > 0 ? "+ " : "− "}
+                          {formatRupiah(Math.abs(roundingAmt), lang)}
+                        </span>
+                      </div>
+                    )}
+                  </li>
+                )}
+                {reversed ? (
+                  <>
+                    <li
+                      className="ink-soft mt-1 flex items-center justify-between border-t pt-2 text-xs"
+                      style={{ borderColor: "var(--hairline)" }}
+                    >
+                      <span>{t("Total awal", "Original total")}</span>
+                      <span className={`tabular-nums ${order.status === "voided" ? "line-through" : ""}`}>
+                        {formatRupiah(r.total, lang)}
+                      </span>
+                    </li>
+                    <li className="mt-1 flex items-center justify-between text-sm font-semibold">
+                      <span>
+                        {order.status === "voided"
+                          ? t("Total akhir (dibatalkan)", "Net total (voided)")
+                          : t("Total bersih setelah refund", "Net after refund")}
+                      </span>
+                      <span className="tabular-nums">{formatRupiah(Math.max(0, netPaid), lang)}</span>
+                    </li>
+                  </>
+                ) : (
+                  <li
+                    className="mt-1 flex items-center justify-between border-t pt-2 text-sm font-semibold"
+                    style={{ borderColor: "var(--hairline)" }}
+                  >
+                    <span>Total</span>
+                    <span className="tabular-nums">{formatRupiah(r.total, lang)}</span>
+                  </li>
+                )}
+              </ul>
+            );
+          })()}
         </div>
       )}
     </li>

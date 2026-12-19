@@ -60,6 +60,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
   const [method, setMethod] = useState<"cash" | "qris" | "transfer">("cash");
   const [note, setNote] = useState("");
   const [lines, setLines] = useState<Draft[]>([{ itemId: "", quantity: "1" }]);
+  const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -77,18 +78,32 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
   );
 
   const timeValid = /^([01]\d|2[0-3]):[0-5]\d$/.test(timeText);
-  const ready =
-    when !== "" && timeValid && staffId !== "" && lines.some((l) => l.itemId && Number(l.quantity) > 0);
+  const hasLine = lines.some((l) => l.itemId && Number(l.quantity) > 0);
+  const ready = when !== "" && timeValid && staffId !== "" && hasLine;
+  const missing = missingText(
+    t("Isi", "Enter"),
+    [
+      (when === "" || !timeValid) && t("tanggal dan jam", "date and time"),
+      staffId === "" && t("kasir", "cashier"),
+      !hasLine && t("minimal satu barang", "at least one item"),
+    ],
+    lang
+  );
 
   function reset() {
     setWhen(defaultWhen());
     setTimeText(defaultWhen().slice(11, 16));
     setNote("");
     setLines([{ itemId: "", quantity: "1" }]);
+    setSubmitted(false);
     setError(null);
   }
 
   async function save() {
+    if (!ready) {
+      setSubmitted(true);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -160,6 +175,31 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
         open={open}
         onClose={() => !busy && setOpen(false)}
         title={t("Penjualan dari nota kertas", "Sale from paper slip")}
+        footer={
+          !items.loading && !staff.loading && catalogue.length > 0 && active.length > 0 ? (
+            <div className="space-y-2.5">
+              <div className="flex items-baseline justify-between gap-3 text-sm">
+                <span className="ink-soft">
+                  {t("Perkiraan total", "Estimated total")}{" "}
+                  <span className="ink-faint text-xs">({t("pajak dihitung server", "tax calculated on save")})</span>
+                </span>
+                <span className="text-base font-semibold tabular-nums">{formatRupiah(estimate, lang)}</span>
+              </div>
+              <button
+                onClick={save}
+                disabled={busy}
+                aria-disabled={busy || !ready || undefined}
+                className="btn-accent w-full py-3.5"
+              >
+                {busy ? t("Menyimpan…", "Saving…") : t("Catat penjualan ini", "Record this sale")}
+              </button>
+              <FormHint
+                missing={missing}
+                className={submitted && missing ? "!text-[color:var(--bad)] font-medium" : ""}
+              />
+            </div>
+          ) : undefined
+        }
       >
         {items.loading || staff.loading ? (
           <Skeleton className="h-64" />
@@ -193,7 +233,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
                   className="field text-center tabular-nums"
                   inputMode="numeric"
                   placeholder="19:00"
-                  aria-invalid={timeText.length === 5 && !timeValid}
+                  aria-invalid={(timeText.length === 5 && !timeValid) || (submitted && !timeValid) ? true : undefined}
                   value={timeText}
                   onChange={(e) => {
                     const digits = e.target.value.replace(/\D/g, "").slice(0, 4);
@@ -226,7 +266,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
                 <div key={i} className="flex gap-2">
                   <Select
                     variant="field"
-                    className="flex-1"
+                    className={`flex-1 ${submitted && !hasLine && i === 0 ? "!border-[color:var(--bad)]" : ""}`}
                     placeholder={t("— pilih barang —", "— select item —")}
                     ariaLabel={t("Barang", "Item")}
                     options={catalogue.map((item) => ({
@@ -255,7 +295,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
                     <button
                       type="button"
                       onClick={() => setLines(lines.filter((_, j) => j !== i))}
-                      className="icon-btn h-11 w-9 shrink-0 hover:text-[color:var(--bad)]"
+                      className="icon-btn h-11 w-11 shrink-0 hover:text-[color:var(--bad)]"
                       aria-label={t("Hapus baris", "Remove line")}
                       title={t("Hapus baris", "Remove line")}
                     >
@@ -267,62 +307,48 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
               <button
                 type="button"
                 onClick={() => setLines([...lines, { itemId: "", quantity: "1" }])}
-                className="inline-flex items-center gap-1 rounded-lg py-1 text-[13px] font-semibold text-[color:var(--accent)] hover:underline"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg py-1 text-[13px] font-semibold text-[color:var(--accent)] hover:underline xl:min-h-0"
               >
                 <IconPlus className="h-3.5 w-3.5" /> {t("Tambah barang", "Add item")}
               </button>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="block">
-                <span className="ink-soft mb-1.5 block text-[13px] font-medium">
-                  {t("Dibayar dengan", "Paid via")}
-                </span>
-                <Select
-                  variant="field"
-                  allowEmpty={false}
-                  ariaLabel={t("Dibayar dengan", "Paid via")}
-                  options={methods.map((m) => ({ value: m.value, label: m.label }))}
-                  value={method}
-                  onChange={(value) => setMethod(value as "cash" | "qris" | "transfer")}
-                />
-              </label>
-              <label className="block">
-                <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Catatan", "Note")}</span>
-                <input
-                  className="field"
-                  value={note}
-                  onChange={(e) => setNote(e.target.value.slice(0, 200))}
-                  placeholder={t("cth. tablet mati, nota no. 12", "e.g. tablet battery died, slip #12")}
-                />
-              </label>
+            <div>
+              <span className="ink-soft mb-1.5 block text-[13px] font-medium">
+                {t("Dibayar dengan", "Paid via")}
+              </span>
+              <div
+                className="segmented grid w-full grid-cols-3 gap-[3px]"
+                role="group"
+                aria-label={t("Dibayar dengan", "Paid via")}
+              >
+                {methods.map((m) => (
+                  <button
+                    key={m.value}
+                    type="button"
+                    onClick={() => setMethod(m.value)}
+                    aria-pressed={method === m.value}
+                    className="segmented-item whitespace-nowrap px-2 text-[13px]"
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <p className="ink-soft surface-inset rounded-2xl px-4 py-3 text-sm">
-              {t("Perkiraan total ", "Estimated total ")}
-              <span className="font-semibold tabular-nums">{formatRupiah(estimate, lang)}</span>
-              {t(
-                " — harga dan pajak dihitung ulang oleh sistem saat disimpan, sama seperti di kasir.",
-                " — prices and tax are recalculated by the server when saved, just like at the till."
-              )}
-            </p>
+            <label className="block">
+              <span className="ink-soft mb-1.5 block text-[13px] font-medium">
+                {t("Catatan (opsional)", "Note (optional)")}
+              </span>
+              <input
+                className="field"
+                value={note}
+                onChange={(e) => setNote(e.target.value.slice(0, 200))}
+                placeholder={t("cth. tablet mati, nota no. 12", "e.g. tablet battery died, slip #12")}
+              />
+            </label>
 
             {error && <p className="notice notice-bad">{error}</p>}
-
-            <button onClick={save} disabled={busy || !ready} className="btn-accent w-full py-3.5">
-              {busy ? t("Menyimpan…", "Saving…") : t("Catat penjualan ini", "Record this sale")}
-            </button>
-            <FormHint
-              missing={missingText(
-                t("Isi", "Enter"),
-                [
-                  (when === "" || !timeValid) && t("tanggal dan jam", "date and time"),
-                  staffId === "" && t("kasir", "cashier"),
-                  !lines.some((l) => l.itemId && Number(l.quantity) > 0) && t("minimal satu barang", "at least one item"),
-                ],
-                lang
-              )}
-            />
           </div>
         )}
       </Sheet>

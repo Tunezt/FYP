@@ -125,7 +125,7 @@ export default function SalesPage() {
           <div className="flex flex-wrap items-center justify-between gap-2 px-5 pb-1 md:px-6">
             <h2 className="section-title">{t("Penjualan harian", "Daily sales")}</h2>
             {trend.data && trend.data.length >= 2 && (
-              <p className="ink-faint flex items-center gap-3.5 text-[11.5px]">
+              <p className="ink-faint flex items-center gap-3.5 text-xs">
                 {salesAvg !== null && salesAvg > 0 && (
                   <span className="inline-flex items-center gap-1.5 tabular-nums">
                     <span className="inline-block w-3.5 border-t border-dashed border-[color:var(--ink-faint)]" aria-hidden />
