@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useOwnerData } from "@/lib/hooks";
-import { formatQty, formatRupiah } from "@/lib/format";
+import { formatCompactRupiah, formatQty, formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import type { Business, OrdersPage, StaffMember, TrendPoint } from "@/lib/types";
 import { ErrorState, Glass, Segmented, Skeleton } from "@/components/ui";
@@ -12,7 +12,7 @@ import { HistoryFilters } from "@/components/HistoryFilters";
 import { ReversalPanel } from "@/components/ReversalPanel";
 import { BackdatedSaleForm } from "@/components/BackdatedSaleForm";
 import { Figure } from "@/components/motion";
-import { TrendChart } from "@/components/charts";
+import { completedAverage, TrendChart } from "@/components/charts";
 
 const RANGES_ID = [
   { value: "7", label: "7 hari" },
@@ -57,6 +57,7 @@ export default function SalesPage() {
   const points = trend.data ?? [];
   const best = points.reduce<TrendPoint | null>((top, p) => (!top || p.revenue > top.revenue ? p : top), null);
   const daysShown = trend.data ? trend.data.length : range;
+  const salesAvg = completedAverage(points);
 
   return (
     <div className="animate-fade-up space-y-7">
@@ -125,10 +126,12 @@ export default function SalesPage() {
             <h2 className="section-title">{t("Penjualan harian", "Daily sales")}</h2>
             {trend.data && trend.data.length >= 2 && (
               <p className="ink-faint flex items-center gap-3.5 text-[11.5px]">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="inline-block w-3.5 border-t border-dashed border-[color:var(--ink-faint)]" aria-hidden />
-                  {t("Rata-rata", "Average")}
-                </span>
+                {salesAvg !== null && salesAvg > 0 && (
+                  <span className="inline-flex items-center gap-1.5 tabular-nums">
+                    <span className="inline-block w-3.5 border-t border-dashed border-[color:var(--ink-faint)]" aria-hidden />
+                    {t("Rata-rata", "Avg")} {formatCompactRupiah(Math.round(salesAvg), lang)}
+                  </span>
+                )}
                 <span className="inline-flex items-center gap-1.5">
                   <span className="inline-block w-3.5 border-t-2 border-dotted border-[color:var(--chart-1)]" aria-hidden />
                   {t("Hari ini", "Today")}

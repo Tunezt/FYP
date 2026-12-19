@@ -119,14 +119,16 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
   return (
     <Plate className="p-5">
       <div className="flex items-start justify-between gap-3">
-        <h2 className="flex items-center gap-2 section-title">
+        <h2 className="section-title min-w-0 leading-snug">
           {t("Catat penjualan dari nota kertas", "Record sale from paper slip")}
-          <HelpTip title={t("Kalau tablet mati", "When the tablet goes offline")}>
-            {t(
-              "Kalau kasir sempat jualan pakai kertas — tablet mati, layar pecah, atau internet putus lama — catat tiap nota di sini dengan tanggal dan jamnya yang asli. Stok, pembukuan dan poin ikut bergerak persis seperti kalau dulu dicatat di kasir, dan barisnya ditandai “dari nota kertas” supaya kelihatan bedanya di daftar transaksi.",
-              "If staff had to ring up orders on paper during a tablet outage, record each slip here with its original date and time. Stock, ledger, and loyalty points update just like a live POS sale, marked 'from paper slip' in transaction history."
-            )}
-          </HelpTip>
+          <span className="ml-1.5 inline-flex align-middle">
+            <HelpTip title={t("Kalau tablet mati", "When the tablet goes offline")}>
+              {t(
+                "Kalau kasir sempat jualan pakai kertas — tablet mati, layar pecah, atau internet putus lama — catat tiap nota di sini dengan tanggal dan jamnya yang asli. Stok, pembukuan dan poin ikut bergerak persis seperti kalau dulu dicatat di kasir, dan barisnya ditandai “dari nota kertas” supaya kelihatan bedanya di daftar transaksi.",
+                "If staff had to ring up orders on paper during a tablet outage, record each slip here with its original date and time. Stock, ledger, and loyalty points update just like a live POS sale, marked 'from paper slip' in transaction history."
+              )}
+            </HelpTip>
+          </span>
         </h2>
         <button
           onClick={() => {
