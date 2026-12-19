@@ -552,7 +552,7 @@ function Board({
         />
       ) : null}
 
-      <div className="mx-auto flex min-h-0 w-full max-w-[1720px] flex-1 flex-col px-3 py-3 sm:px-4 xl:px-5 xl:py-3.5">
+      <div className="mx-auto flex min-h-0 w-full max-w-[1720px] flex-1 flex-col px-3 py-2 sm:px-4 xl:px-5">
         {board === null ? (
           fetchError ? (
             <div className="flex flex-1 items-center justify-center py-8">
@@ -733,11 +733,11 @@ function Board({
                           </p>
                         ) : null}
                       </div>
-                      <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-3 xl:px-3">
+                      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 xl:px-2.5">
                         {inCol.length === 0 ? (
                           <p className={styles.laneEmpty}>{col.empty}</p>
                         ) : (
-                          <ul className="space-y-2.5 xl:space-y-3">
+                          <ul className="space-y-2 xl:space-y-2.5">
                             {inCol.map((tk) => (
                               <li key={tk.order_id}>
                                 <TicketCard

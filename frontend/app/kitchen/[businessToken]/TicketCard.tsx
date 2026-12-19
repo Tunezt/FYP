@@ -79,7 +79,9 @@ export function TicketCard({
     ? readyMinutes !== null && readyMinutes < 60
       ? `${t("Siap", "Ready")} ${waitLabel(readyMinutes, lang)}`
       : `${t("Siap", "Ready")}${tk.state_since ? ` ${clockTime(tk.state_since, lang)}` : ""}`
-    : waitLabel(waited, lang);
+    : justIn && waited < 1
+      ? t("Baru masuk", "Just in")
+      : waitLabel(waited, lang);
 
   const stripClass =
     level === "ready"
@@ -99,7 +101,11 @@ export function TicketCard({
         ? styles.ageLong
         : level === "warm"
           ? styles.ageWarm
-          : styles.ageFresh;
+          : justIn
+            ? styles.ageJustIn
+            : styles.ageFresh;
+
+  const hasExtras = tk.batch_no > 0 || tk.source === "menu" || Boolean(tk.guest_name);
 
   return (
     <article
@@ -111,8 +117,8 @@ export function TicketCard({
       <div className={`${styles.ticketStrip} ${stripClass}`} aria-hidden />
 
       <div className={styles.ticketHead}>
-        <div className="flex items-start justify-between gap-2">
-          <p className="min-w-0 truncate text-[1.5625rem] font-bold leading-[1.06] tracking-[-0.025em] tabular-nums xl:text-[1.8125rem] 2xl:text-[1.9375rem]">
+        <div className="flex items-center justify-between gap-2">
+          <p className="min-w-0 truncate text-[1.5rem] font-bold leading-[1.06] tracking-[-0.025em] tabular-nums xl:text-[1.75rem] 2xl:text-[1.875rem]">
             {head.main}
           </p>
           <span className={`${styles.ageBadge} ${ageClass} tabular-nums`}>
@@ -125,42 +131,42 @@ export function TicketCard({
           </span>
         </div>
 
-        <div className="mt-1.5 flex items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-            {head.sub ? (
-              <span className="truncate text-[13.5px] font-semibold text-[color:var(--ink-soft)] tabular-nums xl:text-[14.5px]">
-                {head.sub}
+        <div className="mt-1 flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
+            {head.sub && !hasExtras ? (
+              <>
+                <ServiceBadge orderType={tk.order_type} />
+                <span className="truncate text-[13px] font-semibold text-[color:var(--ink-soft)] tabular-nums xl:text-[13.5px]">
+                  {head.sub}
+                </span>
+              </>
+            ) : head.sub ? (
+              <span className="truncate text-[13px] font-semibold text-[color:var(--ink-soft)] tabular-nums xl:text-[13.5px]">
+                {t(`Pesanan ${tk.order_no}`, `Order ${tk.order_no}`)}
+                {tk.guest_name ? ` · ${tk.guest_name}` : ""}
               </span>
             ) : (
               <ServiceBadge orderType={tk.order_type} />
             )}
-            {justIn && !head.sub ? (
-              <span className={styles.justInTag}>{t("Baru masuk", "Just in")}</span>
-            ) : null}
           </div>
-          <span className="shrink-0 text-[12.5px] font-medium text-[color:var(--ink-faint)] tabular-nums">
+          <span className="shrink-0 text-[12px] font-medium text-[color:var(--ink-faint)] tabular-nums">
             {t("bayar", "paid")} {clockTime(tk.sold_at, lang)}
           </span>
         </div>
 
-        {head.sub ? (
-          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            <ServiceBadge orderType={tk.order_type} />
-            {justIn ? <span className={styles.justInTag}>{t("Baru masuk", "Just in")}</span> : null}
-            {tk.batch_no > 0 ? <span className={styles.addonTag}>{t("Tambahan", "Add-on")}</span> : null}
-            {tk.source === "menu" ? <span className={styles.sourceTag}>QR</span> : null}
-            {tk.guest_name ? (
-              <span className="min-w-0 truncate text-[13.5px] font-medium text-[color:var(--ink-soft)]">
-                {tk.guest_name}
+        {hasExtras ? (
+          <div className="mt-1 flex flex-wrap items-center gap-1">
+            {head.sub ? <ServiceBadge orderType={tk.order_type} /> : null}
+            {tk.batch_no > 0 ? (
+              <span className={styles.addonTag}>
+                {tk.batch_no > 1
+                  ? `${t("Tambahan", "Add-on")} ${tk.batch_no}`
+                  : t("Tambahan", "Add-on")}
               </span>
             ) : null}
-          </div>
-        ) : tk.batch_no > 0 || tk.source === "menu" || tk.guest_name ? (
-          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            {tk.batch_no > 0 ? <span className={styles.addonTag}>{t("Tambahan", "Add-on")}</span> : null}
             {tk.source === "menu" ? <span className={styles.sourceTag}>QR</span> : null}
-            {tk.guest_name ? (
-              <span className="min-w-0 truncate text-[13.5px] font-medium text-[color:var(--ink-soft)]">
+            {!head.sub && tk.guest_name ? (
+              <span className="min-w-0 truncate text-[13px] font-medium text-[color:var(--ink-soft)]">
                 {tk.guest_name}
               </span>
             ) : null}
@@ -168,7 +174,7 @@ export function TicketCard({
         ) : null}
 
         {tk.delivery_address ? (
-          <p className="ink-soft mt-1.5 line-clamp-2 text-[13px] leading-snug">{tk.delivery_address}</p>
+          <p className="ink-soft mt-1 line-clamp-2 text-[12.5px] leading-snug">{tk.delivery_address}</p>
         ) : null}
       </div>
 
@@ -179,6 +185,7 @@ export function TicketCard({
           const tickable = !isReady && Boolean(l.line_id) && multi;
           const isDone = l.done && !isReady;
           const isMatch = hasFocusedPending && !l.done && allDayKey(l) === focusItemKey;
+          const isSimple = l.modifiers.length === 0 && !l.notes;
 
           const body = (
             <>
@@ -191,14 +198,12 @@ export function TicketCard({
               </span>
 
               <span className={`min-w-0 flex-1 ${isDone ? styles.lineTextDone : ""}`}>
-                <span
-                  className={`block text-[17.5px] font-semibold leading-[1.22] tracking-[-0.012em] xl:text-[19px] 2xl:text-[20px] ${
-                    isDone ? "line-through decoration-2" : ""
-                  }`}
-                >
-                  <span>{l.item_name || l.name}</span>
+                <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[17.5px] font-semibold leading-[1.2] tracking-[-0.012em] xl:text-[18.5px] 2xl:text-[20px]">
+                  <span className={isDone ? "line-through decoration-2" : ""}>
+                    {l.item_name || l.name}
+                  </span>
                   {l.size ? (
-                    <span className={`${styles.sizeTag} ${isDone ? styles.sizeTagDone : ""}`}>
+                    <span className={`${styles.sizeTag} ${styles.sizeTagInline} ${isDone ? styles.sizeTagDone : ""}`}>
                       {l.size}
                     </span>
                   ) : null}
@@ -249,12 +254,12 @@ export function TicketCard({
                   aria-checked={l.done}
                   disabled={busy}
                   onClick={() => onToggle(tk, l)}
-                  className={styles.lineBtn}
+                  className={`${styles.lineBtn} ${isSimple ? styles.lineCentered : ""}`}
                 >
                   {body}
                 </button>
               ) : (
-                <div className={styles.lineStatic}>{body}</div>
+                <div className={`${styles.lineStatic} ${isSimple ? styles.lineCentered : ""}`}>{body}</div>
               )}
             </li>
           );
@@ -311,7 +316,7 @@ export function TicketCard({
                   </span>
                 </span>
               </button>
-              <p className="ink-faint mt-1 text-center text-xs font-medium">
+              <p className="ink-faint mt-1 text-center text-[11.5px] font-medium">
                 {t("Ketuk item yang sudah jadi", "Tap finished items")}
               </p>
             </>
