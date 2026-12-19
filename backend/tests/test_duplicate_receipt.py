@@ -119,7 +119,8 @@ async def test_the_same_photo_twice_warns_and_a_real_second_purchase_can_still_b
     # Same bytes: caught by the image hash even if the read of supplier/total differs this time.
     biz, reply = await _photo(session_factory, shop, _nota(total=608000, supplier="Toko Supply 2"))
     assert WARNING in reply and "Balas *YA* kalau ini pembelian baru, atau *BATAL*" in reply
-    assert "already saved" in reply and reply.index("Balas *YA* untuk mencatat") < reply.index("mirip")
+    assert "dobel" in reply and "already saved" not in reply
+    assert reply.index("*Total:") < reply.index("mirip") and reply.count("Balas *YA*") == 1
     assert await _saved(session_factory, shop) == [1, 1, 1]            # warned, nothing written
     intent, _ = await _ya(biz)                                         # it really was a second purchase
     assert intent == "vision_confirm" and await _saved(session_factory, shop) == [2, 2, 2]

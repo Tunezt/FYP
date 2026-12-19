@@ -378,36 +378,38 @@ def _confirmation_prompt(parsed: dict, new_items: list[str] = (), lang: str = "i
 
     if lang == "en":
         header = (
-            "Here is what I read from the stock photo:"
+            "*What I read from the stock book*"
             if parsed.get("document_type") == "stock_ledger"
-            else "Here is what I read from the receipt:"
+            else "*What I read from the receipt*"
         )
         if new_items:
             return (
                 f"{header}\n\n{summarize_parse(parsed, lang='en')}\n\n"
-                f"*Not in your item list yet:* {', '.join(new_items)}\n\n"
-                "Reply *YES* to update existing items only, or *YES ALL* to add the new items too. "
-                "Spot a mistake? Let me know what to fix."
+                f"⚠️ *Not in your item list yet:* {', '.join(new_items)}\n\n"
+                "- Reply *YES* — update existing items only\n"
+                "- Reply *YES ALL* — add the new items too\n\n"
+                "_Spot a mistake? Just type what to fix._"
             )
         return (
             f"{header}\n\n{summarize_parse(parsed, lang='en')}\n\n"
-            "Does this look right? Reply *YES* to save, or let me know what to fix."
+            "Reply *YES* to save, or type what to fix."
         )
     header = (
-        "Ini yang aku baca dari fotonya 👀"
+        "*Yang kubaca dari buku stok*"
         if parsed.get("document_type") == "stock_ledger"
-        else "Ini yang aku baca dari notanya 👀"
+        else "*Yang kubaca dari nota*"
     )
     if new_items:
         return (
             f"{header}\n\n{summarize_parse(parsed)}\n\n"
-            f"*Belum ada di daftar barang:* {', '.join(new_items)}\n\n"
-            "Balas *YA* untuk simpan stok barang yang sudah ada saja, atau *YA SEMUA* untuk sekalian "
-            "menambahkan yang belum ada sebagai barang baru. Ada yang salah? Kasih tau bagiannya."
+            f"⚠️ *Belum ada di daftar barang:* {', '.join(new_items)}\n\n"
+            "- Balas *YA* — perbarui yang sudah ada saja\n"
+            "- Balas *YA SEMUA* — sekalian tambah barang baru\n\n"
+            "_Ada yang salah? Tulis saja koreksinya._"
         )
     return (
         f"{header}\n\n{summarize_parse(parsed)}\n\n"
-        "Sudah benar? Balas *YA* untuk simpan, atau kasih tau bagian yang salah."
+        "Balas *YA* untuk simpan, atau tulis koreksinya."
     )
 
 
@@ -463,10 +465,9 @@ async def _handle_text(business: Business, text: str, phone: str | None = None) 
                 await discard_pending(session, pending)
                 return (
                     "vision_deny",
-                    "Got it, cancelled — nothing was saved. Send the photo again whenever you want to retry."
+                    "Cancelled — nothing was saved. Send the photo again whenever you'd like to retry."
                     if lang == "en" else
-                    "Oke, aku batalkan — nggak ada yang disimpan. "
-                    "Kirim ulang fotonya kalau mau coba lagi 👍",
+                    "Oke, dibatalkan — nggak ada yang disimpan. Kirim ulang fotonya kalau mau coba lagi.",
                 )
 
             # Anything else: maybe a correction, maybe an unrelated question.
@@ -475,27 +476,24 @@ async def _handle_text(business: Business, text: str, phone: str | None = None) 
                 if payload["parsed"].get("image_sha256"):
                     revision["parsed"] = {**revision["parsed"], "image_sha256": payload["parsed"]["image_sha256"]}
                 if pending.kind == "menu_draft":
-                    from app.services.menu_draft import build_menu_draft, menu_draft_summary
+                    from app.services.menu_draft import build_menu_draft
 
                     draft = await build_menu_draft(session, business, revision["parsed"])
                     await create_pending(
                         session, business, revision["parsed"], payload["image_path"],
                         kind="menu_draft", extra={"draft": draft},
                     )
-                    head = "Updated menu draft:\n\n" if lang == "en" else "Oke, ini versi barunya 📋\n\n"
-                    return "vision_revise", head + menu_draft_summary(draft, lang=lang)
+                    return "vision_revise", _menu_draft_prompt(draft, lang=lang, revised=True)
                 if pending.kind == "goods_receipt":
-                    from app.services.invoice_draft import build_draft, draft_summary
+                    from app.services.invoice_draft import build_draft
 
                     draft = await build_draft(session, business, revision["parsed"])
                     await create_pending(
                         session, business, revision["parsed"], payload["image_path"],
                         kind="goods_receipt", extra={"draft": draft},
                     )
-                    from app.services.receipts import with_duplicate_note
-
-                    return "vision_revise", await with_duplicate_note(
-                        session, revision["parsed"], _draft_prompt(draft, lang=lang), lang=lang
+                    return "vision_revise", await _draft_prompt_with_duplicate(
+                        session, revision["parsed"], draft, lang=lang, revised=True
                     )
                 await create_pending(session, business, revision["parsed"], payload["image_path"])
                 return "vision_revise", _confirmation_prompt(
@@ -529,7 +527,7 @@ async def _handle_image(business: Business, message: dict) -> tuple[str, str | N
     # To whoever sent it: with extra owner numbers (wa-gw-4) that is not always the owner.
     await _send(
         message.get("from") or business.owner_phone,
-        "Got your photo, reading it now… 🧾" if en else "Fotonya sudah kuterima, lagi kubaca dulu ya… 🧾",
+        "Got your photo — reading it now…" if en else "Fotonya sudah kuterima — lagi kubaca dulu ya…",
         lang=lang,
     )
 
@@ -542,7 +540,7 @@ async def _handle_image(business: Business, message: dict) -> tuple[str, str | N
     if "menu" in caption:
         return await _handle_menu_photo(business, image_bytes, mime_type, image_path)
 
-    from app.services.receipts import image_hash, with_duplicate_note
+    from app.services.receipts import image_hash
 
     parsed_doc = await parse_business_document(image_bytes, mime_type, lang="en") if en else await parse_business_document(image_bytes, mime_type)
     parsed = {**parsed_doc, "image_sha256": image_hash(image_bytes)}
@@ -551,14 +549,14 @@ async def _handle_image(business: Business, message: dict) -> tuple[str, str | N
         return (
             "vision",
             (
-                "I couldn't find an item list in that photo — it doesn't look like a receipt or stock book.\n"
-                "Please retake a clearer photo.\n\n"
-                "If this is a menu board, send it again with the caption *menu*."
+                "*Couldn't find an item list in that photo*\n\n"
+                "It doesn't look like a receipt or stock book — please retake a clearer photo.\n\n"
+                "_If this is a menu board, send it again with the caption *menu*._"
             )
             if en else (
-                "Hmm, aku nggak nemu daftar barang di fotonya: kayaknya bukan nota atau buku stok.\n"
-                "Coba foto ulang yang lebih jelas ya 🙏\n\n"
-                "Kalau ini foto daftar menu, kirim ulang dengan keterangan *menu*."
+                "*Daftar barang belum terbaca dari foto ini*\n\n"
+                "Kayaknya bukan nota atau buku stok — coba foto ulang yang lebih jelas ya.\n\n"
+                "_Kalau ini foto daftar menu, kirim ulang dengan keterangan *menu*._"
             ),
         )
 
@@ -571,7 +569,7 @@ async def _handle_image(business: Business, message: dict) -> tuple[str, str | N
 
             draft = await build_draft(session, business, parsed)
             await create_pending(session, business, parsed, image_path, kind="goods_receipt", extra={"draft": draft})
-            return "vision", await with_duplicate_note(session, parsed, _draft_prompt(draft, lang=lang), lang=lang)
+            return "vision", await _draft_prompt_with_duplicate(session, parsed, draft, lang=lang)
 
         from app.services.receipts import new_ledger_items
 
@@ -583,20 +581,41 @@ async def _handle_image(business: Business, message: dict) -> tuple[str, str | N
         return "vision", prompt
 
 
-def _draft_prompt(draft: dict, lang: str = "id") -> str:
+def _draft_prompt(draft: dict, lang: str = "id", *, revised: bool = False, include_confirm: bool = True) -> str:
     from app.services.invoice_draft import draft_summary
 
-    head = (
-        "Here is the supplier receipt I read, matched against your inventory 🧾\n\n"
-        if lang == "en"
-        else "Ini nota belanja yang kubaca, kucocokkan dengan daftar barangmu 🧾\n\n"
-    )
-    return head + draft_summary(draft, lang=lang)
+    if lang == "en":
+        head = "*Updated receipt details*\n\n" if revised else "*What I read from the receipt*\n\n"
+    else:
+        head = "*Ini nota belanja (diperbarui)*\n\n" if revised else "*Ini nota belanja yang kubaca*\n\n"
+    return head + draft_summary(draft, lang=lang, include_confirm=include_confirm)
+
+
+async def _draft_prompt_with_duplicate(
+    session, parsed: dict, draft: dict, lang: str = "id", *, revised: bool = False
+) -> str:
+    from app.services.receipts import duplicate_warning, find_duplicate_receipt
+
+    dup = await find_duplicate_receipt(session, parsed)
+    if dup is None:
+        return _draft_prompt(draft, lang=lang, revised=revised)
+    body = _draft_prompt(draft, lang=lang, revised=revised, include_confirm=False)
+    return f"{body}\n\n{duplicate_warning(dup, lang=lang, matched_count=len(draft.get('matched') or []))}"
+
+
+def _menu_draft_prompt(draft: dict, lang: str = "id", *, revised: bool = False) -> str:
+    from app.services.menu_draft import menu_draft_summary
+
+    if lang == "en":
+        head = "*Updated menu draft*\n\n" if revised else "*What I read from the menu*\n\n"
+    else:
+        head = "*Draf menu (diperbarui)*\n\n" if revised else "*Ini menu yang kubaca*\n\n"
+    return head + menu_draft_summary(draft, lang=lang)
 
 
 async def _handle_menu_photo(business: Business, image_bytes: bytes, mime_type: str, image_path: str) -> tuple[str, str]:
     from app.ai.vision import parse_menu_photo
-    from app.services.menu_draft import build_menu_draft, menu_draft_summary
+    from app.services.menu_draft import build_menu_draft
     from app.services.receipts import create_pending
 
     lang = _lang(business)
@@ -605,14 +624,13 @@ async def _handle_menu_photo(business: Business, image_bytes: bytes, mime_type: 
     if not parsed.get("is_menu") or not parsed.get("products"):
         return (
             "vision_menu",
-            "I couldn't find a product and price list in this photo. Try taking a closer shot of the menu board."
-            if en else "Hmm, aku nggak nemu daftar produk dan harga di foto ini. Coba foto papan menunya lebih dekat ya 🙏",
+            "*Couldn't find a menu in this photo*\n\nTry taking a closer, clearer shot of the menu board."
+            if en else "*Aku nggak nemu daftar produk di foto ini*\n\nCoba foto papan menunya lebih dekat dan jelas ya.",
         )
     async with tenant_session(business.id) as session:
         draft = await build_menu_draft(session, business, parsed)
         await create_pending(session, business, parsed, image_path, kind="menu_draft", extra={"draft": draft})
-        head = "Here is the menu I read from the photo 📋\n\n" if en else "Ini menu yang kubaca dari fotonya 📋\n\n"
-        return "vision_menu", head + menu_draft_summary(draft, lang=lang)
+        return "vision_menu", _menu_draft_prompt(draft, lang=lang)
 
 
 _XLSX_MIMES = {

@@ -169,45 +169,90 @@ def _rp(value, lang: str = "id") -> str:
     return formatted if lang == "en" else formatted.replace(",", ".")
 
 
-def draft_summary(draft: dict, lang: str = "id") -> str:
+_MONTHS_ID = ("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
+_MONTHS_EN = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _fmt_date(raw: str | None, lang: str = "id") -> str:
+    if not raw:
+        return ""
+    s = str(raw).strip()[:10]
+    parts = s.split("-")
+    if len(parts) == 3 and all(p.isdigit() for p in parts):
+        y, mo, d = int(parts[0]), int(parts[1]), int(parts[2])
+        if 1 <= mo <= 12:
+            months = _MONTHS_EN if lang == "en" else _MONTHS_ID
+            return f"{d} {months[mo - 1]} {y}"
+    return s
+
+
+def draft_summary(draft: dict, lang: str = "id", *, include_confirm: bool = True) -> str:
     """What the owner sees before replying YA / YES. Every question is explicit."""
     en = lang == "en"
-    lines: list[str] = []
-    for m in draft["matched"]:
-        unit = m["unit_read"] or m["item_unit"]
-        arrow = "" if _norm(m["name_read"]) == _norm(m["item_name"]) else f" → {m['item_name']}"
-        money = f" — {_rp(m['line_total'], lang=lang)}" if Decimal(m["line_total"]) > 0 else ""
-        lines.append(f"✅ {Decimal(m['quantity']):g} {unit} {m['name_read']}{arrow}{money}")
-    for q in draft["questions"]:
-        unit = q["unit_read"]
+    matched = draft["matched"]
+    questions = draft["questions"]
+    sections: list[str] = []
+
+    if matched:
+        m_lines: list[str] = []
+        if questions:
+            m_lines.append(f"*Matched ({len(matched)})*" if en else f"*Cocok dengan stok ({len(matched)})*")
+        for m in matched:
+            unit = m["unit_read"] or m["item_unit"]
+            arrow = "" if _norm(m["name_read"]) == _norm(m["item_name"]) else f" → {m['item_name']}"
+            has_money = Decimal(m["line_total"]) > 0
+            money_s = _rp(m["line_total"], lang=lang) if has_money else ""
+            base = f"✅ {Decimal(m['quantity']):g} {unit} {m['name_read']}{arrow}"
+            if has_money and arrow and len(base) + 3 + len(money_s) > 38:
+                m_lines.append(f"{base}\n   {money_s}")
+            elif has_money:
+                m_lines.append(f"{base} — {money_s}")
+            else:
+                m_lines.append(base)
+        sections.append("\n".join(m_lines))
+
+    if questions:
+        q_lines = [f"*Needs check ({len(questions)})*" if en else f"*Perlu dicek ({len(questions)})*"]
         skip_note = "Will be skipped unless you correct it." if en else "Akan dilewati kecuali kamu koreksi."
-        lines.append(f"❓ {Decimal(q['quantity']):g} {unit} {q['name_read']} — {q['reason']}. {skip_note}")
-    if lines and (draft["supplier_name"] or draft["supplier_text"] or Decimal(draft["total_amount"]) > 0):
-        lines.append("")
+        for q in questions:
+            unit = q["unit_read"]
+            q_lines.append(f"❓ {Decimal(q['quantity']):g} {unit} {q['name_read']} — {q['reason']}. {skip_note}")
+        sections.append("\n".join(q_lines))
+
+    meta: list[str] = []
+    dt = _fmt_date(draft.get("date"), lang=lang)
     if draft["supplier_name"]:
-        lines.append(f"Supplier: {draft['supplier_name']}")
+        meta.append(f"Supplier: {draft['supplier_name']}" + (f" · {dt}" if dt else ""))
     elif draft["supplier_text"]:
         unlisted = (
-            "(not in your supplier list yet — receipt will still be saved without a supplier)"
-            if en else "(belum ada di daftar supplier — penerimaan tetap dicatat tanpa supplier)"
+            "(not in your supplier list yet — saved without a supplier)"
+            if en else "(belum ada di daftar supplier — dicatat tanpa supplier)"
         )
-        lines.append(f"Supplier: {draft['supplier_text']} {unlisted}")
+        meta.append(f"Supplier: {draft['supplier_text']}" + (f" · {dt}" if dt else "") + f"\n_{unlisted}_")
+    elif dt:
+        meta.append(f"{'Date' if en else 'Tanggal'}: {dt}")
     if Decimal(draft["total_amount"]) > 0:
-        lines.append(f"*Total: {_rp(draft['total_amount'], lang=lang)}*")
-    for a in draft.get("ambiguities") or []:
-        lines.append(f"⚠️ {a}")
-    n = len(draft["matched"])
-    if en:
-        tail = (
-            f"Reply *YES* to record {n} item {'line' if n == 1 else 'lines'} into stock, or type any correction."
-            if n else "No matched lines to record yet — type the item names to fix them, or reply *NO* to cancel."
-        )
-    else:
-        tail = (
-            f"Balas *YA* untuk mencatat penerimaan {n} baris barang (stok bertambah), atau tulis koreksinya."
-            if n else "Belum ada baris yang bisa dicatat — koreksi nama barangnya, atau balas *TIDAK* untuk batal."
-        )
-    return "\n".join(lines) + "\n\n" + tail
+        meta.append(f"*Total: {_rp(draft['total_amount'], lang=lang)}*")
+    if meta:
+        sections.append("\n".join(meta))
+
+    if draft.get("ambiguities"):
+        sections.append("\n".join(f"⚠️ {a}" for a in draft["ambiguities"]))
+
+    if include_confirm:
+        n = len(matched)
+        if en:
+            tail = (
+                f"Reply *YES* to record {n} item {'line' if n == 1 else 'lines'} into stock, or type any correction."
+                if n else "No matched lines to record yet — type the item names to fix them, or reply *NO* to cancel."
+            )
+        else:
+            tail = (
+                f"Balas *YA* untuk mencatat penerimaan {n} baris barang (stok bertambah), atau tulis koreksinya."
+                if n else "Belum ada baris yang bisa dicatat — koreksi nama barangnya, atau balas *TIDAK* untuk batal."
+            )
+        sections.append(tail)
+    return "\n\n".join(sections)
 
 
 async def confirm_draft(

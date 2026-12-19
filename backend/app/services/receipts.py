@@ -65,16 +65,25 @@ def summarize_parse(parsed: dict, lang: str = "id") -> str:
     fmt_rp = (lambda v: f"Rp {v:,.0f}") if en else (lambda v: f"Rp {v:,.0f}".replace(",", "."))
     lines = []
     for item in parsed.get("items", []):
-        qty = item.get("quantity", "?")
-        unit = item.get("unit", "")
+        qty_raw = item.get("quantity", "?")
+        if isinstance(qty_raw, float) and qty_raw.is_integer():
+            qty = str(int(qty_raw))
+        else:
+            qty = str(qty_raw)
+        unit = (item.get("unit") or "").strip()
+        head = f"{qty} {unit} {item.get('name', '?')}".strip() if unit else f"{qty} {item.get('name', '?')}"
         price = item.get("line_total") or 0
         price_part = f" — {fmt_rp(price)}" if price else ""
-        lines.append(f"- {qty} {unit} {item.get('name', '?')}{price_part}")
+        lines.append(f"- {head}{price_part}")
     total = parsed.get("total_amount") or 0
-    if lines and (parsed.get("supplier") or total):
+    dt = _parse_date(parsed.get("date"))
+    if lines and (parsed.get("supplier") or dt or total):
         lines.append("")
     if parsed.get("supplier"):
         lines.append(f"Supplier: {parsed['supplier']}")
+    if dt:
+        months = _MONTHS_EN if en else _MONTHS
+        lines.append(f"{'Date' if en else 'Tanggal'}: {dt.day} {months[dt.month - 1]} {dt.year}")
     if total:
         lines.append(f"*Total: {fmt_rp(total)}*")
     return "\n".join(lines) if lines else ("(no items read)" if en else "(tidak ada item terbaca)")
@@ -303,27 +312,35 @@ async def find_duplicate_receipt(session: AsyncSession, parsed: dict) -> Receipt
     return next((r for r in rows if " ".join((r.supplier or "").lower().split()) == supplier), None)
 
 
-def duplicate_warning(dup: Receipt, lang: str = "id") -> str:
+def duplicate_warning(dup: Receipt, lang: str = "id", *, matched_count: int | None = None) -> str:
     """Appended to the read-back, so the last thing the owner reads before replying."""
     wib = dup.occurred_at.astimezone(timezone(timedelta(hours=7)))
     if lang == "en":
         who = " ".join(w.capitalize() if w.islower() else w for w in (dup.supplier or "purchase").split())
         when = f"{wib.day} {_MONTHS_EN[wib.month - 1]}"
         amount = f"Rp {dup.total_amount:,.0f}" if dup.total_amount else "no total"
+        note = (
+            f"\n\n_If YES, {matched_count} matched {'line' if matched_count == 1 else 'lines'} will be recorded into stock. Or type any correction._"
+            if matched_count
+            else ""
+        )
         return (
-            f"⚠️ *This looks like a receipt already saved: {who}, {when}, {amount}.*\n"
-            "Saving it again will double the expense and stock.\n"
-            "Reply *YES* only if this is a new purchase, or *CANCEL*."
+            f"> ⚠️ *This looks like a receipt already saved: {who}, {when}, {amount}.*\n"
+            "> Saving it again will double the expense and stock.\n"
+            f"> Reply *YES* only if this is a new purchase, or *CANCEL*.{note}"
         )
     who = " ".join(w.capitalize() if w.islower() else w for w in (dup.supplier or "pembelian").split())
     when = f"{wib.day} {_MONTHS[wib.month - 1]}"
     amount = f"Rp {dup.total_amount:,.0f}".replace(",", ".") if dup.total_amount else "tanpa total"
+    note = (
+        f"\n\n_Jika YA, {matched_count} baris yang cocok dicatat ke stok. Atau tulis koreksinya._"
+        if matched_count
+        else ""
+    )
     return (
-        f"⚠️ *Nota ini mirip nota {who} {when} {amount} yang sudah tersimpan.*\n"
-        "Kalau dicatat lagi, pengeluaran dan stok jadi dobel.\n"
-        "Balas *YA* kalau ini pembelian baru, atau *BATAL*.\n"
-        f"_(This looks like the receipt already saved: {who}, {when}, {amount}. Saving it again "
-        "doubles the expense and stock. Reply YA only if it is a new purchase, or BATAL.)_"
+        f"> ⚠️ *Nota ini mirip nota {who} {when} {amount} yang sudah tersimpan.*\n"
+        "> Kalau dicatat lagi, pengeluaran dan stok jadi dobel.\n"
+        f"> Balas *YA* kalau ini pembelian baru, atau *BATAL*.{note}"
     )
 
 
