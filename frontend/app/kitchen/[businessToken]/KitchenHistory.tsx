@@ -104,7 +104,7 @@ export function KitchenHistory({
                   type="button"
                   aria-pressed={filter === opt.id}
                   onClick={() => setFilter(opt.id)}
-                  className="choice-chip min-h-[2.5rem] px-3.5 tabular-nums"
+                  className="choice-chip min-h-[2.75rem] px-3.5 tabular-nums"
                 >
                   {opt.label} ({opt.count})
                 </button>
@@ -113,15 +113,17 @@ export function KitchenHistory({
           ) : null}
 
           <div className={styles.historySearchWrap}>
-            <IconSearch className="ink-faint pointer-events-none h-4 w-4 shrink-0" />
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={t("Cari meja, nomor, atau menu…", "Search table, order, or item…")}
-              aria-label={t("Cari pesanan di riwayat", "Search handed-over orders")}
-              className={styles.historySearchInput}
-            />
+            <label className={styles.historySearchLabel}>
+              <IconSearch className="ink-faint pointer-events-none h-4 w-4 shrink-0" />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t("Cari meja, nomor, atau menu…", "Search table, order, or item…")}
+                aria-label={t("Cari pesanan di riwayat", "Search handed-over orders")}
+                className={`${styles.historySearchInput} ${query ? "" : "pr-3.5"}`}
+              />
+            </label>
             {query ? (
               <button
                 type="button"
@@ -129,7 +131,7 @@ export function KitchenHistory({
                 aria-label={t("Hapus pencarian", "Clear search")}
                 className={styles.historySearchClear}
               >
-                <IconClose className="h-3.5 w-3.5" />
+                <IconClose className="h-4 w-4" />
               </button>
             ) : null}
           </div>

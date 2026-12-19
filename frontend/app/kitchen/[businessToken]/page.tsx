@@ -27,6 +27,7 @@ import styles from "./kitchen.module.css";
 
 const KITCHEN_TOKEN_KEY = "wp_kitchen_token";
 const KITCHEN_SOUND_KEY = "wp_kitchen_sound";
+const HISTORY_LIMIT = 30;
 
 export default function KitchenPage() {
   const { syncLang, t } = useLang();
@@ -330,9 +331,25 @@ function Board({
   function replaceTicket(updated: KitchenTicket) {
     setBoard((b) => {
       if (!b) return b;
-      const tickets =
-        updated.state === "done" ? b.tickets.filter((t) => t.order_id !== updated.order_id) : b.tickets.map((t) => (t.order_id === updated.order_id ? updated : t));
-      return { ...b, tickets, cancellations: b.cancellations.filter((t) => t.order_id !== updated.order_id) };
+      const isDone = updated.state === "done";
+      const tickets = isDone
+        ? b.tickets.filter((tk) => tk.order_id !== updated.order_id)
+        : b.tickets.map((tk) => (tk.order_id === updated.order_id ? updated : tk));
+      const prevCancel = b.cancellations.find((tk) => tk.order_id === updated.order_id);
+      const cancellations = b.cancellations.filter((tk) => tk.order_id !== updated.order_id);
+      let history = b.history;
+      if (isDone) {
+        const entry: KitchenTicket = prevCancel
+          ? {
+              ...updated,
+              reversal_reason: updated.reversal_reason ?? prevCancel.reversal_reason,
+              reversed_by: updated.reversed_by ?? prevCancel.reversed_by,
+              reversed_at: updated.reversed_at ?? prevCancel.reversed_at,
+            }
+          : updated;
+        history = [entry, ...b.history.filter((tk) => tk.order_id !== updated.order_id)].slice(0, HISTORY_LIMIT);
+      }
+      return { ...b, tickets, cancellations, history };
     });
   }
 
