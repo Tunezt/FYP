@@ -1,6 +1,6 @@
 "use client";
 
-import { IconClose } from "@/components/icons";
+import { IconClose, IconNote } from "@/components/icons";
 import { formatQty } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import type { KitchenLine, KitchenTicket } from "@/lib/pos";
@@ -21,14 +21,15 @@ export function allDayKey(line: Pick<KitchenLine, "item_name" | "name" | "size">
   return `${base}||${size}`;
 }
 
-export function summarizePendingItems(tickets: KitchenTicket[], locale: string): {
+export function summarizePendingItems(tickets: KitchenTicket[]): {
   items: AllDayItem[];
   totalPortions: number;
 } {
   const map = new Map<string, AllDayItem>();
   let totalPortions = 0;
 
-  for (const tk of tickets) {
+  // Oldest order first, so ties keep queue order (the map keeps first sight).
+  for (const tk of byOldest(tickets)) {
     if (tk.state === "ready" || tk.state === "done") continue;
     for (const line of tk.lines) {
       if (line.done) continue;
@@ -53,14 +54,15 @@ export function summarizePendingItems(tickets: KitchenTicket[], locale: string):
     }
   }
 
-  const items = [...map.values()].sort(
-    (a, b) =>
-      b.totalQty - a.totalQty ||
-      a.name.localeCompare(b.name, locale) ||
-      (a.size ?? "").localeCompare(b.size ?? "", locale)
-  );
+  // Biggest count first, then queue order: the same order in either language.
+  const items = [...map.values()].sort((a, b) => b.totalQty - a.totalQty);
 
   return { items, totalPortions };
+}
+
+/** Oldest paid first (the kitchen norm); stable for equal times. */
+export function byOldest<T extends { sold_at: string }>(list: T[]): T[] {
+  return [...list].sort((a, b) => new Date(a.sold_at).getTime() - new Date(b.sold_at).getTime());
 }
 
 export function AllDayRail({
@@ -73,8 +75,7 @@ export function AllDayRail({
   onSelect: (key: string | null) => void;
 }) {
   const { lang, t } = useLang();
-  const locale = lang === "en" ? "en-US" : "id-ID";
-  const { items, totalPortions } = summarizePendingItems(tickets, locale);
+  const { items, totalPortions } = summarizePendingItems(tickets);
 
   return (
     <div className={styles.allDayRail} aria-label={t("Ringkasan item perlu dibuat", "Pending item summary")}>
@@ -127,10 +128,11 @@ export function AllDayRail({
                     ) : null}
                   </span>
                   {item.hasNotes ? (
-                    <span
-                      className={`${styles.allDayNoteDot} ${active ? styles.allDayNoteDotActive : ""}`}
-                      aria-hidden
-                    />
+                    <span role="img" aria-label={t("ada catatan atau pilihan", "has notes or options")}>
+                      <IconNote
+                        className={`${styles.allDayNoteIcon} ${active ? styles.allDayNoteIconActive : ""}`}
+                      />
+                    </span>
                   ) : null}
                 </button>
               );

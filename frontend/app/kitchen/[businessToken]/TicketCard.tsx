@@ -83,26 +83,26 @@ export function TicketCard({
         ? "warm"
         : "fresh";
   const ageText = isReady
-    ? readyMinutes !== null && readyMinutes < 60
+    ? readyMinutes !== null && readyMinutes < 1
+      ? t("Siap", "Ready")
+      : readyMinutes !== null && readyMinutes < 60
       ? `${t("Siap", "Ready")} ${waitLabel(readyMinutes, lang)}`
       : `${t("Siap", "Ready")}${tk.state_since ? ` ${clockTime(tk.state_since, lang)}` : ""}`
     : justIn && waited < 1
       ? t("Baru masuk", "Just in")
       : waitLabel(waited, lang);
 
-  const stripClass = isReady
+  // The top edge carries the lane's colour, so every card in a lane matches;
+  // age lives in the time pill. A ready order left waiting escalates.
+  const edgeClass = isReady
     ? readyLevel === "long"
-      ? styles.stripLong
+      ? styles.edgeLong
       : readyLevel === "warm"
-        ? styles.stripWarm
-        : styles.stripReady
-    : level === "long"
-      ? styles.stripLong
-      : level === "warm"
-        ? styles.stripWarm
-        : tk.state === "new"
-          ? styles.stripNew
-          : styles.stripFresh;
+        ? styles.edgeWarm
+        : styles.edgeReady
+    : tk.state === "new"
+      ? styles.edgeNew
+      : styles.edgePrep;
 
   const ageClass = isReady
     ? readyLevel === "long"
@@ -127,14 +127,13 @@ export function TicketCard({
     <article
       className={`${styles.ticket} ${level === "long" || readyLevel === "long" ? styles.ticketLong : ""} ${
         justIn && !dimmedByFocus ? styles.ticketJustIn : ""
-      } ${hasFocusedPending ? styles.ticketFocused : ""} ${dimmedByFocus ? styles.ticketDimmed : ""}`}
+      } ${hasFocusedPending ? styles.ticketFocused : ""} ${dimmedByFocus ? styles.ticketDimmed : ""} ${edgeClass}`}
       aria-label={orderLabel(tk, lang)}
+      data-order={tk.order_id}
     >
-      <div className={`${styles.ticketStrip} ${stripClass}`} aria-hidden />
-
       <div className={styles.ticketHead}>
-        <div className="flex items-center justify-between gap-2">
-          <p className="min-w-0 truncate text-[1.5rem] font-bold leading-[1.06] tracking-[-0.025em] tabular-nums xl:text-[1.75rem] 2xl:text-[1.875rem]">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+          <p className={`${styles.brandNum} whitespace-nowrap text-[1.5rem] font-bold leading-[1.06] tracking-[-0.02em] xl:text-[1.75rem] 2xl:text-[1.875rem]`}>
             {head.main}
           </p>
           <span className={`${styles.ageBadge} ${ageClass} tabular-nums`}>
@@ -147,17 +146,17 @@ export function TicketCard({
           </span>
         </div>
 
-        <div className="mt-1 flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1.5">
+        <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+          <div className={`flex items-center gap-1.5 ${isTableMain && hasExtras ? "min-w-0" : ""}`}>
             {isTableMain && !hasExtras ? (
               <>
                 <ServiceBadge orderType={tk.order_type} />
-                <span className="truncate text-[13px] font-semibold text-[color:var(--ink-soft)] tabular-nums xl:text-[13.5px]">
+                <span className={`${styles.cardMeta} whitespace-nowrap`}>
                   {head.sub}
                 </span>
               </>
             ) : isTableMain ? (
-              <span className="truncate text-[13px] font-semibold text-[color:var(--ink-soft)] tabular-nums xl:text-[13.5px]">
+              <span className={`${styles.cardMeta} truncate`}>
                 {t(`Pesanan ${tk.order_no}`, `Order ${tk.order_no}`)}
                 {tk.guest_name ? ` · ${tk.guest_name}` : ""}
               </span>
@@ -165,7 +164,7 @@ export function TicketCard({
               <ServiceBadge orderType={tk.order_type} />
             )}
           </div>
-          <span className="shrink-0 text-[12px] font-medium text-[color:var(--ink-faint)] tabular-nums">
+          <span className={`${styles.cardMeta} shrink-0`}>
             {t("bayar", "paid")} {clockTime(tk.sold_at, lang)}
           </span>
         </div>
@@ -180,7 +179,7 @@ export function TicketCard({
             ) : null}
             {tk.source === "menu" ? <span className={styles.sourceTag}>QR</span> : null}
             {!isTableMain && tk.guest_name ? (
-              <span className="min-w-0 truncate text-[13px] font-medium text-[color:var(--ink-soft)]">
+              <span className={`${styles.cardMeta} min-w-0 truncate`}>
                 {tk.guest_name}
               </span>
             ) : null}
@@ -188,7 +187,7 @@ export function TicketCard({
         ) : null}
 
         {tk.delivery_address ? (
-          <p className="ink-soft mt-1 line-clamp-2 text-[12.5px] leading-snug">{tk.delivery_address}</p>
+          <p className={`${styles.cardMeta} mt-1 line-clamp-2 leading-snug`}>{tk.delivery_address}</p>
         ) : null}
       </div>
 
@@ -330,7 +329,7 @@ export function TicketCard({
                   </span>
                 </span>
               </button>
-              <p className="ink-faint mt-1 text-center text-[11.5px] font-medium">
+              <p className={`${styles.cardMeta} mt-1 text-center`}>
                 {t("Ketuk item yang sudah jadi", "Tap finished items")}
               </p>
             </>
@@ -370,10 +369,20 @@ export function TicketCard({
                 </>
               )}
             </button>
-            <p className="ink-faint mt-1.5 text-center text-xs font-medium tabular-nums">
-              {t("Siap sejak", "Ready since")}{" "}
-              {tk.state_since ? clockTime(tk.state_since, lang) : t("tadi", "earlier")}
-              {tk.state_by ? ` · ${tk.state_by}` : ""}
+            <p className={`${styles.cardMeta} mt-1.5 text-center`}>
+              {/* Each part stays whole, so a narrow lane breaks between parts, never inside one. */}
+              {[
+                `${t("Siap sejak", "Ready since")} ${tk.state_since ? clockTime(tk.state_since, lang) : t("tadi", "earlier")}`,
+                tk.state_by,
+                waited >= 1 ? `${t("total", "total")} ${waitLabel(waited, lang)}` : null,
+              ]
+                .filter(Boolean)
+                .map((part, i) => (
+                  <span key={i} className="whitespace-nowrap">
+                    {i > 0 ? " · " : ""}
+                    {part}
+                  </span>
+                ))}
             </p>
           </>
         ) : null}

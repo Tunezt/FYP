@@ -11,7 +11,7 @@ import { BrandMark } from "@/components/ui";
 import { formatQty } from "@/lib/format";
 import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
 import { clockTime, orderHeading, orderLabel, type KitchenBoard, type KitchenLine, type KitchenTicket, type PrepState } from "@/lib/pos";
-import { AllDayRail, allDayKey } from "./AllDayRail";
+import { AllDayRail, allDayKey, byOldest } from "./AllDayRail";
 import { KitchenHistory } from "./KitchenHistory";
 import { IconRefresh, IconStop, IconVolumeOff, IconVolumeOn } from "./KitchenIcons";
 import { playCancelChime, playNewOrderChime, unlockAudio } from "./sound";
@@ -437,7 +437,7 @@ function Board({
 
   const columns: { state: PrepState; title: string; hint: string; empty: string }[] = [
     { state: "new", title: t("Baru", "New"), hint: t("Sudah dibayar, belum dimulai", "Paid, not started yet"), empty: t("Tidak ada pesanan baru", "No new orders") },
-    { state: "preparing", title: t("Disiapkan", "Preparing"), hint: t("Centang item yang sudah jadi", "Check off completed items"), empty: t("Belum ada yang dimasak", "Nothing preparing") },
+    { state: "preparing", title: t("Disiapkan", "Preparing"), hint: t("Sedang dibuat, yang terlama di atas", "Being made, oldest on top"), empty: t("Belum ada yang dimasak", "Nothing preparing") },
     { state: "ready", title: t("Siap diambil", "Ready"), hint: t("Tunggu sampai diserahkan", "Waiting for handover"), empty: t("Belum ada yang siap", "Nothing ready") },
   ];
   const tickets = board?.tickets ?? [];
@@ -526,9 +526,23 @@ function Board({
 
           <div className="ml-auto flex shrink-0 items-center gap-2 xl:gap-2.5">
             {recentNewCount > 0 && tab === "queue" ? (
-              <span className={`${styles.arrivalChip} tabular-nums`} aria-live="polite">
+              // Lanes run oldest first, so a new order lands at the bottom of New:
+              // one tap brings it into view.
+              <button
+                type="button"
+                className={`${styles.arrivalChip} tabular-nums`}
+                aria-live="polite"
+                onClick={() => {
+                  const ids = Object.keys(freshIds);
+                  const el = ids.length
+                    ? document.querySelector(`[data-order="${ids[ids.length - 1]}"]`)
+                    : null;
+                  el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+                }}
+              >
                 +{recentNewCount} {t("baru", "new")}
-              </span>
+                <IconChevronRight className="h-4 w-4 rotate-90" />
+              </button>
             ) : null}
             {wallClock ? (
               <p
@@ -778,7 +792,7 @@ function Board({
             ) : (
               <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:gap-4">
                 {columns.map((col) => {
-                  const inCol = tickets.filter((tk) => tk.state === col.state);
+                  const inCol = byOldest(tickets.filter((tk) => tk.state === col.state));
                   const portions = portionCount(inCol, col.state === "ready");
                   const dotClass =
                     col.state === "new"

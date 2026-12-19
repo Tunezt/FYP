@@ -268,6 +268,22 @@
   }
 }
 
+/* Wall screen (1080p monitor read from 1-2 m): scale the whole kitchen up so
+   cards, meta and the keypad grow with the screen instead of floating at
+   tablet size. zoom multiplies lengths set on the element, so the viewport
+   heights are divided back. */
+@media (min-width: 1800px) and (min-height: 1000px) {
+  .boardShell,
+  .doorShell {
+    zoom: 1.2;
+    min-height: calc(100dvh / 1.2);
+  }
+
+  .boardShell {
+    height: calc(100dvh / 1.2);
+  }
+}
+
 .shellBar {
   height: 4rem;
   flex-shrink: 0;
@@ -351,12 +367,14 @@
 .arrivalChip {
   display: inline-flex;
   align-items: center;
-  height: 2rem;
-  padding-inline: 0.7rem;
+  height: 2.75rem;
+  gap: 0.35rem;
+  cursor: pointer;
+  padding-inline: 0.9rem;
   border-radius: 999px;
   background: var(--shell-ink);
   color: var(--shell-bg);
-  font-size: 0.8125rem;
+  font-size: 0.9375rem;
   font-weight: 600;
   white-space: nowrap;
   animation: arrival-pop 220ms var(--ease-out) backwards;
@@ -569,16 +587,16 @@
   border-color: var(--on-accent);
 }
 
-.allDayNoteDot {
-  width: 0.4rem;
-  height: 0.4rem;
-  border-radius: 999px;
-  background: var(--warn);
+/* Same note icon the ticket uses for a cook's note, so it needs no legend. */
+.allDayNoteIcon {
+  width: 1rem;
+  height: 1rem;
+  color: color-mix(in srgb, var(--warn) 88%, var(--ink));
   flex-shrink: 0;
 }
 
-.allDayNoteDotActive {
-  background: color-mix(in srgb, var(--warn) 45%, var(--on-accent));
+.allDayNoteIconActive {
+  color: var(--on-accent);
 }
 
 .railClear {
@@ -732,29 +750,54 @@
   opacity: 0.34;
 }
 
-.ticketStrip {
-  height: 4px;
-  width: 100%;
+/* Stage edge: a thick top border follows the card's own radius, so the
+   colour reads as part of the card, not a strip laid over it. Declared after
+   the state borders above so the side borders can escalate (long wait, just
+   in, focused) while the top keeps the lane's colour. */
+.edgeNew,
+.edgePrep,
+.edgeReady,
+.edgeWarm,
+.edgeLong {
+  border-top-width: 4px;
 }
 
-.stripNew {
-  background: var(--ink);
+.edgeNew {
+  border-top-color: var(--ink);
 }
 
-.stripFresh {
-  background: var(--hairline-strong);
+.edgePrep {
+  border-top-color: var(--warn);
 }
 
-.stripWarm {
-  background: color-mix(in srgb, var(--warn) 65%, var(--canvas));
+.edgeReady {
+  border-top-color: var(--good);
 }
 
-.stripLong {
-  background: var(--warn);
+.edgeWarm {
+  border-top-color: color-mix(in srgb, var(--warn) 65%, var(--canvas));
 }
 
-.stripReady {
-  background: var(--good);
+.edgeLong {
+  border-top-color: var(--warn);
+}
+
+/* Order and table names in the brand sans (Outfit), like every other heading;
+   the global .tabular-nums would swap them to Inter. */
+.brandNum {
+  font-family: var(--font-display), var(--font-inter), sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Card meta (paid time, order number, guest, who marked it ready): read from
+   1-2 m, so no smaller than 15px and in the soft ink, never the faint one. */
+.cardMeta {
+  font-family: var(--font-display), var(--font-inter), sans-serif;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink-soft);
 }
 
 .ticketHead {
@@ -821,10 +864,10 @@
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
-  height: 1.5625rem;
-  padding-inline: 0.5rem;
+  height: 1.75rem;
+  padding-inline: 0.55rem;
   border-radius: 0.375rem;
-  font-size: 0.78125rem;
+  font-size: 0.875rem;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -843,13 +886,13 @@
 .addonTag {
   display: inline-flex;
   align-items: center;
-  height: 1.5625rem;
+  height: 1.75rem;
   padding-inline: 0.5rem;
   border-radius: 0.375rem;
   background: var(--warn-bg);
   color: color-mix(in srgb, var(--warn) 88%, var(--ink));
   border: 1px solid color-mix(in srgb, var(--warn) 28%, transparent);
-  font-size: 0.75rem;
+  font-size: 0.84375rem;
   font-weight: 700;
   letter-spacing: 0.02em;
   text-transform: uppercase;
@@ -859,12 +902,12 @@
 .sourceTag {
   display: inline-flex;
   align-items: center;
-  height: 1.5625rem;
+  height: 1.75rem;
   padding-inline: 0.45rem;
   border-radius: 0.375rem;
   background: var(--fill);
   color: var(--ink-soft);
-  font-size: 0.75rem;
+  font-size: 0.84375rem;
   font-weight: 700;
   letter-spacing: 0.02em;
   white-space: nowrap;
