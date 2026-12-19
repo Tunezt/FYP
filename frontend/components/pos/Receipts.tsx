@@ -131,6 +131,15 @@ export function TransactionsView({
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<{ result: ReversalResult; receipt: Receipt } | null>(null);
   const [printing, setPrinting] = useState<Receipt | null>(null);
+  const [isWide, setIsWide] = useState(true);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const sync = () => setIsWide(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
 
   const load = useCallback(
     (q: string) => {
@@ -253,7 +262,7 @@ export function TransactionsView({
     </div>
   ) : open ? (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="hairline-b px-5 pb-3.5 pt-4">
+      <header className="hairline-b px-5 pb-3 pt-3.5">
         <div className="flex items-start gap-2.5">
           <button
             type="button"
@@ -271,7 +280,7 @@ export function TransactionsView({
           </div>
           <p className="shrink-0 text-[22px] font-semibold leading-tight tabular-nums tracking-[-0.02em]">{formatRupiah(open.total)}</p>
         </div>
-        <div className="mt-2.5 flex flex-wrap gap-1.5">
+        <div className="mt-2 flex flex-wrap gap-1.5">
           {open.status === "completed" ? (
             <span className="pill-good">{t("Lunas", "Paid")}</span>
           ) : (
@@ -284,14 +293,14 @@ export function TransactionsView({
         </div>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3">
         {error && (
           <p role="alert" className="notice notice-bad mb-3 text-sm">
             {error}
           </p>
         )}
         {/* Toast-Now check ledger */}
-        <div className="surface-inset rounded-2xl px-4 py-3">
+        <div className="surface-inset rounded-2xl px-3.5 py-2.5">
           <ul className="space-y-2 text-sm">
             {open.lines
               .filter((l) => Number(l.quantity) > 0)
@@ -314,7 +323,7 @@ export function TransactionsView({
                 </li>
               ))}
           </ul>
-          <dl className="hairline-t mt-3 space-y-1 pt-2.5 text-[12.5px] tabular-nums">
+          <dl className="hairline-t mt-2 space-y-1 pt-2 text-[12.5px] tabular-nums">
             {Number(open.subtotal) !== Number(open.total) && (
               <div className="flex justify-between">
                 <dt className="ink-soft">Subtotal</dt>
@@ -357,7 +366,7 @@ export function TransactionsView({
               setNotice(null);
               setAsking(open);
             }}
-            className="btn-quiet mt-3 min-h-[2.875rem] w-full text-sm font-semibold"
+            className="btn-quiet mt-2.5 min-h-[2.75rem] w-full text-sm font-semibold"
           >
             <IconPrinter className="h-4 w-4" />
             {t("Struk pelanggan — kertas atau QR", "Customer receipt — paper or QR")}
@@ -372,8 +381,8 @@ export function TransactionsView({
               : `Transaksi ini ${open.status === "voided" ? "sudah dibatalkan" : "sudah dikembalikan"} — tidak bisa dibalik lagi.`}
           </p>
         ) : (
-          <div className="mt-4">
-            <p className="ink-soft mb-2 text-[12.5px] font-semibold">
+          <div className="mt-3">
+            <p className="ink-soft mb-1.5 text-[12.5px] font-semibold">
               {t("Perlu membalik transaksi? (perlu PIN pemilik/manajer)", "Need to reverse this sale? (owner/manager PIN required)")}
             </p>
             <div className="grid grid-cols-2 gap-2">
@@ -385,7 +394,7 @@ export function TransactionsView({
                   setAttempted(false);
                   setError(null);
                 }}
-                className="choice-card flex min-h-[4rem] flex-col items-start justify-center gap-0.5 rounded-2xl px-3.5 py-2 text-left"
+                className="choice-card flex min-h-[3.5rem] flex-col items-start justify-center gap-0.5 rounded-2xl px-3 py-1.5 text-left"
               >
                 <span className="text-[14.5px] font-semibold">{t("Batalkan", "Void")}</span>
                 <span className="ink-soft text-[11.5px] font-normal leading-snug">
@@ -400,7 +409,7 @@ export function TransactionsView({
                   setAttempted(false);
                   setError(null);
                 }}
-                className="choice-card flex min-h-[4rem] flex-col items-start justify-center gap-0.5 rounded-2xl px-3.5 py-2 text-left"
+                className="choice-card flex min-h-[3.5rem] flex-col items-start justify-center gap-0.5 rounded-2xl px-3 py-1.5 text-left"
               >
                 <span className="text-[14.5px] font-semibold">{t("Kembalikan", "Refund")}</span>
                 <span className="ink-soft text-[11.5px] font-normal leading-snug">
@@ -410,9 +419,9 @@ export function TransactionsView({
             </div>
 
             {mode && (
-              <div className="mt-3 space-y-2.5">
+              <div className="mt-2.5 space-y-2">
                 {mode === "refund" && (
-                  <label className="surface-inset flex cursor-pointer items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-sm">
+                  <label className="surface-inset flex cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2 text-sm">
                     <span>
                       <span className="font-semibold">{t("Barang kembali ke stok", "Return items to stock")}</span>
                       <span className="ink-soft mt-0.5 block text-[11.5px] leading-snug">
@@ -423,7 +432,7 @@ export function TransactionsView({
                   </label>
                 )}
                 <div>
-                  <span className="ink-soft text-[12px] font-semibold">{t("Alasan", "Reason")}</span>
+                  <span className="ink-soft text-[12px] font-semibold">{t("Pilih alasan", "Quick reason")}</span>
                   <div className="mt-1 grid grid-cols-2 gap-1.5">
                     {revReasons.map((r) => (
                       <button
@@ -440,42 +449,47 @@ export function TransactionsView({
                       </button>
                     ))}
                   </div>
-                  <input
-                    value={note}
-                    onChange={(e) => {
-                      setNote(e.target.value.slice(0, 200));
-                      setAttempted(false);
-                    }}
-                    className="field mt-1.5 h-10 rounded-xl text-sm"
-                    placeholder={t("cth. salah pencet menu", "e.g. wrong item tapped")}
-                    aria-label={t("Alasan", "Reason")}
-                    aria-required="true"
-                    data-invalid={(attempted && !note.trim()) || undefined}
-                  />
                 </div>
-                <label className="block">
-                  <span className="ink-soft text-[12px] font-semibold">{t("PIN pemilik / manajer", "Owner / manager PIN")}</span>
-                  <input
-                    type="password"
-                    inputMode="numeric"
-                    value={pin}
-                    onChange={(e) => {
-                      setPin(e.target.value.replace(/[^0-9]/g, "").slice(0, 6));
-                      setAttempted(false);
-                    }}
-                    className="field mt-1 h-10 rounded-xl text-base font-semibold tabular-nums tracking-[0.3em]"
-                    placeholder="••••"
-                    aria-required="true"
-                    data-invalid={(attempted && pin.length < 4) || undefined}
-                  />
-                </label>
+                <div className="grid grid-cols-[minmax(0,1fr)_9.5rem] items-end gap-2">
+                  <label className="block min-w-0">
+                    <span className="ink-soft block text-[12px] font-semibold">{t("Alasan", "Reason")}</span>
+                    <input
+                      value={note}
+                      onChange={(e) => {
+                        setNote(e.target.value.slice(0, 200));
+                        setAttempted(false);
+                      }}
+                      className="field mt-1 h-10 w-full rounded-xl text-sm"
+                      placeholder={t("cth. salah pencet menu", "e.g. wrong item tapped")}
+                      aria-label={t("Alasan", "Reason")}
+                      aria-required="true"
+                      data-invalid={(attempted && !note.trim()) || undefined}
+                    />
+                  </label>
+                  <label className="block min-w-0">
+                    <span className="ink-soft block truncate text-[12px] font-semibold">{t("PIN pemilik / manajer", "Owner / manager PIN")}</span>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      value={pin}
+                      onChange={(e) => {
+                        setPin(e.target.value.replace(/[^0-9]/g, "").slice(0, 6));
+                        setAttempted(false);
+                      }}
+                      className="field mt-1 h-10 w-full rounded-xl text-center text-base font-semibold tabular-nums tracking-[0.28em]"
+                      placeholder="••••"
+                      aria-required="true"
+                      data-invalid={(attempted && pin.length < 4) || undefined}
+                    />
+                  </label>
+                </div>
               </div>
             )}
           </div>
         )}
       </div>
       {open.status === "completed" && mode && (
-        <footer className="hairline-t px-5 pb-4 pt-3">
+        <footer className="hairline-t px-5 pb-3 pt-2.5">
           <button
             type="button"
             onClick={submit}
@@ -654,18 +668,19 @@ export function TransactionsView({
         )}
       </div>
 
-      <aside className="hidden lg:block">
-        <div className="glass-card pos-pane sticky top-[4.5rem] flex h-[calc(100dvh-5.5rem)] flex-col overflow-hidden p-0">
-          {detailContent}
-        </div>
-      </aside>
-      {(open || done) && (
+      {isWide ? (
+        <aside className="hidden lg:block">
+          <div className="glass-card pos-pane sticky top-[4.5rem] flex h-[calc(100dvh-5.5rem)] flex-col overflow-hidden p-0">
+            {detailContent}
+          </div>
+        </aside>
+      ) : (open || done) ? (
         <div className="sheet-scrim lg:hidden" onClick={() => { setOpen(null); setDone(null); }}>
           <div className="sheet-panel h-[86dvh] sm:max-w-lg" onClick={(e) => e.stopPropagation()}>
             {detailContent}
           </div>
         </div>
-      )}
+      ) : null}
 
       {printing && <ReceiptSheet receipt={printing} onClose={() => setPrinting(null)} />}
       {asking && (
