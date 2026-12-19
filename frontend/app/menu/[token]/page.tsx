@@ -6,10 +6,10 @@ import { api, ApiError } from "@/lib/api";
 import { formatRupiah } from "@/lib/format";
 import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
 import { Figure, MoonSpinner, SlideIndicator } from "@/components/motion";
-import { EmptyState, Skeleton } from "@/components/ui";
+import { Skeleton } from "@/components/ui";
 import { useSectionSpy } from "@/components/SectionIndex";
-import { IconCheck, IconChevronLeft, IconChevronRight, IconClose, IconPlugOff, IconPlus, IconSearch } from "@/components/icons";
-import { IconBag, IconMinus, IconTrash } from "./menuIcons";
+import { IconCheck, IconChevronLeft, IconChevronRight, IconClose, IconPlus, IconSearch } from "@/components/icons";
+import { IconMinus, IconTrash } from "./menuIcons";
 import { MenuCartSheet } from "./MenuCartSheet";
 import { MenuItemSheet } from "./MenuItemSheet";
 import { OrderStatusView } from "./OrderStatusView";
@@ -391,9 +391,15 @@ export default function MenuPage() {
     if (!row || !activeSection) return;
     const chip = Array.from(row.querySelectorAll<HTMLElement>("[data-section-id]")).find((el) => el.dataset.sectionId === activeSection);
     if (!chip) return;
-    const left = chip.offsetLeft - row.clientWidth / 2 + chip.clientWidth / 2;
+    const maxScroll = Math.max(0, row.scrollWidth - row.clientWidth);
+    if (maxScroll <= 1) return;
+    const pad = 20;
+    const chipLeft = chip.offsetLeft;
+    const chipRight = chipLeft + chip.offsetWidth;
+    if (chipLeft >= row.scrollLeft + pad && chipRight <= row.scrollLeft + row.clientWidth - pad) return;
+    const target = Math.min(maxScroll, Math.max(0, chipLeft - row.clientWidth / 2 + chip.offsetWidth / 2));
     const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    row.scrollTo({ left: Math.max(0, left), behavior: calm ? "auto" : "smooth" });
+    row.scrollTo({ left: target, behavior: calm ? "auto" : "smooth" });
   }, [activeSection]);
 
   if (placed && !adding) {
@@ -415,31 +421,27 @@ export default function MenuPage() {
 
   if (loadError && !menu) {
     return (
-      <main className="mx-auto flex min-h-[100dvh] max-w-md items-center justify-center px-5 py-10">
-        <div className="glass-card w-full px-2 py-4">
-          <EmptyState
-            icon={<IconPlugOff className="h-5 w-5" />}
-            title={t("Menu belum bisa dibuka", "Menu unavailable")}
-            action={
-              <button
-                type="button"
-                disabled={retryingLoad}
-                onClick={() => void loadMenu(true)}
-                className="btn-accent menu-press min-h-[3rem] px-6 text-[15px]"
-              >
-                {retryingLoad ? (
-                  <>
-                    <MoonSpinner className="h-4 w-4" />
-                    <span>{t("Memuat…", "Loading…")}</span>
-                  </>
-                ) : (
-                  <span>{t("Coba lagi", "Try again")}</span>
-                )}
-              </button>
-            }
+      <main className="mx-auto flex min-h-[100dvh] max-w-md items-center justify-center px-6 py-10">
+        <div className="w-full max-w-sm">
+          <h1 className="text-[19px] font-semibold tracking-[-0.015em] text-[color:var(--ink)]">
+            {t("Menu belum bisa dibuka", "Menu unavailable")}
+          </h1>
+          <p className="ink-soft mt-1.5 text-[14.5px] leading-relaxed">{loadError}</p>
+          <button
+            type="button"
+            disabled={retryingLoad}
+            onClick={() => void loadMenu(true)}
+            className="btn-accent menu-press mt-5 min-h-[3rem] px-6 text-[15px]"
           >
-            {loadError}
-          </EmptyState>
+            {retryingLoad ? (
+              <>
+                <MoonSpinner className="h-4 w-4" />
+                <span>{t("Memuat…", "Loading…")}</span>
+              </>
+            ) : (
+              <span>{t("Coba lagi", "Try again")}</span>
+            )}
+          </button>
         </div>
       </main>
     );
@@ -457,7 +459,7 @@ export default function MenuPage() {
 
   return (
     <main className="mx-auto min-h-[100dvh] max-w-lg px-4 pb-32">
-      <header className="pb-2.5 pt-6">
+      <header className="pb-2 pt-5">
         <h1 className="flex min-h-[34px] items-center" aria-label={menu?.business_name ?? undefined}>
           {menu ? (
             <MenuBrand name={menu.business_name} />
@@ -540,7 +542,6 @@ export default function MenuPage() {
               {sections.map((sec) => {
                 const sid = `menu-${sec.name}`;
                 const active = sid === (activeSection || `menu-${sections[0].name}`);
-                const availCount = sec.items.filter((i) => i.available).length;
                 return (
                   <button
                     key={sec.name}
@@ -552,7 +553,6 @@ export default function MenuPage() {
                     className="menu-chip"
                   >
                     <span>{sec.name}</span>
-                    <span className="menu-chip-count ink-faint text-[12px] font-normal tabular-nums">{availCount}</span>
                   </button>
                 );
               })}
@@ -576,84 +576,86 @@ export default function MenuPage() {
       )}
 
       {menu === null ? (
-        <div className="mt-3" aria-busy="true" aria-label={t("Memuat menu", "Loading menu")}>
-          <Skeleton className="mb-2.5 h-3.5 w-16 rounded-full" />
+        <div className="mt-2.5" aria-busy="true" aria-label={t("Memuat menu", "Loading menu")}>
+          <Skeleton className="mb-2 h-3.5 w-16 rounded-full" />
           <ul className="glass-card overflow-hidden p-0">
             {Array.from({ length: 5 }).map((_, i) => (
-              <li key={i} className={`flex min-h-[4.5rem] items-center gap-3 px-4 py-3.5 ${i > 0 ? "hairline-t" : ""}`}>
+              <li key={i} className={`flex min-h-[3.875rem] items-center gap-3 px-4 py-2.5 ${i > 0 ? "hairline-t" : ""}`}>
                 <div className="min-w-0 flex-1 space-y-2">
                   <Skeleton className={`h-4 rounded-full ${i % 2 === 0 ? "w-40" : "w-28"}`} />
                   <Skeleton className={`h-3.5 rounded-full ${i % 2 === 0 ? "w-28" : "w-20"}`} />
                 </div>
-                <Skeleton className="h-10 w-10 shrink-0 rounded-full" />
+                <Skeleton className="h-11 w-11 shrink-0 rounded-full" />
               </li>
             ))}
           </ul>
-          <Skeleton className="mb-2.5 mt-7 h-3.5 w-20 rounded-full" />
+          <Skeleton className="mb-2 mt-5 h-3.5 w-20 rounded-full" />
           <ul className="glass-card overflow-hidden p-0">
             {Array.from({ length: 2 }).map((_, i) => (
-              <li key={i} className={`flex min-h-[4.5rem] items-center gap-3 px-4 py-3.5 ${i > 0 ? "hairline-t" : ""}`}>
+              <li key={i} className={`flex min-h-[3.875rem] items-center gap-3 px-4 py-2.5 ${i > 0 ? "hairline-t" : ""}`}>
                 <div className="min-w-0 flex-1 space-y-2">
                   <Skeleton className="h-4 w-32 rounded-full" />
                   <Skeleton className="h-3.5 w-24 rounded-full" />
                 </div>
-                <Skeleton className="h-10 w-10 shrink-0 rounded-full" />
+                <Skeleton className="h-11 w-11 shrink-0 rounded-full" />
               </li>
             ))}
           </ul>
         </div>
       ) : items.length === 0 ? (
-        <div className="glass-card mt-4 px-2 py-2">
+        <div className="mt-8 px-1">
           {q ? (
-            <EmptyState
-              icon={<IconSearch className="h-5 w-5" />}
-              title={t(`Tidak ada "${search.trim()}"`, `No matches for "${search.trim()}"`)}
-              action={
-                <div className="flex flex-col items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearch("");
-                      searchRef.current?.focus();
-                    }}
-                    className="btn-accent menu-press min-h-[2.75rem] px-5 text-[14px]"
-                  >
-                    {t("Hapus pencarian", "Clear search")}
-                  </button>
-                  {allCategories.length > 1 && (
-                    <div className="flex flex-wrap justify-center gap-1.5 pt-1">
-                      {allCategories.map((cat) => (
-                        <button
-                          key={cat}
-                          type="button"
-                          onClick={() => {
-                            setSearch("");
-                            requestAnimationFrame(() =>
-                              requestAnimationFrame(() => goSection(`menu-${cat}`))
-                            );
-                          }}
-                          className="choice-chip menu-press min-h-[2.75rem] px-3.5"
-                        >
-                          {cat}
-                        </button>
-                      ))}
-                    </div>
-                  )}
+            <>
+              <p className="text-[17px] font-semibold tracking-[-0.015em] text-[color:var(--ink)]">
+                {t(`Tidak ada "${search.trim()}"`, `No matches for "${search.trim()}"`)}
+              </p>
+              <p className="ink-soft mt-1 text-[14px] leading-relaxed">
+                {t(
+                  "Coba kata lain, atau langsung pilih kategori di bawah.",
+                  "Try another keyword, or jump to a category below."
+                )}
+              </p>
+              <div className="mt-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch("");
+                    searchRef.current?.focus();
+                  }}
+                  className="btn-accent menu-press min-h-[2.75rem] px-5 text-[14px]"
+                >
+                  {t("Hapus pencarian", "Clear search")}
+                </button>
+              </div>
+              {allCategories.length > 1 && (
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {allCategories.map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => {
+                        setSearch("");
+                        requestAnimationFrame(() =>
+                          requestAnimationFrame(() => goSection(`menu-${cat}`))
+                        );
+                      }}
+                      className="choice-chip menu-press min-h-[2.75rem] px-4 text-[14px]"
+                    >
+                      {cat}
+                    </button>
+                  ))}
                 </div>
-              }
-            >
-              {t(
-                "Coba kata lain, atau pilih kategori menu di bawah.",
-                "Try another keyword, or browse a category below."
               )}
-            </EmptyState>
+            </>
           ) : (
-            <EmptyState
-              icon={<IconBag className="h-5 w-5" />}
-              title={t("Menu belum tersedia", "No menu items yet")}
-            >
-              {t("Silakan tanya kasir untuk daftar menu hari ini.", "Please ask at the counter for today's menu.")}
-            </EmptyState>
+            <>
+              <p className="text-[17px] font-semibold tracking-[-0.015em] text-[color:var(--ink)]">
+                {t("Menu belum tersedia", "No menu items yet")}
+              </p>
+              <p className="ink-soft mt-1 text-[14px] leading-relaxed">
+                {t("Silakan tanya kasir untuk daftar menu hari ini.", "Please ask at the counter for today's menu.")}
+              </p>
+            </>
           )}
         </div>
       ) : (
@@ -673,8 +675,8 @@ export default function MenuPage() {
             >
               {sec.name && (
                 <h2
-                  className={`mb-2.5 flex items-center gap-3 text-[12px] font-semibold uppercase tracking-[0.1em] text-[color:var(--ink-soft)] ${
-                    si === 0 ? "mt-3" : "mt-7"
+                  className={`mb-2 flex items-center gap-3 text-[12px] font-semibold uppercase tracking-[0.1em] text-[color:var(--ink-soft)] ${
+                    si === 0 ? "mt-2.5" : "mt-5"
                   }`}
                 >
                   <span>{sec.name}</span>
@@ -707,7 +709,7 @@ export default function MenuPage() {
                       >
                         {item.name}
                       </p>
-                      <p className="mt-1 flex flex-wrap items-baseline gap-x-1 text-[14px] leading-snug">
+                      <p className="mt-0.5 flex flex-wrap items-baseline gap-x-1 text-[14px] leading-snug">
                         {sized && <span className="ink-soft font-normal">{t("dari", "from")}</span>}
                         <span className="font-medium tabular-nums text-[color:var(--ink)]">{formatRupiah(from)}</span>
                         {!quick && item.available && (
@@ -717,8 +719,8 @@ export default function MenuPage() {
                         )}
                       </p>
                       {summaryText && item.available && (
-                        <p className="mt-1.5 flex items-center gap-1.5 text-[12.5px] font-medium text-[color:var(--ink-soft)]">
-                          <IconCheck className="h-3.5 w-3.5 shrink-0 text-[color:var(--good)]" />
+                        <p className="mt-1 flex items-center gap-1.5 text-[12.5px] font-medium text-[color:var(--ink-soft)]">
+                          <IconCheck className="h-3.5 w-3.5 shrink-0 text-[color:var(--ink)]" />
                           <span className="truncate">{summaryText}</span>
                         </p>
                       )}
@@ -729,19 +731,19 @@ export default function MenuPage() {
                     return (
                       <li
                         key={item.id}
-                        className={`flex min-h-[4.5rem] items-center gap-3 pr-3 transition-colors hover:bg-[color:var(--row-hover)] ${i > 0 ? "hairline-t" : ""}`}
+                        className={`flex min-h-[3.875rem] items-center gap-2 pr-2.5 transition-colors hover:bg-[color:var(--row-hover)] ${i > 0 ? "hairline-t" : ""}`}
                       >
                         <button
                           type="button"
                           onClick={() => openPicker(item, singleLine.uid, lineSelection(singleLine))}
-                          className="min-w-0 flex-1 py-3.5 pl-4 pr-1 text-left"
+                          className="min-w-0 flex-1 py-2.5 pl-4 pr-1 text-left"
                         >
                           {textBlock}
                         </button>
                         <div
                           role="group"
                           aria-label={t(`Jumlah ${item.name}`, `${item.name} quantity`)}
-                          className="menu-stepper-in flex h-11 shrink-0 items-center rounded-full bg-[color:var(--surface-inset)] p-0.5 ring-1 ring-inset ring-[color:var(--border)]"
+                          className="menu-stepper-in flex h-11 shrink-0 items-center rounded-full bg-[color:var(--surface-inset)] ring-1 ring-inset ring-[color:var(--border)]"
                         >
                           <button
                             type="button"
@@ -751,7 +753,7 @@ export default function MenuPage() {
                                 ? t(`Kurangi ${item.name} (hapus)`, `Decrease ${item.name} (remove)`)
                                 : t(`Kurangi ${item.name}`, `Decrease ${item.name}`)
                             }
-                            className="menu-press flex h-10 w-10 items-center justify-center rounded-full text-[color:var(--ink)] hover:bg-[color:var(--surface)]"
+                            className="menu-press flex h-11 w-11 items-center justify-center rounded-full text-[color:var(--ink)] hover:bg-[color:var(--surface)]"
                           >
                             {singleLine.qty === 1 ? (
                               <IconTrash className="h-4 w-4 text-[color:var(--ink-soft)]" />
@@ -767,9 +769,14 @@ export default function MenuPage() {
                             onClick={() => changeQty(singleLine.uid, 1)}
                             disabled={singleLine.qty >= 99}
                             aria-label={t(`Tambah ${item.name}`, `Increase ${item.name}`)}
-                            className="menu-press flex h-10 w-10 items-center justify-center rounded-full bg-[color:var(--accent-fill)] text-[color:var(--on-accent)] disabled:opacity-35"
+                            className="menu-press flex h-11 w-11 items-center justify-center rounded-full disabled:opacity-35"
                           >
-                            <IconPlus className="h-4 w-4" />
+                            <span
+                              aria-hidden
+                              className="flex h-9 w-9 items-center justify-center rounded-full bg-[color:var(--accent-fill)] text-[color:var(--on-accent)]"
+                            >
+                              <IconPlus className="h-4 w-4" />
+                            </span>
                           </button>
                         </div>
                       </li>
@@ -786,7 +793,7 @@ export default function MenuPage() {
                             ? putLine(item, freshSelection(item), null)
                             : openPicker(item, null, freshSelection(item))
                         }
-                        className="flex min-h-[4.5rem] w-full items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-[color:var(--row-hover)] active:bg-[color:var(--row-press)] disabled:cursor-not-allowed"
+                        className="flex min-h-[3.875rem] w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-[color:var(--row-hover)] active:bg-[color:var(--row-press)] disabled:cursor-not-allowed"
                       >
                         {textBlock}
                         {!item.available ? (
@@ -795,14 +802,14 @@ export default function MenuPage() {
                           <span
                             key={inCart}
                             aria-hidden
-                            className="badge-pop flex h-10 min-w-10 shrink-0 items-center justify-center rounded-full bg-[color:var(--accent-fill)] px-3 text-[14px] font-semibold tabular-nums text-[color:var(--on-accent)]"
+                            className="badge-pop flex h-11 min-w-11 shrink-0 items-center justify-center rounded-full bg-[color:var(--accent-fill)] px-3 text-[14px] font-semibold tabular-nums text-[color:var(--on-accent)]"
                           >
                             {inCart}
                           </span>
                         ) : (
                           <span
                             aria-hidden
-                            className="toggle-off flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[color:var(--ink)]"
+                            className="toggle-off flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[color:var(--ink)]"
                           >
                             <IconPlus className="h-[18px] w-[18px]" />
                           </span>
@@ -829,7 +836,7 @@ export default function MenuPage() {
               `Lihat pesanan, ${count} item, ${formatRupiah(estimate)}`,
               `View order, ${count} ${count === 1 ? "item" : "items"}, ${formatRupiah(estimate)}`
             )}
-            className="btn-accent menu-floating-cta menu-press mx-auto flex min-h-[3.5rem] w-full max-w-lg items-center justify-between gap-3 px-4 py-3 text-[15px]"
+            className="btn-accent menu-floating-cta menu-press mx-auto flex min-h-[3.5rem] w-full max-w-lg items-center justify-between gap-3 px-4 py-2 text-[15px]"
           >
             <span className="flex min-w-0 items-center gap-2.5">
               <span
@@ -838,19 +845,24 @@ export default function MenuPage() {
               >
                 {count}
               </span>
-              {justAdded ? (
-                <span key={justAdded.n} className="menu-added-in flex min-w-0 items-center gap-1.5">
-                  <IconCheck className="h-4 w-4 shrink-0 text-[color:var(--shell-ink)]" />
-                  <span className="truncate font-semibold">{justAdded.text}</span>
+              <span className="min-w-0 text-left">
+                <span className="block truncate font-semibold leading-tight">
+                  {t("Lihat pesanan", "View order")}
                 </span>
-              ) : (
-                <span key="view" className="menu-added-in truncate font-semibold">{t("Lihat pesanan", "View order")}</span>
-              )}
-              {!justAdded && adding?.table && (
-                <span className="hidden truncate text-[12px] font-normal text-[color:var(--shell-ink-soft)] min-[360px]:inline">
-                  · {adding.table}
-                </span>
-              )}
+                {justAdded ? (
+                  <span
+                    key={justAdded.n}
+                    className="menu-added-in mt-0.5 flex items-center gap-1 text-[12.5px] font-normal leading-tight text-[color:var(--shell-ink-soft)]"
+                  >
+                    <IconCheck className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{justAdded.text}</span>
+                  </span>
+                ) : adding?.table ? (
+                  <span className="mt-0.5 block truncate text-[12px] font-normal leading-tight text-[color:var(--shell-ink-soft)]">
+                    {adding.table}
+                  </span>
+                ) : null}
+              </span>
             </span>
             <span className="flex shrink-0 items-center gap-1 font-semibold tabular-nums">
               <Figure value={Number(estimate)} quick />
