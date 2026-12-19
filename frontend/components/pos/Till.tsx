@@ -93,7 +93,7 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
     return (
       <Center>
         <div className="flex flex-col items-center px-6 text-center">
-          <BrandMark size="sm" showWordmark={!isEn} name={isEn ? "Cafe Hub POS" : "Poernama"} className="mb-6 !w-[144px]" />
+          <BrandMark size="sm" showWordmark={!isEn} name={isEn ? "Cafe Hub POS" : "Poernama"} className={`mb-6 ${isEn ? "" : "!w-[144px]"}`} />
           <div className="glass-card flex min-w-[18rem] flex-col items-center px-8 py-7" role="status" aria-busy="true">
             <MoonSpinner className="h-6 w-6 text-[color:var(--ink)]" />
             <p className="mt-3.5 text-base font-semibold tracking-[-0.01em]">{t("Menyiapkan kasir…", "Preparing POS…")}</p>
@@ -109,7 +109,7 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
       <Center>
         <div className="mx-6 w-full max-w-md">
           <div className="mb-6 flex justify-center">
-            <BrandMark size="sm" showWordmark={!isEn} name={isEn ? "Cafe Hub POS" : "Poernama"} className="!w-[144px]" />
+            <BrandMark size="sm" showWordmark={!isEn} name={isEn ? "Cafe Hub POS" : "Poernama"} className={isEn ? "" : "!w-[144px]"} />
           </div>
           <div className="glass-card px-8 py-9 text-center" role="alert">
             <span

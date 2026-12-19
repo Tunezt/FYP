@@ -114,7 +114,7 @@ export default function KitchenPage() {
     return (
       <main className="flex min-h-screen flex-col items-center justify-center px-6 py-10 text-center">
         <div className="mb-6 flex justify-center">
-          <BrandMark size="sm" showWordmark={!isEn} name={isEn ? "Kitchen Display" : "Poernama"} className="!w-[144px]" />
+          <BrandMark size="sm" showWordmark={!isEn} name={isEn ? "Kitchen Display" : "Poernama"} className={isEn ? "" : "!w-[144px]"} />
         </div>
         <div className="glass-card w-full max-w-md px-8 py-9" role="alert">
           <span
@@ -156,7 +156,7 @@ export default function KitchenPage() {
   if (!business) {
     return (
       <main className="flex min-h-screen flex-col items-center justify-center px-6 text-center">
-        <BrandMark size="sm" showWordmark={!isEn} name={isEn ? "Kitchen Display" : "Poernama"} className="mb-6 !w-[144px]" />
+        <BrandMark size="sm" showWordmark={!isEn} name={isEn ? "Kitchen Display" : "Poernama"} className={`mb-6 ${isEn ? "" : "!w-[144px]"}`} />
         <div className="glass-card flex min-w-[18rem] flex-col items-center px-8 py-7" role="status" aria-busy="true">
           <MoonSpinner className="h-6 w-6 text-[color:var(--ink)]" />
           <p className="mt-3.5 text-base font-semibold tracking-[-0.01em]">{t("Menyiapkan layar dapur…", "Preparing kitchen display…")}</p>

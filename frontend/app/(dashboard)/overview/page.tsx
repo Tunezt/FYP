@@ -535,8 +535,8 @@ function OperationalSummary({
 
   if (firstRun) {
     return (
-      <p className="ink-soft mt-3 flex flex-wrap items-center gap-2 text-[15px]">
-        <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: "var(--accent)" }} aria-hidden />
+      <p className="ink-soft mt-3 flex items-start gap-2 text-[15px] leading-snug">
+        <span className="mt-[0.45rem] h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: "var(--accent)" }} aria-hidden />
         <span>
           {t(
             "Usaha baru siap dimulai — lengkapi langkah awal di bawah untuk membuka kasir.",

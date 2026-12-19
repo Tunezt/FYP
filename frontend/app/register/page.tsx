@@ -98,7 +98,7 @@ export default function RegisterPage() {
         <div className="w-full max-w-md animate-fade-up">
           <div className="glass-card px-6 py-7 sm:px-8 sm:py-9">
             <div className="flex items-center justify-between gap-3">
-              <BrandMark size="sm" showWordmark={!isEn} name={isEn ? "Cafe Hub" : "Poernama"} className="!w-[144px]" />
+              <BrandMark size="sm" showWordmark={!isEn} name={isEn ? "Cafe Hub" : "Poernama"} className={isEn ? "" : "!w-[144px]"} />
               <div className="segmented grid grid-cols-2 gap-[2px]" role="group" aria-label={t("Bahasa", "Language")}>
                 <button
                   type="button"
@@ -254,7 +254,7 @@ export default function RegisterPage() {
     <main className="mx-auto flex min-h-screen max-w-xl flex-col justify-center px-4 py-8 sm:py-10">
       <GlassLight />
       <div className="mb-5 flex justify-center">
-        <BrandMark size="sm" showWordmark={!isEn} name={isEn ? "Cafe Hub" : "Poernama"} className="!w-[144px]" />
+        <BrandMark size="sm" showWordmark={!isEn} name={isEn ? "Cafe Hub" : "Poernama"} className={isEn ? "" : "!w-[144px]"} />
       </div>
 
       {/* Labeled 3-step milestone rail */}
