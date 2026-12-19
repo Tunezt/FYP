@@ -24,6 +24,7 @@ def test_stock_missing_ranks_closest_matches_first_and_shows_all_17_compactly():
     assert "*sirup durian*" in out and "Telur Ayam" in out and "halaman Stok" in out
     # With no close match, tracked items stay neatly alphabetical rather than scrambled by stray letter overlap.
     assert out.index("Americano") < out.index("Biji Arabica") < out.index("Susu UHT") < out.index("Telur Ayam")
+    assert [line[2:] for line in out.splitlines() if line.startswith("- ")] == known_17
 
     # Near-name match past index 12 is pulled to the very front!
     known_25 = [f"Item {i:02d}" for i in range(23)] + ["Vanilla Syrup", "Caramel Syrup"]

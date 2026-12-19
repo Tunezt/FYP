@@ -459,8 +459,9 @@ def _not_found_spec(query: str, known: list[str], kind: str, lang: str) -> Reply
     footnote = ""
     if known:
         ranked = _rank_closest_names(q, known)
+        shown = ranked if len(ranked) <= 18 else ranked[:12]
+        block = f"*{heading}:*\n" + "\n".join(f"- {name}" for name in shown)
         if len(ranked) <= 18:
-            block = f"*{heading}:*\n" + " · ".join(ranked)
             if kind != "supplier":
                 footnote = _t(
                     lang,
@@ -469,8 +470,6 @@ def _not_found_spec(query: str, known: list[str], kind: str, lang: str) -> Reply
                     "_Lihat atau tambah barang di halaman Stok._",
                 )
         else:
-            shown = ranked[:12]
-            block = f"*{heading}:*\n" + " · ".join(shown)
             if len(ranked) >= 25:
                 # tools.py caps known_items at 25, so avoid understating with an exact +N.
                 if kind == "supplier":
