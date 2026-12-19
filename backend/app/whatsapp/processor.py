@@ -18,6 +18,7 @@ from sqlalchemy.dialects.postgresql import insert
 from app.ai.gemini import QuotaExhausted
 from app.core.db import plain_session, tenant_session
 from app.models import Business, ProcessedMessage, RequestLog
+from app.whatsapp.answer_copy import DUPLICATE_HELP, QUOTA_HELP
 from app.whatsapp.client import normalize_phone, send_text
 
 logger = logging.getLogger("processor")
@@ -359,6 +360,7 @@ def quota_reply(exc: QuotaExhausted, lang: str = "id") -> str:
             "⚠️ *Asisten mencapai batas pemakaian AI hari ini*\n\n"
             f"Aktif lagi sekitar *{at}* — data kamu aman.\n"
             "_Sementara itu, kasir dan dashboard tetap berjalan normal._"
+            f"\n\n{QUOTA_HELP}"
         )
     if lang == "en":
         return (
@@ -600,6 +602,8 @@ async def _draft_prompt_with_duplicate(
     if dup is None:
         return _draft_prompt(draft, lang=lang, revised=revised)
     body = _draft_prompt(draft, lang=lang, revised=revised, include_confirm=False)
+    if lang != "en":
+        body += f"\n\n{DUPLICATE_HELP}"
     return f"{body}\n\n{duplicate_warning(dup, lang=lang, matched_count=len(draft.get('matched') or []))}"
 
 

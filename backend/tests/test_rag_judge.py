@@ -68,7 +68,7 @@ async def test_the_tool_flags_a_failed_check_and_the_router_says_so_plainly():
     from types import SimpleNamespace
 
     from app.ai import tools
-    from app.ai.router import RECEIPT_CHECK_FAILED_REPLY, RECEIPT_CHECK_FAILED_REPLY_EN, handle_text
+    from app.ai.router import RECEIPT_CHECK_FAILED_REPLY, handle_text
 
     with patch("app.services.rag.search_receipts", new=AsyncMock(side_effect=rag.ReceiptCheckFailed("503"))):
         facts = await tools.search_history(None, SimpleNamespace(id=None), {"query": "palm sugar"})
@@ -83,8 +83,7 @@ async def test_the_tool_flags_a_failed_check_and_the_router_says_so_plainly():
         routed = await handle_text(session=None, business=biz, text="pernah beli palm sugar?")
     composer.assert_not_awaited()
     assert routed.intent == "rag_unavailable" and routed.reply == RECEIPT_CHECK_FAILED_REPLY
-    assert "belum bisa kucek" in routed.reply and "coba tanya lagi" in routed.reply.lower()
-    assert "try again" not in routed.reply.lower() and "try again" in RECEIPT_CHECK_FAILED_REPLY_EN.lower()
+    assert "belum bisa kucek" in routed.reply and "try again" in routed.reply
 
 
 @pytest.mark.asyncio

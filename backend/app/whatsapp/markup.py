@@ -12,6 +12,8 @@ WhatsApp's markup: *bold*, _italic_, ~strike~, ```mono```, `inline`,
 """
 import re
 
+from app.whatsapp.answer_copy import localize_answer
+
 _FENCE = re.compile(r"```.*?```", re.S)
 
 _TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
@@ -138,6 +140,7 @@ def to_whatsapp(text: str, lang: str = "id") -> str:
     """The text as WhatsApp should show it. Code fences are left untouched."""
     if not text:
         return text
+    text = localize_answer(text)
     pieces = _FENCE.split(text)
     fences = _FENCE.findall(text)
     out = _segment(pieces[0], lang=lang)

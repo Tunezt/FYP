@@ -23,6 +23,7 @@ from app.ai.gemini import force_tool_call
 from app.ai.memory import with_history
 from app.ai.refusal import looks_like_a_figure, refusal_reply
 from app.models import Business
+from app.whatsapp.answer_copy import LOOKUP_HELP
 
 logger = logging.getLogger("ai.router")
 
@@ -30,6 +31,7 @@ RECEIPT_CHECK_FAILED_REPLY = (
     "⚠️ *Catatan nota belum bisa kucek sekarang*\n\n"
     "Layanan AI sedang sibuk — data notamu aman. Coba tanya lagi sekitar *1 menit* lagi.\n"
     "_Atau lihat catatan nota di dashboard: Keuangan › Nota terakhir._"
+    f"\n\n{LOOKUP_HELP}"
 )
 RECEIPT_CHECK_FAILED_REPLY_EN = (
     "⚠️ *Can't check your receipts right now*\n\n"
