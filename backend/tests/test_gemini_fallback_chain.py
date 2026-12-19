@@ -108,11 +108,16 @@ def test_daily_reset_is_midnight_pacific():
 
 
 def test_owner_quota_message_is_plain_and_bilingual():
-    msg = quota_reply(gemini.QuotaExhausted(True, datetime(2026, 11, 24, 8, 0, tzinfo=timezone.utc)))
+    reset = datetime(2026, 11, 24, 8, 0, tzinfo=timezone.utc)
+    msg = quota_reply(gemini.QuotaExhausted(True, reset))
     assert "15.00 WIB" in msg and "16.00 WITA" in msg
-    assert "batas pemakaian" in msg and "usage limit" in msg
-    assert "gangguan" not in msg
+    assert "batas pemakaian" in msg and "data kamu aman" in msg.lower()
+    assert "usage limit" not in msg.lower() and "gangguan" not in msg
     assert "1 menit" in quota_reply(gemini.QuotaExhausted(False))
+    msg_en = quota_reply(gemini.QuotaExhausted(True, reset), lang="en")
+    assert "15:00 WIB" in msg_en and "16:00 WITA" in msg_en
+    assert "usage limit" in msg_en.lower() and "data is safe" in msg_en.lower()
+    assert "1 minute" in quota_reply(gemini.QuotaExhausted(False), lang="en")
 
 
 def test_retry_delay_is_read_from_both_message_styles():

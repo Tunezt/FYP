@@ -339,21 +339,24 @@ def quota_reply(exc: QuotaExhausted, lang: str = "id") -> str:
         if lang == "en":
             at = f"{wib:%H:%M} WIB ({wib + timedelta(hours=1):%H:%M} WITA)"
             return (
-                "Sorry, the assistant has reached today's free AI usage limit.\n"
-                f"It usually resets around *{at}*. Please try again after that — your data is safe."
+                "⚠️ *Today's free AI usage limit reached*\n\n"
+                f"Resets around *{at}* — your data is safe.\n"
+                "_In the meantime, POS and the dashboard keep working normally._"
             )
         at = f"{wib:%H.%M} WIB ({wib + timedelta(hours=1):%H.%M} WITA)"
         return (
-            "Maaf, asisten sudah kena batas pemakaian AI gratis untuk hari ini, jadi belum bisa menjawab.\n"
-            f"Biasanya aktif lagi sekitar jam *{at}*. Kirim lagi setelah itu ya, data kamu aman 🙏\n\n"
-            f"_(The assistant has hit today's free AI usage limit. It resets around {at}; "
-            "please try again after that.)_"
+            "⚠️ *Asisten mencapai batas pemakaian AI hari ini*\n\n"
+            f"Aktif lagi sekitar *{at}* — data kamu aman.\n"
+            "_Sementara itu, kasir dan dashboard tetap berjalan normal._"
         )
     if lang == "en":
-        return "The assistant is busy right now. Please try again in about *1 minute*."
+        return (
+            "⚠️ *Assistant is busy right now*\n\n"
+            "Too many requests at once — your data is safe. Please resend in about *1 minute*."
+        )
     return (
-        "Asisten lagi terlalu ramai. Coba kirim lagi sekitar *1 menit* lagi ya 🙏\n"
-        "_(The assistant is busy right now, please try again in about a minute.)_"
+        "⚠️ *Asisten lagi ramai*\n\n"
+        "Banyak permintaan bersamaan — data kamu aman. Coba kirim ulang pesannya sekitar *1 menit* lagi."
     )
 
 
