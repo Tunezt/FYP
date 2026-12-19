@@ -9,7 +9,7 @@ import { IconArrowDown, IconArrowUp, IconCheck, IconChevronDown, IconChevronRigh
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { formatQty, formatRupiah, initials } from "@/lib/format";
 import { translateApiError, useLang, type Lang } from "@/lib/i18n";
-import { Figure, SlideIndicator } from "@/components/motion";
+import { SlideIndicator } from "@/components/motion";
 import { BrandMark, MoneyInput } from "@/components/ui";
 import {
   displayName,
@@ -679,7 +679,15 @@ export function SellScreen({
   const [loyalty, setLoyalty] = useState<Loyalty | null>(null);
   const [usePoints, setUsePoints] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
-  const [payAttempted, setPayAttempted] = useState(false);
+  // Record which payment fields actually blocked Charge. Switching methods
+  // must neither clear an outstanding PIN nor flag a newly opened split.
+  const [blockedPay, setBlockedPay] = useState<{
+    pin: boolean;
+    cash: boolean;
+    split: boolean;
+    deliveryPhone: boolean;
+    deliveryAddress: boolean;
+  } | null>(null);
   const [flash, setFlash] = useState<(OrderResult & { paper: string }) | null>(null);
   // till-5b: a café that asks first shows the receipt choice instead of the toast.
   const [receiptAsk, setReceiptAsk] = useState<{ id: string; title: string; amount: string; change: number } | null>(null);
@@ -742,6 +750,21 @@ export function SellScreen({
   const splitValid = payMode !== "split" || (cashAmount > 0 && cashAmount < moneyDue) || moneyDue === 0;
   const tenderedValue = payMode === "cash" ? Number(tendered || 0) : 0;
   const tenderedShort = payMode === "cash" && tendered !== "" && tenderedValue < cashAmount;
+  const pinInvalid = needsPin && managerPin.length < 4;
+  const deliveryPhoneInvalid = orderType === "delivery" && !deliveryPhone.trim() && !customer?.phone;
+  const deliveryAddressInvalid = orderType === "delivery" && !deliveryAddress.trim();
+  const showCashError = Boolean(blockedPay?.cash && tenderedShort);
+  const showSplitError = Boolean(blockedPay?.split && !splitValid);
+  const showDeliveryPhoneError = Boolean(blockedPay?.deliveryPhone && deliveryPhoneInvalid);
+  const showDeliveryAddressError = Boolean(blockedPay?.deliveryAddress && deliveryAddressInvalid);
+  const showPayHintError = Boolean(
+    (blockedPay?.pin && pinInvalid) ||
+      showCashError ||
+      showSplitError ||
+      showDeliveryPhoneError ||
+      showDeliveryAddressError ||
+      (blockedPay && quote?.voucher_error && voucherCode.trim())
+  );
 
   const payFill = missingText(
     t("Isi", "Enter"),
@@ -749,7 +772,7 @@ export function SellScreen({
       orderType === "pickup" && !externalRef.trim() && t("kode pesanan ojol", "delivery app order code"),
       orderType === "delivery" && !deliveryAddress.trim() && t("alamat pengantaran", "delivery address"),
       orderType === "delivery" && !deliveryPhone.trim() && !customer?.phone && t("nomor HP penerima", "recipient phone"),
-      needsPin && managerPin.length < 4 && t("PIN pemilik/manajer untuk diskon", "owner/manager PIN for discount"),
+      pinInvalid && t("PIN pemilik/manajer untuk diskon", "owner/manager PIN for discount"),
     ],
     lang
   );
@@ -770,7 +793,8 @@ export function SellScreen({
       return;
     }
     setPayError(null);
-    setPayAttempted(false);
+    setBlockedPay(null);
+    setManagerPin("");
     // An ojol order is normally paid inside the app; anything else never is.
     if (orderType === "pickup") setPayMode("app");
     else if (payMode === "app") setPayMode("cash");
@@ -781,12 +805,18 @@ export function SellScreen({
   async function confirmPay() {
     if ((cart.length === 0 && sentLines.length === 0) || busy) return;
     if (payMissing) {
-      setPayAttempted(true);
+      setBlockedPay({
+        pin: pinInvalid,
+        cash: tenderedShort,
+        split: !splitValid,
+        deliveryPhone: deliveryPhoneInvalid,
+        deliveryAddress: deliveryAddressInvalid,
+      });
       if (orderType === "delivery" && !deliveryPhone.trim() && !customer?.phone) {
         deliveryPhoneRef.current?.focus();
       } else if (orderType === "delivery" && !deliveryAddress.trim()) {
         deliveryAddressRef.current?.focus();
-      } else if (needsPin && managerPin.length < 4) {
+      } else if (pinInvalid) {
         managerPinRef.current?.focus();
       } else if (!splitValid) {
         document.getElementById("cash-part")?.focus();
@@ -878,7 +908,7 @@ export function SellScreen({
         window.setTimeout(() => setFlash((f) => (f?.id === res.id ? null : f)), 6000);
       }
       setPaying(false);
-      setPayAttempted(false);
+      setBlockedPay(null);
       setPayMode("cash");
       setCashPart("");
       setTendered("");
@@ -929,11 +959,10 @@ export function SellScreen({
           )
         );
         await loadActive();
-        return true;
+        return null;
       } catch (e: unknown) {
-        showToast(e instanceof ApiError ? e.detail : t("Gagal membatalkan — coba lagi.", "Could not cancel — try again."));
         await loadActive();
-        return false;
+        return e instanceof ApiError ? e.detail : t("Gagal membatalkan — coba lagi.", "Could not cancel — try again.");
       } finally {
         setBusyId(null);
       }
@@ -1311,11 +1340,11 @@ export function SellScreen({
     <div className="min-h-[100dvh]">
       <header className="hairline-b sticky-bar sticky top-0 z-30">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-2 gap-y-2 px-4 py-1.5 lg:flex-nowrap xl:gap-x-4 xl:py-2">
-          <div className="flex min-w-0 items-center lg:w-auto lg:shrink-0 xl:w-44">
-            <BrandMark name={businessName} showWordmark={businessName === "Poernama"} size="sm" className="-translate-y-px max-w-[104px] xl:max-w-[168px]" />
+          <div className="flex min-w-0 items-center lg:min-w-[144px] xl:w-44">
+            <BrandMark name={businessName} showWordmark={businessName === "Poernama"} size="sm" className="-translate-y-px max-w-[104px] lg:max-w-[168px]" />
           </div>
           <nav aria-label={t("Ruang kerja kasir", "POS workspace")} className="order-last w-full lg:order-none lg:w-auto lg:flex-1 lg:text-center">
-            <div className="segmented has-slide flex w-full lg:inline-flex lg:w-auto" role="tablist">
+            <div className="segmented has-slide flex w-full lg:inline-flex lg:w-auto lg:max-w-full" role="tablist">
               <SlideIndicator className="segmented-thumb" watch={`${view}-${count}-${openOrders.length}-${toSend}-${isEn}-${panelTitle}`} />
               {(
                 [
@@ -1334,7 +1363,7 @@ export function SellScreen({
                     aria-selected={activeTab}
                     data-slide-active={activeTab || undefined}
                     onClick={() => setView(id)}
-                    className="segmented-item relative flex min-h-[2.75rem] flex-1 items-center justify-center gap-1.5 whitespace-nowrap px-2.5 text-[13.5px] lg:flex-none lg:px-2.5 xl:px-4 xl:text-sm"
+                    className="segmented-item relative flex min-h-[2.75rem] min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap px-2.5 text-[13.5px] lg:flex-initial lg:px-2 xl:px-4 xl:text-sm"
                   >
                     <span className="truncate">{label}</span>
                     {showPlainCount && <span className={`tabular-nums ${activeTab ? "font-semibold" : "ink-soft"}`}>{n}</span>}
@@ -1351,7 +1380,7 @@ export function SellScreen({
               })}
             </div>
           </nav>
-          <div className="ml-auto flex shrink-0 items-center gap-1 lg:ml-0 xl:gap-1.5">
+          <div className="ml-auto flex shrink-0 items-center gap-1 lg:ml-0 lg:gap-0 xl:gap-1.5">
             {shift === undefined ? null : shift === null ? (
               <button
                 onClick={() => {
@@ -1375,7 +1404,7 @@ export function SellScreen({
                   setNoteCounts({});
                   setShiftSheet("close");
                 }}
-                className="flex min-h-[2.75rem] shrink-0 items-center gap-2 rounded-xl border border-[color:var(--border)] bg-[color:var(--surface)] px-2.5 py-1 text-left transition-colors hover:bg-[color:var(--surface-inset)] active:bg-[color:var(--row-press)] xl:px-3"
+                className="flex min-h-[2.75rem] shrink-0 items-center gap-1.5 rounded-xl border border-[color:var(--border)] bg-[color:var(--surface)] px-2 py-1 text-left transition-colors hover:bg-[color:var(--surface-inset)] active:bg-[color:var(--row-press)] xl:gap-2 xl:px-3"
                 title={t("Tutup shift", "Close shift")}
               >
                 <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: "var(--good)" }} aria-hidden />
@@ -1415,7 +1444,7 @@ export function SellScreen({
             {/* Who is on the till, and the way to hand it over: one control. */}
             <button
               onClick={onLock}
-              className="ml-0.5 flex h-11 items-center gap-2 rounded-full border border-[color:var(--border)] bg-[color:var(--surface)] pl-1.5 pr-3 transition-colors hover:bg-[color:var(--surface-inset)] active:bg-[color:var(--row-press)]"
+              className="ml-0.5 flex h-11 items-center gap-1.5 rounded-full border border-[color:var(--border)] bg-[color:var(--surface)] pl-1.5 pr-2 transition-colors hover:bg-[color:var(--surface-inset)] active:bg-[color:var(--row-press)] xl:gap-2 xl:pr-3"
               title={t("Kunci kasir", "Lock POS")}
               aria-label={t(`Kasir ${staffName} — kunci kasir`, `Cashier ${staffName} — lock POS`)}
             >
@@ -1582,7 +1611,7 @@ export function SellScreen({
                     )}
                   </p>
                   <p className="text-[22px] font-semibold tabular-nums tracking-[-0.02em]">
-                    <Figure value={Number(cartTotal)} quick />
+                    {formatRupiah(cartTotal)}
                   </p>
                 </button>
                 <button onClick={() => setDrawer(true)} className="btn-quiet px-4 py-3 text-sm">
@@ -1999,28 +2028,22 @@ export function SellScreen({
                       ref={deliveryPhoneRef}
                       inputMode="tel"
                       value={deliveryPhone}
-                      onChange={(e) => {
-                        setDeliveryPhone(e.target.value.slice(0, 32));
-                        setPayAttempted(false);
-                      }}
+                      onChange={(e) => setDeliveryPhone(e.target.value.slice(0, 32))}
                       className="field col-span-2 h-11 rounded-xl text-sm tabular-nums"
                       placeholder={customer?.phone ? `${t("HP", "Phone")}: ${customer.phone}` : t("Nomor HP penerima", "Recipient phone number")}
                       aria-required={!customer?.phone || undefined}
-                      aria-invalid={(payAttempted && !deliveryPhone.trim() && !customer?.phone) || undefined}
-                      data-invalid={(payAttempted && !deliveryPhone.trim() && !customer?.phone) || undefined}
+                      aria-invalid={showDeliveryPhoneError || undefined}
+                      data-invalid={showDeliveryPhoneError || undefined}
                     />
                     <input
                       ref={deliveryAddressRef}
                       value={deliveryAddress}
-                      onChange={(e) => {
-                        setDeliveryAddress(e.target.value.slice(0, 300));
-                        setPayAttempted(false);
-                      }}
+                      onChange={(e) => setDeliveryAddress(e.target.value.slice(0, 300))}
                       className="field col-span-2 h-11 rounded-xl text-sm"
                       placeholder={t("Alamat pengantaran", "Delivery address")}
                       aria-required="true"
-                      aria-invalid={(payAttempted && !deliveryAddress.trim()) || undefined}
-                      data-invalid={(payAttempted && !deliveryAddress.trim()) || undefined}
+                      aria-invalid={showDeliveryAddressError || undefined}
+                      data-invalid={showDeliveryAddressError || undefined}
                     />
                   </div>
                 )}
@@ -2135,7 +2158,7 @@ export function SellScreen({
                     <p className="col-span-2 text-xs font-medium text-[color:var(--bad)]">{translateApiError(quote.voucher_error, lang)}</p>
                   )}
                   {needsPin && (() => {
-                    const showPinError = payAttempted && managerPin.length < 4;
+                    const showPinError = blockedPay?.pin && pinInvalid;
                     return (
                     <label className="col-span-2 block">
                       <span className="ink-soft flex flex-wrap items-center gap-1.5 text-[12.5px] font-semibold">
@@ -2150,12 +2173,9 @@ export function SellScreen({
                         type="password"
                         inputMode="numeric"
                         value={managerPin}
-                        onChange={(e) => {
-                          setManagerPin(e.target.value.replace(/[^0-9]/g, "").slice(0, 6));
-                          setPayAttempted(false);
-                        }}
-                        className="field mt-1 h-11 rounded-xl text-base font-semibold tabular-nums tracking-[0.3em]"
-                        placeholder="••••"
+                        onChange={(e) => setManagerPin(e.target.value.replace(/[^0-9]/g, "").slice(0, 6))}
+                        className="field mt-1 h-11 rounded-xl text-base font-semibold tabular-nums tracking-[0.3em] placeholder:text-sm placeholder:font-normal placeholder:tracking-normal"
+                        placeholder={t("Masukkan PIN", "Enter PIN")}
                         aria-required="true"
                         aria-invalid={showPinError || undefined}
                         data-invalid={showPinError || undefined}
@@ -2191,10 +2211,7 @@ export function SellScreen({
                     <button
                       key={mode}
                       type="button"
-                      onClick={() => {
-                        setPayMode(mode);
-                        setPayAttempted(false);
-                      }}
+                      onClick={() => setPayMode(mode)}
                       aria-pressed={payMode === mode}
                       data-slide-active={payMode === mode || undefined}
                       className="segmented-item min-h-[2.875rem] flex-1 whitespace-nowrap px-3 text-[14px]"
@@ -2247,14 +2264,11 @@ export function SellScreen({
                       <MoneyInput
                         id="cash-part"
                         value={cashPart}
-                        onValue={(v) => {
-                          setCashPart(v);
-                          setPayAttempted(false);
-                        }}
+                        onValue={setCashPart}
                         placeholder="0"
                         aria-required="true"
-                        aria-invalid={(payAttempted && !splitValid) || undefined}
-                        data-invalid={(payAttempted && !splitValid) || undefined}
+                        aria-invalid={showSplitError || undefined}
+                        data-invalid={showSplitError || undefined}
                         className="field h-14 rounded-2xl pl-12 text-2xl font-semibold"
                       />
                     </div>
@@ -2272,7 +2286,7 @@ export function SellScreen({
                       </div>
                     </div>
                     {!splitValid && cashPart !== "" && (
-                      <p className={`mt-2 text-xs font-medium ${payAttempted ? "text-[color:var(--bad)]" : "ink-soft"}`}>
+                      <p className={`mt-2 text-xs font-medium ${showSplitError ? "text-[color:var(--bad)]" : "ink-soft"}`}>
                         {t("Bagian tunai harus di antara 0 dan total.", "Cash portion must be between 0 and the total.")}
                       </p>
                     )}
@@ -2301,14 +2315,11 @@ export function SellScreen({
                       <MoneyInput
                         id="tendered"
                         value={tendered}
-                        onValue={(v) => {
-                          setTendered(v);
-                          setPayAttempted(false);
-                        }}
+                        onValue={setTendered}
                         placeholder={formatRupiah(cashAmount).replace(/^-?Rp\s*/, "")}
                         className="field h-14 rounded-2xl pl-12 text-2xl font-semibold tabular-nums"
-                        aria-invalid={(payAttempted && tenderedShort) || undefined}
-                        data-invalid={(payAttempted && tenderedShort) || undefined}
+                        aria-invalid={showCashError || undefined}
+                        data-invalid={showCashError || undefined}
                       />
                     </div>
                     <div className="mt-2.5 grid grid-cols-2 gap-2" role="group" aria-label={t("Uang diterima", "Cash tendered")}>
@@ -2360,8 +2371,8 @@ export function SellScreen({
                       </p>
                     ) : tenderedShort ? (
                       <p
-                        className={`mt-3 rounded-xl px-3.5 py-2 text-center text-[13px] ${payAttempted ? "font-semibold" : "surface-inset ink-soft font-medium"}`}
-                        style={payAttempted ? { background: "var(--bad-bg)", color: "var(--bad)" } : undefined}
+                        className={`mt-3 rounded-xl px-3.5 py-2 text-center text-[13px] ${showCashError ? "font-semibold" : "surface-inset ink-soft font-medium"}`}
+                        style={showCashError ? { background: "var(--bad-bg)", color: "var(--bad)" } : undefined}
                         role="status"
                       >
                         {t("Kurang", "Short by")} {formatRupiah(cashAmount - tenderedValue)}
@@ -2394,7 +2405,7 @@ export function SellScreen({
                   {busy ? t("Memproses…", "Processing…") : `${t("Terima", "Charge")} ${formatRupiah(moneyDue)}`}
                 </button>
               </div>
-              <FormHint missing={payMissing} className={payAttempted ? "!font-semibold !text-[color:var(--bad)]" : ""} />
+              <FormHint missing={payMissing} className={showPayHintError ? "!font-semibold !text-[color:var(--bad)]" : ""} />
             </footer>
           </div>
         </div>
@@ -2780,7 +2791,7 @@ export function SellScreen({
               <div className="grid grid-cols-2 gap-2">
                 {(
                   [
-                    ["petty_cash", t("Kas keluar", "Petty cash out"), "out"],
+                    ["petty_cash", t("Kas keluar (beli kecil)", "Petty cash out"), "out"],
                     ["cash_in", t("Kas masuk", "Cash in"), "in"],
                     ["supplier_payment", t("Bayar supplier", "Pay supplier"), "out"],
                     ["bank_drop", t("Setor ke bank", "Bank drop"), "out"],
@@ -2806,10 +2817,7 @@ export function SellScreen({
                     id="cash-amount"
                     autoFocus
                     value={cashInput}
-                    onValue={(v) => {
-                      setCashInput(v);
-                      setCashAttempted(false);
-                    }}
+                    onValue={setCashInput}
                     className="field h-14 rounded-2xl pl-12 text-2xl font-semibold tabular-nums"
                     placeholder="0"
                     aria-required="true"
@@ -2823,10 +2831,7 @@ export function SellScreen({
                 <input
                   ref={cashReasonRef}
                   value={cashReason}
-                  onChange={(e) => {
-                    setCashReason(e.target.value);
-                    setCashAttempted(false);
-                  }}
+                  onChange={(e) => setCashReason(e.target.value)}
                   className="field mt-1.5 h-11 rounded-xl text-sm"
                   placeholder={cashKind === "petty_cash" ? t("Beli apa? (mis. es batu)", "What was bought? (e.g. ice cubes)") : t("Alasan", "Reason")}
                   aria-required="true"

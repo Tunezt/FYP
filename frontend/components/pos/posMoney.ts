@@ -40,12 +40,7 @@ export function denomStyle(token: Denom["token"]): CSSProperties | undefined {
  *  Exact bill amounts stay neutral porcelain so "Uang pas / Exact" stands apart. */
 export function quickCashStyle(amount: number, due: number): CSSProperties | undefined {
   if (amount <= due || amount <= 0) return undefined;
-  if (amount % 100000 === 0) return denomStyle("100k");
-  if (amount % 50000 === 0) return denomStyle("50k");
-  if (amount % 20000 === 0) return denomStyle("20k");
-  if (amount % 10000 === 0) return denomStyle("10k");
-  if (amount % 5000 === 0) return denomStyle("5k");
-  return undefined;
+  return denomStyle(IDR_NOTES.find((note) => note.value === amount)?.token ?? null);
 }
 
 export type ChangePart = { count: number; label: string; token: Denom["token"] };

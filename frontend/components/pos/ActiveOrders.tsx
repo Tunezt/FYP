@@ -46,7 +46,7 @@ export type ActiveActions = {
   pay: (o: ActiveOrder) => void;
   resume: (o: ActiveOrder) => void;
   send: (o: ActiveOrder) => Promise<void>;
-  cancel: (o: ActiveOrder, reason: string) => Promise<boolean>;
+  cancel: (o: ActiveOrder, reason: string) => Promise<string | null>;
   reprice: (o: ActiveOrder) => Promise<void>;
 };
 
@@ -180,7 +180,7 @@ export function ActiveOrders({
         <aside className="hidden lg:block">
           <div className="glass-card pos-pane sticky top-[4.25rem] flex h-[calc(100dvh-5rem)] flex-col overflow-hidden p-0 xl:top-[4.5rem] xl:h-[calc(100dvh-5.25rem)]">
             {current ? (
-              <OrderDetail order={current} busy={busyId === current.id} actions={actions} onClose={() => setSelected(null)} printSlot={printSlot} />
+              <OrderDetail key={current.id} order={current} busy={busyId === current.id} actions={actions} onClose={() => setSelected(null)} printSlot={printSlot} />
             ) : (
               <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
                 <p className="text-[16px] font-semibold">{t("Pilih pesanan", "Select an order")}</p>
@@ -211,7 +211,7 @@ export function ActiveOrders({
       ) : current ? (
         <div className="sheet-scrim lg:hidden" onClick={() => setSelected(null)}>
           <div role="dialog" aria-modal="true" aria-label={t("Rincian pesanan", "Order details")} className="sheet-panel h-[86dvh] sm:max-w-lg" onClick={(e) => e.stopPropagation()}>
-            <OrderDetail order={current} busy={busyId === current.id} actions={actions} onClose={() => setSelected(null)} printSlot={printSlot} />
+            <OrderDetail key={current.id} order={current} busy={busyId === current.id} actions={actions} onClose={() => setSelected(null)} printSlot={printSlot} />
           </div>
         </div>
       ) : null}
@@ -352,13 +352,8 @@ function OrderDetail({
   const [cancelling, setCancelling] = useState(false);
   const [reason, setReason] = useState("");
   const [attemptedCancel, setAttemptedCancel] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
   const reasonRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    setCancelling(false);
-    setReason("");
-    setAttemptedCancel(false);
-  }, [o.id]);
 
   const head = orderHeading(o, lang);
   const unsent = o.lines.filter((l) => !l.sent_batch);
@@ -375,7 +370,10 @@ function OrderDetail({
       <header className="hairline-b px-5 pb-3.5 pt-4">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <h2 className="text-[26px] font-semibold leading-none tabular-nums tracking-[-0.025em]">{head.main}</h2>
+            <div className="flex items-center gap-2.5">
+              <h2 className="text-[26px] font-semibold leading-none tabular-nums tracking-[-0.025em]">{head.main}</h2>
+              {o.guest_name && <span className="pill-quiet min-w-0 truncate" title={o.guest_name}>{o.guest_name}</span>}
+            </div>
             {head.sub && <p className="ink-soft mt-1 text-[14px] font-medium tabular-nums">{head.sub}</p>}
             <p
               className={`mt-1 text-[12.5px] tabular-nums ${needsSending(o) && waited >= 10 ? "font-semibold" : "ink-soft"}`}
@@ -393,7 +391,6 @@ function OrderDetail({
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
           <StateBadges o={o} showSource={false} />
           <span className="pill-quiet">{serviceLabel(o.order_type, lang)}</span>
-          {o.guest_name && <span className="pill-quiet">{o.guest_name}</span>}
         </div>
       </header>
 
@@ -527,8 +524,9 @@ function OrderDetail({
                       "Unpaid, so no stock or cash is refunded."
                     )}
               </p>
+              {cancelError && <p role="alert" className="notice notice-bad mt-2 text-sm">{cancelError}</p>}
               <div className="mt-2.5 flex gap-2">
-                <button type="button" onClick={() => setCancelling(false)} className="btn-quiet min-h-[2.75rem] shrink-0 px-5 py-2 text-sm">
+                <button type="button" disabled={busy} onClick={() => setCancelling(false)} className="btn-quiet min-h-[2.75rem] shrink-0 px-5 py-2 text-sm">
                   {t("Kembali", "Back")}
                 </button>
                 <button
@@ -539,7 +537,10 @@ function OrderDetail({
                       reasonRef.current?.focus();
                       return;
                     }
-                    if (await actions.cancel(o, reason.trim())) setCancelling(false);
+                    setCancelError(null);
+                    const error = await actions.cancel(o, reason.trim());
+                    if (error) setCancelError(error);
+                    else setCancelling(false);
                   }}
                   disabled={busy}
                   aria-disabled={(reasonNeeded && !reason.trim()) || undefined}
@@ -577,7 +578,11 @@ function OrderDetail({
                 <button type="button" onClick={() => actions.resume(o)} disabled={busy} className="btn-quiet min-h-[2.75rem] flex-1 py-2 text-sm">
                   {t("Tambah / ubah", "Add / edit")}
                 </button>
-                <button type="button" onClick={() => setCancelling(true)} disabled={busy} className="btn-danger min-h-[2.75rem] flex-1 py-2 text-sm">
+                <button type="button" onClick={() => {
+                  setCancelError(null);
+                  setAttemptedCancel(false);
+                  setCancelling(true);
+                }} disabled={busy} className="btn-danger min-h-[2.75rem] flex-1 py-2 text-sm">
                   {t("Batalkan", "Cancel")}
                 </button>
               </div>
