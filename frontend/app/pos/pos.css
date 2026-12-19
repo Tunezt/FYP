@@ -107,12 +107,9 @@
   --idr-1k-bd: rgba(214, 200, 118, 0.36);
 }
 
-/* Untouched empty fields in setup/shift/cash/reversal sheets stay calm until a
-   blocked submit sets data-invalid="true". Actively blocking ticket and
-   discount-PIN fields set aria-invalid="true" directly so the cashier sees
-   what blocks Pay/Charge; tapping the blocked button adds data-invalid="true"
-   for the stronger halo. */
-:root[data-surface="pos"] .field[aria-required="true"]:placeholder-shown:not([aria-invalid="true"]):not([data-invalid="true"]) {
+/* Owner rule: every required field in the till stays neutral until a blocked
+   submit tap sets aria-invalid="true" and data-invalid="true". */
+:root[data-surface="pos"] .field[aria-required="true"]:placeholder-shown:not([aria-invalid="true"]):not([data-invalid="true"]):not(:hover):not(:focus):not(:focus-visible) {
   border-color: var(--border);
 }
 
@@ -121,27 +118,14 @@
   opacity: 1;
 }
 
-:root[data-surface="pos"] .field[aria-required="true"]:placeholder-shown:not([aria-invalid="true"]):not([data-invalid="true"]):hover {
-  border-color: var(--hairline-strong);
-}
-
-:root[data-surface="pos"] .field[aria-required="true"]:placeholder-shown:not([aria-invalid="true"]):not([data-invalid="true"]):focus,
-:root[data-surface="pos"] .field[aria-required="true"]:placeholder-shown:not([aria-invalid="true"]):not([data-invalid="true"]):focus-visible {
-  border-color: var(--ink);
-}
-
-:root[data-surface="pos"] .field[aria-invalid="true"] {
-  border-color: var(--bad);
-}
-
+:root[data-surface="pos"] .field[aria-invalid="true"],
+:root[data-surface="pos"] .field[data-invalid="true"],
 :root[data-surface="pos"] .field[aria-invalid="true"]:hover,
 :root[data-surface="pos"] .field[aria-invalid="true"]:focus,
-:root[data-surface="pos"] .field[aria-invalid="true"]:focus-visible {
-  border-color: var(--bad);
-  box-shadow: 0 0 0 3px var(--bad-bg);
-}
-
-:root[data-surface="pos"] .field[data-invalid="true"] {
+:root[data-surface="pos"] .field[aria-invalid="true"]:focus-visible,
+:root[data-surface="pos"] .field[data-invalid="true"]:hover,
+:root[data-surface="pos"] .field[data-invalid="true"]:focus,
+:root[data-surface="pos"] .field[data-invalid="true"]:focus-visible {
   border-color: var(--bad);
   box-shadow: 0 0 0 3px var(--bad-bg);
 }
