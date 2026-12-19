@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { IconCheck, IconNote, IconPlus, IconReceipt } from "@/components/icons";
 import { MoonSpinner } from "@/components/motion";
 import { EmptyState, Skeleton } from "@/components/ui";
@@ -13,10 +13,14 @@ import { MenuBrand, type Ticket } from "./menuTypes";
 
 // Only what is known (bill-2): the cashier has or has not sent the items, and
 // the bill is or is not paid. No kitchen progress is claimed from a printer.
+// An order paid before it is made (takeaway) is on the kitchen screen, so its
+// "ready" comes from the cook's own tap there (M11-T2 kitchen_state).
 const DINE_IN_STEPS_ID = ["Menunggu kasir", "Dikirim ke dapur/bar", "Lunas"];
 const DINE_IN_STEPS_EN = ["Waiting for cashier", "Sent to bar/kitchen", "Paid"];
-const TAKEAWAY_STEPS_ID = ["Bayar di kasir", "Lunas · dibuat"];
-const TAKEAWAY_STEPS_EN = ["Pay at counter", "Paid · preparing"];
+const TAKEAWAY_STEPS_ID = ["Bayar di kasir", "Sedang dibuat", "Siap diambil"];
+const TAKEAWAY_STEPS_EN = ["Pay at counter", "Being made", "Ready"];
+// shortcut: a paid takeaway is watched for its "ready" up to this long; past it the kitchen screen is likely unused.
+const KITCHEN_WATCH_MINUTES = 180;
 
 export function OrderStatusView({
   token,
@@ -63,14 +67,31 @@ export function OrderStatusView({
   );
 
   const finished = ticket !== null && (ticket.stage === "paid" || ticket.stage === "cancelled");
+  const watchingKitchen =
+    ticket !== null &&
+    ticket.stage === "paid" &&
+    ticket.order_type !== "dine_in" &&
+    ticket.kitchen_state !== null &&
+    ticket.kitchen_state !== "done" &&
+    minutesSince(ticket.placed_at) < KITCHEN_WATCH_MINUTES;
   useEffect(() => {
     void load(false);
-    if (finished) return;
+    if (finished && !watchingKitchen) return;
     const id = setInterval(() => {
       if (document.visibilityState === "visible") void load(false);
     }, 6000);
     return () => clearInterval(id);
-  }, [load, finished]);
+  }, [load, finished, watchingKitchen]);
+
+  // The moment it turns ready, a phone lying on the table buzzes once.
+  const lastKitchen = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    const now = ticket?.kitchen_state;
+    if (lastKitchen.current !== undefined && lastKitchen.current !== now && now === "ready") {
+      navigator.vibrate?.([140, 80, 140]);
+    }
+    if (ticket) lastKitchen.current = now ?? null;
+  }, [ticket]);
 
   if (gone) {
     return (
@@ -118,9 +139,16 @@ export function OrderStatusView({
           : 2
       : stage === "pay"
         ? 0
-        : 1;
+        : ticket.kitchen_state === "ready" || ticket.kitchen_state === "done"
+          ? 2
+          : 1;
   const cancelled = stage === "cancelled";
   const paid = stage === "paid";
+  const kitchenReady = !dineIn && paid && ticket?.kitchen_state === "ready";
+  const collected = !dineIn && paid && ticket?.kitchen_state === "done";
+  // The last step is ticked only when it really happened: paid (table) or ready (takeaway).
+  const lastDone = dineIn ? paid : kitchenReady || collected;
+  const live = ticket !== null && (!finished || watchingKitchen);
 
   const headline = !ticket
     ? t("Memuat pesanan…", "Loading order…")
@@ -134,9 +162,13 @@ export function OrderStatusView({
           ? t("Pesanan dikirim ke dapur/bar", "Sent to bar/kitchen")
           : stage === "pay"
             ? t("Sebutkan nomor ini di kasir", "Give this number at the counter")
-            : ticket.order_type === "takeaway"
-              ? t("Sudah dibayar · sedang dibuat", "Paid · being prepared")
-              : t("Lunas · terima kasih!", "Paid · thank you!");
+            : kitchenReady
+              ? t("Pesanan siap · ambil di kasir", "Ready · collect at the counter")
+              : collected
+                ? t("Sudah diambil · terima kasih!", "Collected · thank you!")
+                : ticket.order_type === "takeaway"
+                  ? t("Sudah dibayar · sedang dibuat", "Paid · being prepared")
+                  : t("Lunas · terima kasih!", "Paid · thank you!");
 
   const sub = !ticket
     ? ""
@@ -160,12 +192,16 @@ export function OrderStatusView({
                 "Bayar di kasir dulu ya. Pesanan dibuat setelah dibayar.",
                 "Please pay at the counter. Preparation begins once paid."
               )
-            : ticket.order_type === "takeaway"
-              ? t(
-                  "Sebutkan nomor pesananmu saat mengambil.",
-                  "Give your order number when collecting."
-                )
-              : t("Sampai jumpa lagi!", "See you again soon!");
+            : kitchenReady
+              ? t("Tunjukkan nomor ini di kasir.", "Show this number at the counter.")
+              : collected
+                ? t("Sampai jumpa lagi!", "See you again soon!")
+                : ticket.order_type === "takeaway"
+                  ? t(
+                      "Sebutkan nomor pesananmu saat mengambil.",
+                      "Give your order number when collecting."
+                    )
+                  : t("Sampai jumpa lagi!", "See you again soon!");
 
   const others = ticket
     ? ticket.lines.some((l) => !l.mine) && ticket.lines.some((l) => l.mine)
@@ -177,7 +213,7 @@ export function OrderStatusView({
   const displayNo = ticket ? ticket.order_no ?? ticket.code : "";
   const placedTime = ticket?.placed_at ? clockTime(ticket.placed_at, lang) : "";
   const elapsed =
-    ticket?.placed_at && !finished ? waitLabel(minutesSince(ticket.placed_at), lang) : "";
+    ticket?.placed_at && live ? waitLabel(minutesSince(ticket.placed_at), lang) : "";
   const hasBottomBar =
     ticket !== null && ((ticket.can_add && dineIn && !paid && !cancelled) || finished);
   const itemCount = ticket
@@ -214,7 +250,7 @@ export function OrderStatusView({
             <Skeleton className="h-5 w-24 rounded-full" />
           )}
         </div>
-        {ticket && !finished && (
+        {live && (
           <button
             type="button"
             onClick={() => void load(true)}
@@ -267,7 +303,8 @@ export function OrderStatusView({
           <span className="pill-bad">
             {ticket.status === "refunded" ? t("Dikembalikan", "Refunded") : t("Dibatalkan", "Cancelled")}
           </span>
-          <p className="mt-3 text-[60px] font-semibold leading-none tabular-nums tracking-[-0.03em] text-[color:var(--ink-soft)] line-through decoration-[color:var(--border)] decoration-[2px]">
+          {/* No strike-through: the guest may still need to read this number to the cashier. */}
+          <p className="mt-3 text-[60px] font-semibold leading-none tabular-nums tracking-[-0.03em] text-[color:var(--ink-soft)]">
             {displayNo}
           </p>
           <p className="ink-faint mt-1.5 text-[13px]">
@@ -298,6 +335,11 @@ export function OrderStatusView({
                 <IconReceipt className="h-3.5 w-3.5" />
                 {t("Bayar di kasir", "Pay at counter")}
               </span>
+            ) : kitchenReady ? (
+              <span className="menu-pass-pill menu-pass-pill-good">
+                <span className="menu-live-dot h-1.5 w-1.5 rounded-full bg-[color:var(--good)]" aria-hidden />
+                {t("Siap diambil", "Ready")}
+              </span>
             ) : (
               <span className="menu-pass-pill menu-pass-pill-good">
                 <IconCheck className="h-3.5 w-3.5" />
@@ -318,7 +360,7 @@ export function OrderStatusView({
           </p>
 
           <div className="mt-3 flex items-center justify-center gap-2">
-            {paid && (
+            {paid && lastDone && (
               <span
                 className="paid-check flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
                 style={{ background: "color-mix(in srgb, var(--good) 20%, transparent)", color: "var(--good)" }}
@@ -341,7 +383,7 @@ export function OrderStatusView({
             aria-label={t("Langkah pesanan", "Order progress")}
           >
             {steps.map((label, i) => {
-              const done = i < stepIndex || (paid && i === stepIndex);
+              const done = i < stepIndex || (lastDone && i === stepIndex);
               const current = !done && i === stepIndex;
               return (
                 <li key={label} aria-current={current ? "step" : undefined}>
@@ -361,7 +403,7 @@ export function OrderStatusView({
                         ? "font-semibold text-[color:var(--shell-ink)]"
                         : done
                           ? "text-[color:var(--shell-ink-soft)]"
-                          : "text-[color:var(--shell-ink-soft)] opacity-60"
+                          : "text-[color:var(--shell-ink-soft)]"
                     }`}
                   >
                     {done && (
