@@ -256,11 +256,8 @@
   background: var(--row-press);
 }
 
-.pos-pin-key:hover {
-  border-color: var(--hairline-strong);
-  background: var(--surface-inset);
-}
-
+/* Touch browsers retain :hover after release. Only the press itself
+   should reveal which digit the cashier touched. */
 .pos-pin-key:active {
   transform: translateY(1.5px) scale(0.96);
   background: var(--pos-key-active);

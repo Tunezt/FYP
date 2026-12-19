@@ -16,7 +16,7 @@ type Screen =
   // `notice` (M15-T12) is a 429 cooldown that says how long to wait.
   // `error` is a crisp inline line for a 401 wrong PIN so the pad never
   // clears silently while a cashier looks away.
-  | { kind: "pin"; business: PosBusiness; staff: StaffLite; pin: string; shake: boolean; error?: string; notice?: string }
+  | { kind: "pin"; business: PosBusiness; staff: StaffLite; pin: string; shake: boolean; error?: string; notice?: string; retryAt?: number }
   | { kind: "sell"; staffName: string; businessName: string };
 
 /** The till: who is on shift, their PIN, then the selling screen. Shown at
@@ -73,7 +73,10 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
           : getActiveLang() === "en"
             ? "Wrong PIN — try again"
             : "PIN salah — coba lagi";
-        setScreen({ kind: "pin", business, staff, pin: "", shake: true, error, notice });
+        // The POS endpoint supplies the wait only in its localized message.
+        const wait = notice?.match(/(\d+)\s+(detik|seconds?|menit|minutes?)\b/i);
+        const retryAt = wait ? Date.now() + Number(wait[1]) * (/^m/i.test(wait[2]) ? 60000 : 1000) : undefined;
+        setScreen({ kind: "pin", business, staff, pin: "", shake: true, error, notice, retryAt });
         window.setTimeout(
           () => setScreen((s) => (s.kind === "pin" ? { ...s, shake: false } : s)),
           480
@@ -142,16 +145,13 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
         shake={screen.shake}
         error={screen.error}
         notice={screen.notice}
+        retryAt={screen.retryAt}
         onBack={() => setScreen({ kind: "pick-staff", business: screen.business })}
         onDigit={(d) => {
-          if (screen.pin.length >= 4) return;
+          if (screen.pin.length >= 4 || (screen.retryAt && screen.retryAt > Date.now())) return;
           const pin = screen.pin + d;
-          if (pin.length === 4) {
-            void tryPin(screen.staff, screen.business, pin);
-            setScreen({ ...screen, pin, error: undefined });
-          } else {
-            setScreen({ ...screen, pin, error: undefined });
-          }
+          if (pin.length === 4) void tryPin(screen.staff, screen.business, pin);
+          setScreen({ ...screen, pin, error: undefined, notice: undefined, retryAt: undefined });
         }}
         onDelete={() => setScreen({ ...screen, pin: screen.pin.slice(0, -1), error: undefined })}
       />

@@ -139,10 +139,7 @@ function SetUpTill({ onPaired }: { onPaired: (token: string) => void }) {
                 autoComplete="off"
                 placeholder="0812 3456 7890"
                 value={phone}
-                onChange={(e) => {
-                  setPhone(e.target.value);
-                  setAttempted(false);
-                }}
+                onChange={(e) => setPhone(e.target.value)}
                 aria-required="true"
                 aria-invalid={phoneInvalid || undefined}
                 data-invalid={phoneInvalid || undefined}
@@ -153,17 +150,14 @@ function SetUpTill({ onPaired }: { onPaired: (token: string) => void }) {
               <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("PIN pemilik", "Owner PIN")}</span>
               <input
                 ref={pinRef}
-                className="field h-[3.25rem] text-center text-xl font-semibold tabular-nums tracking-[0.42em]"
+                className="field h-[3.25rem] text-center text-xl font-semibold tabular-nums tracking-[0.42em] placeholder:text-base placeholder:font-normal placeholder:tracking-normal"
                 inputMode="numeric"
                 type="password"
                 autoComplete="off"
                 maxLength={12}
-                placeholder="••••"
+                placeholder={t("Masukkan PIN", "Enter PIN")}
                 value={pin}
-                onChange={(e) => {
-                  setPin(e.target.value.replace(/\D/g, ""));
-                  setAttempted(false);
-                }}
+                onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
                 onKeyDown={(e) => e.key === "Enter" && void pair()}
                 aria-required="true"
                 aria-invalid={pinInvalid || undefined}

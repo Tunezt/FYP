@@ -131,6 +131,7 @@ export function PosPinPad({
   shake,
   error,
   notice,
+  retryAt,
   onDigit,
   onDelete,
   onBack,
@@ -143,6 +144,7 @@ export function PosPinPad({
   error?: string;
   /** 429 cooldown message rendered with role="alert". */
   notice?: string;
+  retryAt?: number;
   onDigit: (d: string) => void;
   onDelete: () => void;
   onBack: () => void;
@@ -164,7 +166,23 @@ export function PosPinPad({
   }, []);
 
   const badge = roleLabel(staff.role, t);
-  const locked = Boolean(notice);
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    if (!retryAt) {
+      setSeconds(0);
+      return;
+    }
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((retryAt - Date.now()) / 1000));
+      setSeconds(left);
+      if (!left) window.clearInterval(timer);
+    };
+    const timer = window.setInterval(tick, 1000);
+    tick();
+    return () => window.clearInterval(timer);
+  }, [retryAt]);
+  const locked = retryAt ? seconds > 0 : Boolean(notice);
+  const countdown = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
   const showErrorDots = Boolean(error) && pin.length === 0 && shake;
 
   return (
@@ -197,9 +215,14 @@ export function PosPinPad({
 
         {/* Fixed-height slot prevents the keypad from shifting on error/cooldown. */}
         <div className="mt-1.5 flex min-h-[2.75rem] items-center justify-center">
-          {notice ? (
-            <p className="notice notice-bad max-w-xs py-2 text-[13px] leading-snug" role="alert">
-              {notice}
+          {locked || (notice && !retryAt) ? (
+            <p className="notice notice-bad max-w-xs py-2 text-[13px] leading-snug tabular-nums" role="alert">
+              {locked ? (
+                <>
+                  {t("PIN terkunci. Coba lagi dalam ", "PIN locked. Try again in ")}
+                  <span role="timer" className="ml-1 font-semibold">{countdown}</span>
+                </>
+              ) : notice}
             </p>
           ) : error ? (
             <p className="text-sm font-semibold text-[color:var(--bad)]" role="status" aria-live="polite">
@@ -227,7 +250,7 @@ export function PosPinPad({
 
         <div className="mx-auto mt-5 grid w-fit grid-cols-3 place-items-center gap-x-5 gap-y-3.5 xl:mt-6">
           {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => (
-            <button key={d} type="button" onClick={() => onDigit(d)} data-muted={locked || undefined} className="pos-pin-key">
+            <button key={d} type="button" onClick={() => onDigit(d)} disabled={locked} data-muted={locked || undefined} className="pos-pin-key">
               {d}
             </button>
           ))}
@@ -238,12 +261,13 @@ export function PosPinPad({
           >
             {t("Batal", "Cancel")}
           </button>
-          <button type="button" onClick={() => onDigit("0")} data-muted={locked || undefined} className="pos-pin-key">
+          <button type="button" onClick={() => onDigit("0")} disabled={locked} data-muted={locked || undefined} className="pos-pin-key">
             0
           </button>
           <button
             type="button"
             onClick={onDelete}
+            disabled={locked}
             aria-label={t("hapus", "delete")}
             className="pos-pin-action"
           >
