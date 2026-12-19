@@ -29,21 +29,21 @@ LANGUAGES = ("id", "ms", "en")
 # correcting stock, drafting a purchase order) are offered too — they are
 # things the owner can ask for. `search_history` is the RAG path.
 CAPABILITIES: dict[str, dict[str, str]] = {
-    "get_sales_summary": {"id": "omzet per hari / minggu / bulan", "ms": "jualan harian / mingguan / bulanan", "en": "totals by day, week or month"},
-    "compare_periods": {"id": "banding antar periode", "ms": "banding antara tempoh", "en": "period comparisons"},
-    "get_profit": {"id": "untung rugi", "ms": "untung rugi", "en": "profit and loss"},
-    "get_stock": {"id": "sisa stok", "ms": "baki stok", "en": "stock on hand"},
-    "get_low_stock": {"id": "yang hampir habis", "ms": "yang hampir habis", "en": "items running low"},
-    "correct_stock": {"id": "koreksi stok", "ms": "betulkan stok", "en": "stock corrections"},
-    "record_expense": {"id": "catat pengeluaran", "ms": "catat perbelanjaan", "en": "recording an expense"},
-    "search_history": {"id": "cari nota lama", "ms": "cari resit lama", "en": "searching past receipts"},
+    "get_sales_summary": {"id": "omzet harian / mingguan / bulanan", "ms": "jualan harian / mingguan / bulanan", "en": "daily / weekly / monthly sales"},
+    "compare_periods": {"id": "banding periode", "ms": "banding tempoh", "en": "period comparison"},
+    "get_profit": {"id": "untung rugi", "ms": "untung rugi", "en": "profit & loss"},
+    "get_stock": {"id": "sisa stok", "ms": "baki stok", "en": "stock left"},
+    "get_low_stock": {"id": "stok menipis", "ms": "stok hampir habis", "en": "low stock"},
+    "correct_stock": {"id": "koreksi stok", "ms": "betulkan stok", "en": "stock edits"},
+    "record_expense": {"id": "catat pengeluaran", "ms": "catat perbelanjaan", "en": "log expense"},
+    "search_history": {"id": "cari nota lama", "ms": "cari resit lama", "en": "past receipts"},
     "get_purchase_history": {"id": "riwayat belanja", "ms": "sejarah belian", "en": "purchase history"},
     "get_supplier_prices": {"id": "harga supplier", "ms": "harga pembekal", "en": "supplier prices"},
-    "get_recipe_cost": {"id": "modal per porsi", "ms": "kos setiap hidangan", "en": "cost per serving"},
-    "get_shift_summary": {"id": "shift kasir & selisih kas", "ms": "syif juruwang & beza tunai", "en": "till shifts and cash gaps"},
-    "get_customer_summary": {"id": "pelanggan & poin", "ms": "pelanggan & mata", "en": "customers and points"},
+    "get_recipe_cost": {"id": "modal per porsi", "ms": "kos per hidangan", "en": "recipe cost"},
+    "get_shift_summary": {"id": "shift & selisih kas", "ms": "syif & beza tunai", "en": "shifts & cash gaps"},
+    "get_customer_summary": {"id": "pelanggan & poin", "ms": "pelanggan & mata", "en": "customers & points"},
     "get_promo_performance": {"id": "promo", "ms": "promosi", "en": "promos"},
-    "draft_purchase_order": {"id": "draf pesanan ke supplier", "ms": "draf pesanan kepada pembekal", "en": "purchase order drafts"},
+    "draft_purchase_order": {"id": "draf pesanan", "ms": "draf pesanan", "en": "draft PO"},
 }
 
 # P2-1: the menu is grouped, one line per group, so all of it fits a phone screen.
@@ -58,25 +58,25 @@ _GROUPS: tuple[tuple[dict[str, str], tuple[str, ...]], ...] = (
 )
 # Not tools but things the owner can send (processor.py: photos and the stock Excel).
 _SEND = {
-    "id": "- *Kirim:* foto nota belanja, foto buku stok, file Excel stok, atau foto menu dengan keterangan _menu_",
-    "ms": "- *Hantar:* foto resit belian, foto buku stok, fail Excel stok, atau foto menu dengan kapsyen _menu_",
-    "en": "- *Send:* a purchase receipt photo, a stock-book photo, the stock Excel file, or a menu photo captioned _menu_",
+    "id": "- *Kirim:* foto nota · buku stok · Excel stok · foto menu (keterangan _menu_)",
+    "ms": "- *Hantar:* foto resit · buku stok · fail Excel stok · foto menu (kapsyen _menu_)",
+    "en": "- *Send:* receipt photo · stock book · stock Excel · menu photo (caption _menu_)",
 }
 
 _INTRO = {
-    "id": "Maaf, data usaha yang aku pegang belum mencakup {topic}, jadi aku nggak bisa jawab itu pakai angka.",
-    "ms": "Maaf, data perniagaan yang saya ada tidak merangkumi {topic}, jadi saya tidak boleh menjawabnya dengan angka.",
-    "en": "Sorry, the business data I hold does not cover {topic}, so I can't give you a figure for that.",
+    "id": "Maaf, data usaha yang aku pegang belum mencakup {topic}, jadi aku nggak bisa jawab pakai angka.",
+    "ms": "Maaf, data perniagaan yang saya ada belum merangkumi {topic}, jadi saya tidak boleh menjawabnya dengan angka.",
+    "en": "Sorry, my business data doesn't cover {topic}, so I can't answer that with a number.",
 }
 _INTRO_NO_TOPIC = {
     "id": "Maaf, itu di luar data usaha yang aku pegang, jadi aku nggak bisa jawab pakai angka.",
     "ms": "Maaf, itu di luar data perniagaan yang saya ada, jadi saya tidak boleh menjawabnya dengan angka.",
-    "en": "Sorry, that is outside the business data I hold, so I can't give you a figure for it.",
+    "en": "Sorry, that's outside the business data I hold, so I can't answer with a number.",
 }
 _OFFER = {
-    "id": "Yang bisa kubantu:",
-    "ms": "Yang boleh saya bantu:",
-    "en": "What I can answer:",
+    "id": "*Yang bisa kubantu:*",
+    "ms": "*Yang boleh saya bantu:*",
+    "en": "*What I can answer:*",
 }
 
 # Marker words that belong to ONE language. Words shared by Indonesian and
@@ -132,7 +132,7 @@ def capability_menu(language: str) -> str:
         tools = [n for n in names if n in declared]
         if i == len(_GROUPS) - 1:
             tools += [n for n in declared if n not in grouped]
-        lines.append(f"- *{label[language]}:* " + ", ".join(CAPABILITIES[n][language] for n in tools))
+        lines.append(f"- *{label[language]}:* " + " · ".join(CAPABILITIES[n][language] for n in tools))
     return "\n".join([*lines, _SEND[language]])
 
 
