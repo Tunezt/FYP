@@ -75,7 +75,7 @@ export function MenuItemSheet({
 
   const paidMods = mods.filter((m) => Number(m.price_delta) !== 0);
   const showBreakdown = paidMods.length > 0 || cappedQty > 1;
-  const compactSizes = sized && product.variants.length <= 3;
+  const missingCount = missing.length;
 
   function handleSubmit() {
     if (maxQty <= 0) return;
@@ -104,7 +104,7 @@ export function MenuItemSheet({
     <>
       <div className="flex items-center justify-between gap-3">
         <div
-          className="surface-inset flex h-12 shrink-0 items-center rounded-full ring-1 ring-inset ring-[color:var(--border)]"
+          className="surface-inset flex h-12 shrink-0 items-center overflow-hidden rounded-full ring-1 ring-inset ring-[color:var(--border)]"
           role="group"
           aria-label={t("Jumlah", "Quantity")}
         >
@@ -115,12 +115,17 @@ export function MenuItemSheet({
             }
             disabled={cappedQty <= 1}
             aria-label={t("Kurangi jumlah", "Decrease quantity")}
-            className="menu-press flex h-12 w-12 items-center justify-center rounded-full text-[color:var(--ink)] hover:bg-[color:var(--surface)] disabled:opacity-30"
+            className="menu-stepper-btn menu-press flex h-12 w-12 items-center justify-center rounded-full text-[color:var(--ink)] disabled:cursor-not-allowed disabled:opacity-30"
           >
-            <IconMinus className="h-4 w-4" />
+            <span
+              aria-hidden
+              className="menu-stepper-disc flex h-10 w-10 items-center justify-center rounded-full"
+            >
+              <IconMinus className="h-4 w-4" />
+            </span>
           </button>
           <span
-            className="min-w-[2.25rem] text-center text-[16px] font-semibold tabular-nums text-[color:var(--ink)]"
+            className="min-w-[2rem] text-center text-[16px] font-semibold tabular-nums text-[color:var(--ink)]"
             aria-live="polite"
           >
             {cappedQty}
@@ -132,20 +137,27 @@ export function MenuItemSheet({
             }
             disabled={cappedQty >= maxQty}
             aria-label={t("Tambah jumlah", "Increase quantity")}
-            className="menu-press flex h-12 w-12 items-center justify-center rounded-full text-[color:var(--ink)] hover:bg-[color:var(--surface)] disabled:opacity-30"
+            className="menu-stepper-btn menu-press flex h-12 w-12 items-center justify-center rounded-full text-[color:var(--ink)] disabled:cursor-not-allowed disabled:opacity-30"
           >
-            <IconPlus className="h-4 w-4" />
+            <span
+              aria-hidden
+              className="menu-stepper-disc flex h-10 w-10 items-center justify-center rounded-full"
+            >
+              <IconPlus className="h-4 w-4" />
+            </span>
           </button>
         </div>
 
         <div className="min-w-0 flex-1 text-right" role="status" aria-live="polite">
-          {/* What still blocks the add sits beside the stepper, in the thumb's path. */}
-          {maxQty > 0 && explain ? (
+          {maxQty > 0 && missingCount > 0 ? (
             <p
-              className={`text-[13px] font-medium leading-snug ${tried ? "text-[color:var(--bad)]" : ""}`}
-              style={tried ? undefined : { color: "var(--warn)" }}
+              className={`text-[13px] font-medium leading-snug ${
+                tried ? "text-[color:var(--bad)]" : "ink-soft"
+              }`}
             >
-              {explain}
+              {missingCount === 1
+                ? t("1 pilihan wajib lagi", "1 choice left")
+                : t(`${missingCount} pilihan wajib`, `${missingCount} required choices`)}
             </p>
           ) : showBreakdown ? (
             <p className="ink-soft text-[13px] leading-snug">
@@ -178,16 +190,24 @@ export function MenuItemSheet({
           onClick={handleSubmit}
           disabled={maxQty <= 0}
           aria-disabled={!ready || undefined}
-          className={`btn-accent menu-press flex min-h-[3.25rem] flex-1 items-center justify-between gap-3 px-5 text-[15px] ${
-            !ready && maxQty > 0 ? "!opacity-50" : ""
-          }`}
+          className={`${
+            ready && maxQty > 0 ? "btn-accent" : "menu-cta-pending"
+          } menu-press flex min-h-[3.25rem] flex-1 items-center justify-between gap-3 px-5 py-3 text-[14.5px]`}
         >
-          <span className="font-semibold">
-            {editing
-              ? t("Simpan perubahan", "Save changes")
-              : t("Tambah ke pesanan", "Add to order")}
+          <span className="min-w-0 text-left font-semibold leading-tight">
+            {maxQty <= 0
+              ? t("Stok habis", "Out of stock")
+              : !ready && explain
+                ? explain
+                : editing
+                  ? t("Simpan perubahan", "Save changes")
+                  : t("Tambah ke pesanan", "Add to order")}
           </span>
-          <span className="shrink-0 font-semibold">
+          <span
+            className={`shrink-0 font-semibold leading-tight ${
+              ready && maxQty > 0 ? "" : "menu-cta-pending-meta"
+            }`}
+          >
             {sized && !variant ? `${t("dari", "from")} ` : ""}
             <span className="tabular-nums">
               <Figure value={total} quick />
@@ -195,12 +215,6 @@ export function MenuItemSheet({
           </span>
         </button>
       </div>
-
-      {maxQty <= 0 && (
-        <p className="mt-2 text-center text-[13px] font-medium" style={{ color: "var(--bad)" }} role="status">
-          {t("Stok habis", "Out of stock")}
-        </p>
-      )}
     </>
   );
 
@@ -233,58 +247,20 @@ export function MenuItemSheet({
           <div
             role="radiogroup"
             aria-label={t("Ukuran", "Size")}
-            className={`grid gap-2 ${
-              compactSizes && product.variants.length === 3 ? "grid-cols-3" : "grid-cols-2"
+            className={`grid gap-2.5 ${
+              product.variants.some((v) => v.name.length > 22) ? "grid-cols-1" : "grid-cols-2"
             }`}
           >
-            {product.variants.map((v) => {
-              const on = sel.variantId === v.id;
-              if (compactSizes) {
-                return (
-                  <button
-                    key={v.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={on}
-                    onClick={() => setSel((cur) => ({ ...cur, variantId: v.id }))}
-                    className={`menu-press relative flex min-h-[4.75rem] flex-col items-center justify-center gap-0.5 rounded-2xl px-2.5 py-3 text-center ${
-                      on ? "toggle-on" : "toggle-off"
-                    }`}
-                  >
-                    <span
-                      aria-hidden
-                      className={`absolute right-2.5 top-2.5 flex h-[18px] w-[18px] items-center justify-center rounded-full transition-colors ${
-                        on
-                          ? "bg-[color:var(--accent-fill)] text-[color:var(--on-accent)]"
-                          : "ring-[1.5px] ring-inset ring-[color:var(--hairline-strong)]"
-                      }`}
-                    >
-                      {on && <IconCheck className="h-3 w-3" />}
-                    </span>
-                    <span className="mt-1 break-words text-[15px] font-semibold leading-tight text-[color:var(--ink)]">
-                      {v.name}
-                    </span>
-                    <span
-                      className={`text-[13px] tabular-nums ${
-                        on ? "font-medium text-[color:var(--ink)]" : "ink-soft"
-                      }`}
-                    >
-                      {formatRupiah(v.sell_price)}
-                    </span>
-                  </button>
-                );
-              }
-              return (
-                <OptionButton
-                  key={v.id}
-                  role="radio"
-                  on={on}
-                  onPress={() => setSel((cur) => ({ ...cur, variantId: v.id }))}
-                  label={v.name}
-                  price={formatRupiah(v.sell_price)}
-                />
-              );
-            })}
+            {product.variants.map((v) => (
+              <OptionButton
+                key={v.id}
+                role="radio"
+                on={sel.variantId === v.id}
+                onPress={() => setSel((cur) => ({ ...cur, variantId: v.id }))}
+                label={v.name}
+                price={formatRupiah(v.sell_price)}
+              />
+            ))}
           </div>
         </ChoiceGroup>
       )}
@@ -304,10 +280,7 @@ export function MenuItemSheet({
                 ? t(`min. ${min}`, `at least ${min}`)
                 : t("boleh lebih dari satu", "pick any")
             : null;
-        const threeUp =
-          g.modifiers.length === 3 &&
-          g.modifiers.every((m) => m.name.length <= 15 && Number(m.price_delta) === 0);
-        const singleCol = g.modifiers.some((m) => m.name.length > 26);
+        const singleCol = g.modifiers.some((m) => m.name.length > 22);
 
         return (
           <ChoiceGroup
@@ -324,40 +297,11 @@ export function MenuItemSheet({
             <div
               role={g.selection === "single" ? "radiogroup" : "group"}
               aria-label={g.name}
-              className={`grid gap-2 ${
-                threeUp ? "grid-cols-3" : singleCol ? "grid-cols-1" : "grid-cols-2"
-              }`}
+              className={`grid gap-2.5 ${singleCol ? "grid-cols-1" : "grid-cols-2"}`}
             >
               {g.modifiers.map((m) => {
                 const on = picked.includes(m.id);
                 const delta = Number(m.price_delta);
-                if (threeUp) {
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      role={g.selection === "single" ? "radio" : "checkbox"}
-                      aria-checked={on}
-                      disabled={!on && full}
-                      onClick={() => setSel((cur) => toggleModifier(cur, g, m.id))}
-                      className={`menu-press flex min-h-[3.1rem] items-center justify-center gap-1.5 rounded-2xl px-2 py-2.5 text-center text-[13.5px] leading-tight disabled:cursor-not-allowed disabled:opacity-40 ${
-                        on
-                          ? "toggle-on font-semibold text-[color:var(--ink)]"
-                          : "toggle-off font-medium"
-                      }`}
-                    >
-                      {on && (
-                        <span
-                          aria-hidden
-                          className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[color:var(--accent-fill)] text-[color:var(--on-accent)]"
-                        >
-                          <IconCheck className="h-2.5 w-2.5" />
-                        </span>
-                      )}
-                      <span className="break-words">{m.name}</span>
-                    </button>
-                  );
-                }
                 return (
                   <OptionButton
                     key={m.id}
@@ -481,8 +425,10 @@ function OptionButton({
       aria-checked={on}
       disabled={disabled}
       onClick={onPress}
-      className={`menu-press flex min-h-[3.25rem] items-center gap-2.5 rounded-2xl px-3.5 py-2.5 text-left text-[14.5px] font-medium leading-snug disabled:cursor-not-allowed disabled:opacity-40 ${
-        on ? "toggle-on" : "toggle-off"
+      className={`menu-press flex ${
+        price ? "min-h-[3.625rem]" : "min-h-[3.25rem]"
+      } items-center gap-3 rounded-2xl px-3.5 py-2.5 text-left text-[15px] leading-snug disabled:cursor-not-allowed disabled:opacity-40 ${
+        on ? "menu-option-on" : "menu-option-off"
       }`}
     >
       <span
@@ -498,9 +444,15 @@ function OptionButton({
         {on && <IconCheck className="h-3.5 w-3.5" />}
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="break-words text-[color:var(--ink)]">{label}</span>
+        <span className={`break-words text-[color:var(--ink)] ${on ? "font-semibold" : "font-medium"}`}>
+          {label}
+        </span>
         {price && (
-          <span className={`text-[12.5px] tabular-nums ${on ? "text-[color:var(--ink)]" : "ink-soft"}`}>
+          <span
+            className={`mt-0.5 text-[13px] tabular-nums ${
+              on ? "font-medium text-[color:var(--ink)]" : "ink-soft"
+            }`}
+          >
             {price}
           </span>
         )}
