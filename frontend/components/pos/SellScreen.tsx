@@ -41,6 +41,7 @@ import { ActiveOrders, type ActiveActions } from "@/components/pos/ActiveOrders"
 import { TransactionsView } from "@/components/pos/Receipts";
 import { ReceiptChoiceSheet } from "@/components/pos/ReceiptChoice";
 import { changeBreakdown, IDR_NOTES, quickCashOptions, quickCashStyle } from "@/components/pos/posMoney";
+import { itemNoteKind, quickNotesFor, toggleQuickNote } from "@/components/pos/posNotes";
 import {
   BrowserPrintSheet,
   printerLabel,
@@ -313,6 +314,7 @@ export function SellScreen({
   const [billDiscount, setBillDiscount] = useState("");
   const [voucherCode, setVoucherCode] = useState("");
   const [managerPin, setManagerPin] = useState("");
+  const managerPinRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (cart.length === 0 && sentLines.length === 0) {
       setQuote(null);
@@ -766,6 +768,11 @@ export function SellScreen({
     if ((cart.length === 0 && sentLines.length === 0) || busy) return;
     if (payMissing) {
       setPayAttempted(true);
+      const earlierMissing =
+        !orderType ||
+        (orderType === "pickup" && !externalRef.trim()) ||
+        (orderType === "delivery" && (!deliveryAddress.trim() || (!deliveryPhone.trim() && !customer?.phone)));
+      if (!earlierMissing && needsPin && managerPin.length < 4) managerPinRef.current?.focus();
       return;
     }
     if (orderType === "delivery" && !deliveryAddress.trim()) return setPayError(t("Pesanan antar perlu alamat pengantaran.", "Delivery orders require an address."));
@@ -1131,8 +1138,36 @@ export function SellScreen({
     lineTotal: Number(l.line_total ?? 0),
     batch: l.sent_batch ?? 1,
   }));
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== "Escape") return;
+      if (picker || receiptAsk || printSheet || browserJob || previewJob) return;
+      if (conflict) {
+        setConflict(null);
+      } else if (voiding && !busy) {
+        setVoiding(null);
+      } else if (noteFor) {
+        setNoteFor(null);
+      } else if (lineDiscountFor) {
+        setLineDiscountFor(null);
+      } else if (cashSheet && !busy) {
+        setCashSheet(false);
+      } else if (shiftResult) {
+        setShiftResult(null);
+      } else if (shiftSheet && !busy) {
+        setShiftSheet(null);
+      } else if (paying && !busy) {
+        setPaying(false);
+      } else if (drawer) {
+        setDrawer(false);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [busy, browserJob, cashSheet, conflict, drawer, lineDiscountFor, noteFor, paying, picker, previewJob, printSheet, receiptAsk, shiftResult, shiftSheet, voiding]);
+
   /** One product on the till's grid, in a section or in search results. */
-  const productTile = (item: PosItem) => {
+  const productTile = (item: PosItem, filtered = false) => {
     const stock = Number(item.current_stock);
     const out = !item.made_to_order && stock <= 0;
     const low = !item.made_to_order && !out && stock <= Number(item.reorder_threshold);
@@ -1148,7 +1183,9 @@ export function SellScreen({
         data-selected={inCart > 0 || undefined}
         data-soldout={out || undefined}
         onClick={() => openProduct(item)}
-        className="glass-card pos-tile group relative flex min-h-[4.625rem] flex-col items-start px-3 py-2 text-left disabled:cursor-not-allowed xl:min-h-[5.25rem] xl:py-2.5"
+        className={`glass-card pos-tile group relative flex flex-col items-start px-2.5 text-left disabled:cursor-not-allowed xl:min-h-[5.25rem] xl:px-3 xl:py-2.5 ${
+          filtered ? "min-h-[5.75rem] py-2.5" : "min-h-[4.625rem] py-2"
+        }`}
       >
         {inCart > 0 && (
           <span
@@ -1158,22 +1195,34 @@ export function SellScreen({
             {inCart}
           </span>
         )}
-        <span className={`line-clamp-2 text-[14px] font-semibold leading-snug xl:text-[15px] ${inCart > 0 ? "pr-7" : ""} ${out ? "ink-soft line-through" : ""}`}>
+        <span
+          className={`line-clamp-2 font-semibold leading-snug xl:text-[15px] ${
+            filtered ? "text-[14.5px]" : "text-[14px]"
+          } ${inCart > 0 ? "pr-7" : ""} ${out ? "ink-soft line-through" : ""}`}
+        >
           {item.name}
         </span>
-        <span className="mt-auto flex w-full items-center justify-between gap-1 pt-1.5 xl:gap-1.5 xl:pt-2">
-          <span className={`whitespace-nowrap text-[13.5px] font-semibold tabular-nums xl:text-[14.5px] ${out ? "ink-soft font-medium" : ""}`}>
-            {item.variants.length > 1 ? <span className="ink-soft text-[11px] font-normal xl:text-[11.5px]">{t("dari ", "from ")}</span> : null}
+        <span
+          className={`mt-auto flex w-full justify-between pt-1.5 xl:flex-row xl:items-center xl:gap-1.5 xl:pt-2 ${
+            filtered ? "flex-col items-start gap-1" : "items-center gap-1"
+          }`}
+        >
+          <span
+            className={`whitespace-nowrap font-semibold tabular-nums xl:text-[14.5px] ${
+              filtered ? "text-[14.5px]" : "text-[13.5px]"
+            } ${out ? "ink-soft font-medium" : ""}`}
+          >
+            {item.variants.length > 1 ? <span className="ink-soft text-[12px] font-normal">{t("dari ", "from ")}</span> : null}
             {formatRupiah(item.variants.length > 1 ? minPrice : item.sell_price)}
           </span>
           {out ? (
-            <span className="pill-bad shrink-0 px-1.5 py-0 text-[10.5px] uppercase tracking-[0.04em]">{t("Habis", "Out")}</span>
+            <span className="pill-bad shrink-0 px-1.5 py-0 text-[12px] uppercase tracking-[0.04em]">{t("Habis", "Out")}</span>
           ) : low ? (
-            <span className="pill-warn shrink-0 px-1.5 py-0 text-[11px] tabular-nums">{t(`Sisa ${formatQty(stock)}`, `${formatQty(stock)} left`)}</span>
+            <span className="pill-warn shrink-0 px-1.5 py-0 text-[12px] tabular-nums">{t(`Sisa ${formatQty(stock)}`, `${formatQty(stock)} left`)}</span>
           ) : asks ? (
-            <span className="ink-soft inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap text-[11.5px] font-medium" aria-label={t("ada pilihan", "options")}>
-              <span className="hidden xl:inline">{t("Opsi", "Options")}</span>
-              <IconChevronRight className="h-3.5 w-3.5 xl:h-3 xl:w-3" />
+            <span className="ink-soft inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap text-[12px] font-medium" aria-label={t("ada pilihan", "options")}>
+              <span className={filtered ? "inline" : "hidden xl:inline"}>{t("Opsi", "Options")}</span>
+              <IconChevronRight className="h-3.5 w-3.5" />
             </span>
           ) : null}
         </span>
@@ -1235,9 +1284,9 @@ export function SellScreen({
   return (
     <div className="min-h-[100dvh]">
       <header className="hairline-b sticky-bar sticky top-0 z-30">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 lg:flex-nowrap xl:gap-x-4">
-          <div className="flex min-w-0 items-center lg:w-36 xl:w-44">
-            <BrandMark name={businessName} showWordmark={businessName === "Poernama"} size="sm" className="-translate-y-px max-w-[136px] xl:max-w-[168px]" />
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-2 gap-y-2 px-4 py-1.5 lg:flex-nowrap xl:gap-x-4 xl:py-2">
+          <div className="flex min-w-0 items-center lg:w-auto lg:shrink-0 xl:w-44">
+            <BrandMark name={businessName} showWordmark={businessName === "Poernama"} size="sm" className="-translate-y-px max-w-[104px] xl:max-w-[168px]" />
           </div>
           <nav aria-label={t("Ruang kerja kasir", "POS workspace")} className="order-last w-full lg:order-none lg:w-auto lg:flex-1 lg:text-center">
             <div className="segmented has-slide flex w-full lg:inline-flex lg:w-auto" role="tablist">
@@ -1259,13 +1308,13 @@ export function SellScreen({
                     aria-selected={activeTab}
                     data-slide-active={activeTab || undefined}
                     onClick={() => setView(id)}
-                    className="segmented-item relative flex min-h-[2.625rem] flex-1 items-center justify-center gap-1.5 whitespace-nowrap px-3 lg:flex-none lg:px-4"
+                    className="segmented-item relative flex min-h-[2.75rem] flex-1 items-center justify-center gap-1.5 whitespace-nowrap px-2.5 text-[13.5px] lg:flex-none lg:px-2.5 xl:px-4 xl:text-sm"
                   >
                     <span className="truncate">{label}</span>
                     {showPlainCount && <span className={`tabular-nums ${activeTab ? "font-semibold" : "ink-soft"}`}>{n}</span>}
                     {showWarnCount && (
                       <span
-                        className="pill-warn px-1.5 py-0 text-[11px] tabular-nums"
+                        className="pill-warn px-2 py-0.5 tabular-nums"
                         aria-label={t(`${toSend} pesanan perlu dikirim ke dapur/bar`, `${toSend} orders waiting to be sent to bar/kitchen`)}
                       >
                         {toSend}
@@ -1276,7 +1325,7 @@ export function SellScreen({
               })}
             </div>
           </nav>
-          <div className="ml-auto flex items-center gap-1.5 lg:ml-0">
+          <div className="ml-auto flex shrink-0 items-center gap-1 lg:ml-0 xl:gap-1.5">
             {shift === undefined ? null : shift === null ? (
               <button
                 onClick={() => {
@@ -1300,36 +1349,40 @@ export function SellScreen({
                   setNoteCounts({});
                   setShiftSheet("close");
                 }}
-                className="flex min-h-[2.75rem] items-center gap-2 rounded-xl border border-[color:var(--border)] bg-[color:var(--surface)] px-3 py-1 text-left transition-colors hover:bg-[color:var(--surface-inset)] active:bg-[color:var(--row-press)]"
+                className="flex min-h-[2.75rem] shrink-0 items-center gap-2 rounded-xl border border-[color:var(--border)] bg-[color:var(--surface)] px-2.5 py-1 text-left transition-colors hover:bg-[color:var(--surface-inset)] active:bg-[color:var(--row-press)] xl:px-3"
                 title={t("Tutup shift", "Close shift")}
               >
                 <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: "var(--good)" }} aria-hidden />
                 <span>
-                  <span className="ink-soft block text-[10.5px] font-medium leading-tight">{t("Kas seharusnya", "Expected cash")}</span>
-                  <span className="block text-[13.5px] font-semibold tabular-nums leading-tight">{formatRupiah(shift.expected_cash ?? shift.opening_float)}</span>
+                  <span className="ink-soft block whitespace-nowrap text-[12px] font-medium leading-tight">{t("Kas seharusnya", "Expected cash")}</span>
+                  <span className="block whitespace-nowrap text-[13.5px] font-semibold tabular-nums leading-tight">{formatRupiah(shift.expected_cash ?? shift.opening_float)}</span>
                 </span>
               </button>
             )}
             <button
               onClick={() => setPrintSheet(true)}
-              className="icon-btn h-11 w-auto gap-1.5 rounded-xl px-2.5 text-sm"
+              className="icon-btn h-11 min-w-[2.75rem] w-auto gap-1.5 rounded-xl px-2.5 text-sm"
               title={t("Antrean cetak", "Print queue")}
+              aria-label={t("Antrean cetak", "Print queue")}
               style={{ color: printQueue.attention > 0 ? "var(--bad)" : printQueue.error ? "var(--warn)" : "var(--ink-soft)" }}
             >
-              <IconPrinter className="h-[18px] w-[18px]" />
-              <span className="tabular-nums">
-                {printQueue.attention > 0
-                  ? t(
-                      `${printQueue.attention} perlu dicek`,
-                      `${printQueue.attention} ${printQueue.attention === 1 ? "issue" : "issues"}`
-                    )
-                  : printQueue.waiting > 0
-                    ? t(`${printQueue.waiting} antre`, `${printQueue.waiting} queued`)
-                    : ""}
-              </span>
-              <span className="hidden xl:inline">{printQueue.attention === 0 && printQueue.waiting === 0 ? t("Cetak", "Print") : ""}</span>
+              <IconPrinter className="h-[18px] w-[18px] shrink-0" />
+              {printQueue.attention > 0 ? (
+                <span className="whitespace-nowrap tabular-nums">
+                  {t(
+                    `${printQueue.attention} perlu dicek`,
+                    `${printQueue.attention} ${printQueue.attention === 1 ? "issue" : "issues"}`
+                  )}
+                </span>
+              ) : printQueue.waiting > 0 ? (
+                <span className="whitespace-nowrap tabular-nums">
+                  {t(`${printQueue.waiting} antre`, `${printQueue.waiting} queued`)}
+                </span>
+              ) : (
+                <span className="hidden xl:inline">{t("Cetak", "Print")}</span>
+              )}
             </button>
-            <button onClick={openCashSheet} className="icon-btn ink-soft h-11 w-auto gap-1.5 rounded-xl px-2.5 text-sm" title={t("Kas masuk / keluar", "Cash in / out")}>
+            <button onClick={openCashSheet} className="icon-btn ink-soft h-11 min-w-[2.75rem] w-auto gap-1.5 rounded-xl px-2.5 text-sm" title={t("Kas masuk / keluar", "Cash in / out")} aria-label={t("Kas masuk / keluar", "Cash in / out")}>
               <IconWallet className="h-[18px] w-[18px]" /> <span className="hidden xl:inline">{t("Kas", "Cash")}</span>
             </button>
             <ThemeToggle scope="pos" className="h-11 w-11 rounded-xl" />
@@ -1340,10 +1393,10 @@ export function SellScreen({
               title={t("Kunci kasir", "Lock POS")}
               aria-label={t(`Kasir ${staffName} — kunci kasir`, `Cashier ${staffName} — lock POS`)}
             >
-              <span className="surface-inset flex h-8 w-8 items-center justify-center rounded-full text-[11px] font-semibold" style={{ boxShadow: "inset 0 0 0 1px var(--hairline)" }}>
+              <span className="surface-inset flex h-8 w-8 items-center justify-center rounded-full text-[12px] font-semibold" style={{ boxShadow: "inset 0 0 0 1px var(--hairline)" }}>
                 {initials(staffName)}
               </span>
-              <span className="hidden max-w-[7rem] truncate text-sm font-semibold sm:inline">{staffName}</span>
+              <span className="hidden max-w-[4.75rem] truncate text-sm font-semibold sm:inline xl:max-w-[7rem]">{staffName}</span>
               <IconLock className="ink-faint h-4 w-4" />
             </button>
           </div>
@@ -1356,7 +1409,7 @@ export function SellScreen({
         <div className="mx-auto max-w-[1440px] px-4 pt-3">
           <div className="notice notice-warn flex flex-wrap items-center justify-between gap-2 text-sm" role="alert">
             <span>{printQueue.alerts.join(" ")}</span>
-            <button onClick={() => setPrintSheet(true)} className="underline underline-offset-2">
+            <button onClick={() => setPrintSheet(true)} className="inline-flex min-h-[2.75rem] items-center rounded-xl px-2.5 font-semibold underline underline-offset-2">
               {t("Lihat antrean cetak", "View print queue")}
             </button>
           </div>
@@ -1366,7 +1419,7 @@ export function SellScreen({
       <main className="mx-auto max-w-[1440px] px-4">
         {view === "new" && (
           <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_372px] lg:gap-4 xl:grid-cols-[minmax(0,1fr)_412px]">
-            <div className="min-w-0 pb-32 pt-3 lg:pb-6">
+            <div className="min-w-0 pb-32 pt-2 lg:pb-3 xl:pb-5 xl:pt-3">
               <div className="flex items-center gap-2.5">
                 <label className="relative block min-w-0 flex-1">
                   <span className="sr-only">{t("Cari menu", "Search menu")}</span>
@@ -1383,7 +1436,7 @@ export function SellScreen({
                       type="button"
                       onClick={() => setSearch("")}
                       aria-label={t("Hapus pencarian", "Clear search")}
-                      className="icon-btn absolute right-1 top-1/2 h-9 w-9 -translate-y-1/2 rounded-lg"
+                      className="icon-btn absolute right-0 top-1/2 h-11 w-11 -translate-y-1/2 rounded-xl"
                     >
                       <IconClose className="h-4 w-4" />
                     </button>
@@ -1394,7 +1447,7 @@ export function SellScreen({
               {itemsError && (
                 <p className="notice notice-bad mt-3 flex items-center justify-between gap-3">
                   {itemsError}
-                  <button onClick={loadItems} className="underline underline-offset-2">
+                  <button onClick={loadItems} className="inline-flex min-h-[2.75rem] items-center rounded-xl px-2.5 font-semibold underline underline-offset-2">
                     {t("Coba lagi", "Try again")}
                   </button>
                 </p>
@@ -1418,7 +1471,7 @@ export function SellScreen({
                       : t("Tambahkan barang di dashboard untuk mulai berjualan.", "Add items in the dashboard to start selling.")}
                   </p>
                   {search && (
-                    <button type="button" onClick={() => setSearch("")} className="btn-quiet mt-4 px-4 py-2 text-sm">
+                    <button type="button" onClick={() => setSearch("")} className="btn-quiet mt-4 min-h-[2.75rem] px-4 py-2 text-sm">
                       {t("Hapus pencarian", "Clear search")}
                     </button>
                   )}
@@ -1433,7 +1486,7 @@ export function SellScreen({
                     </p>
                   )}
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:gap-2.5">
-                    {visible.map(productTile)}
+                    {visible.map((item) => productTile(item, Boolean(search.trim())))}
                   </div>
                 </div>
               ) : (
@@ -1451,10 +1504,10 @@ export function SellScreen({
                           type="button"
                           onClick={() => setCategory(c.name)}
                           aria-pressed={on}
-                          className="choice-chip min-h-[2.625rem] shrink-0 whitespace-nowrap px-3.5 text-[13.5px]"
+                          className="choice-chip min-h-[2.75rem] shrink-0 whitespace-nowrap px-3.5 text-[13.5px]"
                         >
                           {c.label}
-                          <span className={`tabular-nums text-[12px] ${on ? "opacity-80" : "ink-soft"}`}>{c.total}</span>
+                          <span className={`tabular-nums text-[12px] ${on ? "opacity-90" : "ink-soft"}`}>{c.total}</span>
                         </button>
                       );
                     })}
@@ -1463,13 +1516,13 @@ export function SellScreen({
                     .filter((g) => activeCategory === null || g.name === activeCategory)
                     .map((g) => (
                       <section key={g.name} className="mt-2 xl:mt-2.5" aria-labelledby={`cat-${g.name}`}>
-                        <h2 id={`cat-${g.name}`} className="mb-1.5 flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-[0.08em] text-[color:var(--ink-soft)]">
+                        <h2 id={`cat-${g.name}`} className="mb-1 flex items-center gap-2 text-[12px] font-semibold uppercase tracking-[0.08em] text-[color:var(--ink-soft)] xl:mb-1.5">
                           <span>{g.name}</span>
-                          <span className="tabular-nums opacity-75">{g.items.length}</span>
+                          <span className="tabular-nums">{g.items.length}</span>
                           <span className="h-px flex-1 bg-[color:var(--border)]" aria-hidden />
                         </h2>
                         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:gap-2.5">
-                          {g.items.map(productTile)}
+                          {g.items.map((item) => productTile(item, activeCategory !== null))}
                         </div>
                       </section>
                     ))}
@@ -1479,7 +1532,7 @@ export function SellScreen({
 
             {/* Wide till: the order is always in view */}
             <aside className="hidden lg:block">
-              <div className="glass-card pos-pane sticky top-[4.125rem] my-2.5 h-[calc(100dvh-4.75rem)] overflow-hidden p-0">{panel()}</div>
+              <div className="glass-card pos-pane sticky top-[4.25rem] my-2 h-[calc(100dvh-5rem)] overflow-hidden p-0 xl:top-[4.5rem] xl:h-[calc(100dvh-5.25rem)]">{panel()}</div>
             </aside>
 
             {/* Tablet: a persistent summary that opens the drawer */}
@@ -1531,7 +1584,7 @@ export function SellScreen({
         )}
 
         {view === "active" && (
-          <div className="pb-10 pt-4">
+          <div className="pb-2 pt-2">
             <ActiveOrders
               orders={active}
               stale={activeLoading && active === null}
@@ -1585,7 +1638,7 @@ export function SellScreen({
         )}
 
         {view === "history" && (
-          <div className="pb-10 pt-4">
+          <div className="pb-2 pt-2">
             <TransactionsView
               token={token}
               whatsappLive={!!config?.whatsapp_receipts}
@@ -1603,6 +1656,7 @@ export function SellScreen({
         <PosProductPicker
           key={`${picker.item.id}:${picker.editUid ?? "new"}`}
           product={picker.item}
+          category={picker.item.menu_category}
           initial={picker.initial}
           editing={picker.editUid !== null}
           maxQty={Math.max(
@@ -1663,7 +1717,7 @@ export function SellScreen({
                   </p>
                 </div>
               </div>
-              <button type="button" onClick={() => setLineDiscountFor(null)} aria-label={t("Tutup", "Close")} className="icon-btn -mr-1.5 -mt-1 h-10 w-10 shrink-0 rounded-full">
+              <button type="button" onClick={() => setLineDiscountFor(null)} aria-label={t("Tutup", "Close")} className="icon-btn -mr-1.5 -mt-1 h-11 w-11 shrink-0 rounded-full">
                 <IconClose className="h-5 w-5" />
               </button>
             </div>
@@ -1688,7 +1742,7 @@ export function SellScreen({
                     type="button"
                     aria-pressed={value === p.amount}
                     onClick={() => setLineDiscountDraft(String(p.amount))}
-                    className="choice-chip min-h-[2.625rem] justify-center px-2.5 text-[13px] tabular-nums"
+                    className="choice-chip min-h-[2.75rem] justify-center px-2.5 text-[13px] tabular-nums"
                   >
                     {p.label}
                   </button>
@@ -1731,18 +1785,7 @@ export function SellScreen({
 
       {noteFor && (() => {
         const target = cart.find((l) => l.uid === noteFor);
-        const quickNotes = isEn
-          ? ["Less ice", "No ice", "Less sugar", "No sugar", "Ice separate", "Warm up", "Not spicy"]
-          : ["Es sedikit", "Tanpa es", "Less sugar", "Tanpa gula", "Pisah es", "Hangatkan", "Tidak pedas"];
-        const toggleQuick = (phrase: string) => {
-          const parts = noteDraft
-            .split(",")
-            .map((s) => s.trim())
-            .filter(Boolean);
-          const exists = parts.some((p) => p.toLowerCase() === phrase.toLowerCase());
-          const next = exists ? parts.filter((p) => p.toLowerCase() !== phrase.toLowerCase()) : [...parts, phrase];
-          setNoteDraft(next.join(", ").slice(0, 200));
-        };
+        const { chips: quickNotes, placeholder: notePlaceholder } = quickNotesFor(itemNoteKind(target?.item), lang);
         const save = (text: string) => {
           setCart((c) => c.map((l) => (l.uid === noteFor ? { ...l, notes: text.trim() } : l)));
           setNoteFor(null);
@@ -1764,7 +1807,7 @@ export function SellScreen({
                   </p>
                 </div>
               </div>
-              <button type="button" onClick={() => setNoteFor(null)} aria-label={t("Tutup", "Close")} className="icon-btn -mr-1.5 -mt-1 h-10 w-10 shrink-0 rounded-full">
+              <button type="button" onClick={() => setNoteFor(null)} aria-label={t("Tutup", "Close")} className="icon-btn -mr-1.5 -mt-1 h-11 w-11 shrink-0 rounded-full">
                 <IconClose className="h-5 w-5" />
               </button>
             </div>
@@ -1778,8 +1821,8 @@ export function SellScreen({
                     key={phrase}
                     type="button"
                     aria-pressed={active}
-                    onClick={() => toggleQuick(phrase)}
-                    className="choice-chip min-h-[2.375rem] px-3 text-[13px]"
+                    onClick={() => setNoteDraft((cur) => toggleQuickNote(cur, phrase))}
+                    className="choice-chip min-h-[2.75rem] px-3 text-[13px]"
                   >
                     {phrase}
                   </button>
@@ -1793,7 +1836,7 @@ export function SellScreen({
               onChange={(e) => setNoteDraft(e.target.value.slice(0, 200))}
               onKeyDown={(e) => e.key === "Enter" && save(noteDraft)}
               className="field mt-3 h-12 select-text rounded-xl"
-              placeholder={t("mis. es sedikit, tanpa gula", "e.g. less ice, no sugar")}
+              placeholder={notePlaceholder}
               aria-label={t("Catatan untuk bar/dapur", "Note for bar/kitchen")}
             />
             <div className="mt-4 flex gap-2">
@@ -1845,7 +1888,7 @@ export function SellScreen({
                 disabled={busy}
                 onClick={() => setPaying(false)}
                 aria-label={t("Tutup", "Close")}
-                className="icon-btn -mr-1.5 h-10 w-10 shrink-0 rounded-full"
+                className="icon-btn -mr-1.5 h-11 w-11 shrink-0 rounded-full"
               >
                 <IconClose className="h-5 w-5" />
               </button>
@@ -1941,7 +1984,7 @@ export function SellScreen({
                           setCustomer(null);
                           setUsePoints(false);
                         }}
-                        className="ink-soft ml-2 shrink-0 rounded-lg px-2 py-1 text-xs font-medium hover:text-[color:var(--ink)]"
+                        className="ink-soft ml-2 inline-flex min-h-[2.75rem] shrink-0 items-center rounded-xl px-3 text-[13px] font-medium hover:bg-[color:var(--row-hover)] hover:text-[color:var(--ink)]"
                       >
                         {t("ganti", "change")}
                       </button>
@@ -1972,7 +2015,7 @@ export function SellScreen({
                                   setCustomer(m);
                                   setCustomerQuery("");
                                 }}
-                                className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left hover:bg-[color:var(--row-hover)]"
+                                className="flex min-h-[2.75rem] w-full items-center justify-between rounded-xl px-3 py-2 text-left hover:bg-[color:var(--row-hover)]"
                               >
                                 <span className="truncate">{m.name}</span>
                                 <span className="ink-soft ml-2 shrink-0 text-xs tabular-nums">{m.phone ?? ""}</span>
@@ -1986,7 +2029,7 @@ export function SellScreen({
                                 const q = customerQuery.trim();
                                 setCustomerNew(/^[\d+\s-]+$/.test(q) ? { name: "", phone: q } : { name: q, phone: "" });
                               }}
-                              className="ink-soft w-full rounded-xl px-3 py-2 text-left text-xs hover:bg-[color:var(--row-hover)]"
+                              className="ink-soft flex min-h-[2.75rem] w-full items-center rounded-xl px-3 py-2 text-left text-[13px] hover:bg-[color:var(--row-hover)]"
                             >
                               + {t("Pelanggan baru", "New customer")} &ldquo;{customerQuery.trim()}&rdquo;
                             </button>
@@ -2014,11 +2057,15 @@ export function SellScreen({
                   )}
                   {needsPin && (
                     <label className="col-span-2 block">
-                      <span className="ink-soft flex items-center gap-1.5 text-[12.5px] font-semibold">
-                        <IconLock className="h-3.5 w-3.5" />
+                      <span className="ink-soft flex flex-wrap items-center gap-1.5 text-[12.5px] font-semibold">
+                        <IconLock className={`h-3.5 w-3.5 ${managerPin.length < 4 ? "text-[color:var(--bad)]" : ""}`} />
                         {t("PIN pemilik / manajer untuk diskon", "Owner / manager PIN for discount")}
+                        {managerPin.length < 4 && (
+                          <span className="font-semibold text-[color:var(--bad)]">{t("· wajib", "· required")}</span>
+                        )}
                       </span>
                       <input
+                        ref={managerPinRef}
                         type="password"
                         inputMode="numeric"
                         value={managerPin}
@@ -2029,6 +2076,7 @@ export function SellScreen({
                         className="field mt-1 h-11 rounded-xl text-base font-semibold tabular-nums tracking-[0.3em]"
                         placeholder="••••"
                         aria-required="true"
+                        aria-invalid={managerPin.length < 4 || undefined}
                         data-invalid={(payAttempted && managerPin.length < 4) || undefined}
                       />
                     </label>
@@ -2095,7 +2143,7 @@ export function SellScreen({
 
                 {payMode === "split" && (
                   <div className="mt-4">
-                    <div className="flex items-baseline justify-between gap-2">
+                    <div className="flex min-h-[2.75rem] items-center justify-between gap-2">
                       <label className="ink-soft text-[12.5px] font-medium" htmlFor="cash-part">
                         {t("Bagian tunai (sisanya QRIS)", "Cash portion (rest by QRIS)")}
                       </label>
@@ -2103,7 +2151,7 @@ export function SellScreen({
                         <button
                           type="button"
                           onClick={() => setCashPart(String(Math.round(moneyDue / 2 / 1000) * 1000))}
-                          className="text-xs font-semibold text-[color:var(--ink)] underline underline-offset-2"
+                          className="inline-flex min-h-[2.75rem] shrink-0 items-center rounded-xl border border-[color:var(--border)] bg-[color:var(--surface)] px-3.5 text-[13px] font-semibold text-[color:var(--ink)] transition-colors hover:bg-[color:var(--surface-inset)] active:bg-[color:var(--row-press)]"
                         >
                           {t("Bagi 50 / 50", "Split 50 / 50")}
                         </button>
@@ -2120,6 +2168,7 @@ export function SellScreen({
                         }}
                         placeholder="0"
                         aria-required="true"
+                        aria-invalid={((!splitValid && cashPart !== "") || (payAttempted && !splitValid)) || undefined}
                         data-invalid={(payAttempted && !splitValid) || undefined}
                         className="field h-14 rounded-2xl pl-12 text-2xl font-semibold"
                       />
@@ -2129,11 +2178,11 @@ export function SellScreen({
                     </div>
                     <div className="mt-2.5 grid grid-cols-2 gap-2 text-sm tabular-nums">
                       <div className="surface-inset rounded-xl px-3.5 py-2.5">
-                        <p className="ink-soft text-[11.5px]">{t("Tunai", "Cash")}</p>
+                        <p className="ink-soft text-[12px]">{t("Tunai", "Cash")}</p>
                         <p className="mt-0.5 text-[16px] font-semibold">{formatRupiah(cashAmount)}</p>
                       </div>
                       <div className="surface-inset rounded-xl px-3.5 py-2.5">
-                        <p className="ink-soft text-[11.5px]">QRIS</p>
+                        <p className="ink-soft text-[12px]">QRIS</p>
                         <p className="mt-0.5 text-[16px] font-semibold">{formatRupiah(Math.max(0, qrisAmount))}</p>
                       </div>
                     </div>
@@ -2147,16 +2196,16 @@ export function SellScreen({
 
                 {payMode === "cash" && cashAmount > 0 && (
                   <div className="mt-4">
-                    <div className="flex items-baseline justify-between gap-2">
+                    <div className="flex min-h-[2.75rem] items-center justify-between gap-2">
                       <label className="ink-soft text-[12.5px] font-medium" htmlFor="tendered">
                         {t("Uang diterima", "Cash tendered")}{" "}
-                        <span className="font-normal opacity-80">{t("(opsional)", "(optional)")}</span>
+                        <span className="font-normal">{t("(opsional)", "(optional)")}</span>
                       </label>
                       {tendered && (
                         <button
                           type="button"
                           onClick={() => setTendered("")}
-                          className="ink-soft text-xs font-medium underline underline-offset-2 hover:text-[color:var(--ink)]"
+                          className="ink-soft -mr-2 inline-flex min-h-[2.75rem] shrink-0 items-center rounded-xl px-3 text-[13px] font-semibold transition-colors hover:bg-[color:var(--row-hover)] hover:text-[color:var(--ink)] active:bg-[color:var(--row-press)]"
                         >
                           {t("Hapus", "Clear")}
                         </button>
@@ -2206,7 +2255,7 @@ export function SellScreen({
                             {changeParts.map((cp, i) => (
                               <span
                                 key={i}
-                                className="inline-flex rounded-md px-1.5 py-0.5 text-[11.5px] font-semibold tabular-nums"
+                                className="inline-flex rounded-md px-2 py-0.5 text-[12px] font-semibold tabular-nums"
                                 style={{
                                   background: cp.token ? `var(--idr-${cp.token}-bg)` : "var(--surface)",
                                   color: cp.token ? `var(--idr-${cp.token}-fg)` : "var(--ink)",
@@ -2250,7 +2299,7 @@ export function SellScreen({
                   onClick={confirmPay}
                   disabled={busy}
                   aria-disabled={!!payMissing || undefined}
-                  className={`btn-accent min-h-[3.375rem] flex-1 text-[17px] ${payMissing ? "opacity-55" : ""}`}
+                  className="btn-accent min-h-[3.375rem] flex-1 text-[17px]"
                 >
                   {busy ? t("Memproses…", "Processing…") : `${t("Terima", "Charge")} ${formatRupiah(moneyDue)}`}
                 </button>
@@ -2270,10 +2319,10 @@ export function SellScreen({
         const floatPresets = [0, 100000, 300000, 500000];
         return (
         <div className="sheet-scrim" onClick={() => !busy && setShiftSheet(null)}>
-          <div className="sheet-panel max-h-[min(92dvh,720px)] sm:max-w-[30rem]" onClick={(e) => e.stopPropagation()}>
+          <div role="dialog" aria-modal="true" aria-labelledby="shift-sheet-title" className="sheet-panel max-h-[min(92dvh,720px)] sm:max-w-[30rem]" onClick={(e) => e.stopPropagation()}>
             <header className="hairline-b flex items-start justify-between gap-3 px-6 py-4">
               <div>
-                <h2 className="text-[20px] font-semibold leading-tight tracking-[-0.015em]">
+                <h2 id="shift-sheet-title" className="text-[20px] font-semibold leading-tight tracking-[-0.015em]">
                   {isOpenMode ? t("Buka shift", "Open shift") : t("Tutup shift", "Close shift")}
                 </h2>
                 <p className="ink-soft mt-0.5 text-sm">
@@ -2282,7 +2331,7 @@ export function SellScreen({
                     : `${businessName} · ${staffName}`}
                 </p>
               </div>
-              <button type="button" onClick={() => !busy && setShiftSheet(null)} aria-label={t("Tutup", "Close")} className="icon-btn -mr-1.5 -mt-1 h-10 w-10 shrink-0 rounded-full">
+              <button type="button" onClick={() => !busy && setShiftSheet(null)} aria-label={t("Tutup", "Close")} className="icon-btn -mr-1.5 -mt-1 h-11 w-11 shrink-0 rounded-full">
                 <IconClose className="h-5 w-5" />
               </button>
             </header>
@@ -2304,8 +2353,8 @@ export function SellScreen({
                           .join(", ")}
                         {openOrders.length > 4 ? `, +${openOrders.length - 4} ${t("lagi", "more")}` : ""}.{" "}
                         {t(
-                          "Uangnya belum masuk laci dan tetap terbawa ke shift berikutnya.",
-                          "Their cash is not in the drawer yet and stays open into the next shift."
+                          "Uangnya belum masuk laci. Pesanan ini tetap tersimpan dan terbawa ke shift berikutnya — pastikan memang belum dibayar sebelum menutup.",
+                          "Their cash is not in the drawer yet. They stay open into the next shift — confirm they are genuinely unpaid before closing."
                         )}
                       </p>
                     </div>
@@ -2343,26 +2392,13 @@ export function SellScreen({
               )}
 
               <div className={!isOpenMode ? "mt-4" : ""}>
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="ink-soft text-[13px] font-medium">
-                    {isOpenMode ? t("Modal awal di laci", "Opening drawer float") : t("Uang dihitung di laci", "Cash counted in drawer")}
-                  </span>
-                  {!isOpenMode && shift && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShiftAmount(String(Math.max(0, Math.round(expected))));
-                        setShiftAttempted(false);
-                      }}
-                      className="text-xs font-semibold text-[color:var(--ink)] underline underline-offset-2"
-                    >
-                      {t("Uang pas", "Match expected")} ({formatRupiah(expected)})
-                    </button>
-                  )}
-                </div>
+                <label htmlFor="shift-amount" className="ink-soft block text-[13px] font-medium">
+                  {isOpenMode ? t("Modal awal di laci", "Opening drawer float") : t("Uang dihitung di laci", "Cash counted in drawer")}
+                </label>
                 <div className="relative mt-1.5">
                   <span className="ink-soft pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-lg font-medium">Rp</span>
                   <MoneyInput
+                    id="shift-amount"
                     autoFocus
                     value={shiftAmount}
                     onValue={(v) => {
@@ -2388,7 +2424,7 @@ export function SellScreen({
                         setShiftAmount(String(v));
                         setShiftAttempted(false);
                       }}
-                      className="choice-chip min-h-[2.625rem] justify-center px-2 text-[12.5px] tabular-nums"
+                      className="choice-chip min-h-[2.75rem] justify-center px-2 text-[12.5px] tabular-nums"
                     >
                       {v === 0 ? "Rp 0" : formatRupiah(v, lang)}
                     </button>
@@ -2437,7 +2473,7 @@ export function SellScreen({
                         return (
                           <div key={d.value} className="flex items-center justify-between gap-2 rounded-xl bg-[color:var(--surface)] px-2.5 py-1.5">
                             <span
-                              className="inline-flex w-16 shrink-0 justify-center rounded-md px-2 py-1 text-[12px] font-semibold tabular-nums"
+                              className="inline-flex w-16 shrink-0 justify-center rounded-md px-2 py-1 text-[13px] font-semibold tabular-nums"
                               style={{
                                 background: d.token ? `var(--idr-${d.token}-bg)` : "var(--fill)",
                                 color: d.token ? `var(--idr-${d.token}-fg)` : "var(--ink)",
@@ -2446,13 +2482,13 @@ export function SellScreen({
                             >
                               {isEn ? d.enLabel : d.idLabel}
                             </span>
-                            <div className="flex items-center gap-1">
+                            <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
                                 onClick={() => updateNoteCount(d.value, qty - 1)}
                                 disabled={qty <= 0}
                                 aria-label={t(`Kurangi lembar ${d.idLabel}`, `Decrease ${d.enLabel} notes`)}
-                                className="surface-inset h-9 w-9 rounded-lg text-base font-semibold disabled:opacity-30"
+                                className="surface-inset h-12 w-12 rounded-xl text-xl font-semibold transition-colors hover:bg-[color:var(--fill)] active:bg-[color:var(--row-press)] disabled:opacity-30"
                               >
                                 −
                               </button>
@@ -2463,13 +2499,13 @@ export function SellScreen({
                                 placeholder="0"
                                 onChange={(e) => updateNoteCount(d.value, Number(e.target.value.replace(/\D/g, "")))}
                                 aria-label={t(`Jumlah lembar ${d.idLabel}`, `Count of ${d.enLabel} notes`)}
-                                className="field h-9 w-12 rounded-lg px-1 text-center text-sm font-semibold tabular-nums"
+                                className="field h-12 w-14 rounded-xl px-1 text-center text-base font-semibold tabular-nums"
                               />
                               <button
                                 type="button"
                                 onClick={() => updateNoteCount(d.value, qty + 1)}
                                 aria-label={t(`Tambah lembar ${d.idLabel}`, `Increase ${d.enLabel} notes`)}
-                                className="surface-inset h-9 w-9 rounded-lg text-base font-semibold"
+                                className="surface-inset h-12 w-12 rounded-xl text-xl font-semibold transition-colors hover:bg-[color:var(--fill)] active:bg-[color:var(--row-press)]"
                               >
                                 +
                               </button>
@@ -2504,7 +2540,7 @@ export function SellScreen({
                   onClick={submitShift}
                   disabled={busy}
                   aria-disabled={!!shiftMissing || undefined}
-                  className={`btn-accent min-h-[3.125rem] flex-1 ${shiftMissing ? "opacity-55" : ""}`}
+                  className="btn-accent min-h-[3.125rem] flex-1"
                 >
                   {isOpenMode
                     ? t("Buka shift", "Open shift")
@@ -2565,7 +2601,7 @@ export function SellScreen({
                       setShiftAmount(String(v));
                       setShiftAttempted(false);
                     }}
-                    className="choice-chip min-h-[2.625rem] justify-center px-2 text-[12.5px] tabular-nums"
+                    className="choice-chip min-h-[2.75rem] justify-center px-2 text-[12.5px] tabular-nums"
                   >
                     {v === 0 ? "Rp 0" : formatRupiah(v, lang)}
                   </button>
@@ -2577,7 +2613,7 @@ export function SellScreen({
                 onClick={() => void openShiftNow()}
                 disabled={busy}
                 aria-disabled={shiftAmount === "" || undefined}
-                className={`btn-accent mt-5 min-h-[3.25rem] w-full text-base ${shiftAmount === "" ? "opacity-55" : ""}`}
+                className="btn-accent mt-5 min-h-[3.25rem] w-full text-base"
               >
                 {busy ? t("Membuka…", "Opening…") : t("Buka shift", "Open shift")}
               </button>
@@ -2603,11 +2639,11 @@ export function SellScreen({
         const short = v < 0;
         return (
         <div className="sheet-scrim" onClick={() => setShiftResult(null)}>
-          <div className="sheet-panel block overflow-hidden sm:max-w-[25rem]" onClick={(e) => e.stopPropagation()}>
+          <div role="dialog" aria-modal="true" aria-labelledby="shift-result-title" className="sheet-panel block overflow-hidden sm:max-w-[25rem]" onClick={(e) => e.stopPropagation()}>
             <div className="px-6 py-5" style={{ background: exact ? "var(--good-bg)" : short ? "var(--bad-bg)" : "var(--warn-bg)" }}>
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-[20px] font-semibold tracking-[-0.015em]">{t("Shift ditutup", "Shift closed")}</h2>
-                <span className={exact ? "pill-good" : short ? "pill-bad" : "pill-warn"}>
+                <h2 id="shift-result-title" className="text-[20px] font-semibold tracking-[-0.015em]">{t("Shift ditutup", "Shift closed")}</h2>
+                <span className={`pos-result-pill ${exact ? "pill-good" : short ? "pill-bad" : "pill-warn"}`}>
                   {exact ? t("Pas", "Exact") : short ? t("Kurang", "Short") : t("Lebih", "Over")}
                 </span>
               </div>
@@ -2637,13 +2673,13 @@ export function SellScreen({
 
       {cashSheet && (
         <div className="sheet-scrim" onClick={() => !busy && setCashSheet(false)}>
-          <div className="sheet-panel max-h-[min(92dvh,680px)] sm:max-w-[29rem]" onClick={(e) => e.stopPropagation()}>
+          <div role="dialog" aria-modal="true" aria-labelledby="cash-sheet-title" className="sheet-panel max-h-[min(92dvh,680px)] sm:max-w-[29rem]" onClick={(e) => e.stopPropagation()}>
             <header className="hairline-b flex items-start justify-between gap-3 px-6 py-4">
               <div>
-                <h2 className="text-[20px] font-semibold leading-tight tracking-[-0.015em]">{t("Kas masuk / keluar", "Cash in / out")}</h2>
+                <h2 id="cash-sheet-title" className="text-[20px] font-semibold leading-tight tracking-[-0.015em]">{t("Kas masuk / keluar", "Cash in / out")}</h2>
                 <p className="ink-soft mt-0.5 text-sm">{t("Uang laci di luar penjualan. Semua masuk pembukuan.", "Drawer cash outside sales. Every entry posts to the ledger.")}</p>
               </div>
-              <button type="button" onClick={() => !busy && setCashSheet(false)} aria-label={t("Tutup", "Close")} className="icon-btn -mr-1.5 -mt-1 h-10 w-10 shrink-0 rounded-full">
+              <button type="button" onClick={() => !busy && setCashSheet(false)} aria-label={t("Tutup", "Close")} className="icon-btn -mr-1.5 -mt-1 h-11 w-11 shrink-0 rounded-full">
                 <IconClose className="h-5 w-5" />
               </button>
             </header>
@@ -2717,7 +2753,7 @@ export function SellScreen({
                         type="button"
                         onClick={() => setCashCategory(cat)}
                         aria-pressed={cashCategory === cat}
-                        className="choice-chip min-h-[2.5rem] px-3.5 text-[13px]"
+                        className="choice-chip min-h-[2.75rem] px-3.5 text-[13px]"
                       >
                         {label}
                       </button>
@@ -2748,7 +2784,7 @@ export function SellScreen({
                   onClick={submitCash}
                   disabled={busy}
                   aria-disabled={!!cashMissing || undefined}
-                  className={`btn-accent min-h-[3.125rem] flex-1 ${cashMissing ? "opacity-55" : ""}`}
+                  className="btn-accent min-h-[3.125rem] flex-1"
                 >
                   {t("Catat", "Record")}
                 </button>
@@ -2792,7 +2828,7 @@ export function SellScreen({
                     type="button"
                     aria-pressed={voiding.reason === r}
                     onClick={() => setVoiding({ ...voiding, reason: r, error: null })}
-                    className="choice-chip min-h-[2.375rem] px-3 text-xs"
+                    className="choice-chip min-h-[2.75rem] px-3 text-[13px]"
                   >
                     {r}
                   </button>
@@ -2819,7 +2855,7 @@ export function SellScreen({
                 onClick={() => void submitVoid()}
                 disabled={busy || dirty}
                 aria-disabled={!voiding.reason.trim() || undefined}
-                className={`pos-btn-danger-solid min-h-[3.125rem] flex-1 ${!voiding.reason.trim() ? "opacity-55" : ""}`}
+                className="pos-btn-danger-solid min-h-[3.125rem] flex-1"
               >
                 {t(`Batalkan ${voiding.qty} item`, `Void ${voiding.qty} ${voiding.qty === 1 ? "item" : "items"}`)}
               </button>
@@ -2862,36 +2898,50 @@ export function SellScreen({
           0
         );
         return (
-        <div className="pointer-events-none fixed inset-x-0 bottom-24 z-40 flex justify-center px-4 lg:bottom-6 lg:right-[396px] xl:right-[436px]" role="status">
-          <div className="dock pointer-events-auto flex max-w-2xl animate-scale-in items-center gap-3.5 rounded-2xl border border-[color:var(--border)] px-4 py-3">
-            <span className="paid-check flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white" style={{ background: "var(--good)" }}>
-              <IconCheck className="h-5 w-5" />
-            </span>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <p className="truncate text-[15.5px] font-semibold tabular-nums">
-                  {t("Pesanan", "Order")} {flash.order_no}
-                  {flash.batch_no ? ` · ${t("Tambahan", "Add-on")} ${flash.batch_no}` : ""} · {formatRupiah(flash.total)}
+        <div
+          className={`pointer-events-none fixed inset-x-0 bottom-24 z-40 flex justify-center px-4 lg:inset-x-auto lg:left-auto lg:right-[max(1.75rem,calc((100vw-1440px)/2+1.75rem))] lg:w-[348px] lg:px-0 xl:w-[388px] ${
+            view === "new" ? "lg:bottom-[10.75rem]" : "lg:bottom-6"
+          }`}
+          role="status"
+        >
+          <div
+            className="dock pointer-events-auto flex w-full max-w-2xl animate-scale-in flex-col gap-2 rounded-2xl px-3.5 py-2.5"
+            style={{ border: "1px solid color-mix(in srgb, var(--good) 28%, var(--border))" }}
+          >
+            <div className="flex items-start gap-2.5">
+              <span className="paid-check mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white" style={{ background: "var(--good)" }}>
+                <IconCheck className="h-5 w-5" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <p className="truncate text-[15px] font-semibold leading-snug tabular-nums">
+                    {t("Pesanan", "Order")} {flash.order_no}
+                    {flash.batch_no ? ` · ${t("Tambahan", "Add-on")} ${flash.batch_no}` : ""} · {formatRupiah(flash.total)}
+                  </p>
+                  <span className="pill-good">{t("Lunas", "Paid")}</span>
+                </div>
+                <p className="ink-soft mt-0.5 text-[12px] leading-snug">
+                  {flash.payments.map((p) => `${paymentLabel(p, lang)} ${formatRupiah(p.amount)}`).join(" + ")}
+                  {" · "}
+                  {flash.paper}
                 </p>
-                <span className="pill-good">{t("Lunas", "Paid")}</span>
-                {flashChange > 0 && (
-                  <span className="pill-quiet tabular-nums">
-                    {t("Kembalian", "Change")} {formatRupiah(flashChange)}
-                  </span>
-                )}
               </div>
-              <p className="ink-soft mt-0.5 truncate text-xs">
-                {flash.payments.map((p) => `${paymentLabel(p, lang)} ${formatRupiah(p.amount)}`).join(" + ")}
-                {" · "}
-                {flash.paper}
-              </p>
+              <button type="button" onClick={() => setFlash(null)} className="icon-btn ink-soft -mr-1.5 -mt-1 h-11 w-11 shrink-0 rounded-full" aria-label={t("Tutup", "Close")}>
+                <IconClose className="h-5 w-5" />
+              </button>
             </div>
-            <button type="button" onClick={() => void printReceiptOf(flash.id)} className="btn-quiet ml-1 min-h-[2.75rem] shrink-0 px-3.5 py-2 text-sm">
-              <IconPrinter className="h-4 w-4" /> {t("Struk", "Receipt")}
-            </button>
-            <button type="button" onClick={() => setFlash(null)} className="icon-btn ink-soft -mr-1 h-10 w-10 shrink-0 rounded-full" aria-label={t("Tutup", "Close")}>
-              <IconClose className="h-5 w-5" />
-            </button>
+            <div className="flex items-center justify-between gap-2 pl-[2.875rem]">
+              {flashChange > 0 ? (
+                <span className="pill-quiet tabular-nums">
+                  {t("Kembalian", "Change")} {formatRupiah(flashChange)}
+                </span>
+              ) : (
+                <span />
+              )}
+              <button type="button" onClick={() => void printReceiptOf(flash.id)} className="btn-quiet min-h-[2.75rem] shrink-0 px-4 py-2 text-sm">
+                <IconPrinter className="h-4 w-4" /> {t("Struk", "Receipt")}
+              </button>
+            </div>
           </div>
         </div>
         );
@@ -2914,7 +2964,13 @@ export function SellScreen({
       )}
 
       {toast && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-6 z-[70] flex justify-center px-4 lg:right-[396px] xl:right-[436px]" role="status" aria-live="polite">
+        <div
+          className={`pointer-events-none fixed inset-x-0 bottom-6 z-[70] flex justify-center px-4 lg:inset-x-auto lg:left-auto lg:right-[max(1.75rem,calc((100vw-1440px)/2+1.75rem))] lg:max-w-[388px] lg:justify-end lg:px-0 ${
+            view === "new" && !flash ? "lg:bottom-[10.75rem]" : "lg:bottom-6"
+          }`}
+          role="status"
+          aria-live="polite"
+        >
           <p className="dock animate-scale-in rounded-full border border-[color:var(--border)] px-4 py-2.5 text-sm font-medium">{toast}</p>
         </div>
       )}
