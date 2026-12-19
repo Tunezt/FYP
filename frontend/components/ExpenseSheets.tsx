@@ -166,7 +166,7 @@ export function AddExpenseSheet({
             autoFocus
             className="field py-3 text-2xl font-semibold"
             placeholder="0"
-            aria-required="true"
+            required
             value={amount}
             onValue={setAmount}
           />
