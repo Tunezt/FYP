@@ -247,7 +247,7 @@ export default function OverviewPage() {
             className="shrink-0 max-sm:w-full [&>button]:max-sm:px-1.5 [&>button]:max-sm:text-[13px]"
           />
           {trend.data && chartReady && (
-            <p className="ink-faint flex items-center gap-3.5 text-xs max-sm:justify-end">
+            <p className="ink-soft flex items-center gap-3.5 text-[13px] max-sm:justify-end">
               {visibleAvg !== null && visibleAvg > 0 && (
                 <span className="inline-flex items-center gap-1.5 tabular-nums">
                   <span className="inline-block w-3.5 border-t border-dashed border-[color:var(--ink-faint)]" aria-hidden />
@@ -433,7 +433,11 @@ export default function OverviewPage() {
         )}
 
         <div className="flex flex-col gap-4 md:col-span-6 md:grid md:grid-cols-2 md:items-stretch xl:col-span-4 xl:flex xl:gap-5">
-          <Glass className="pane-in flex flex-col px-5 py-4 md:px-6 md:py-5 xl:flex-1" style={pane(5)} data-tour="attention">
+          <Glass
+            className={`pane-in flex flex-col px-5 py-4 md:px-6 md:py-5 ${todayCollapsed ? "" : "xl:flex-1"}`}
+            style={pane(5)}
+            data-tour="attention"
+          >
             <div className="mb-1.5 flex items-center justify-between gap-3">
               <h2 className="section-title">{t("Stok menipis", "Low stock")}</h2>
               {atRisk.length > 0 && (
