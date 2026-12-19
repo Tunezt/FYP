@@ -658,17 +658,17 @@ table {
       box-shadow 200ms ease-out;
   }
 
-  .btn-accent:hover:not(:disabled):not([aria-disabled="true"]) {
+  .btn-accent:hover:not(:disabled):not([data-incomplete="true"]) {
     background: var(--accent-fill-hover);
     box-shadow: 0 1px 2px rgba(20, 20, 22, 0.16), 0 10px 22px -12px rgba(20, 20, 22, 0.55);
   }
 
-  .btn-accent:active:not(:disabled):not([aria-disabled="true"]) {
+  .btn-accent:active:not(:disabled):not([data-incomplete="true"]) {
     transform: scale(0.98);
   }
 
   .btn-accent:disabled,
-  .btn-accent[aria-disabled="true"] {
+  .btn-accent[data-incomplete="true"] {
     background: var(--fill);
     color: var(--disabled-ink);
     box-shadow: inset 0 0 0 1px var(--border);
@@ -680,7 +680,7 @@ table {
     @apply cursor-not-allowed;
   }
 
-  .btn-accent[aria-disabled="true"] {
+  .btn-accent[data-incomplete="true"] {
     @apply cursor-pointer;
   }
 
@@ -692,16 +692,16 @@ table {
     transition: background-color 150ms ease-out, transform 120ms var(--ease-out), opacity 150ms ease-out;
   }
 
-  .btn-quiet:hover:not(:disabled):not([aria-disabled="true"]) {
+  .btn-quiet:hover:not(:disabled):not([data-incomplete="true"]) {
     box-shadow: 0 0 0 1px var(--hairline-strong), 0 1px 2px rgba(50, 36, 10, 0.07);
   }
 
-  .btn-quiet:active:not(:disabled):not([aria-disabled="true"]) {
+  .btn-quiet:active:not(:disabled):not([data-incomplete="true"]) {
     transform: scale(0.98);
   }
 
   .btn-quiet:disabled,
-  .btn-quiet[aria-disabled="true"] {
+  .btn-quiet[data-incomplete="true"] {
     background: var(--surface-inset);
     color: var(--disabled-ink);
     box-shadow: inset 0 0 0 1px var(--border);
@@ -721,16 +721,16 @@ table {
     transition: filter 150ms ease-out, transform 120ms var(--ease-out);
   }
 
-  .btn-danger:hover:not(:disabled):not([aria-disabled="true"]) {
+  .btn-danger:hover:not(:disabled):not([data-incomplete="true"]) {
     box-shadow: inset 0 0 0 1px currentColor;
   }
 
-  .btn-danger:active:not(:disabled):not([aria-disabled="true"]) {
+  .btn-danger:active:not(:disabled):not([data-incomplete="true"]) {
     transform: scale(0.98);
   }
 
   .btn-danger:disabled,
-  .btn-danger[aria-disabled="true"] {
+  .btn-danger[data-incomplete="true"] {
     background: var(--fill);
     color: var(--disabled-ink);
     box-shadow: inset 0 0 0 1px var(--border);

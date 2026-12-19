@@ -174,7 +174,7 @@ export function AddExpenseSheet({
           <button
             onClick={save}
             disabled={busy}
-            aria-disabled={busy || !!missing || future || undefined}
+            data-incomplete={missing || future ? "true" : undefined}
             className="btn-accent w-full py-3.5"
           >
             {busy

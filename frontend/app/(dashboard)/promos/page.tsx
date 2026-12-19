@@ -636,7 +636,7 @@ export default function PromosPage() {
               <button
                 onClick={saveVoucher}
                 disabled={vbusy}
-                aria-disabled={vbusy || !!voucherMissing || undefined}
+                data-incomplete={voucherMissing ? "true" : undefined}
                 className="btn-accent w-full py-3.5"
               >
                 {vbusy
@@ -772,7 +772,7 @@ export default function PromosPage() {
               <button
                 onClick={save}
                 disabled={busy}
-                aria-disabled={busy || !!promoMissing || undefined}
+                data-incomplete={promoMissing ? "true" : undefined}
                 className="btn-accent w-full py-3.5"
               >
                 {busy ? t("Menyimpan…", "Saving…") : t("Simpan", "Save")}

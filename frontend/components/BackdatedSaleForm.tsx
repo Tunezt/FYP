@@ -188,7 +188,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
               <button
                 onClick={save}
                 disabled={busy}
-                aria-disabled={busy || !ready || undefined}
+                data-incomplete={!ready ? "true" : undefined}
                 className="btn-accent w-full py-3.5"
               >
                 {busy ? t("Menyimpan…", "Saving…") : t("Catat penjualan ini", "Record this sale")}

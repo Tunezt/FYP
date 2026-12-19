@@ -1376,7 +1376,7 @@ export default function SettingsPage() {
               <button
                 onClick={resetPin}
                 disabled={pinBusy}
-                aria-disabled={pinBusy || pinDraft.length !== 4 || undefined}
+                data-incomplete={pinDraft.length !== 4 ? "true" : undefined}
                 className="btn-accent w-full py-3.5"
               >
                 {pinBusy ? t("Menyimpan…", "Saving…") : t("Simpan PIN baru", "Save new PIN")}
@@ -1425,7 +1425,7 @@ export default function SettingsPage() {
               <button
                 onClick={createStaff}
                 disabled={staffBusy}
-                aria-disabled={staffBusy || !!staffMissing || undefined}
+                data-incomplete={staffMissing ? "true" : undefined}
                 className="btn-accent w-full py-3.5"
               >
                 {staffBusy ? t("Menyimpan…", "Saving…") : t("Tambah staf", "Add staff")}
@@ -1654,7 +1654,7 @@ function AssistantNumbers({
               <button
                 type="submit"
                 disabled={busy !== null}
-                aria-disabled={busy !== null || addMissing || undefined}
+                data-incomplete={addMissing ? "true" : undefined}
                 className="btn-quiet min-h-[44px] px-3.5 py-2.5 text-sm xl:min-h-0"
               >
                 <IconPlus className="h-4 w-4" /> {busy === "add" ? t("Menambah…", "Adding…") : t("Tambah nomor", "Add number")}

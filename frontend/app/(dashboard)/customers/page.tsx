@@ -334,7 +334,7 @@ export default function CustomersPage() {
                 <button
                   onClick={save}
                   disabled={busy}
-                  aria-disabled={busy || !draft.name.trim() || undefined}
+                  data-incomplete={(!draft.name.trim() ? "true" : undefined)}
                   className="btn-accent flex-1 py-3"
                 >
                   {busy ? t("Menyimpan…", "Saving…") : t("Simpan", "Save")}

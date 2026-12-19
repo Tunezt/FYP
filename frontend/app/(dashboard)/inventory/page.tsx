@@ -413,7 +413,7 @@ export default function InventoryPage() {
             <button
               onClick={save}
               disabled={busy}
-              aria-disabled={busy || !!itemMissing || undefined}
+              data-incomplete={itemMissing ? "true" : undefined}
               className="btn-accent w-full py-3.5"
             >
               {busy ? t("Menyimpan…", "Saving…") : t("Simpan", "Save")}

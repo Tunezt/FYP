@@ -347,7 +347,7 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
                                   <button
                                     onClick={submit}
                                     disabled={busy}
-                                    aria-disabled={busy || !!reversalMissing || undefined}
+                                    data-incomplete={reversalMissing ? "true" : undefined}
                                     className="btn-danger min-h-[44px] px-5 py-2.5 text-sm xl:min-h-0"
                                   >
                                     {busy
