@@ -89,6 +89,17 @@ def _lang(business: Business | None) -> str:
     return "en" if (business is not None and getattr(business, "language_preference", "id") == "en") else "id"
 
 
+def _reply_lang(business: Business | None, text: str | None) -> str:
+    """Language for outbound Rupiah formatting and replies: matches the owner's
+    question when clearly English or Indonesian/Malay, else the business default."""
+    base = getattr(business, "language_preference", "id") if business is not None else "id"
+    if text:
+        from app.ai.composer import resolve_reply_language
+
+        return "en" if resolve_reply_language(text, base or "id") == "en" else "id"
+    return _lang(business)
+
+
 async def _send(to: str, body: str, lang: str = "id") -> None:
     if lang == "en":
         await send_text(to, body, lang="en")
@@ -214,7 +225,8 @@ async def _process_message(message: dict, held_since: float | None = None) -> No
         return
 
     lang = _lang(business)
-    en = lang == "en"
+    out_lang = _reply_lang(business, text) if msg_type == "text" else lang
+    en = out_lang == "en"
     start = time.perf_counter()
     raw_query: str | None = None
     intent = "unsupported"
@@ -237,13 +249,13 @@ async def _process_message(message: dict, held_since: float | None = None) -> No
                 "_(I can handle text, receipt photos, and Excel files.)_"
             )
         if reply:
-            await _send(sender, f"{header}\n{reply}" if header else reply, lang=lang)
+            await _send(sender, f"{header}\n{reply}" if header else reply, lang=out_lang)
     except QuotaExhausted as exc:
         # wa-gw-8: every AI model is out of free quota — say so, never "ada gangguan".
         status = "quota"
         logger.warning("AI quota exhausted (daily=%s) for %s message", exc.daily, msg_type)
         try:
-            await _send(sender, quota_reply(exc, lang=lang), lang=lang)
+            await _send(sender, quota_reply(exc, lang=out_lang), lang=out_lang)
         except Exception:
             logger.exception("Failed to send quota reply")
     except Exception:
@@ -256,7 +268,7 @@ async def _process_message(message: dict, held_since: float | None = None) -> No
                 "Waduh, ada gangguan sebentar. Coba kirim lagi ya.\n"
                 "_(Something went wrong, please try again.)_"
             )
-            await _send(sender, err_msg, lang=lang)
+            await _send(sender, err_msg, lang=out_lang)
         except Exception:
             logger.exception("Failed to send error reply")
 
