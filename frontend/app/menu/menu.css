@@ -155,35 +155,29 @@
   }
 }
 
-/* Active order-progress segment on the charcoal ink pass: a calm travelling sheen. */
+/* Deeper Poernama brand emerald on the charcoal order pass (#4ca672 = 5.2:1
+ * on #242426; #2c7a4f badge fill with #f5f5ef tick = 5.0:1), replacing bright mint. */
+.menu-pass-card {
+  --good: #4ca672;
+  --menu-pass-check-bg: #2c7a4f;
+}
+
+/* Active order-progress segment on the charcoal ink pass: solid crisp bar with
+ * a gentle live pulse (stopped under prefers-reduced-motion). */
 .menu-step-active {
   position: relative;
   overflow: hidden;
-  background: var(--shell-divider);
+  background: var(--shell-ink);
+  animation: menu-step-pulse 2.2s ease-in-out infinite;
 }
 
-.menu-step-active::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: linear-gradient(
-    90deg,
-    var(--shell-ink) 0%,
-    var(--shell-ink) 58%,
-    color-mix(in srgb, var(--shell-ink) 35%, transparent) 100%
-  );
-  background-size: 180% 100%;
-  animation: menu-step-sheen 2.4s ease-in-out infinite;
-}
-
-@keyframes menu-step-sheen {
+@keyframes menu-step-pulse {
   0%,
   100% {
-    background-position: 0% 0;
+    opacity: 1;
   }
   50% {
-    background-position: 100% 0;
+    opacity: 0.72;
   }
 }
 
@@ -228,7 +222,7 @@
   animation: sheen 1.5s ease-in-out infinite;
 }
 
-/* Pinned status pill tones inside the dark ink order pass (all >= 7:1 contrast). */
+/* Quiet context pill inside the dark ink order pass (8:1 contrast on #242426). */
 .menu-pass-pill {
   display: inline-flex;
   align-items: center;
@@ -238,21 +232,6 @@
   font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.25;
-}
-
-.menu-pass-pill-good {
-  background: color-mix(in srgb, var(--good) 16%, transparent);
-  color: var(--good);
-}
-
-.menu-pass-pill-warn {
-  background: color-mix(in srgb, var(--warn) 16%, transparent);
-  color: var(--warn);
-}
-
-.menu-pass-pill-neutral {
-  background: var(--shell-active);
-  color: var(--shell-ink);
 }
 
 .menu-pass-pill-muted {
@@ -275,15 +254,15 @@
 @media (prefers-reduced-motion: reduce) {
   .menu-added-in,
   .menu-stepper-in,
-  .menu-step-active::after,
+  .menu-step-active,
   .menu-live-dot,
   .menu-spin,
   .menu-ink-skeleton {
     animation: none !important;
   }
 
-  .menu-step-active::after {
-    background: var(--shell-ink);
+  .menu-step-active {
+    opacity: 1 !important;
   }
 
   .menu-press:active:not(:disabled),

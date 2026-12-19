@@ -77,9 +77,13 @@ export type Ticket = {
   subtotal: string;
   service_charge: string;
   tax_total: string;
+  tax_label?: string;
+  tax_rate?: string;
+  tax_inclusive?: boolean;
   rounding: string;
   total: string;
   is_estimate: boolean;
+  receipt_code?: string | null;
   kitchen_state: "new" | "preparing" | "ready" | "done" | null;
   access_key: string | null;
   revised: boolean;

@@ -41,10 +41,3 @@ export const IconRefresh = (p: IconProps) => (
     <path d="M19.5 4.5V9H15" />
   </Svg>
 );
-
-export const IconBag = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M5.5 8.5h13l-1 10a2 2 0 0 1-2 1.8h-7a2 2 0 0 1-2-1.8l-1-10Z" />
-    <path d="M9 8.5V7a3 3 0 0 1 6 0v1.5" />
-  </Svg>
-);

@@ -1,13 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { IconCheck, IconNote, IconPlus, IconReceipt } from "@/components/icons";
+import Link from "next/link";
+import { IconCheck, IconChevronRight, IconNote, IconPlus, IconReceipt } from "@/components/icons";
 import { MoonSpinner } from "@/components/motion";
-import { EmptyState, Skeleton } from "@/components/ui";
+import { Skeleton } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { formatQty, formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
-import { clockTime, minutesSince, waitLabel } from "@/lib/pos";
+import { clockTime, minutesSince, taxLineLabel } from "@/lib/pos";
 import { IconRefresh } from "./menuIcons";
 import { MenuBrand, type Ticket } from "./menuTypes";
 
@@ -40,6 +41,7 @@ export function OrderStatusView({
   const [error, setError] = useState<string | null>(null);
   const [gone, setGone] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
 
   const load = useCallback(
     async (manual = false) => {
@@ -50,6 +52,7 @@ export function OrderStatusView({
         );
         setTicket(tk);
         setError(null);
+        setUpdatedAt(new Date());
       } catch (e: unknown) {
         if (e instanceof ApiError && e.status === 404) setGone(true);
         else
@@ -95,26 +98,24 @@ export function OrderStatusView({
 
   if (gone) {
     return (
-      <main className="mx-auto flex min-h-[100dvh] max-w-md flex-col items-center justify-center px-5 py-10">
-        <div className="glass-card w-full px-2 py-4">
-          <EmptyState
-            icon={<IconReceipt className="h-5 w-5" />}
-            title={t("Pesanan tidak ditemukan", "Order not found")}
-            action={
-              <button
-                type="button"
-                onClick={onAgain}
-                className="btn-accent menu-press min-h-[3rem] px-6 text-[15px]"
-              >
-                {t("Kembali ke menu", "Back to menu")}
-              </button>
-            }
-          >
+      <main className="mx-auto flex min-h-[100dvh] max-w-md items-center justify-center px-6 py-10">
+        <div className="w-full max-w-sm">
+          <h1 className="text-[19px] font-semibold tracking-[-0.015em] text-[color:var(--ink)]">
+            {t("Pesanan tidak ditemukan", "Order not found")}
+          </h1>
+          <p className="ink-soft mt-1.5 text-[14.5px] leading-relaxed">
             {t(
               "Tanyakan ke kasir, atau buat pesanan baru dari menu.",
               "Ask at the counter, or place a new order from the menu."
             )}
-          </EmptyState>
+          </p>
+          <button
+            type="button"
+            onClick={onAgain}
+            className="btn-accent menu-press mt-5 min-h-[3rem] px-6 text-[15px]"
+          >
+            {t("Kembali ke menu", "Back to menu")}
+          </button>
         </div>
       </main>
     );
@@ -212,8 +213,13 @@ export function OrderStatusView({
     ticket.lines.some((l) => !l.sent);
   const displayNo = ticket ? ticket.order_no ?? ticket.code : "";
   const placedTime = ticket?.placed_at ? clockTime(ticket.placed_at, lang) : "";
-  const elapsed =
-    ticket?.placed_at && live ? waitLabel(minutesSince(ticket.placed_at), lang) : "";
+  const updatedClock = updatedAt
+    ? updatedAt.toLocaleTimeString(isEn ? "en-GB" : "id-ID", {
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      })
+    : null;
   const hasBottomBar =
     ticket !== null && ((ticket.can_add && dineIn && !paid && !cancelled) || finished);
   const itemCount = ticket
@@ -258,9 +264,30 @@ export function OrderStatusView({
             aria-label={t("Perbarui status pesanan", "Refresh order status")}
             className="menu-press inline-flex min-h-[2.75rem] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[color:var(--surface)] px-3 py-1.5 text-[12px] font-medium text-[color:var(--ink-soft)] ring-1 ring-inset ring-[color:var(--border)] hover:text-[color:var(--ink)] disabled:opacity-60"
           >
-            <span className="menu-live-dot h-1.5 w-1.5 rounded-full bg-[color:var(--good)]" aria-hidden />
-            <span>{elapsed || t("Otomatis", "Live")}</span>
-            <IconRefresh className={`h-3.5 w-3.5 ${refreshing ? "menu-spin" : ""}`} />
+            <span
+              className={`h-1.5 w-1.5 shrink-0 rounded-full ${error ? "bg-[color:var(--warn)]" : "menu-live-dot bg-[color:var(--good)]"}`}
+              aria-hidden
+            />
+            <span className="inline-flex items-center gap-1">
+              {refreshing ? (
+                t("Memperbarui…", "Refreshing…")
+              ) : error ? (
+                updatedClock ? (
+                  <>
+                    <span>{t("Terakhir", "Last")}</span>
+                    <span className="tabular-nums">{updatedClock}</span>
+                  </>
+                ) : (
+                  t("Coba perbarui", "Retry")
+                )
+              ) : (
+                <>
+                  <span>{t("Diperbarui otomatis", "Updates live")}</span>
+                  {updatedClock && <span className="tabular-nums">· {updatedClock}</span>}
+                </>
+              )}
+            </span>
+            <IconRefresh className={`h-3.5 w-3.5 shrink-0 ${refreshing ? "menu-spin" : ""}`} />
           </button>
         )}
       </header>
@@ -318,41 +345,18 @@ export function OrderStatusView({
           <p className="ink-soft mx-auto mt-1.5 max-w-[19rem] text-[14.5px] leading-relaxed">{sub}</p>
         </section>
       ) : (
-        <section className="ink-card mt-2.5 px-5 pb-4 pt-4 text-center" aria-live="polite">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-left">
-            {stage === "waiting" ? (
-              <span className="menu-pass-pill menu-pass-pill-warn">
-                <MoonSpinner className="h-3.5 w-3.5" />
-                {t("Menunggu kasir", "Waiting")}
+        <section className="ink-card menu-pass-card mt-2.5 px-5 pb-4 pt-4 text-center" aria-live="polite">
+          {(placeTag || placedTime) && (
+            <div className="flex items-center justify-center">
+              <span className="menu-pass-pill menu-pass-pill-muted">
+                {placeTag}
+                {placeTag && placedTime ? " · " : ""}
+                {placedTime ? <span className="tabular-nums">{placedTime}</span> : ""}
               </span>
-            ) : stage === "sent" ? (
-              <span className="menu-pass-pill menu-pass-pill-good">
-                <span className="h-1.5 w-1.5 rounded-full bg-[color:var(--good)]" aria-hidden />
-                {t("Terkirim", "Sent")}
-              </span>
-            ) : stage === "pay" ? (
-              <span className="menu-pass-pill menu-pass-pill-neutral">
-                <IconReceipt className="h-3.5 w-3.5" />
-                {t("Bayar di kasir", "Pay at counter")}
-              </span>
-            ) : kitchenReady ? (
-              <span className="menu-pass-pill menu-pass-pill-good">
-                <span className="menu-live-dot h-1.5 w-1.5 rounded-full bg-[color:var(--good)]" aria-hidden />
-                {t("Siap diambil", "Ready")}
-              </span>
-            ) : (
-              <span className="menu-pass-pill menu-pass-pill-good">
-                <IconCheck className="h-3.5 w-3.5" />
-                {t("Lunas", "Paid")}
-              </span>
-            )}
-            <span className="menu-pass-pill menu-pass-pill-muted">
-              {placeTag}
-              {placedTime ? <span className="tabular-nums">{` · ${placedTime}`}</span> : ""}
-            </span>
-          </div>
+            </div>
+          )}
 
-          <p className="mt-3.5 text-[62px] font-semibold leading-none tabular-nums tracking-[-0.03em] text-[color:var(--shell-ink)]">
+          <p className="mt-3 text-[62px] font-semibold leading-none tabular-nums tracking-[-0.03em] text-[color:var(--shell-ink)]">
             {displayNo}
           </p>
           <p className="mt-1 text-[12.5px] font-medium tracking-[0.02em] text-[color:var(--shell-ink-soft)]">
@@ -360,13 +364,16 @@ export function OrderStatusView({
           </p>
 
           <div className="mt-3 flex items-center justify-center gap-2">
+            {stage === "waiting" && (
+              <MoonSpinner className="h-4 w-4 shrink-0 text-[color:var(--shell-ink)]" />
+            )}
             {paid && lastDone && (
               <span
-                className="paid-check flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
-                style={{ background: "color-mix(in srgb, var(--good) 20%, transparent)", color: "var(--good)" }}
+                className="paid-check flex h-6 w-6 shrink-0 items-center justify-center rounded-full"
+                style={{ background: "var(--menu-pass-check-bg)", color: "var(--shell-ink)" }}
                 aria-hidden
               >
-                <IconCheck className="h-4 w-4" />
+                <IconCheck className="h-3.5 w-3.5" />
               </span>
             )}
             <h1 className="text-[19.5px] font-semibold leading-snug tracking-[-0.015em] text-[color:var(--shell-ink)]">
@@ -398,12 +405,10 @@ export function OrderStatusView({
                     }
                   />
                   <span
-                    className={`mt-2 flex items-start gap-1 text-[11.5px] leading-tight ${
+                    className={`mt-2 flex items-start gap-1 text-[12px] leading-tight ${
                       current
                         ? "font-semibold text-[color:var(--shell-ink)]"
-                        : done
-                          ? "text-[color:var(--shell-ink-soft)]"
-                          : "text-[color:var(--shell-ink-soft)]"
+                        : "font-medium text-[color:var(--shell-ink-soft)]"
                     }`}
                   >
                     {done && (
@@ -486,8 +491,8 @@ export function OrderStatusView({
                   {dineIn && ticket.status === "open" && hasMixedStatus && (
                     <div className="mt-1.5">
                       {l.sent ? (
-                        <span className="pill-good gap-1">
-                          <IconCheck className="h-3 w-3 shrink-0" />
+                        <span className="pill-quiet gap-1 !font-semibold !text-[color:var(--ink)]">
+                          <IconCheck className="h-3 w-3 shrink-0 text-[color:var(--ink)]" />
                           {t("Dikirim ke dapur/bar", "Sent to bar/kitchen")}
                         </span>
                       ) : (
@@ -530,7 +535,11 @@ export function OrderStatusView({
               )}
               {Number(ticket.tax_total) > 0 && (
                 <div className="flex justify-between gap-3">
-                  <dt className="ink-soft">{t("Pajak", "Tax")}</dt>
+                  <dt className="ink-soft">
+                    {ticket.tax_label !== undefined || ticket.tax_rate !== undefined
+                      ? taxLineLabel(ticket.tax_label, ticket.tax_rate, Boolean(ticket.tax_inclusive), lang)
+                      : t("Pajak", "Tax")}
+                  </dt>
                   <dd className="tabular-nums text-[color:var(--ink)]">
                     {formatRupiah(ticket.tax_total)}
                   </dd>
@@ -557,6 +566,19 @@ export function OrderStatusView({
               {formatRupiah(ticket.total)}
             </span>
           </div>
+
+          {paid && ticket.receipt_code && (
+            <Link
+              href={`/struk/${encodeURIComponent(ticket.receipt_code)}`}
+              className="hairline-t flex min-h-[2.75rem] items-center justify-between gap-2 px-5 py-2.5 text-[13.5px] font-medium text-[color:var(--ink)] transition-colors hover:bg-[color:var(--row-hover)] active:bg-[color:var(--row-press)]"
+            >
+              <span className="flex items-center gap-2">
+                <IconReceipt className="h-4 w-4 shrink-0 text-[color:var(--ink-soft)]" />
+                <span>{t("Lihat struk digital", "View receipt")}</span>
+              </span>
+              <IconChevronRight className="h-4 w-4 shrink-0 text-[color:var(--ink-faint)]" />
+            </Link>
+          )}
 
           <p className="ink-faint hairline-t flex items-center justify-between gap-2 px-5 py-2.5 text-[12.5px]">
             <span className="truncate">
