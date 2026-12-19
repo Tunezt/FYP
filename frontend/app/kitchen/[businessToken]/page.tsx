@@ -691,7 +691,7 @@ function Board({
                   return (
                     <div key={tk.order_id} role="alert" className={styles.cancelBanner}>
                       <span className={styles.cancelStopTag}>
-                        <IconStop className="h-[18px] w-[18px]" />
+                        <IconStop className="h-6 w-6 shrink-0" />
                         <span>{t("Hentikan", "Stop")}</span>
                       </span>
                       <div className="min-w-0 flex-1">
