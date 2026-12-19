@@ -631,10 +631,10 @@ export default function SettingsPage() {
                   onChange={(e) => setPricingDraft({ ...pricingForm, tax_label: e.target.value })}
                   placeholder={isEn ? "Tax" : "PB1"}
                 />
-                <span className="ink-faint mt-1 block text-xs">
+                <span className="ink-soft mt-1 block text-xs leading-relaxed">
                   {t(
-                    'Pajak restoran adalah PBJT / PB1 (maks. 10%, bukan PPN). Di struk tampil mis. "PB1 10%".',
-                    'Regional F&B tax (PBJT / PB1, up to 10%). Printed on receipts as e.g. "Tax 10%".'
+                    'Pajak restoran adalah pajak daerah (PBJT, dulu PB1), maks. 10%, bukan PPN. Tarifnya ditetapkan per kabupaten/kota; tanyakan ke Bapenda. Di struk tampil mis. "PB1 10%" di bawah Subtotal.',
+                    'Restaurant tax is a regional tax (PBJT / PB1), up to 10%, not VAT. The rate is set by your city or regency. Printed on receipts as e.g. "Tax 10%" below Subtotal.'
                   )}
                 </span>
               </label>
@@ -945,7 +945,7 @@ export default function SettingsPage() {
             {(staff.data ?? []).map((member) => (
               <li
                 key={member.id}
-                className={`list-row flex-wrap ${member.is_active ? "" : "opacity-50"}`}
+                className={`list-row flex-wrap ${member.is_active ? "" : "opacity-70"}`}
                 style={{ ["--row-inset" as string]: "4.25rem" }}
               >
                 <span
@@ -957,7 +957,7 @@ export default function SettingsPage() {
                 <div className="min-w-0 flex-1">
                   <p className="flex flex-wrap items-center gap-1.5 text-sm font-semibold">
                     <span className="truncate">{member.name}</span>
-                    {member.role === "owner" && (
+                    {member.role === "owner" && !["pemilik", "owner"].includes(member.name.trim().toLowerCase()) && (
                       <span className="pill-quiet">{t("pemilik", "owner")}</span>
                     )}
                     {member.role === "manager" && member.is_active && (
@@ -1067,11 +1067,11 @@ export default function SettingsPage() {
               <p className="ink-soft mt-1 text-xs leading-relaxed">
                 {isEn ? (
                   <>
-                    Open <span className="font-mono font-semibold text-[color:var(--ink)]">/kasir</span> on the cashier tablet and sign in once with the owner phone and PIN.
+                    Open <span className="font-mono font-semibold text-[color:var(--ink)]">/kasir</span> on the cashier tablet and sign in once with the owner phone and PIN. No link needed. After that the till stays at /kasir on that tablet (add it to the home screen); staff just pick their name and enter their PIN.
                   </>
                 ) : (
                   <>
-                    Buka <span className="font-mono font-semibold text-[color:var(--ink)]">/kasir</span> di tablet kasir lalu masuk sekali dengan nomor HP dan PIN pemilik.
+                    Buka <span className="font-mono font-semibold text-[color:var(--ink)]">/kasir</span> di tablet kasir lalu masuk sekali dengan nomor HP dan PIN pemilik. Tidak perlu tautan. Setelah itu kasir selalu ada di /kasir di tablet itu (bisa ditambahkan ke layar utama); staf tinggal pilih nama dan masukkan PIN.
                   </>
                 )}
               </p>
@@ -1083,8 +1083,8 @@ export default function SettingsPage() {
                 </p>
                 <p className="ink-soft mt-1 text-xs leading-relaxed">
                   {t(
-                    "Hanya membuka layar kasir — tidak bisa melihat laporan atau pengaturan ini.",
-                    "Opens the POS till only — staff cannot access reports or settings."
+                    "Berlaku terus sampai kamu memutuskannya, dan hanya membuka layar kasir — tidak bisa melihat laporan atau pengaturan ini.",
+                    "Stays valid until you revoke it, and opens the POS till only — staff cannot access reports or settings."
                   )}
                 </p>
               </div>
@@ -1700,6 +1700,8 @@ function ReceiptDetails({ business, loading, onSaved }: { business: Business | n
   const [draft, setDraft] = useState<Record<string, string> | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Owner rule (2 Dec): a field turns red only after a Save tap that was blocked, never while typing.
+  const [tried, setTried] = useState(false);
   const current: Record<string, string> = draft ?? {
     address: business?.address ?? "",
     contact_phone: business?.contact_phone ?? "",
@@ -1715,6 +1717,10 @@ function ReceiptDetails({ business, loading, onSaved }: { business: Business | n
   const hasProblem = problems.some(([, p]) => p);
 
   async function save() {
+    if (hasProblem) {
+      setTried(true);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -1725,6 +1731,7 @@ function ReceiptDetails({ business, loading, onSaved }: { business: Business | n
         receipt_footer: current.receipt_footer.trim(),
       }, "PATCH");
       setDraft(null);
+      setTried(false);
       onSaved();
     } catch (e) {
       setError(e instanceof Error ? e.message : t("Gagal menyimpan — coba lagi.", "Could not save — please try again."));
@@ -1738,7 +1745,7 @@ function ReceiptDetails({ business, loading, onSaved }: { business: Business | n
     detailFields.find((f) => f.key === key)!;
   const renderField = (key: "address" | "contact_phone" | "instagram" | "receipt_footer") => {
     const f = fieldByKey(key);
-    const problem = problems.find(([k]) => k === f.key)?.[1] ?? null;
+    const problem = tried ? problems.find(([k]) => k === f.key)?.[1] ?? null : null;
     return (
       <label key={f.key} className="block">
         <span className="ink-soft mb-1.5 flex items-center gap-2 text-[13px] font-medium">{f.label}</span>
@@ -1831,7 +1838,7 @@ function ReceiptDetails({ business, loading, onSaved }: { business: Business | n
               {renderField("receipt_footer")}
               {error && <p className="notice notice-bad">{error}</p>}
               {draft && (
-                <button onClick={save} disabled={busy || hasProblem} className="btn-accent px-5 py-2.5 text-sm">
+                <button onClick={save} disabled={busy} data-incomplete={hasProblem ? "true" : undefined} className="btn-accent px-5 py-2.5 text-sm">
                   {busy ? t("Menyimpan…", "Saving…") : t("Simpan data struk", "Save receipt details")}
                 </button>
               )}
