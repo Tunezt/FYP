@@ -651,8 +651,8 @@
 
 .laneHint {
   margin-top: 0.125rem;
-  font-size: 0.78125rem;
-  font-weight: 500;
+  font-size: 0.875rem;
+  font-weight: 600;
   line-height: 1.25;
   color: var(--ink-soft);
 }
@@ -1008,9 +1008,9 @@
   padding: 0.08rem 0.4rem;
   border-radius: 0.3125rem;
   background: var(--surface-inset);
-  color: var(--ink-soft);
-  border: 1px solid var(--hairline);
-  font-size: 0.78125rem;
+  color: var(--ink);
+  border: 1px solid var(--border);
+  font-size: 0.875rem;
   font-weight: 600;
   vertical-align: 0.1em;
 }

@@ -714,7 +714,7 @@ function Board({
                             const removed = t("Sudah dihapus dari antrean — jangan buat item ini.", "Removed from the queue — do not make these items.");
                             if (others.length === 0) return removed;
                             const nos = others.map((o) => o.order_no).join(", ");
-                            return `${removed} ${t(`Pesanan lain Meja ${table} (${nos}) tetap dibuat.`, `Other Table ${table} orders (${nos}) carry on.`)}`;
+                            return `${removed} ${t(`Pesanan lain Meja ${table} (${nos}) tetap berjalan.`, `Other Table ${table} orders (${nos}) carry on.`)}`;
                           })()}
                         </p>
                         {(tk.reversed_by || tk.reversal_reason) ? (
@@ -835,7 +835,7 @@ function Board({
                           <p className={styles.laneHint}>{col.hint}</p>
                         </div>
                         {portions > 0 ? (
-                          <p className="ink-soft mt-0.5 shrink-0 text-[13px] font-medium tabular-nums">
+                          <p className="ink-soft mt-0.5 shrink-0 text-[14.5px] font-semibold tabular-nums">
                             {formatQty(portions, lang)} {portions === 1 ? t("item", "item") : t("item", "items")}
                           </p>
                         ) : null}
