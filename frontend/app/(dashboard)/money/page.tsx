@@ -159,47 +159,49 @@ export default function MoneyPage() {
               {current.net < 0 ? "− " : ""}
               <Figure value={Math.abs(current.net)} />
             </p>
-            {(current.revenue > 0 || current.expenses > 0) && (() => {
-              const total = Math.max(current.revenue, current.expenses, 1);
-              const expPct = Math.min(100, Math.round((current.expenses / total) * 100));
-              const loss = current.net < 0;
-              return (
-                <div className="mt-6" aria-hidden>
-                  <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-white/15">
-                    {loss ? (
-                      <span className="h-full w-full rounded-full" style={{ background: "var(--bad)" }} />
-                    ) : (
-                      <>
-                        <span
-                          className="h-full rounded-l-full"
-                          style={{ width: `${100 - expPct}%`, background: "var(--shell-ink)" }}
-                        />
-                        <span
-                          className="h-full rounded-r-full bg-white/35"
-                          style={{ width: `${expPct}%` }}
-                        />
-                      </>
-                    )}
+            <div className="mt-auto pt-8">
+              {(current.revenue > 0 || current.expenses > 0) && (() => {
+                const total = Math.max(current.revenue, current.expenses, 1);
+                const expPct = Math.min(100, Math.round((current.expenses / total) * 100));
+                const loss = current.net < 0;
+                return (
+                  <div className="mb-3" aria-hidden>
+                    <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+                      {loss ? (
+                        <span className="h-full w-full rounded-full" style={{ background: "var(--bad)" }} />
+                      ) : (
+                        <>
+                          <span
+                            className="h-full rounded-l-full"
+                            style={{ width: `${100 - expPct}%`, background: "var(--shell-ink)" }}
+                          />
+                          <span
+                            className="h-full rounded-r-full bg-white/35"
+                            style={{ width: `${expPct}%` }}
+                          />
+                        </>
+                      )}
+                    </div>
                   </div>
+                );
+              })()}
+              <dl className="space-y-0 text-sm">
+                <div className="flex items-baseline justify-between gap-3 py-2.5">
+                  <dt className="ink-soft flex items-center gap-2">
+                    <span className="h-2 w-2 rounded-full" style={{ background: "var(--glow)" }} aria-hidden />
+                    {t("Masuk", "Revenue")}
+                  </dt>
+                  <dd className="font-semibold tabular-nums">{formatRupiah(current.revenue, lang)}</dd>
                 </div>
-              );
-            })()}
-            <dl className="mt-auto space-y-0 pt-5 text-sm">
-              <div className="flex items-baseline justify-between gap-3 py-2.5">
-                <dt className="ink-soft flex items-center gap-2">
-                  <span className="h-2 w-2 rounded-full" style={{ background: "var(--glow)" }} aria-hidden />
-                  {t("Masuk", "Revenue")}
-                </dt>
-                <dd className="font-semibold tabular-nums">{formatRupiah(current.revenue, lang)}</dd>
-              </div>
-              <div className="hairline-t flex items-baseline justify-between gap-3 py-2.5">
-                <dt className="ink-soft flex items-center gap-2">
-                  <span className="h-2 w-2 rounded-full bg-white/40" aria-hidden />
-                  {t("Keluar", "Expenses")}
-                </dt>
-                <dd className="font-semibold tabular-nums">{formatRupiah(current.expenses, lang)}</dd>
-              </div>
-            </dl>
+                <div className="hairline-t flex items-baseline justify-between gap-3 py-2.5">
+                  <dt className="ink-soft flex items-center gap-2">
+                    <span className="h-2 w-2 rounded-full bg-white/40" aria-hidden />
+                    {t("Keluar", "Expenses")}
+                  </dt>
+                  <dd className="font-semibold tabular-nums">{formatRupiah(current.expenses, lang)}</dd>
+                </div>
+              </dl>
+            </div>
           </>
         ) : (
           <div className="mt-4 flex flex-1 animate-pulse flex-col gap-4">
