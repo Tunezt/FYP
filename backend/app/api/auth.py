@@ -76,13 +76,20 @@ async def request_otp(payload: PhoneIn):
                     expires_at=now + timedelta(minutes=OTP_TTL_MINUTES),
                 )
             )
-            registered = (
-                await session.execute(select(Business.id).where(Business.owner_phone == payload.phone))
-            ).scalar_one_or_none() is not None
+            biz_row = (
+                await session.execute(
+                    select(Business.id, Business.language_preference).where(Business.owner_phone == payload.phone)
+                )
+            ).first()
+            registered = biz_row is not None
+            otp_lang = "en" if (biz_row is not None and biz_row[1] == "en") else None
     except Exception as exc:
         raise_if_db_unreachable(exc)
 
-    await send_otp_template(payload.phone, code)
+    if otp_lang:
+        await send_otp_template(payload.phone, code, language=otp_lang)
+    else:
+        await send_otp_template(payload.phone, code)
     otp_fallback.log_code(payload.phone, code)
     if settings.environment == "development":
         # Dev convenience only — real deployments deliver via WhatsApp.
