@@ -363,24 +363,26 @@ export default function SettingsPage() {
         {business.loading && !business.data ? (
           <Skeleton className="h-40" />
         ) : (
-          <Plate className="space-y-3 px-6 py-5">
-            <label className="block">
-              <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nama usaha", "Business name")}</span>
-              <input
-                className="field"
-                value={draft.name}
-                onChange={(e) => setProfileDraft({ ...draft, name: e.target.value })}
-              />
-            </label>
-            <label className="block">
-              <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Jenis usaha", "Business type")}</span>
-              <input
-                className="field"
-                value={draft.business_type}
-                onChange={(e) => setProfileDraft({ ...draft, business_type: e.target.value })}
-                placeholder={t("cafe / warung / toko", "cafe / restaurant / shop")}
-              />
-            </label>
+          <Plate className="space-y-4 px-5 py-5 sm:px-6">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block">
+                <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nama usaha", "Business name")}</span>
+                <input
+                  className="field"
+                  value={draft.name}
+                  onChange={(e) => setProfileDraft({ ...draft, name: e.target.value })}
+                />
+              </label>
+              <label className="block">
+                <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Jenis usaha", "Business type")}</span>
+                <input
+                  className="field"
+                  value={draft.business_type}
+                  onChange={(e) => setProfileDraft({ ...draft, business_type: e.target.value })}
+                  placeholder={t("cafe / warung / toko", "cafe / restaurant / shop")}
+                />
+              </label>
+            </div>
             <div>
               <span className="ink-soft mb-1.5 block text-[13px] font-medium">
                 {t("Bahasa aplikasi & asisten WhatsApp", "App & WhatsApp assistant language")}
@@ -451,7 +453,7 @@ export default function SettingsPage() {
                 </span>
               </span>
             </label>
-            <div className="ink-soft flex flex-wrap gap-x-6 gap-y-1 pt-1 text-xs">
+            <div className="hairline-t ink-soft flex flex-wrap gap-x-6 gap-y-1 pt-3 text-xs tabular-nums">
               <span>WhatsApp: +{b?.owner_phone}</span>
               <span>{t("Zona waktu", "Timezone")}: {b?.timezone}</span>
             </div>
@@ -470,7 +472,12 @@ export default function SettingsPage() {
 
       {/* wa-gw-4: more numbers that get the owner's assistant on WhatsApp */}
       <div id="whatsapp">
-        <AssistantNumbers business={b} loading={business.loading} onSaved={business.reload} />
+        <AssistantNumbers
+          business={b}
+          ownerName={(staff.data ?? []).find((s) => s.role === "owner")?.name}
+          loading={business.loading}
+          onSaved={business.reload}
+        />
       </div>
 
       {/* Pricing (M7-T4): tax, service charge, rounding, discount gate */}
@@ -765,16 +772,23 @@ export default function SettingsPage() {
 
       {/* Staff */}
       <section id="staf">
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="flex items-center gap-2 section-title">
-            {t("Staf kasir", "Cashier staff")}
-            <HelpTip title={t("Manajer", "Managers")}>
-              {t(
-                "Batal transaksi, refund dan diskon perlu PIN manajer. Kalau kamu tidak selalu di tempat, jadikan satu staf yang kamu percaya sebagai manajer — dia bisa menyetujui ketiganya di kasir, tapi tidak bisa membuka laporan atau pengaturan. Setiap persetujuan tercatat: siapa yang menyetujui, siapa yang minta, dan berapa nilainya.",
-                "Voids, refunds, and discounts need a manager PIN. If you are not always on site, promote a trusted staff member to manager — they can approve those actions at the till without seeing reports or settings. Every approval is logged."
-              )}
-            </HelpTip>
-          </h2>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h2 className="flex items-center gap-2 section-title">
+              {t("Staf kasir", "Cashier staff")}
+              <HelpTip title={t("Manajer", "Managers")}>
+                {t(
+                  "Batal transaksi, refund dan diskon perlu PIN manajer. Kalau kamu tidak selalu di tempat, jadikan satu staf yang kamu percaya sebagai manajer — dia bisa menyetujui ketiganya di kasir, tapi tidak bisa membuka laporan atau pengaturan. Setiap persetujuan tercatat: siapa yang menyetujui, siapa yang minta, dan berapa nilainya.",
+                  "Voids, refunds, and discounts need a manager PIN. If you are not always on site, promote a trusted staff member to manager — they can approve those actions at the till without seeing reports or settings. Every approval is logged."
+                )}
+              </HelpTip>
+            </h2>
+            {staff.data && (
+              <span className="pill-quiet tabular-nums">
+                {staff.data.filter((s) => s.is_active).length} {t("aktif", "active")}
+              </span>
+            )}
+          </div>
           <button onClick={() => setStaffSheet(true)} className="btn-quiet px-3.5 py-2 text-sm">
             <IconPlus className="h-4 w-4" /> {t("Tambah staf", "Add staff")}
           </button>
@@ -796,10 +810,22 @@ export default function SettingsPage() {
                   {initials(member.name)}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold">{member.name}</p>
+                  <p className="flex flex-wrap items-center gap-1.5 text-sm font-semibold">
+                    <span className="truncate">{member.name}</span>
+                    {member.role === "owner" && (
+                      <span className="pill-quiet">{t("pemilik", "owner")}</span>
+                    )}
+                    {member.role === "manager" && member.is_active && (
+                      <span className="pill-quiet !bg-[color:var(--accent-soft)] !text-[color:var(--ink)] !font-semibold">
+                        {t("manajer", "manager")}
+                      </span>
+                    )}
+                    {!member.is_active && (
+                      <span className="pill-quiet">{t("nonaktif", "inactive")}</span>
+                    )}
+                  </p>
                   <p className="ink-faint text-xs">
                     {roleLabel[member.role] ?? member.role}
-                    {!member.is_active && t(" · nonaktif", " · inactive")}
                   </p>
                 </div>
                 {member.role === "owner" && (
@@ -814,7 +840,7 @@ export default function SettingsPage() {
                   </button>
                 )}
                 {member.role !== "owner" && member.is_active && (
-                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5 max-sm:w-full max-sm:pl-[3.25rem]">
+                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5 max-sm:w-full max-sm:justify-start max-sm:pl-[3.25rem]">
                     <button
                       onClick={async () => {
                         await mutate(
@@ -1013,11 +1039,24 @@ export default function SettingsPage() {
             <div className="space-y-3">
               <CopyField value={menuLink} />
               {menuQr && (
-                <div className="flex flex-wrap items-center gap-4">
-                  <img src={menuQr} alt={t("Kode QR menu", "Menu QR code")} className="h-40 w-40 rounded-2xl bg-white p-2" />
-                  <a href={menuQr} download="menu-qr.png" className="btn-quiet px-4 py-2 text-sm">
-                    {t("Unduh QR (PNG)", "Download QR (PNG)")}
-                  </a>
+                <div className="flex flex-wrap items-center gap-4 pt-1">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={menuQr}
+                    alt={t("Kode QR menu", "Menu QR code")}
+                    className="h-40 w-40 rounded-2xl bg-white p-2 ring-1 ring-[color:var(--border)]"
+                  />
+                  <div className="min-w-0 space-y-2">
+                    <p className="ink-soft max-w-xs text-xs leading-relaxed">
+                      {t(
+                        "Cetak dan pasang di meja. Tamu cukup pindai dengan kamera HP untuk melihat menu dan memesan.",
+                        "Print and place on tables. Guests scan with their phone camera to browse the menu and order."
+                      )}
+                    </p>
+                    <a href={menuQr} download="menu-qr.png" className="btn-quiet inline-flex px-4 py-2 text-sm">
+                      <IconDownload className="h-4 w-4" /> {t("Unduh QR (PNG)", "Download QR (PNG)")}
+                    </a>
+                  </div>
                 </div>
               )}
             </div>
@@ -1032,50 +1071,19 @@ export default function SettingsPage() {
       {/* Stock template */}
       <section id="template">
         <h2 className="mb-2 section-title">{t("Template stok", "Stock template")}</h2>
-        <p className="ink-soft mb-3 max-w-lg text-sm">
-          {t(
-            "Isi template Excel ini lalu kirim ke asisten WhatsApp untuk mengisi stok awal sekaligus. Bisa juga langsung foto buku stok — nanti dibaca otomatis.",
-            "Fill in this Excel template and send it to the WhatsApp assistant to import opening stock in bulk, or snap a photo of your stock sheet for automatic reading."
-          )}
-        </p>
-        <a
-          href={`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"}/api/stock-template`}
-          onClick={(e) => {
-            e.preventDefault();
-            const token = localStorage.getItem("wp_owner_token");
-            void fetch(`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"}/api/stock-template`, {
-              headers: { Authorization: `Bearer ${token}` },
-            })
-              .then((r) => r.blob())
-              .then((blob) => {
-                const url = URL.createObjectURL(blob);
-                const link = document.createElement("a");
-                link.href = url;
-                link.download = isEn ? "stock-template.xlsx" : "template-stok.xlsx";
-                link.click();
-                URL.revokeObjectURL(url);
-              });
-          }}
-          className="btn-quiet inline-flex px-4 py-2.5 text-sm"
-        >
-          <IconDownload className="h-4 w-4" /> {t("Unduh template-stok.xlsx", "Download stock-template.xlsx")}
-        </a>
-      </section>
-
-      {/* Catalogue import (M4-T6) */}
-      <section id="impor">
-        <h2 className="mb-2 section-title">{t("Impor katalog", "Catalog import")}</h2>
-        <p className="ink-soft mb-3 max-w-lg text-sm">
-          {t(
-            "Satu berkas Excel untuk barang, ukuran (varian), pilihan tambahan, satuan, konversi, dan resep. Semua baris diperiksa dulu — kalau ada yang salah, tidak ada yang disimpan dan setiap baris bermasalah disebutkan.",
-            "One Excel workbook for items, sizes (variants), modifiers, units, conversions, and recipes. Every row is validated first — if anything fails, nothing is saved and each issue is listed."
-          )}
-        </p>
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            onClick={() => {
+        <Plate className="space-y-3 px-5 py-5 sm:px-6">
+          <p className="ink-soft max-w-xl text-sm">
+            {t(
+              "Isi template Excel ini lalu kirim ke asisten WhatsApp untuk mengisi stok awal sekaligus. Bisa juga langsung foto buku stok — nanti dibaca otomatis.",
+              "Fill in this Excel template and send it to the WhatsApp assistant to import opening stock in bulk, or snap a photo of your stock sheet for automatic reading."
+            )}
+          </p>
+          <a
+            href={`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"}/api/stock-template`}
+            onClick={(e) => {
+              e.preventDefault();
               const token = localStorage.getItem("wp_owner_token");
-              void fetch(`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"}/api/catalog-template`, {
+              void fetch(`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"}/api/stock-template`, {
                 headers: { Authorization: `Bearer ${token}` },
               })
                 .then((r) => r.blob())
@@ -1083,39 +1091,74 @@ export default function SettingsPage() {
                   const url = URL.createObjectURL(blob);
                   const link = document.createElement("a");
                   link.href = url;
-                  link.download = isEn ? "catalog-template.xlsx" : "template-katalog.xlsx";
+                  link.download = isEn ? "stock-template.xlsx" : "template-stok.xlsx";
                   link.click();
                   URL.revokeObjectURL(url);
                 });
             }}
-            className="btn-quiet px-4 py-2.5 text-sm"
+            className="btn-quiet inline-flex px-4 py-2.5 text-sm"
           >
-            <IconDownload className="h-4 w-4" /> {t("Unduh template-katalog.xlsx", "Download catalog-template.xlsx")}
-          </button>
-          <label className="btn-accent cursor-pointer px-4 py-2.5 text-sm focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[color:var(--accent)]">
-            {importBusy ? t("Memeriksa…", "Checking…") : (
-              <>
-                <IconUpload className="h-4 w-4" /> {t("Impor berkas Excel", "Import Excel file")}
-              </>
+            <IconDownload className="h-4 w-4" /> {t("Unduh template-stok.xlsx", "Download stock-template.xlsx")}
+          </a>
+        </Plate>
+      </section>
+
+      {/* Catalogue import (M4-T6) */}
+      <section id="impor">
+        <h2 className="mb-2 section-title">{t("Impor katalog", "Catalog import")}</h2>
+        <Plate className="space-y-3 px-5 py-5 sm:px-6">
+          <p className="ink-soft max-w-xl text-sm">
+            {t(
+              "Satu berkas Excel untuk barang, ukuran (varian), pilihan tambahan, satuan, konversi, dan resep. Semua baris diperiksa dulu — kalau ada yang salah, tidak ada yang disimpan dan setiap baris bermasalah disebutkan.",
+              "One Excel workbook for items, sizes (variants), modifiers, units, conversions, and recipes. Every row is validated first — if anything fails, nothing is saved and each issue is listed."
             )}
-            <input
-              type="file"
-              accept=".xlsx"
-              className="sr-only"
-              disabled={importBusy}
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                e.target.value = "";
-                if (file) void importCatalog(file);
-              }}
-            />
-          </label>
-        </div>
-        {importResult && (
-          <p className={`notice mt-3 max-w-lg ${importResult.ok ? "notice-good" : "notice-bad"}`}>
-            {importResult.message}
           </p>
-        )}
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              onClick={() => {
+                const token = localStorage.getItem("wp_owner_token");
+                void fetch(`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"}/api/catalog-template`, {
+                  headers: { Authorization: `Bearer ${token}` },
+                })
+                  .then((r) => r.blob())
+                  .then((blob) => {
+                    const url = URL.createObjectURL(blob);
+                    const link = document.createElement("a");
+                    link.href = url;
+                    link.download = isEn ? "catalog-template.xlsx" : "template-katalog.xlsx";
+                    link.click();
+                    URL.revokeObjectURL(url);
+                  });
+              }}
+              className="btn-quiet px-4 py-2.5 text-sm"
+            >
+              <IconDownload className="h-4 w-4" /> {t("Unduh template-katalog.xlsx", "Download catalog-template.xlsx")}
+            </button>
+            <label className="btn-accent cursor-pointer px-4 py-2.5 text-sm focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[color:var(--accent)]">
+              {importBusy ? t("Memeriksa…", "Checking…") : (
+                <>
+                  <IconUpload className="h-4 w-4" /> {t("Impor berkas Excel", "Import Excel file")}
+                </>
+              )}
+              <input
+                type="file"
+                accept=".xlsx"
+                className="sr-only"
+                disabled={importBusy}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (file) void importCatalog(file);
+                }}
+              />
+            </label>
+          </div>
+          {importResult && (
+            <p className={`notice mt-1 max-w-xl ${importResult.ok ? "notice-good" : "notice-bad"}`}>
+              {importResult.message}
+            </p>
+          )}
+        </Plate>
       </section>
 
       </div>
@@ -1136,7 +1179,8 @@ export default function SettingsPage() {
               maxLength={4}
               value={pinDraft}
               onChange={(e) => setPinDraft(e.target.value.replace(/\D/g, ""))}
-              placeholder="••••" aria-required="true"
+              placeholder="••••"
+              required
             />
           </label>
           <button
@@ -1158,7 +1202,8 @@ export default function SettingsPage() {
               className="field"
               value={staffDraft.name}
               onChange={(e) => setStaffDraft({ ...staffDraft, name: e.target.value })}
-              placeholder={t("cth. Sari", "e.g. Hannah")} aria-required="true"
+              placeholder={t("cth. Sari", "e.g. Hannah")}
+              required
             />
           </label>
           <label className="block">
@@ -1169,7 +1214,8 @@ export default function SettingsPage() {
               maxLength={4}
               value={staffDraft.pin}
               onChange={(e) => setStaffDraft({ ...staffDraft, pin: e.target.value.replace(/\D/g, "") })}
-              placeholder="••••" aria-required="true"
+              placeholder="••••"
+              required
             />
           </label>
           <label className="block">
@@ -1225,7 +1271,17 @@ const DETAIL_FIELDS_EN: { key: "address" | "contact_phone" | "instagram" | "rece
 
 // wa-gw-4: the WhatsApp assistant answers the owner's number and these, and
 // nobody else. Login codes and the nightly report still go to the owner only.
-function AssistantNumbers({ business, loading, onSaved }: { business: Business | null; loading: boolean; onSaved: () => void }) {
+function AssistantNumbers({
+  business,
+  ownerName,
+  loading,
+  onSaved,
+}: {
+  business: Business | null;
+  ownerName?: string;
+  loading: boolean;
+  onSaved: () => void;
+}) {
   const { t } = useLang();
   const mutate = useOwnerMutation();
   const [name, setName] = useState("");
@@ -1277,18 +1333,25 @@ function AssistantNumbers({ business, loading, onSaved }: { business: Business |
         <Skeleton className="h-32" />
       ) : (
         <div className="group-card">
-          <ul className="group-body">
+          <ul className="group-body !border-t-0">
             <li className="list-row">
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold">{t("Pemilik", "Owner")}</p>
-                <p className="ink-faint text-xs">+{business?.owner_phone}</p>
+                <p className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+                  <span className="truncate">{ownerName || t("Pemilik", "Owner")}</span>
+                  {ownerName && <span className="pill-quiet">{t("Pemilik", "Owner")}</span>}
+                </p>
+                <p className="ink-faint text-xs tabular-nums">+{business?.owner_phone}</p>
               </div>
+              <span className="pill-good shrink-0 gap-1">
+                <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden />
+                {t("Aktif", "Active")}
+              </span>
             </li>
             {numbers.map((n) => (
               <li key={n.phone} className="list-row">
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-semibold">{n.name}</p>
-                  <p className="ink-faint text-xs">+{n.phone}</p>
+                  <p className="ink-faint text-xs tabular-nums">+{n.phone}</p>
                 </div>
                 <button
                   onClick={() => remove(n.phone)}
@@ -1302,37 +1365,56 @@ function AssistantNumbers({ business, loading, onSaved }: { business: Business |
             ))}
           </ul>
           <form
-            className="grid gap-3 px-5 py-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto] sm:items-end"
+            className="space-y-3 px-4 py-4 md:px-5"
             style={{ borderTop: "1px solid var(--hairline)" }}
             onSubmit={(e) => {
               e.preventDefault();
               add();
             }}
           >
-            <label className="block">
-              <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nama", "Name")}</span>
-              <input className="field" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} placeholder={t("mis. Firaz", "e.g. Alex")} />
-            </label>
-            <label className="block">
-              <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nomor WhatsApp", "WhatsApp number")}</span>
-              <input
-                className="field"
-                type="tel"
-                inputMode="tel"
-                autoComplete="off"
-                value={phone}
-                maxLength={40}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder={t("0812… atau +60 12…", "0812… or +60 12…")}
-              />
-            </label>
-            <button
-              type="submit"
-              disabled={busy !== null || !name.trim() || !phone.trim()}
-              className="btn-quiet px-3.5 py-2.5 text-sm"
-            >
-              <IconPlus className="h-4 w-4" /> {busy === "add" ? t("Menambah…", "Adding…") : t("Tambah nomor", "Add number")}
-            </button>
+            <div>
+              <p className="text-[13px] font-semibold">
+                {t("Tambah nomor staf atau manajer", "Add staff or manager number")}
+              </p>
+              <p className="ink-faint mt-0.5 text-xs">
+                {t(
+                  "Nomor tambahan bisa ikut bertanya ke asisten. Kode masuk dan laporan malam tetap khusus pemilik.",
+                  "Extra numbers can also message the assistant. Login codes and nightly summaries stay owner-only."
+                )}
+              </p>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto] sm:items-end">
+              <label className="block">
+                <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nama", "Name")}</span>
+                <input
+                  className="field"
+                  value={name}
+                  maxLength={60}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder={t("cth. Dewi (Manajer)", "e.g. Hannah (Manager)")}
+                />
+              </label>
+              <label className="block">
+                <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nomor WhatsApp", "WhatsApp number")}</span>
+                <input
+                  className="field tabular-nums"
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="off"
+                  value={phone}
+                  maxLength={40}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder={t("0812… atau +60 12…", "0812… or +60 12…")}
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={busy !== null || !name.trim() || !phone.trim()}
+                className="btn-quiet px-3.5 py-2.5 text-sm"
+              >
+                <IconPlus className="h-4 w-4" /> {busy === "add" ? t("Menambah…", "Adding…") : t("Tambah nomor", "Add number")}
+              </button>
+            </div>
           </form>
           {error && <p className="px-5 pb-4 text-xs text-[color:var(--bad)]" role="alert">{error}</p>}
         </div>
