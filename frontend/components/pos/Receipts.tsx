@@ -9,7 +9,8 @@ import { orderHeading, orderLabel, paymentLabel, serviceDateLabel, taxLineLabel,
 import { Wordmark } from "@/components/Wordmark";
 import { FormHint, missingText } from "@/components/FormHint";
 import { ReceiptChoiceSheet } from "@/components/pos/ReceiptChoice";
-import { IconChevronLeft, IconPrinter } from "@/components/icons";
+import { IconChevronLeft, IconPlus, IconPrinter, IconReceipt, IconSearch } from "@/components/icons";
+import { EmptyState, Skeleton } from "@/components/ui";
 
 export type Receipt = {
   order_id: string;
@@ -101,10 +102,12 @@ type ReversalResult = {
 export function TransactionsView({
   token,
   onReversed,
+  onNewOrder,
   whatsappLive = false,
 }: {
   token: string | null;
   onReversed: () => void;
+  onNewOrder?: () => void;
   whatsappLive?: boolean;
 }) {
   const { lang, isEn, t } = useLang();
@@ -379,13 +382,47 @@ export function TransactionsView({
               placeholder={t("Cari nomor pesanan (042) atau nomor struk", "Search order number (042) or receipt number")}
             />
             {rows === null ? (
-              <p className="surface-inset rounded-2xl mt-4 px-4 py-6 text-center text-sm">{t("Memuat…", "Loading…")}</p>
+              <ul className="mt-4 space-y-2.5" aria-busy="true">
+                {[0, 1, 2].map((i) => (
+                  <li key={i} className="surface-inset flex items-center justify-between gap-4 rounded-2xl px-4 py-3.5">
+                    <div className="space-y-2">
+                      <Skeleton className="h-4 w-32 rounded-lg" />
+                      <Skeleton className="h-3 w-24 rounded" />
+                    </div>
+                    <Skeleton className="h-4 w-20 rounded-lg" />
+                  </li>
+                ))}
+              </ul>
             ) : rows.length === 0 ? (
-              <p className="surface-inset rounded-2xl mt-4 px-4 py-6 text-center text-sm">
-                {query
-                  ? t("Nomor struk itu tidak ada hari ini.", "No matching receipt found today.")
-                  : t("Belum ada transaksi hari ini.", "No transactions today yet.")}
-              </p>
+              <div className="surface-inset mt-4 rounded-2xl">
+                <EmptyState
+                  icon={query ? <IconSearch className="h-5 w-5" /> : <IconReceipt className="h-5 w-5" />}
+                  title={
+                    query
+                      ? t("Nomor struk tidak ditemukan", "No matching receipt today")
+                      : t("Belum ada transaksi hari ini", "No transactions today yet")
+                  }
+                  action={
+                    query ? (
+                      <button type="button" onClick={() => setQuery("")} className="btn-quiet min-h-[2.75rem] px-5 py-2 text-sm">
+                        {t("Hapus pencarian", "Clear search")}
+                      </button>
+                    ) : onNewOrder ? (
+                      <button type="button" onClick={onNewOrder} className="btn-accent min-h-[2.75rem] px-5 py-2 text-sm">
+                        <IconPlus className="h-4 w-4" />
+                        {t("Buat pesanan baru", "New order")}
+                      </button>
+                    ) : undefined
+                  }
+                >
+                  {query
+                    ? t(`Tidak ada struk yang cocok dengan "${query}" hari ini.`, `No receipt matches "${query}" today.`)
+                    : t(
+                        "Transaksi yang sudah dibayar muncul di sini untuk cetak ulang struk, pembatalan, atau refund.",
+                        "Paid transactions appear here for reprinting receipts, voids, or refunds."
+                      )}
+                </EmptyState>
+              </div>
             ) : (
               <ul className="mt-4 space-y-2">
                 {rows.map((row) => (

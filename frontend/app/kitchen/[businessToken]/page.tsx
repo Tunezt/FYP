@@ -4,7 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { PinPad, StaffPicker, type PosBusiness, type StaffLite } from "@/components/pos/StaffDoor";
-import { IconAlert, IconCheck, IconLock, IconNote, IconPlugOff } from "@/components/icons";
+import { IconAlert, IconCheck, IconLock, IconNote, IconPlugOff, IconRefresh } from "@/components/icons";
+import { MoonSpinner } from "@/components/motion";
+import { BrandMark, Skeleton } from "@/components/ui";
 import { formatQty } from "@/lib/format";
 import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
 import { clockTime, minutesSince, orderHeading, orderLabel, serviceLabel, waitLabel, type KitchenBoard, type KitchenLine, type KitchenTicket, type PrepState } from "@/lib/pos";
@@ -19,11 +21,12 @@ import { clockTime, minutesSince, orderHeading, orderLabel, serviceLabel, waitLa
 const KITCHEN_TOKEN_KEY = "wp_kitchen_token";
 
 export default function KitchenPage() {
-  const { syncLang, t } = useLang();
+  const { isEn, syncLang, t } = useLang();
   const params = useParams<{ businessToken: string }>();
   const pairingToken = params.businessToken;
   const [business, setBusiness] = useState<PosBusiness | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
+  const [booting, setBooting] = useState(false);
   const [staff, setStaff] = useState<StaffLite | null>(null);
   const [pin, setPin] = useState("");
   const [shake, setShake] = useState(false);
@@ -31,6 +34,28 @@ export default function KitchenPage() {
   const [loginNotice, setLoginNotice] = useState<string | undefined>(undefined);
   const [token, setToken] = useState<string | null>(null);
   const [staffName, setStaffName] = useState("");
+
+  const bootKitchen = useCallback(async () => {
+    setBooting(true);
+    try {
+      const b = await api<PosBusiness>(`/pos/business/${pairingToken}`);
+      syncLang(b.language_preference);
+      const en = normalizeLang(b.language_preference) === "en";
+      document.title = en ? `${b.business_name} Kitchen` : `Dapur ${b.business_name}`;
+      setBusiness(b);
+      setBootError(null);
+    } catch (e: unknown) {
+      setBootError(
+        e instanceof ApiError
+          ? e.detail
+          : getActiveLang() === "en"
+            ? "Could not connect to the server — check kitchen Wi-Fi and try again."
+            : "Tidak bisa terhubung ke server — periksa Wi-Fi layar dapur, lalu coba lagi."
+      );
+    } finally {
+      setBooting(false);
+    }
+  }, [pairingToken, syncLang]);
 
   useEffect(() => {
     try {
@@ -46,23 +71,8 @@ export default function KitchenPage() {
     } catch {
       /* no saved session */
     }
-    api<PosBusiness>(`/pos/business/${pairingToken}`)
-      .then((b) => {
-        syncLang(b.language_preference);
-        const en = normalizeLang(b.language_preference) === "en";
-        document.title = en ? `${b.business_name} Kitchen` : `Dapur ${b.business_name}`;
-        setBusiness(b);
-      })
-      .catch((e: unknown) =>
-        setBootError(
-          e instanceof ApiError
-            ? e.detail
-            : getActiveLang() === "en"
-              ? "Could not connect to the server."
-              : "Tidak bisa terhubung ke server."
-        )
-      );
-  }, [pairingToken, syncLang]);
+    void bootKitchen();
+  }, [bootKitchen]);
 
   async function login(who: StaffLite, entered: string) {
     try {
@@ -102,13 +112,38 @@ export default function KitchenPage() {
 
   if (bootError) {
     return (
-      <main className="flex min-h-screen items-center justify-center px-6 text-center">
-        <div className="glass-card px-6 py-8">
-          <span className="surface-inset ink-faint mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl" style={{ boxShadow: "inset 0 0 0 1px var(--hairline)" }}>
+      <main className="flex min-h-screen flex-col items-center justify-center px-6 py-10 text-center">
+        <div className="mb-6 flex justify-center">
+          <BrandMark size="sm" showWordmark={!isEn} name={isEn ? "Kitchen Display" : "Poernama"} className="!w-[144px]" />
+        </div>
+        <div className="glass-card w-full max-w-md px-8 py-9" role="alert">
+          <span
+            className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl"
+            style={{ background: "var(--bad-bg)", color: "var(--bad)" }}
+            aria-hidden
+          >
             <IconPlugOff className="h-6 w-6" />
           </span>
-          <p className="text-lg font-semibold tracking-[-0.015em]">{t("Layar dapur tidak bisa dibuka", "Kitchen display unavailable")}</p>
-          <p className="ink-soft mt-2 text-sm">{bootError}</p>
+          <h1 className="mt-4 text-xl font-semibold tracking-[-0.015em]">
+            {t("Layar dapur tidak bisa dibuka", "Kitchen display unavailable")}
+          </h1>
+          <p className="ink-soft mx-auto mt-2 max-w-xs text-[15px] leading-relaxed">{bootError}</p>
+          <button
+            type="button"
+            onClick={() => void bootKitchen()}
+            disabled={booting}
+            className="btn-accent mt-6 min-h-[3.25rem] w-full py-3"
+          >
+            {booting ? (
+              <>
+                <MoonSpinner /> {t("Menghubungkan…", "Reconnecting…")}
+              </>
+            ) : (
+              <>
+                <IconRefresh className="h-4 w-4" /> {t("Coba lagi", "Try again")}
+              </>
+            )}
+          </button>
         </div>
       </main>
     );
@@ -120,8 +155,13 @@ export default function KitchenPage() {
 
   if (!business) {
     return (
-      <main className="flex min-h-screen items-center justify-center">
-        <p className="ink-soft animate-pulse text-lg">{t("Menyiapkan layar dapur…", "Preparing kitchen display…")}</p>
+      <main className="flex min-h-screen flex-col items-center justify-center px-6 text-center">
+        <BrandMark size="sm" showWordmark={!isEn} name={isEn ? "Kitchen Display" : "Poernama"} className="mb-6 !w-[144px]" />
+        <div className="glass-card flex min-w-[18rem] flex-col items-center px-8 py-7" role="status" aria-busy="true">
+          <MoonSpinner className="h-6 w-6 text-[color:var(--ink)]" />
+          <p className="mt-3.5 text-base font-semibold tracking-[-0.01em]">{t("Menyiapkan layar dapur…", "Preparing kitchen display…")}</p>
+          <p className="ink-soft mt-1 text-sm">{t("Menghubungkan ke antrean pesanan.", "Connecting to the order queue.")}</p>
+        </div>
       </main>
     );
   }
@@ -323,18 +363,36 @@ function Board({
             </button>
           </div>
           <div className="ml-auto flex items-center gap-3">
-            <p className="flex items-center gap-2 text-[13px] font-medium" role="status" style={{ color: stale ? "var(--warn)" : "var(--ink-faint)" }}>
-              <span className="h-2 w-2 rounded-full" style={{ background: stale ? "var(--warn)" : "var(--good)" }} />
-              {board === null && !fetchError
-                ? t("Menghubungkan…", "Connecting…")
-                : stale
-                  ? `${t("Koneksi terputus", "Connection lost")}${lastOk ? ` · ${t("data dari", "as of")} ${clockTime(new Date(lastOk + offset).toISOString(), lang)}` : ""}`
-                  : t("Tersambung", "Connected")}
-            </p>
-            {stale && (
-              <button onClick={() => void load()} className="btn-quiet px-3 py-2 text-sm">
-                {t("Coba lagi", "Retry")}
-              </button>
+            {board === null && !fetchError ? (
+              <p className="ink-faint flex items-center gap-2 text-[13px] font-medium" role="status">
+                <MoonSpinner className="h-3.5 w-3.5" />
+                {t("Menghubungkan…", "Connecting…")}
+              </p>
+            ) : stale ? (
+              <div
+                className="inline-flex items-center gap-2 rounded-full py-1 pl-3.5 pr-1.5 text-[13px] font-medium"
+                role="status"
+                style={{ background: "var(--warn-bg)", color: "var(--warn)" }}
+              >
+                <span className="h-2 w-2 shrink-0 rounded-full bg-current" aria-hidden />
+                <span>
+                  {t("Koneksi terputus", "Connection lost")}
+                  {lastOk ? ` · ${t("data dari", "as of")} ${clockTime(new Date(lastOk + offset).toISOString(), lang)}` : ""}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void load()}
+                  className="inline-flex min-h-[2rem] items-center gap-1 rounded-full bg-[color:var(--surface)] px-3 py-1 text-xs font-semibold text-[color:var(--ink)] shadow-sm"
+                >
+                  <IconRefresh className="h-3.5 w-3.5" />
+                  {t("Coba lagi", "Retry")}
+                </button>
+              </div>
+            ) : (
+              <p className="ink-faint flex items-center gap-2 text-[13px] font-medium" role="status">
+                <span className="h-2 w-2 rounded-full" style={{ background: "var(--good)" }} />
+                {t("Tersambung", "Connected")}
+              </p>
             )}
             <button onClick={onLock} className="icon-btn ink-soft h-11 w-auto gap-1.5 rounded-xl px-3 text-sm" title={t("Kunci layar dapur", "Lock kitchen screen")}>
               <IconLock className="h-[18px] w-[18px]" /> {t("Kunci", "Lock")}
@@ -346,22 +404,56 @@ function Board({
       <div className="mx-auto max-w-[1600px] px-4 pb-10 pt-4 sm:px-6">
         {board === null ? (
           fetchError ? (
-            <div className="glass-card mx-auto mt-10 max-w-md px-6 py-10 text-center">
-              <span className="surface-inset ink-faint mx-auto flex h-12 w-12 items-center justify-center rounded-2xl">
+            <div className="glass-card mx-auto mt-10 max-w-md px-8 py-10 text-center" role="alert">
+              <span
+                className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl"
+                style={{ background: "var(--bad-bg)", color: "var(--bad)" }}
+                aria-hidden
+              >
                 <IconPlugOff className="h-6 w-6" />
               </span>
-              <p className="mt-4 text-lg font-semibold">{t("Antrean belum bisa dimuat", "Could not load queue")}</p>
-              <p className="ink-soft mt-1 text-sm">
-                {fetchError}. {t("Pesanan tidak hilang — layar akan mencoba lagi otomatis.", "Orders are safe — the display will retry automatically.")}
+              <h2 className="mt-4 text-xl font-semibold tracking-[-0.015em]">{t("Antrean belum bisa dimuat", "Could not load queue")}</h2>
+              <p className="ink-soft mt-2 text-[15px] leading-relaxed">
+                {fetchError}. {t("Pesanan tetap aman di server — periksa Wi-Fi dapur atau ketuk tombol di bawah.", "Orders are safe on the server — check kitchen Wi-Fi or tap below.")}
               </p>
-              <button onClick={() => void load()} className="btn-accent mt-5 px-6 py-3">
+              <p className="ink-faint mt-3 inline-flex items-center gap-2 text-xs">
+                <MoonSpinner className="h-3.5 w-3.5" />
+                {t("Mencoba ulang otomatis tiap 4 detik…", "Retrying automatically every 4 seconds…")}
+              </p>
+              <button type="button" onClick={() => void load()} className="btn-accent mt-5 min-h-[3.25rem] w-full px-6 py-3">
+                <IconRefresh className="h-4 w-4" />
                 {t("Coba sekarang", "Try now")}
               </button>
             </div>
           ) : (
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-              {[0, 1, 2].map((i) => (
-                <div key={i} className="glass-card h-64 animate-pulse" />
+            <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3" aria-busy="true">
+              {columns.map((col) => (
+                <section key={col.state} className="space-y-3">
+                  <div className="flex items-baseline justify-between px-1">
+                    <div>
+                      <p className="text-[17px] font-semibold tracking-[-0.015em]">{col.title}</p>
+                      <p className="ink-faint text-xs">{col.hint}</p>
+                    </div>
+                    <Skeleton className="h-6 w-8 rounded-full" />
+                  </div>
+                  {[0, 1].map((i) => (
+                    <div key={i} className="glass-card space-y-3.5 p-5">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="space-y-1.5">
+                          <Skeleton className="h-5 w-28 rounded-lg" />
+                          <Skeleton className="h-3 w-20 rounded" />
+                        </div>
+                        <Skeleton className="h-6 w-14 rounded-full" />
+                      </div>
+                      <div className="hairline-t space-y-2.5 pt-3">
+                        <Skeleton className="h-4 w-44 max-w-full rounded-lg" />
+                        <Skeleton className="h-4 w-36 max-w-full rounded-lg" />
+                        {i === 0 && <Skeleton className="h-4 w-28 rounded-lg" />}
+                      </div>
+                      <Skeleton className="mt-2 h-11 w-full rounded-full" />
+                    </div>
+                  ))}
+                </section>
               ))}
             </div>
           )

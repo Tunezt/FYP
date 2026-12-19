@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { IconAlert, IconChevronRight, IconClose, IconLock, IconNote } from "@/components/icons";
+import { IconAlert, IconChevronRight, IconClose, IconLock, IconNote, IconPlugOff, IconPlus, IconReceipt, IconRefresh } from "@/components/icons";
+import { EmptyState, Skeleton } from "@/components/ui";
 import { formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import { FormHint } from "@/components/FormHint";
@@ -57,6 +58,7 @@ export function ActiveOrders({
   busyId,
   actions,
   onRetry,
+  onNewOrder,
   printSlot,
 }: {
   orders: ActiveOrder[] | null;
@@ -65,6 +67,7 @@ export function ActiveOrders({
   busyId: string | null;
   actions: ActiveActions;
   onRetry: () => void;
+  onNewOrder?: () => void;
   /** prt-4: the order's paper, with recovery. */
   printSlot?: (o: ActiveOrder) => ReactNode;
 }) {
@@ -115,40 +118,74 @@ export function ActiveOrders({
 
         {orders === null ? (
           error ? (
-            <div className="glass-card mt-4 px-6 py-10 text-center">
-              <p className="text-[17px] font-semibold">{t("Pesanan belum bisa dimuat", "Could not load orders")}</p>
-              <p className="ink-soft mt-1 text-sm">{error}</p>
-              <button onClick={onRetry} className="btn-quiet mt-4 px-5 py-2.5 text-sm">
+            <div className="glass-card mt-4 px-6 py-10 text-center" role="alert">
+              <span
+                className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl"
+                style={{ background: "var(--bad-bg)", color: "var(--bad)" }}
+                aria-hidden
+              >
+                <IconPlugOff className="h-6 w-6" />
+              </span>
+              <p className="mt-4 text-[17px] font-semibold tracking-[-0.01em]">{t("Pesanan belum bisa dimuat", "Could not load orders")}</p>
+              <p className="ink-soft mx-auto mt-1.5 max-w-sm text-sm leading-relaxed">
+                {error}. {t("Pesanan yang sudah masuk tetap aman di server — periksa Wi-Fi lalu coba lagi.", "Existing orders remain safe on the server — check Wi-Fi and try again.")}
+              </p>
+              <button type="button" onClick={onRetry} className="btn-accent mt-5 min-h-[2.75rem] px-6 py-2.5 text-sm">
+                <IconRefresh className="h-4 w-4" />
                 {t("Coba lagi", "Try again")}
               </button>
             </div>
           ) : (
-            <ul className="mt-4 space-y-2" aria-busy>
-              {Array.from({ length: 4 }).map((_, i) => (
-                <li key={i} className="glass-card h-[5.5rem] animate-pulse" />
+            <ul className="glass-card mt-4 overflow-hidden p-0" aria-busy="true">
+              {[0, 1, 2, 3].map((i) => (
+                <li key={i} className={`flex items-center gap-4 px-5 py-4 ${i > 0 ? "hairline-t" : ""}`}>
+                  <div className="w-[8rem] shrink-0 space-y-2">
+                    <Skeleton className="h-4 w-24 rounded-lg" />
+                    <Skeleton className="h-3 w-16 rounded" />
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <Skeleton className="h-4 w-36 rounded-lg" />
+                    <Skeleton className="h-3 w-48 max-w-full rounded" />
+                  </div>
+                  <Skeleton className="h-5 w-20 shrink-0 rounded-lg" />
+                </li>
               ))}
             </ul>
           )
         ) : shown.length === 0 ? (
-          <div className="mt-4 rounded-3xl px-6 py-12 text-center" style={{ boxShadow: "inset 0 0 0 1px var(--hairline)" }}>
-            <p className="text-[17px] font-semibold">
-              {filter === "all"
-                ? t("Tidak ada pesanan yang belum dibayar", "No unpaid orders")
-                : filter === "send"
-                  ? t("Semua sudah dikirim", "Everything has been sent")
-                  : t(
-                      `Tidak ada pesanan ${filters.find((f) => f.id === filter)!.label.toLowerCase()}`,
-                      `No ${filters.find((f) => f.id === filter)!.label.toLowerCase()} orders`
-                    )}
-            </p>
-            <p className="ink-soft mt-1 text-sm">
+          <div className="glass-card mt-4">
+            <EmptyState
+              icon={<IconReceipt className="h-5 w-5" />}
+              title={
+                filter === "all"
+                  ? t("Tidak ada pesanan yang belum dibayar", "No unpaid orders")
+                  : filter === "send"
+                    ? t("Semua sudah dikirim", "Everything has been sent")
+                    : t(
+                        `Tidak ada pesanan ${filters.find((f) => f.id === filter)!.label.toLowerCase()}`,
+                        `No ${filters.find((f) => f.id === filter)!.label.toLowerCase()} orders`
+                      )
+              }
+              action={
+                filter !== "all" ? (
+                  <button type="button" onClick={() => setFilter("all")} className="btn-quiet min-h-[2.75rem] px-5 py-2.5 text-sm">
+                    {t("Lihat semua pesanan", "Show all orders")}
+                  </button>
+                ) : onNewOrder ? (
+                  <button type="button" onClick={onNewOrder} className="btn-accent min-h-[2.75rem] px-5 py-2.5 text-sm">
+                    <IconPlus className="h-4 w-4" />
+                    {t("Buat pesanan baru", "New order")}
+                  </button>
+                ) : undefined
+              }
+            >
               {filter === "all"
                 ? t(
                     "Tagihan meja, pesanan yang disimpan, dan pesanan QR muncul di sini sampai dibayar.",
                     "Open table bills, held orders, and QR orders stay here until paid."
                   )
                 : t("Ganti saringan untuk melihat pesanan lain.", "Switch filters to view other orders.")}
-            </p>
+            </EmptyState>
           </div>
         ) : (
           <ul className="glass-card mt-4 overflow-hidden p-0">
@@ -167,9 +204,16 @@ export function ActiveOrders({
           {current ? (
             <OrderDetail order={current} busy={busyId === current.id} actions={actions} onClose={() => setSelected(null)} printSlot={printSlot} />
           ) : (
-            <div className="px-6 py-16 text-center">
-              <p className="text-[15px] font-medium">{t("Pilih pesanan", "Select an order")}</p>
-              <p className="ink-soft mt-1 text-sm">{t("Rincian dan tindakan berikutnya muncul di sini.", "Details and next actions appear here.")}</p>
+            <div className="flex flex-col items-center px-6 py-14 text-center">
+              <span
+                className="surface-inset ink-faint flex h-11 w-11 items-center justify-center rounded-2xl"
+                style={{ boxShadow: "inset 0 0 0 1px var(--hairline)" }}
+                aria-hidden
+              >
+                <IconReceipt className="h-5 w-5" />
+              </span>
+              <p className="mt-3 text-[15px] font-semibold">{t("Pilih pesanan", "Select an order")}</p>
+              <p className="ink-soft mt-1 max-w-[16rem] text-sm leading-relaxed">{t("Rincian dan tindakan berikutnya muncul di sini.", "Details and next actions appear here.")}</p>
             </div>
           )}
         </div>
@@ -197,11 +241,22 @@ export function SyncStatus({ stale, error, onRetry }: { stale: boolean; error: s
     );
   }
   return (
-    <span className="flex items-center gap-2 text-[13px] font-medium" role="status" style={{ color: "var(--warn)" }}>
-      <span className="h-2 w-2 rounded-full" style={{ background: "var(--warn)" }} />
-      {error ? t("Koneksi terputus · data mungkin tidak terbaru", "Connection lost · data may be outdated") : t("Memperbarui…", "Updating…")}
+    <span
+      className="inline-flex flex-wrap items-center gap-2 rounded-full py-1 pl-3.5 pr-1.5 text-[13px] font-medium"
+      role="status"
+      style={{ background: "var(--warn-bg)", color: "var(--warn)" }}
+    >
+      <span className="h-2 w-2 shrink-0 rounded-full bg-current" aria-hidden />
+      <span>
+        {error ? t("Koneksi terputus · data mungkin tidak terbaru", "Connection lost · data may be outdated") : t("Memperbarui…", "Updating…")}
+      </span>
       {error && (
-        <button onClick={onRetry} className="rounded-lg px-2 py-1 text-[13px] underline underline-offset-2">
+        <button
+          type="button"
+          onClick={onRetry}
+          className="inline-flex min-h-[2rem] items-center gap-1 rounded-full bg-[color:var(--surface)] px-3 py-1 text-xs font-semibold text-[color:var(--ink)] shadow-sm transition-opacity hover:opacity-90"
+        >
+          <IconRefresh className="h-3.5 w-3.5" />
           {t("Coba lagi", "Retry")}
         </button>
       )}

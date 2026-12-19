@@ -3,12 +3,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, POS_PAIRING_KEY, POS_TOKEN_KEY } from "@/lib/api";
 import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
-import { IconPlugOff } from "@/components/icons";
+import { IconPlugOff, IconRefresh } from "@/components/icons";
+import { MoonSpinner } from "@/components/motion";
+import { BrandMark } from "@/components/ui";
 import { SellScreen } from "@/components/pos/SellScreen";
 import { Center, PinPad, StaffPicker, type PosBusiness, type StaffLite } from "@/components/pos/StaffDoor";
 type Screen =
   | { kind: "loading" }
-  | { kind: "error"; message: string }
+  | { kind: "error"; message: string; unpaired?: boolean }
   | { kind: "pick-staff"; business: PosBusiness }
   // `notice` (M15-T12) is why the last attempt failed when it was not simply
   // the wrong PIN — a cooldown that says how long to wait. Shaking the pad
@@ -19,32 +21,41 @@ type Screen =
 /** The till: who is on shift, their PIN, then the selling screen. Shown at
  *  /kasir for the café's paired tablet (kasir-1). */
 export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?: () => void }) {
-  const { syncLang, t } = useLang();
+  const { isEn, syncLang, t } = useLang();
   const [screen, setScreen] = useState<Screen>({ kind: "loading" });
   const [posToken, setPosToken] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+
+  const boot = useCallback(async () => {
+    setRetrying(true);
+    try {
+      const business = await api<PosBusiness>(`/pos/business/${pairingToken}`);
+      syncLang(business.language_preference);
+      const en = normalizeLang(business.language_preference) === "en";
+      document.title = en ? `${business.business_name} POS` : `Kasir ${business.business_name}`;
+      setScreen({ kind: "pick-staff", business });
+    } catch (e: unknown) {
+      const isUnpaired = e instanceof ApiError && (e.status === 401 || e.status === 404);
+      setScreen({
+        kind: "error",
+        unpaired: isUnpaired,
+        message:
+          e instanceof ApiError
+            ? e.detail
+            : getActiveLang() === "en"
+              ? "Check the till's Wi-Fi connection and tap Try again."
+              : "Periksa koneksi Wi-Fi kasir, lalu ketuk Coba lagi.",
+      });
+    } finally {
+      setRetrying(false);
+    }
+  }, [pairingToken, syncLang]);
 
   useEffect(() => {
     // Persist the pairing so this kiosk always boots into this business.
     localStorage.setItem(POS_PAIRING_KEY, pairingToken);
-    api<PosBusiness>(`/pos/business/${pairingToken}`)
-      .then((business) => {
-        syncLang(business.language_preference);
-        const en = normalizeLang(business.language_preference) === "en";
-        document.title = en ? `${business.business_name} POS` : `Kasir ${business.business_name}`;
-        setScreen({ kind: "pick-staff", business });
-      })
-      .catch((e: unknown) =>
-        setScreen({
-          kind: "error",
-          message:
-            e instanceof ApiError
-              ? e.detail
-              : getActiveLang() === "en"
-                ? "Could not connect to the server."
-                : "Tidak bisa terhubung ke server.",
-        })
-      );
-  }, [pairingToken, syncLang]);
+    void boot();
+  }, [pairingToken, boot]);
 
   const tryPin = useCallback(
     async (staff: StaffLite, business: PosBusiness, pin: string) => {
@@ -60,7 +71,7 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
         if (e instanceof ApiError && e.status === 401 && /^(Perangkat ini|This device)/i.test(e.detail)) {
           // Re-paired while this kiosk was open (M15-T8): no PIN will work here
           // again, so stop shaking the pad and say so.
-          setScreen({ kind: "error", message: e.detail });
+          setScreen({ kind: "error", unpaired: true, message: e.detail });
           return;
         }
         // A cooldown (M15-T12) is not a wrong PIN, and the difference matters:
@@ -81,7 +92,14 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
   if (screen.kind === "loading") {
     return (
       <Center>
-        <p className="ink-soft animate-pulse text-lg">{t("Menyiapkan kasir…", "Preparing POS…")}</p>
+        <div className="flex flex-col items-center px-6 text-center">
+          <BrandMark size="sm" showWordmark={!isEn} name={isEn ? "Cafe Hub POS" : "Poernama"} className="mb-6 !w-[144px]" />
+          <div className="glass-card flex min-w-[18rem] flex-col items-center px-8 py-7" role="status" aria-busy="true">
+            <MoonSpinner className="h-6 w-6 text-[color:var(--ink)]" />
+            <p className="mt-3.5 text-base font-semibold tracking-[-0.01em]">{t("Menyiapkan kasir…", "Preparing POS…")}</p>
+            <p className="ink-soft mt-1 text-sm">{t("Memuat daftar staf dan menu toko.", "Loading staff list and shop menu.")}</p>
+          </div>
+        </div>
       </Center>
     );
   }
@@ -89,23 +107,53 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
   if (screen.kind === "error") {
     return (
       <Center>
-        <div className="glass-card mx-6 max-w-md px-8 py-10 text-center">
-          <span className="surface-inset ink-faint mx-auto flex h-12 w-12 items-center justify-center rounded-2xl" style={{ boxShadow: "inset 0 0 0 1px var(--hairline)" }}>
-            <IconPlugOff className="h-6 w-6" />
-          </span>
-          <h1 className="mt-4 text-xl font-semibold tracking-[-0.015em]">{t("Kasir belum terhubung", "POS not connected")}</h1>
-          <p className="ink-soft mt-2">{screen.message}</p>
-          {/* kasir-3: a tablet set up for a café that has since been re-paired or
-              rebuilt must not be stuck here: it can try again, or be set up anew. */}
-          <div className="mt-6 flex flex-col gap-2">
-            <button onClick={() => window.location.reload()} className="btn-quiet w-full py-3">
-              {t("Coba lagi", "Try again")}
-            </button>
-            {onReset && (
-              <button onClick={onReset} className="btn-accent w-full py-3">
-                {t("Siapkan ulang kasir di perangkat ini", "Re-pair POS on this device")}
+        <div className="mx-6 w-full max-w-md">
+          <div className="mb-6 flex justify-center">
+            <BrandMark size="sm" showWordmark={!isEn} name={isEn ? "Cafe Hub POS" : "Poernama"} className="!w-[144px]" />
+          </div>
+          <div className="glass-card px-8 py-9 text-center" role="alert">
+            <span
+              className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl"
+              style={{ background: "var(--bad-bg)", color: "var(--bad)" }}
+              aria-hidden
+            >
+              <IconPlugOff className="h-6 w-6" />
+            </span>
+            <h1 className="mt-4 text-xl font-semibold tracking-[-0.015em]">
+              {screen.unpaired
+                ? t("Tautan kasir tidak berlaku", "POS link unavailable")
+                : t("Kasir belum terhubung", "POS not connected")}
+            </h1>
+            <p className="ink-soft mx-auto mt-2 max-w-xs text-[15px] leading-relaxed">{screen.message}</p>
+            {/* kasir-3: keep the safe retry action primary so a hurried cashier
+                never accidentally unpairs the tablet during a brief Wi-Fi drop. */}
+            <div className="mt-6 flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={() => void boot()}
+                disabled={retrying}
+                className={`${screen.unpaired ? "btn-quiet" : "btn-accent"} min-h-[3.25rem] w-full py-3`}
+              >
+                {retrying ? (
+                  <>
+                    <MoonSpinner /> {t("Menghubungkan…", "Reconnecting…")}
+                  </>
+                ) : (
+                  <>
+                    <IconRefresh className="h-4 w-4" /> {t("Coba lagi", "Try again")}
+                  </>
+                )}
               </button>
-            )}
+              {onReset && (
+                <button
+                  type="button"
+                  onClick={onReset}
+                  className={`${screen.unpaired ? "btn-accent" : "btn-quiet"} min-h-[3rem] w-full py-3 text-sm`}
+                >
+                  {t("Siapkan ulang kasir di perangkat ini", "Re-pair POS on this device")}
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </Center>
@@ -165,7 +213,8 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
             // the WiFi for something the WiFi cannot fix.
             setScreen({
               kind: "error",
-              message: e instanceof ApiError ? e.detail : t("Koneksi terputus.", "Connection lost."),
+              unpaired: e instanceof ApiError && (e.status === 401 || e.status === 404),
+              message: e instanceof ApiError ? e.detail : t("Koneksi terputus. Periksa Wi-Fi lalu coba lagi.", "Connection lost. Check Wi-Fi and try again."),
             })
           );
       }}
