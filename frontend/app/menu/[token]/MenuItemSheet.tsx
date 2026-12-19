@@ -138,8 +138,16 @@ export function MenuItemSheet({
           </button>
         </div>
 
-        <div className="min-w-0 flex-1 text-right">
-          {showBreakdown ? (
+        <div className="min-w-0 flex-1 text-right" role="status" aria-live="polite">
+          {/* What still blocks the add sits beside the stepper, in the thumb's path. */}
+          {maxQty > 0 && explain ? (
+            <p
+              className={`text-[13px] font-medium leading-snug ${tried ? "text-[color:var(--bad)]" : ""}`}
+              style={tried ? undefined : { color: "var(--warn)" }}
+            >
+              {explain}
+            </p>
+          ) : showBreakdown ? (
             <p className="ink-soft text-[13px] leading-snug">
               <span className="tabular-nums">
                 {variant || !sized ? formatRupiah(base) : formatRupiah(minPrice)}
@@ -150,13 +158,7 @@ export function MenuItemSheet({
               })}
               {cappedQty > 1 ? <span className="tabular-nums">{` · ×${cappedQty}`}</span> : ""}
             </p>
-          ) : (
-            <p className="ink-faint text-[13px]">
-              {sized && !variant
-                ? t("Harga mulai dari", "Starting price")
-                : t("Subtotal item", "Item subtotal")}
-            </p>
-          )}
+          ) : null}
         </div>
       </div>
 
@@ -194,14 +196,9 @@ export function MenuItemSheet({
         </button>
       </div>
 
-      {(maxQty <= 0 || explain) && (
-        <p
-          className="mt-2 text-center text-[13px] font-medium"
-          style={{ color: maxQty <= 0 ? "var(--bad)" : "var(--warn)" }}
-          role="status"
-          aria-live="polite"
-        >
-          {maxQty <= 0 ? t("Stok habis", "Out of stock") : explain}
+      {maxQty <= 0 && (
+        <p className="mt-2 text-center text-[13px] font-medium" style={{ color: "var(--bad)" }} role="status">
+          {t("Stok habis", "Out of stock")}
         </p>
       )}
     </>
