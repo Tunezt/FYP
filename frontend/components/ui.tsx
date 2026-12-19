@@ -12,7 +12,9 @@ import {
   IconChart,
   IconCheck,
   IconClock,
+  IconPlugOff,
   IconReceipt,
+  IconRefresh,
   IconTag,
   IconWallet,
   IconChevronDown,
@@ -320,30 +322,72 @@ export function EmptyState({
   title,
   children,
   action,
+  tone = "default",
 }: {
   icon: React.ReactNode;
   title: string;
   children?: React.ReactNode;
   action?: React.ReactNode;
+  tone?: "default" | "good";
 }) {
   return (
-    <div className="flex flex-col items-center px-6 py-10 text-center">
+    <div className="flex flex-col items-center px-6 py-10 text-center sm:py-12">
       <span
-        className="surface-inset ink-faint flex h-11 w-11 items-center justify-center rounded-2xl"
-        style={{ boxShadow: "inset 0 0 0 1px var(--hairline)" }}
+        className="flex h-12 w-12 items-center justify-center rounded-2xl"
+        style={
+          tone === "good"
+            ? { background: "var(--good-bg)", color: "var(--good)" }
+            : { background: "var(--surface-inset)", color: "var(--ink-soft)", boxShadow: "inset 0 0 0 1px var(--hairline)" }
+        }
         aria-hidden
       >
         {icon}
       </span>
-      <p className="mt-3 text-[15px] font-semibold">{title}</p>
-      {children && <p className="ink-soft mt-1 max-w-sm text-sm leading-relaxed">{children}</p>}
-      {action && <div className="mt-4">{action}</div>}
+      <p className="mt-3.5 text-[16px] font-semibold tracking-[-0.01em]">{title}</p>
+      {children && <p className="ink-soft mt-1.5 max-w-md text-sm leading-relaxed">{children}</p>}
+      {action && <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">{action}</div>}
     </div>
   );
 }
 
 export function Skeleton({ className = "" }: { className?: string }) {
-  return <div className={`skeleton ${className}`} />;
+  return <div className={`skeleton ${className}`} aria-hidden />;
+}
+
+/** Structured list skeleton matching DayGroup / item-row proportions so content
+ * arrives with zero layout jump. */
+export function ListSkeleton({
+  rows = 5,
+  withHeader = false,
+  className = "",
+}: {
+  rows?: number;
+  withHeader?: boolean;
+  className?: string;
+}) {
+  const widths = ["w-36", "w-44", "w-32", "w-40", "w-28", "w-36"];
+  return (
+    <div className={`group-card ${className}`} aria-busy="true">
+      {withHeader && (
+        <div className="day-header">
+          <Skeleton className="h-4 w-28 rounded-lg" />
+          <Skeleton className="ml-auto h-3.5 w-24 rounded-lg" />
+        </div>
+      )}
+      <ul className={withHeader ? "group-body" : ""}>
+        {Array.from({ length: rows }).map((_, i) => (
+          <li key={i} className="list-row px-4 md:px-5">
+            <Skeleton className="h-10 w-10 shrink-0 rounded-xl" />
+            <div className="min-w-0 flex-1 space-y-2">
+              <Skeleton className={`h-3.5 max-w-full rounded-lg ${widths[i % widths.length]}`} />
+              <Skeleton className="h-3 w-24 rounded-lg" />
+            </div>
+            <Skeleton className="h-6 w-16 shrink-0 rounded-full" />
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 /** Shown when a data fetch fails — distinct from the loading skeleton so a dead
@@ -359,21 +403,29 @@ export function ErrorState({
 }) {
   const { t } = useLang();
   return (
-    <EmptyState
-      icon={<IconAlert className="h-5 w-5" />}
-      title={title ?? t("Gagal memuat data", "Failed to load data")}
-      action={
-        <button onClick={onRetry} className="btn-quiet px-4 py-2 text-sm">
-          {t("Coba lagi", "Try again")}
-        </button>
-      }
-    >
-      {children ??
-        t(
-          "Sambungan ke server sedang bermasalah. Coba lagi sebentar ya.",
-          "Having trouble reaching the server. Please try again in a moment."
-        )}
-    </EmptyState>
+    <div className="flex flex-col items-center px-6 py-10 text-center sm:py-12" role="alert">
+      <span
+        className="flex h-12 w-12 items-center justify-center rounded-2xl"
+        style={{ background: "var(--bad-bg)", color: "var(--bad)" }}
+        aria-hidden
+      >
+        <IconPlugOff className="h-6 w-6" />
+      </span>
+      <p className="mt-3.5 text-[16px] font-semibold tracking-[-0.01em]">
+        {title ?? t("Gagal memuat data", "Failed to load data")}
+      </p>
+      <p className="ink-soft mt-1.5 max-w-md text-sm leading-relaxed">
+        {children ??
+          t(
+            "Data usahamu tetap aman. Sambungan ke server sedang bermasalah — periksa koneksi lalu coba lagi.",
+            "Your business data is safe. Having trouble reaching the server — check your connection and try again."
+          )}
+      </p>
+      <button type="button" onClick={onRetry} className="btn-accent mt-5 px-5 py-2.5 text-sm">
+        <IconRefresh className="h-4 w-4" />
+        {t("Coba lagi", "Try again")}
+      </button>
+    </div>
   );
 }
 

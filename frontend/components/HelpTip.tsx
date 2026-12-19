@@ -13,10 +13,15 @@ export function HelpTip({ title, children }: { title: string; children: React.Re
         <button
           type="button"
           aria-label={isEn ? `What is ${title}?` : `Apa itu ${title}?`}
-          className="ink-faint inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold normal-case leading-none tracking-normal transition-colors hover:text-[color:var(--accent)] data-[state=open]:text-[color:var(--accent)]"
-          style={{ boxShadow: "inset 0 0 0 1.25px currentColor" }}
+          className="ink-faint -m-1.5 inline-flex shrink-0 items-center justify-center rounded-full p-1.5 transition-colors hover:text-[color:var(--accent)] data-[state=open]:text-[color:var(--accent)]"
         >
-          ?
+          <span
+            className="inline-flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-semibold normal-case leading-none tracking-normal"
+            style={{ boxShadow: "inset 0 0 0 1.25px currentColor" }}
+            aria-hidden
+          >
+            ?
+          </span>
         </button>
       </Popover.Trigger>
       <Popover.Portal>
@@ -25,9 +30,10 @@ export function HelpTip({ title, children }: { title: string; children: React.Re
           align="start"
           sideOffset={8}
           collisionPadding={16}
-          className="z-[60] max-w-[18rem] animate-scale-in rounded-2xl bg-[color:var(--surface-float)] px-4 py-3 shadow-pop"
+          className="z-[60] max-w-[18.5rem] animate-scale-in rounded-2xl bg-[color:var(--surface-float)] px-4 py-3 shadow-pop backdrop-blur-xl"
+          style={{ boxShadow: "var(--shadow-float)" }}
         >
-          <p className="text-sm font-semibold normal-case tracking-normal">{title}</p>
+          <p className="text-sm font-semibold normal-case tracking-normal text-[color:var(--ink)]">{title}</p>
           <p className="ink-soft mt-1 text-[13px] font-normal normal-case leading-relaxed tracking-normal">
             {children}
           </p>

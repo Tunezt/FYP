@@ -142,8 +142,22 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                   <Monogram className="wordmark-lit travel-sign w-[30px] xl:hidden" />
                 )}
               </>
+            ) : business.loading ? (
+              <>
+                <span className="hidden h-7 w-32 animate-pulse rounded-xl bg-white/10 xl:inline-block" aria-hidden />
+                <span className="inline-block h-7 w-7 animate-pulse rounded-lg bg-white/10 xl:hidden" aria-hidden />
+              </>
             ) : (
-              <span className="inline-block h-7 w-28" aria-hidden />
+              <>
+                <BrandMark
+                  size="sm"
+                  lit
+                  showWordmark={!isEn}
+                  name={isEn ? "Cafe Hub" : "Poernama"}
+                  className="travel-sign hidden xl:block"
+                />
+                <Monogram className="wordmark-lit travel-sign w-[30px] xl:hidden" />
+              </>
             )}
           </Link>
 
@@ -164,19 +178,43 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </div>
 
           <div className="shell-well mt-auto flex items-center gap-2.5 rounded-[1.25rem] py-2.5 pl-2.5 pr-1.5 max-xl:flex-col max-xl:gap-1 max-xl:px-0 max-xl:py-2">
-            <span
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold"
-              style={{ background: "var(--shell-ink)", color: "var(--shell-bg)" }}
-              title={owner?.name ?? t("Pemilik", "Owner")}
-            >
-              {owner ? initials(owner.name) : "…"}
-            </span>
-            <span className="min-w-0 flex-1 max-xl:hidden">
-              <span className="block truncate text-sm font-semibold leading-tight">
-                {owner?.name ?? t("Pemilik", "Owner")}
-              </span>
-              <span className="ink-faint block text-xs">{t("Pemilik", "Owner")}</span>
-            </span>
+            {owner ? (
+              <>
+                <span
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold"
+                  style={{ background: "var(--shell-ink)", color: "var(--shell-bg)" }}
+                  title={owner.name}
+                >
+                  {initials(owner.name)}
+                </span>
+                <span className="min-w-0 flex-1 max-xl:hidden">
+                  <span className="block truncate text-sm font-semibold leading-tight">{owner.name}</span>
+                  <span className="ink-faint block text-xs">{t("Pemilik", "Owner")}</span>
+                </span>
+              </>
+            ) : staff.loading ? (
+              <>
+                <span className="h-9 w-9 shrink-0 animate-pulse rounded-full bg-white/15" aria-hidden />
+                <span className="min-w-0 flex-1 space-y-1.5 max-xl:hidden" aria-hidden>
+                  <span className="block h-3.5 w-20 animate-pulse rounded bg-white/15" />
+                  <span className="block h-2.5 w-12 animate-pulse rounded bg-white/10" />
+                </span>
+              </>
+            ) : (
+              <>
+                <span
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/10 text-[color:var(--shell-ink)]"
+                  title={t("Akun pemilik", "Owner account")}
+                >
+                  <IconUsers className="h-4 w-4" />
+                </span>
+                <span className="min-w-0 flex-1 max-xl:hidden">
+                  <span className="block truncate text-sm font-medium leading-tight">
+                    {t("Akun pemilik", "Owner account")}
+                  </span>
+                </span>
+              </>
+            )}
             <ThemeToggle />
             <button
               onClick={logout}
@@ -204,8 +242,15 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 showWordmark={business.data?.receipt_logo}
                 className={isCustomBiz ? "travel-sign" : "travel-sign !w-[124px]"}
               />
+            ) : business.loading ? (
+              <span className="skeleton inline-block h-6 w-28 rounded-lg" aria-hidden />
             ) : (
-              <span className="inline-block h-6 w-24" aria-hidden />
+              <BrandMark
+                size="sm"
+                showWordmark={!isEn}
+                name={isEn ? "Cafe Hub" : "Poernama"}
+                className={isEn ? "travel-sign" : "travel-sign !w-[124px]"}
+              />
             )}
           </Link>
           <ThemeToggle className="h-10 w-10" />
@@ -297,18 +342,39 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </ul>
 
         <div className="surface-inset mt-4 flex items-center gap-3 rounded-3xl py-2.5 pl-3 pr-2" style={{ boxShadow: "inset 0 0 0 1px var(--hairline)" }}>
-          <span
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-[color:var(--on-accent)]"
-            style={{ background: "var(--accent-fill)" }}
-          >
-            {owner ? initials(owner.name) : "…"}
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-[15px] font-semibold leading-tight">
-              {owner?.name ?? t("Pemilik", "Owner")}
-            </span>
-            <span className="ink-faint block text-xs">{t("Pemilik", "Owner")}</span>
-          </span>
+          {owner ? (
+            <>
+              <span
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-[color:var(--on-accent)]"
+                style={{ background: "var(--accent-fill)" }}
+              >
+                {initials(owner.name)}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[15px] font-semibold leading-tight">{owner.name}</span>
+                <span className="ink-faint block text-xs">{t("Pemilik", "Owner")}</span>
+              </span>
+            </>
+          ) : staff.loading ? (
+            <>
+              <span className="skeleton h-9 w-9 shrink-0 rounded-full" aria-hidden />
+              <span className="min-w-0 flex-1 space-y-1.5" aria-hidden>
+                <span className="skeleton block h-3.5 w-24 rounded" />
+                <span className="skeleton block h-2.5 w-14 rounded" />
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="icon-seat h-9 w-9">
+                <IconUsers className="h-4 w-4" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[15px] font-medium leading-tight">
+                  {t("Akun pemilik", "Owner account")}
+                </span>
+              </span>
+            </>
+          )}
           <ThemeToggle />
           <button
             onClick={logout}

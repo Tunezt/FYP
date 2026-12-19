@@ -25,7 +25,7 @@ export function OnboardingTour({ enabled }: { enabled: boolean }) {
       progressText: "{{current}} / {{total}}",
       nextBtnText: isEn ? "Next" : "Lanjut",
       prevBtnText: isEn ? "Back" : "Kembali",
-      doneBtnText: isEn ? "Done ✓" : "Selesai ✓",
+      doneBtnText: isEn ? "Done" : "Selesai",
       overlayOpacity: 0.55,
       stagePadding: 8,
       stageRadius: 24,
@@ -95,7 +95,7 @@ export function OnboardingTour({ enabled }: { enabled: boolean }) {
               popover: {
                 title: "Menu lainnya",
                 description:
-                  "Riwayat penjualan, stok, keuangan, dan pengaturan staf/kasir ada di sini. Tapi ingat: sehari-hari cukup dari WhatsApp 😉",
+                  "Riwayat penjualan, stok, keuangan, dan pengaturan staf/kasir ada di sini. Sehari-hari, tanya dan catat langsung lewat WhatsApp juga bisa.",
               },
             },
           ],
