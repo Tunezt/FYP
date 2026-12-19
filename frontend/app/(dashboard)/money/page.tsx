@@ -170,8 +170,16 @@ export default function MoneyPage() {
                 const expPct = Math.min(100, Math.round((current.expenses / total) * 100));
                 const loss = current.net < 0;
                 return (
-                  <div className="mb-3" aria-hidden>
-                    <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+                  <div className="mb-3">
+                    <p className="ink-soft mb-2 text-[13px]">
+                      {loss
+                        ? t("Pengeluaran melebihi pemasukan", "Expenses exceed revenue")
+                        : t(
+                            `Pengeluaran makan ${current.revenue > 0 ? Math.round((current.expenses / current.revenue) * 100) : 0}% dari pemasukan`,
+                            `Expenses take ${current.revenue > 0 ? Math.round((current.expenses / current.revenue) * 100) : 0}% of revenue`
+                          )}
+                    </p>
+                    <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-white/15" aria-hidden>
                       {loss ? (
                         <span className="h-full w-full rounded-full" style={{ background: "var(--bad)" }} />
                       ) : (
@@ -408,6 +416,14 @@ export default function MoneyPage() {
                           </div>
                         ))}
                       </div>
+                    </div>
+                  )}
+                  {/* Same slot as a note, so equal-height cards never show a blank band. */}
+                  {!hasFooter && (
+                    <div className="mt-auto pt-3">
+                      <p className="ink-soft rounded-xl border border-dashed border-[color:var(--hairline)] px-3 py-2 text-xs">
+                        {open ? t("Shift masih berjalan", "Shift still open") : t("Tanpa catatan kasir", "No cashier note")}
+                      </p>
                     </div>
                   )}
                 </Glass>
