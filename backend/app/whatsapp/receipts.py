@@ -149,10 +149,21 @@ def receipt_text(view, web_url: str | None, lang: str = "id") -> str:
             qty_d = Decimal(line.quantity)
             qty = _qty(qty_d, lang=lang)
             name = f"{line.name} · {line.size}" if line.size else line.name
-            out.append(f"{qty}× {name} — {_rp(line.line_total, lang=lang)}")
             unit_price = getattr(line, "unit_price", None)
+            line_total = Decimal(line.line_total)
+            # unit_price is all-in (modifiers included); a gap to line_total is the
+            # line's own discount. Show the gross so the lines add up to Subtotal,
+            # which is gross too; the discount sits under the line and in Diskon.
+            gross = (Decimal(unit_price) * qty_d).quantize(Decimal("0.01")) if unit_price is not None else line_total
+            line_discount = gross - line_total if gross > line_total else Decimal(0)
+            out.append(f"{qty}× {name} — {_rp(gross if line_discount else line_total, lang=lang)}")
+            sub = []
             if unit_price is not None and qty_d != 1:
-                out.append(f"   _{qty} × {_rp(unit_price, lang=lang)}_")
+                sub.append(f"{qty} × {_rp(unit_price, lang=lang)}")
+            if line_discount:
+                sub.append(f"{'discount' if en else 'diskon'} -{_rp(line_discount, lang=lang)}")
+            if sub:
+                out.append(f"   _{' · '.join(sub)}_")
             for m in line.modifiers:
                 delta = Decimal(m.price_delta)
                 out.append(f"   + {m.name}" + (f" (+{_rp(delta, lang=lang)})" if delta else ""))
