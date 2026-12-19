@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useMinWidth, useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { formatQty, formatRupiah } from "@/lib/format";
@@ -70,18 +70,27 @@ function riskPill(item: InventoryItem, lang: Lang): { text: string; cls: string 
   return { text: en ? "in stock" : "aman", cls: "pill-good" };
 }
 
-function stockMeter(item: InventoryItem): { pct: number; color: string } | null {
+function stockMeter(item: InventoryItem, includeSafe = false): { pct: number; color: string } | null {
   if (item.made_to_order) return null;
   const stock = Number(item.current_stock);
   const threshold = Number(item.reorder_threshold);
   if (stock <= 0) return { pct: 4, color: "var(--bad)" };
-  const urgent = item.days_remaining !== null && item.days_remaining <= 1.5;
-  const color = urgent ? "var(--bad)" : "var(--warn)";
-  if (item.below_reorder_threshold && threshold > 0) {
-    return { pct: Math.max(8, Math.min(100, Math.round((stock / threshold) * 100))), color };
+  if (isAtRisk(item)) {
+    const urgent = item.days_remaining !== null && item.days_remaining <= 1.5;
+    const color = urgent ? "var(--bad)" : "var(--warn)";
+    if (item.below_reorder_threshold && threshold > 0) {
+      return { pct: Math.max(8, Math.min(100, Math.round((stock / threshold) * 100))), color };
+    }
+    if (item.days_remaining !== null) {
+      return { pct: Math.max(8, Math.min(100, Math.round((item.days_remaining / 7) * 100))), color };
+    }
+    return { pct: 25, color };
   }
-  if (runsOutBeforeDelivery(item) && item.days_remaining !== null) {
-    return { pct: Math.max(8, Math.min(100, Math.round((item.days_remaining / 7) * 100))), color };
+  if (includeSafe && threshold > 0) {
+    return {
+      pct: Math.max(28, Math.min(100, Math.round((stock / (threshold * 2.5)) * 100))),
+      color: "var(--good)",
+    };
   }
   return null;
 }
@@ -93,8 +102,10 @@ export default function InventoryPage() {
   const [editing, setEditing] = useState<InventoryItem | null>(null);
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
+  const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<"all" | "menu" | "ingredient" | "risky">("all");
 
@@ -129,6 +140,7 @@ export default function InventoryPage() {
 
   function openAdd() {
     setDraft(EMPTY_DRAFT);
+    setSubmitted(false);
     setError(null);
     setAdding(true);
   }
@@ -144,11 +156,17 @@ export default function InventoryPage() {
       prep_station: item.prep_station ?? null,
       menu_category: item.menu_category ?? "",
     });
+    setSubmitted(false);
     setError(null);
     setEditing(item);
   }
 
   async function save() {
+    if (itemMissing) {
+      setSubmitted(true);
+      if (!draft.name.trim()) nameRef.current?.focus();
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -168,6 +186,7 @@ export default function InventoryPage() {
       } else {
         await mutate("/api/items", body);
       }
+      setSubmitted(false);
       setAdding(false);
       setEditing(null);
       items.reload();
@@ -365,7 +384,7 @@ export default function InventoryPage() {
                     </h2>
                     <span className="pill-quiet tabular-nums">{filteredSafe.length}</span>
                   </div>
-                  <ItemRows items={filteredSafe} onEdit={openEdit} splitMin={6} />
+                  <ItemRows items={filteredSafe} onEdit={openEdit} splitMin={6} showMeter />
                 </section>
               )}
             </div>
@@ -376,18 +395,45 @@ export default function InventoryPage() {
       <Sheet
         open={sheetOpen}
         onClose={() => {
+          setSubmitted(false);
           setAdding(false);
           setEditing(null);
         }}
         title={editing ? t(`Ubah ${editing.name}`, `Edit ${editing.name}`) : t("Barang baru", "New item")}
+        footer={
+          <div>
+            {editing && Number(draft.sell_price) > 0 && (
+              <p className="ink-faint mb-2 text-center text-xs">
+                {t(
+                  "Setelah disimpan, perubahan langsung tampil di kasir dan menu QR.",
+                  "Once saved, changes appear on your POS and QR menu right away."
+                )}
+              </p>
+            )}
+            <button
+              onClick={save}
+              disabled={busy}
+              aria-disabled={busy || !!itemMissing || undefined}
+              className="btn-accent w-full py-3.5"
+            >
+              {busy ? t("Menyimpan…", "Saving…") : t("Simpan", "Save")}
+            </button>
+            <FormHint
+              missing={itemMissing}
+              className={submitted && itemMissing ? "!text-[color:var(--bad)] font-medium" : ""}
+            />
+          </div>
+        }
       >
         <div className="space-y-3">
           <Field label={t("Nama barang", "Item name")}>
             <input
+              ref={nameRef}
               className="field"
               value={draft.name}
               onChange={(e) => setDraft({ ...draft, name: e.target.value })}
               placeholder={t("cth. Biji Arabica", "e.g. Arabica Beans")}
+              aria-invalid={submitted && !draft.name.trim() ? true : undefined}
               required
               autoFocus={!editing}
             />
@@ -405,7 +451,7 @@ export default function InventoryPage() {
                     const next = Math.max(0, (Number(draft.current_stock) || 0) - 1);
                     setDraft({ ...draft, current_stock: String(Math.round(next * 1000) / 1000) });
                   }}
-                  className="btn-quiet h-[46px] w-10 shrink-0 !rounded-2xl !px-0 text-base font-semibold"
+                  className="btn-quiet h-[46px] w-11 shrink-0 !rounded-2xl !px-0 text-base font-semibold"
                 >
                   −
                 </button>
@@ -416,6 +462,7 @@ export default function InventoryPage() {
                   min="0"
                   step="any"
                   placeholder="0"
+                  aria-invalid={submitted && Number(draft.current_stock) < 0 ? true : undefined}
                   value={draft.current_stock}
                   onChange={(e) => setDraft({ ...draft, current_stock: e.target.value })}
                 />
@@ -426,7 +473,7 @@ export default function InventoryPage() {
                     const next = (Number(draft.current_stock) || 0) + 1;
                     setDraft({ ...draft, current_stock: String(Math.round(next * 1000) / 1000) });
                   }}
-                  className="btn-quiet h-[46px] w-10 shrink-0 !rounded-2xl !px-0 text-base font-semibold"
+                  className="btn-quiet h-[46px] w-11 shrink-0 !rounded-2xl !px-0 text-base font-semibold"
                 >
                   +
                 </button>
@@ -464,6 +511,7 @@ export default function InventoryPage() {
               min="0"
               step="any"
               placeholder="0"
+              aria-invalid={submitted && Number(draft.reorder_threshold) < 0 ? true : undefined}
               value={draft.reorder_threshold}
               onChange={(e) => setDraft({ ...draft, reorder_threshold: e.target.value })}
             />
@@ -483,7 +531,7 @@ export default function InventoryPage() {
                     type="button"
                     onClick={() => setDraft({ ...draft, prep_station: st })}
                     aria-pressed={draft.prep_station === st}
-                    className="segmented-item min-h-[2.5rem] whitespace-nowrap px-2 text-[13px]"
+                    className="segmented-item whitespace-nowrap px-2 text-[13px]"
                   >
                     {prepStationLabel(st, lang)}
                   </button>
@@ -514,7 +562,7 @@ export default function InventoryPage() {
                     type="button"
                     onClick={() => setDraft({ ...draft, menu_category: draft.menu_category === c ? "" : c })}
                     aria-pressed={draft.menu_category.trim().toLocaleLowerCase(locale) === c.toLocaleLowerCase(locale)}
-                    className="choice-chip min-h-[2.5rem]"
+                    className="choice-chip"
                   >
                     {c}
                   </button>
@@ -540,22 +588,6 @@ export default function InventoryPage() {
               {error}
             </p>
           )}
-          {editing && Number(draft.sell_price) > 0 && (
-            <p className="ink-faint pt-1 text-center text-xs">
-              {t(
-                "Setelah disimpan, perubahan langsung tampil di kasir dan menu QR.",
-                "Once saved, changes appear on your POS and QR menu right away."
-              )}
-            </p>
-          )}
-          <button
-            onClick={save}
-            disabled={busy || !!itemMissing}
-            className="btn-accent w-full py-3.5"
-          >
-            {busy ? t("Menyimpan…", "Saving…") : t("Simpan", "Save")}
-          </button>
-          <FormHint missing={itemMissing} />
         </div>
       </Sheet>
     </div>
@@ -593,7 +625,7 @@ function ItemRows({
     <ul className={`group-card group-body ${stretch ? "flex h-full flex-col" : ""}`}>
       {items.map((item) => {
         const pill = riskPill(item, lang);
-        const meter = showMeter ? stockMeter(item) : null;
+        const meter = showMeter ? stockMeter(item, true) : null;
         return (
           <li key={item.id} className={stretch ? "flex flex-1" : undefined}>
             <button
@@ -609,7 +641,16 @@ function ItemRows({
                     <>
                       <span className="ink-soft font-medium">{formatRupiah(item.sell_price, lang)}</span>
                       {item.menu_category ? ` · ${item.menu_category}` : ""}
-                      {` · ${item.prep_station ? prepStationLabel(item.prep_station, lang) : t("tujuan belum diatur", "station not set")}`}
+                      <span className="hidden sm:inline">
+                        {` · ${item.prep_station ? prepStationLabel(item.prep_station, lang) : t("tujuan belum diatur", "station not set")}`}
+                      </span>
+                    </>
+                  ) : Number(item.cost_price) > 0 ? (
+                    <>
+                      <span className="ink-soft font-medium">
+                        {formatRupiah(item.cost_price, lang)}/{item.unit}
+                      </span>
+                      {` · ${t("bahan baku", "ingredient")}`}
                     </>
                   ) : (
                     t("bahan baku", "ingredient")
