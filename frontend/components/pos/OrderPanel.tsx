@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import { IconClose, IconLock, IconNote, IconTag } from "@/components/icons";
 import { formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
-import { Figure } from "@/components/motion";
 import { serviceHint, serviceLabel, taxLineLabel } from "@/lib/pos";
 import { FormHint } from "@/components/FormHint";
 
@@ -272,17 +271,21 @@ export function OrderPanel({
         )}
         <div className={`flex gap-2 ${onOrderType ? "mt-2" : ""}`}>
           {bill && (
-            <input
-              ref={tableRef}
-              value={tableLabel}
-              onChange={(e) => onTableLabel(e.target.value.slice(0, 20))}
-              className="field min-h-[2.75rem] w-28 rounded-xl px-3 py-2 text-sm font-semibold"
-              placeholder={t("No. meja", "Table no.")}
-              aria-label={t("Nomor meja", "Table number")}
-              aria-required="true"
-              aria-invalid={showTableError || undefined}
-              data-invalid={showTableError || undefined}
-            />
+            <label className="relative flex w-28 shrink-0 items-center">
+              <span className={`pointer-events-none absolute left-3 text-[13px] font-medium ${showTableError ? "text-[color:var(--bad)]" : "ink-soft"}`}>
+                {t("Meja", "Table")}
+              </span>
+              <input
+                ref={tableRef}
+                value={tableLabel}
+                onChange={(e) => onTableLabel(e.target.value.slice(0, 20))}
+                className="field min-h-[2.75rem] rounded-xl py-2 pl-14 pr-2 text-sm font-semibold"
+                aria-label={t("Nomor meja", "Table number")}
+                aria-required="true"
+                aria-invalid={showTableError || undefined}
+                data-invalid={showTableError || undefined}
+              />
+            </label>
           )}
           {ojol && (
             <input
@@ -370,7 +373,7 @@ export function OrderPanel({
                         <button
                           type="button"
                           onClick={() => onEdit(l.uid)}
-                          className="min-w-0 flex-1 rounded-lg text-left"
+                          className="flex min-h-11 min-w-0 flex-1 flex-col items-start rounded-lg text-left"
                           aria-label={t(`Ubah ${l.title}`, `Edit ${l.title}`)}
                         >
                           <p className="text-[15px] font-semibold leading-snug">
@@ -469,7 +472,7 @@ export function OrderPanel({
         <div className={`flex items-baseline justify-between gap-3 ${!empty && parts.length > 0 ? "hairline-t pt-2" : ""}`}>
           <span className="text-[14.5px] font-semibold">{bill && !empty ? t("Total tagihan", "Total bill") : "Total"}</span>
           <span className={`text-[28px] font-semibold leading-none tabular-nums tracking-[-0.025em] transition-opacity ${quoting ? "opacity-60" : ""}`}>
-            <Figure value={total} quick />
+            {formatRupiah(total)}
           </span>
         </div>
         {error && (
