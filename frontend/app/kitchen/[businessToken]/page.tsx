@@ -38,10 +38,31 @@ export default function KitchenPage() {
   const [staff, setStaff] = useState<StaffLite | null>(null);
   const [pin, setPin] = useState("");
   const [shake, setShake] = useState(false);
-  // Why the last try failed when it was not simply the wrong PIN (a cooldown).
   const [loginNotice, setLoginNotice] = useState<string | undefined>(undefined);
+  const loginNoticeSticky = useRef(false);
+  const loginNoticeTimer = useRef<number | undefined>(undefined);
+  const shakeTimer = useRef<number | undefined>(undefined);
+  const loginInFlight = useRef(false);
   const [token, setToken] = useState<string | null>(null);
   const [staffName, setStaffName] = useState("");
+
+  function clearLoginNotice() {
+    window.clearTimeout(loginNoticeTimer.current);
+    loginNoticeSticky.current = false;
+    setLoginNotice(undefined);
+  }
+
+  function showLoginNotice(message: string, autoClearMs?: number) {
+    window.clearTimeout(loginNoticeTimer.current);
+    loginNoticeSticky.current = !autoClearMs;
+    setLoginNotice(message);
+    if (autoClearMs) {
+      loginNoticeTimer.current = window.setTimeout(() => {
+        loginNoticeSticky.current = false;
+        setLoginNotice((cur) => (cur === message ? undefined : cur));
+      }, autoClearMs);
+    }
+  }
 
   useEffect(() => {
     try {
@@ -73,9 +94,15 @@ export default function KitchenPage() {
               : "Tidak bisa terhubung ke server."
         )
       );
+    return () => {
+      window.clearTimeout(loginNoticeTimer.current);
+      window.clearTimeout(shakeTimer.current);
+    };
   }, [pairingToken, syncLang]);
 
   async function login(who: StaffLite, entered: string) {
+    if (loginInFlight.current) return;
+    loginInFlight.current = true;
     try {
       const res = await api<{ token: string; staff_name: string; business_name: string }>("/pos/login", {
         body: { pairing_token: pairingToken, staff_id: who.id, pin: entered },
@@ -85,7 +112,7 @@ export default function KitchenPage() {
       setToken(res.token);
       setStaffName(res.staff_name);
       setPin("");
-      setLoginNotice(undefined);
+      clearLoginNotice();
     } catch (e: unknown) {
       if (e instanceof ApiError && e.status === 401 && /^(Perangkat ini|This device)/i.test(e.detail)) {
         // Re-paired while open: no PIN will work here again (as on the till).
@@ -93,13 +120,23 @@ export default function KitchenPage() {
         return;
       }
       if (!(e instanceof ApiError)) {
-        setLoginNotice(t("Tidak bisa terhubung ke server — periksa Wi-Fi, lalu coba lagi.", "Could not connect to the server — check Wi-Fi and try again."));
+        showLoginNotice(t("Tidak bisa terhubung ke server — periksa Wi-Fi, lalu coba lagi.", "Could not connect to the server — check Wi-Fi and try again."));
+      } else if (e.status === 401) {
+        const detail = e.detail.trim();
+        if (!detail || /^(unauthorized|pin salah|incorrect pin)/i.test(detail)) {
+          showLoginNotice(t("PIN salah, coba lagi.", "Wrong PIN, try again."), 4500);
+        } else {
+          showLoginNotice(detail);
+        }
       } else {
-        setLoginNotice(e.status === 429 ? e.detail : undefined);
+        showLoginNotice(e.detail || t("Tidak bisa masuk — coba lagi.", "Could not sign in — try again."));
       }
       setPin("");
       setShake(true);
-      window.setTimeout(() => setShake(false), 500);
+      window.clearTimeout(shakeTimer.current);
+      shakeTimer.current = window.setTimeout(() => setShake(false), 500);
+    } finally {
+      loginInFlight.current = false;
     }
   }
 
@@ -136,7 +173,7 @@ export default function KitchenPage() {
         onPick={(s) => {
           setStaff(s);
           setPin("");
-          setLoginNotice(undefined);
+          clearLoginNotice();
         }}
       />
     );
@@ -152,10 +189,11 @@ export default function KitchenPage() {
       onBack={() => {
         setStaff(null);
         setPin("");
-        setLoginNotice(undefined);
+        clearLoginNotice();
       }}
       onDigit={(d) => {
-        if (pin.length >= 4) return;
+        if (pin.length >= 4 || loginInFlight.current) return;
+        if (!loginNoticeSticky.current) clearLoginNotice();
         const next = pin + d;
         setPin(next);
         if (next.length === 4) void login(staff, next);
@@ -183,9 +221,9 @@ function Board({
   const [tab, setTab] = useState<"queue" | "history">("queue");
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [notices, setNotices] = useState<Record<string, string>>({});
-  // A refused move can take its card off the board (another screen handed it
-  // over), so the explanation also lives above the columns for a while.
-  const [banner, setBanner] = useState<string | null>(null);
+  // Shown above the columns only if the refreshed board removes the affected
+  // ticket (e.g. another tablet handed it over); otherwise the inline card notice suffices.
+  const [banner, setBanner] = useState<{ orderId: string; message: string } | null>(null);
   const bannerTimer = useRef<number | undefined>(undefined);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [lastOk, setLastOk] = useState<number | null>(null);
@@ -322,13 +360,14 @@ function Board({
       );
   }
 
-  function announce(message: string) {
-    setBanner(message);
+  function announce(orderId: string, message: string) {
+    setBanner({ orderId, message });
     window.clearTimeout(bannerTimer.current);
-    bannerTimer.current = window.setTimeout(() => setBanner(null), 8000);
+    bannerTimer.current = window.setTimeout(() => setBanner((cur) => (cur?.orderId === orderId && cur.message === message ? null : cur)), 8000);
   }
 
   function replaceTicket(updated: KitchenTicket) {
+    setBanner((cur) => (cur?.orderId === updated.order_id ? null : cur));
     setBoard((b) => {
       if (!b) return b;
       const isDone = updated.state === "done";
@@ -360,6 +399,7 @@ function Board({
     unlockAudio();
     setBusy((b) => ({ ...b, [ticket.order_id]: true }));
     notify(ticket.order_id, null);
+    setBanner((cur) => (cur?.orderId === ticket.order_id ? null : cur));
     try {
       const updated = await api<KitchenTicket>(`/pos/kitchen/${ticket.order_id}/state`, {
         token,
@@ -369,7 +409,7 @@ function Board({
     } catch (e: unknown) {
       const message = e instanceof ApiError ? e.detail : t("Belum tersimpan — periksa koneksi, lalu coba lagi.", "Not saved — check connection and try again.");
       notify(ticket.order_id, message);
-      announce(`${orderLabel(ticket, lang)}: ${message}`);
+      announce(ticket.order_id, `${orderLabel(ticket, lang)}: ${message}`);
       void load();
     } finally {
       setBusy((b) => ({ ...b, [ticket.order_id]: false }));
@@ -381,25 +421,31 @@ function Board({
     unlockAudio();
     setBusy((b) => ({ ...b, [ticket.order_id]: true }));
     notify(ticket.order_id, null);
+    setBanner((cur) => (cur?.orderId === ticket.order_id ? null : cur));
     try {
       const updated = await api<KitchenTicket>(`/pos/kitchen/${ticket.order_id}/lines/${line.line_id}`, { token, body: { done: !line.done } });
       replaceTicket(updated);
     } catch (e: unknown) {
       const message = e instanceof ApiError ? e.detail : t("Belum tersimpan — coba lagi.", "Not saved — try again.");
       notify(ticket.order_id, message);
-      announce(`${orderLabel(ticket, lang)}: ${message}`);
+      announce(ticket.order_id, `${orderLabel(ticket, lang)}: ${message}`);
       void load();
     } finally {
       setBusy((b) => ({ ...b, [ticket.order_id]: false }));
     }
   }
 
-  const columns: { state: PrepState; title: string; empty: string }[] = [
-    { state: "new", title: t("Baru", "New"), empty: t("Tidak ada pesanan baru", "No new orders") },
-    { state: "preparing", title: t("Disiapkan", "Preparing"), empty: t("Belum ada yang dimasak", "Nothing preparing") },
-    { state: "ready", title: t("Siap diambil", "Ready"), empty: t("Belum ada yang siap", "Nothing ready") },
+  const columns: { state: PrepState; title: string; hint: string; empty: string }[] = [
+    { state: "new", title: t("Baru", "New"), hint: t("Sudah dibayar, belum dimulai", "Paid, not started yet"), empty: t("Tidak ada pesanan baru", "No new orders") },
+    { state: "preparing", title: t("Disiapkan", "Preparing"), hint: t("Centang item yang sudah jadi", "Check off completed items"), empty: t("Belum ada yang dimasak", "Nothing preparing") },
+    { state: "ready", title: t("Siap diambil", "Ready"), hint: t("Tunggu sampai diserahkan", "Waiting for handover"), empty: t("Belum ada yang siap", "Nothing ready") },
   ];
   const tickets = board?.tickets ?? [];
+  const bannerTicketVisible =
+    banner !== null &&
+    (tickets.some((tk) => tk.order_id === banner.orderId) ||
+      (board?.cancellations.some((tk) => tk.order_id === banner.orderId) ?? false));
+  const showBanner = banner !== null && !bannerTicketVisible;
   const activeFocusKey =
     focusItemKey &&
     tickets.some(
@@ -576,7 +622,7 @@ function Board({
         />
       ) : null}
 
-      <div className="mx-auto flex min-h-0 w-full max-w-[1720px] flex-1 flex-col px-3 py-2 sm:px-4 xl:px-5">
+      <div className="mx-auto flex min-h-0 w-full max-w-[1720px] flex-1 flex-col px-3 py-1.5 sm:px-4 xl:px-5 xl:py-2">
         {board === null ? (
           fetchError ? (
             <div className="flex flex-1 items-center justify-center py-8">
@@ -613,17 +659,17 @@ function Board({
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col">
-            {banner && (
+            {showBanner && banner ? (
               <div role="alert" className="notice notice-warn mb-3 flex shrink-0 items-center justify-between gap-3 text-[15px]">
                 <p className="flex min-w-0 items-center gap-2.5">
                   <IconAlert className="h-5 w-5 shrink-0" />
-                  <span className="min-w-0">{banner}</span>
+                  <span className="min-w-0">{banner.message}</span>
                 </p>
-                <button type="button" onClick={() => setBanner(null)} className="min-h-[2.5rem] shrink-0 rounded-xl px-3 text-sm font-semibold underline underline-offset-2">
+                <button type="button" onClick={() => setBanner(null)} className="min-h-[2.75rem] shrink-0 rounded-xl px-3.5 text-sm font-semibold underline underline-offset-2">
                   {t("Tutup", "Close")}
                 </button>
               </div>
-            )}
+            ) : null}
             {board.cancellations.length > 0 && (
               <section aria-label={t("Pesanan dibatalkan", "Cancelled orders")} className="mb-3 shrink-0 space-y-2">
                 {board.cancellations.map((tk) => {
@@ -653,7 +699,12 @@ function Board({
                               .join(" · ")}
                           </p>
                         ) : null}
-                        {notices[tk.order_id] ? <p className="mt-1 text-sm font-semibold underline">{notices[tk.order_id]}</p> : null}
+                        {notices[tk.order_id] ? (
+                          <p role="alert" className={styles.cancelNotice}>
+                            <IconAlert className="h-4 w-4 shrink-0" />
+                            <span>{notices[tk.order_id]}</span>
+                          </p>
+                        ) : null}
                       </div>
                       <button
                         type="button"
@@ -678,7 +729,7 @@ function Board({
                   <h1 className="display-voice mt-5 text-[1.875rem] font-semibold leading-tight tracking-[-0.025em] xl:text-[2.125rem]">
                     {t("Antrean kosong", "Queue is empty")}
                   </h1>
-                  <p className="ink-soft mt-2 text-base leading-relaxed">
+                  <p className="ink-soft mt-2 text-balance text-base leading-relaxed">
                     {t(
                       "Pesanan yang sudah dibayar muncul di sini otomatis, yang terlama di atas.",
                       "Paid orders appear here automatically, oldest first."
@@ -746,18 +797,21 @@ function Board({
                   return (
                     <section key={col.state} aria-label={col.title} className={styles.lane}>
                       <div className={styles.laneHead}>
-                        <div className="flex items-center gap-2">
-                          <span className={`${styles.laneDot} ${dotClass}`} aria-hidden />
-                          <h2 className="text-[17px] font-semibold tracking-[-0.015em] xl:text-[18px]">{col.title}</h2>
-                          <span className={`${styles.laneCount} ${countClass} tabular-nums`}>{inCol.length}</span>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className={`${styles.laneDot} ${dotClass}`} aria-hidden />
+                            <h2 className="text-[17px] font-semibold tracking-[-0.015em] xl:text-[18px]">{col.title}</h2>
+                            <span className={`${styles.laneCount} ${countClass} tabular-nums`}>{inCol.length}</span>
+                          </div>
+                          <p className={styles.laneHint}>{col.hint}</p>
                         </div>
                         {portions > 0 ? (
-                          <p className="ink-soft text-[13px] font-medium tabular-nums">
+                          <p className="ink-soft mt-0.5 shrink-0 text-[13px] font-medium tabular-nums">
                             {formatQty(portions, lang)} {portions === 1 ? t("item", "item") : t("item", "items")}
                           </p>
                         ) : null}
                       </div>
-                      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 xl:px-2.5">
+                      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-1.5 xl:px-2.5 xl:pb-2">
                         {inCol.length === 0 ? (
                           <p className={styles.laneEmpty}>{col.empty}</p>
                         ) : (

@@ -193,15 +193,9 @@ export function KitchenPinPad({
           {t(`Halo, ${staff.name}`, `Hi, ${staff.name}`)}
         </h1>
 
-        {notice ? (
-          <p className="notice notice-bad mx-auto mt-3 max-w-xs text-[15px]" role="alert">
-            {notice}
-          </p>
-        ) : (
-          <p className="ink-soft mt-1.5 text-base">
-            {t("Masukkan PIN 4 angka", "Enter 4-digit PIN")}
-          </p>
-        )}
+        <p className="ink-soft mt-1.5 text-base">
+          {t("Masukkan PIN 4 angka", "Enter 4-digit PIN")}
+        </p>
 
         <div
           className={`mt-6 flex justify-center gap-4 ${shake ? "shake" : ""}`}
@@ -213,7 +207,15 @@ export function KitchenPinPad({
           ))}
         </div>
 
-        <div className="mx-auto mt-7 grid max-w-[21rem] grid-cols-3 gap-3.5">
+        <div className={styles.pinFeedback}>
+          {notice ? (
+            <p className={styles.pinError} role="alert">
+              {notice}
+            </p>
+          ) : null}
+        </div>
+
+        <div className="mx-auto mt-2 grid max-w-[21rem] grid-cols-3 gap-3.5">
           {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => (
             <button key={d} type="button" onClick={() => onDigit(d)} className={`${styles.pinKey} tabular-nums`}>
               {d}
