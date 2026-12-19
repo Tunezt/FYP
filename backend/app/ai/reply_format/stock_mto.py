@@ -26,7 +26,7 @@ def format_stock_mto(facts: dict, _user_message: str, lang: str, _tz_name: str) 
     lead = _t(
         lang,
         f"*{name}* cukup untuk *±{fmt_num(srv, lang)} porsi*.",
-        f"*{name}* — *~{fmt_num(srv, lang)} servings*",
+        f"*~{fmt_num(srv, lang)} servings* of {name}",
         f"*{name}* cukup untuk *±{fmt_num(srv, lang)} hidangan*.",
     )
     sub = ""
@@ -40,7 +40,7 @@ def format_stock_mto(facts: dict, _user_message: str, lang: str, _tz_name: str) 
     foot = _t(
         lang,
         "_Dibuat saat dipesan — dihitung dari stok bahan saat ini._",
-        "_Made to order — estimated from current ingredient stock._",
+        "_Made to order. Estimate based on ingredients on hand._",
         "_Dibuat apabila dipesan — dianggarkan daripada baki bahan semasa._",
     )
     return ReplySpec(fallback_lead=lead, subline=sub, footnote=foot, lock_lead=True)

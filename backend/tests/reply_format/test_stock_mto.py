@@ -22,6 +22,7 @@ def test_stock_mto_is_locked_accurate_and_multilingual():
 
     out_en = build_reply_spec("get_stock", facts, "how many left?", "en").render("")
     assert "*~300 servings*" in out_en and "Limiting ingredient: Susu UHT" in out_en
+    assert out_en.startswith("*~300 servings* of Es Kopi Susu")
 
     out_ms = build_reply_spec("get_stock", facts, "baki?", "ms").render("")
     assert "hidangan" in out_ms and "Bahan penghad" in out_ms
