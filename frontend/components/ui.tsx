@@ -12,6 +12,7 @@ import {
   IconChart,
   IconCheck,
   IconClock,
+  IconCopy,
   IconReceipt,
   IconTag,
   IconWallet,
@@ -548,7 +549,7 @@ export function Sheet({
           </div>
           <div
             className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-1 sm:px-6 ${
-              kept.current.footer ? "pb-4" : "pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6"
+              kept.current.footer ? "pb-8" : "pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6"
             }`}
           >
             {kept.current.children}
@@ -575,16 +576,18 @@ export function CopyField({ value }: { value: string }) {
         setCopied(true);
         setTimeout(() => setCopied(false), 1600);
       }}
-      className="field flex w-full items-center justify-between gap-3 text-left"
+      className="field flex min-h-[48px] w-full items-center justify-between gap-2.5 py-1.5 pl-4 pr-1.5 text-left"
     >
-      <span className="truncate text-[13px] tabular-nums">{value}</span>
-      <span className="flex shrink-0 items-center gap-1 text-xs font-semibold text-[color:var(--accent)]">
+      <span className="truncate font-mono text-[13px] tabular-nums">{value}</span>
+      <span className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full bg-[color:var(--surface)] px-3 py-1.5 text-xs font-semibold text-[color:var(--ink)] shadow-[0_0_0_1px_var(--border)]">
         {copied ? (
           <>
-            <IconCheck className="h-3.5 w-3.5" /> {t("tersalin", "copied")}
+            <IconCheck className="h-3.5 w-3.5 text-[color:var(--good)]" /> {t("Tersalin", "Copied")}
           </>
         ) : (
-          t("salin", "copy")
+          <>
+            <IconCopy className="h-3.5 w-3.5" /> {t("Salin", "Copy")}
+          </>
         )}
       </span>
     </button>

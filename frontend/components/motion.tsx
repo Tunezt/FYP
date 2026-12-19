@@ -50,7 +50,7 @@ export function Figure({
     <NumberFlow
       value={isNegEnRp ? Math.abs(shown) : shown}
       locales={isEn ? "en-US" : "id-ID"}
-      prefix={isEn && kind === "rupiah" ? (isNegEnRp ? "-Rp " : "Rp ") : undefined}
+      prefix={isEn && kind === "rupiah" ? (isNegEnRp ? "-Rp\u00A0" : "Rp\u00A0") : undefined}
       format={kind === "rupiah" && !isEn ? RUPIAH : PLAIN}
       transformTiming={quick ? ROLL_QUICK : ROLL}
       spinTiming={quick ? ROLL_QUICK : ROLL}

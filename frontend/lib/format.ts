@@ -13,9 +13,9 @@ export function formatRupiah(amount: number | string, lang: Lang = getActiveLang
   const n = Number(amount);
   if (lang === "en") {
     const sign = n < 0 ? "-" : "";
-    return `${sign}Rp ${intEn.format(Math.round(Math.abs(n)))}`;
+    return `${sign}Rp\u00A0${intEn.format(Math.round(Math.abs(n)))}`;
   }
-  return idr.format(n);
+  return idr.format(n).replace(/Rp\s+/g, "Rp\u00A0");
 }
 
 export function formatQty(amount: number | string, lang: Lang = getActiveLang()): string {

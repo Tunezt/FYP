@@ -149,9 +149,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
           <div className="shell-divider mx-3 mb-3 h-px" aria-hidden />
 
-          <div className="shell-scroll -mx-1 min-h-0 flex-1 overflow-y-auto px-1">
+          <div className="flex min-h-0 flex-1 flex-col">
             <nav
-              className="has-slide flex flex-col gap-1 max-xl:items-center"
+              className={`has-slide flex flex-col gap-1 max-xl:items-center ${
+                pathname.startsWith("/settings") ? "shrink-0" : "shell-scroll -mx-1 min-h-0 flex-1 overflow-y-auto px-1"
+              }`}
               data-tour="nav"
               aria-label={t("Menu utama", "Main menu")}
             >
