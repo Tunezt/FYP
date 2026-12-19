@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import QRCode from "qrcode";
 import { api, ApiError } from "@/lib/api";
@@ -69,6 +69,7 @@ export default function ReceiptPage() {
   const [refCopied, setRefCopied] = useState(false);
   const [showQr, setShowQr] = useState(false);
   const [qrSrc, setQrSrc] = useState<string | null>(null);
+  const qrRef = useRef<HTMLDivElement>(null);
 
   const loadReceipt = useCallback(() => {
     setLoading(true);
@@ -102,6 +103,12 @@ export default function ReceiptPage() {
     QRCode.toDataURL(window.location.href, { width: 420, margin: 1, errorCorrectionLevel: "M" })
       .then(setQrSrc)
       .catch(() => setQrSrc(null));
+  }, [showQr, qrSrc]);
+
+  useEffect(() => {
+    if (!showQr || !qrSrc) return;
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    qrRef.current?.scrollIntoView({ block: "nearest", behavior: still ? "auto" : "smooth" });
   }, [showQr, qrSrc]);
 
   /** Keep the receipt: the phone's own share sheet (WhatsApp, saved notes,
@@ -309,8 +316,9 @@ export default function ReceiptPage() {
                 const qty = Number(l.quantity);
                 const unitPrice = Number(l.unit_price);
                 const lineTotal = Number(l.line_total);
+                // unit_price is all-in (modifiers already included), so gross is unit × qty.
                 const modUnitSum = l.modifiers.reduce((s, m) => s + Number(m.price_delta), 0);
-                const grossLine = (unitPrice + modUnitSum) * qty;
+                const grossLine = unitPrice * qty;
                 const hasLineDiscount = grossLine - lineTotal > 0.5;
                 const showUnitBreakdown = qty !== 1 || modUnitSum > 0 || hasLineDiscount;
                 const isPromoNote = Boolean(l.notes && /^promo:\s*/i.test(l.notes));
@@ -329,6 +337,11 @@ export default function ReceiptPage() {
                       {showUnitBreakdown && (
                         <p className="ink-faint mt-0.5 text-[12.5px] tabular-nums">
                           {formatQty(qty, activeLang)} × {formatRupiah(unitPrice, activeLang)}
+                          {hasLineDiscount ? (
+                            <span className="block whitespace-nowrap">
+                              {t("Diskon", "Discount")} −{formatRupiah(grossLine - lineTotal, activeLang)}
+                            </span>
+                          ) : null}
                         </p>
                       )}
                       {l.modifiers.map((m, j) => (
@@ -487,7 +500,7 @@ export default function ReceiptPage() {
                   </span>
                 </button>
               </div>
-              <p className="ink-faint mt-1 inline-flex items-center justify-center gap-1 text-[11px]">
+              <p className="struk-no-print ink-faint mt-1 inline-flex items-center justify-center gap-1 text-[11px]">
                 <IconLeaf className="h-3 w-3" />
                 {t("Struk digital · bebas kertas", "Digital receipt · paperless")}
               </p>
@@ -535,7 +548,7 @@ export default function ReceiptPage() {
         </div>
 
         {showQr && qrSrc && (
-          <div className="struk-qr-drawer w-full rounded-2xl px-5 py-4 text-center">
+          <div ref={qrRef} className="struk-qr-drawer w-full scroll-mb-4 rounded-2xl px-5 py-4 text-center">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={qrSrc}
@@ -551,12 +564,14 @@ export default function ReceiptPage() {
           </div>
         )}
 
-        <p className="ink-faint max-w-[36ch] text-balance text-center text-xs leading-relaxed">
-          {t(
-            "Simpan halaman ini, atau ambil tangkapan layar, sebagai bukti pembayaran.",
-            "Save this page or take a screenshot as proof of payment."
-          )}
-        </p>
+        {!isReversed && (
+          <p className="ink-faint max-w-[36ch] text-balance text-center text-xs leading-relaxed">
+            {t(
+              "Simpan halaman ini, atau ambil tangkapan layar, sebagai bukti pembayaran.",
+              "Save this page or take a screenshot as proof of payment."
+            )}
+          </p>
+        )}
       </div>
     </main>
   );
