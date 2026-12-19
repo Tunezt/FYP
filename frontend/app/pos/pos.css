@@ -7,6 +7,18 @@
    banknote cues for arm's-length tablet use under daylight or evening shifts. */
 
 :root[data-surface="pos"] {
+  --ink-soft: #5a5b59;
+  --ink-faint: #60615f;
+
+  /* Darkened slightly from globals.css so small labels and pills stay >= 4.5:1
+     AA even over tinted surfaces, double-tinted banners, and the grey tab track. */
+  --good: #1e633d;
+  --good-bg: rgba(30, 99, 61, 0.11);
+  --warn: #744605;
+  --warn-bg: rgba(186, 120, 24, 0.13);
+  --bad: #a63229;
+  --bad-bg: rgba(166, 50, 41, 0.09);
+
   --pos-tile-bg: var(--surface);
   --pos-tile-border: #d4d5cf;
   --pos-tile-border-hover: #b8b9b2;
@@ -48,6 +60,15 @@
 }
 
 :root[data-surface="pos"][data-theme="dark"] {
+  --ink-soft: #b8b9b3;
+  --ink-faint: #a1a29c;
+  --good: #7fd0a0;
+  --good-bg: rgba(127, 208, 160, 0.14);
+  --warn: #ebb870;
+  --warn-bg: rgba(235, 184, 112, 0.14);
+  --bad: #f29486;
+  --bad-bg: rgba(242, 148, 134, 0.13);
+
   --pos-tile-bg: #262629;
   --pos-tile-border: #3d3d42;
   --pos-tile-border-hover: #56565d;
@@ -86,29 +107,41 @@
   --idr-1k-bd: rgba(214, 200, 118, 0.36);
 }
 
-/* Owner rule (builder-app.md): till required fields turn red ONLY after a
-   blocked submit tap, never on initial untouched empty load. Use
-   data-invalid="true" or aria-invalid="true" once the cashier attempts submit. */
-:root[data-surface="pos"] .field[aria-required="true"]:placeholder-shown {
+/* Untouched empty fields in setup/shift/cash/reversal sheets stay calm until a
+   blocked submit sets data-invalid="true". Actively blocking ticket and
+   discount-PIN fields set aria-invalid="true" directly so the cashier sees
+   what blocks Pay/Charge; tapping the blocked button adds data-invalid="true"
+   for the stronger halo. */
+:root[data-surface="pos"] .field[aria-required="true"]:placeholder-shown:not([aria-invalid="true"]):not([data-invalid="true"]) {
   border-color: var(--border);
 }
 
-:root[data-surface="pos"] .field[aria-required="true"]:placeholder-shown::placeholder {
+:root[data-surface="pos"] .field[aria-required="true"]:placeholder-shown:not([aria-invalid="true"]):not([data-invalid="true"])::placeholder {
   color: var(--ink-faint);
   opacity: 1;
 }
 
-:root[data-surface="pos"] .field[aria-required="true"]:placeholder-shown:hover {
+:root[data-surface="pos"] .field[aria-required="true"]:placeholder-shown:not([aria-invalid="true"]):not([data-invalid="true"]):hover {
   border-color: var(--hairline-strong);
 }
 
-:root[data-surface="pos"] .field[aria-required="true"]:placeholder-shown:focus,
-:root[data-surface="pos"] .field[aria-required="true"]:placeholder-shown:focus-visible {
+:root[data-surface="pos"] .field[aria-required="true"]:placeholder-shown:not([aria-invalid="true"]):not([data-invalid="true"]):focus,
+:root[data-surface="pos"] .field[aria-required="true"]:placeholder-shown:not([aria-invalid="true"]):not([data-invalid="true"]):focus-visible {
   border-color: var(--ink);
 }
 
-:root[data-surface="pos"] .field[data-invalid="true"],
 :root[data-surface="pos"] .field[aria-invalid="true"] {
+  border-color: var(--bad);
+}
+
+:root[data-surface="pos"] .field[aria-invalid="true"]:hover,
+:root[data-surface="pos"] .field[aria-invalid="true"]:focus,
+:root[data-surface="pos"] .field[aria-invalid="true"]:focus-visible {
+  border-color: var(--bad);
+  box-shadow: 0 0 0 3px var(--bad-bg);
+}
+
+:root[data-surface="pos"] .field[data-invalid="true"] {
   border-color: var(--bad);
   box-shadow: 0 0 0 3px var(--bad-bg);
 }
@@ -116,12 +149,44 @@
 :root[data-surface="pos"] .field[data-invalid="true"]::placeholder,
 :root[data-surface="pos"] .field[aria-invalid="true"]::placeholder {
   color: var(--bad);
-  opacity: 0.9;
+  opacity: 1;
 }
 
-/* Keep disabled primary buttons legible at arm's length (never washed-out grey). */
-:root[data-surface="pos"] .btn-accent:disabled {
-  opacity: 0.42;
+/* Clearly inactive primary and danger buttons (pale flat fill, muted text) for
+   both native :disabled and aria-disabled="true" so blocked actions never read
+   as active mid-grey or salmon pink. */
+:root[data-surface="pos"] .btn-accent:disabled,
+:root[data-surface="pos"] .btn-accent[aria-disabled="true"],
+:root[data-surface="pos"] .btn-accent[aria-disabled="true"]:hover,
+:root[data-surface="pos"] .btn-accent[aria-disabled="true"]:active {
+  background: #ecece8;
+  color: #666763;
+  box-shadow: inset 0 0 0 1px #dcdcd7;
+  opacity: 1;
+  cursor: not-allowed;
+  transform: none;
+}
+
+:root[data-surface="pos"][data-theme="dark"] .btn-accent:disabled,
+:root[data-surface="pos"][data-theme="dark"] .btn-accent[aria-disabled="true"],
+:root[data-surface="pos"][data-theme="dark"] .btn-accent[aria-disabled="true"]:hover,
+:root[data-surface="pos"][data-theme="dark"] .btn-accent[aria-disabled="true"]:active {
+  background: #2f2f33;
+  color: #93949a;
+  box-shadow: inset 0 0 0 1px #3e3e44;
+  opacity: 1;
+  cursor: not-allowed;
+  transform: none;
+}
+
+/* Keep status pills at least 12px for arm's-length readability. */
+:root[data-surface="pos"] .pill-good,
+:root[data-surface="pos"] .pill-warn,
+:root[data-surface="pos"] .pill-bad,
+:root[data-surface="pos"] .pill-quiet {
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+  padding: 0.1875rem 0.5625rem;
 }
 
 /* Crisp structural panes on the till (single hairline elevation, 16px-20px). */
@@ -166,11 +231,11 @@
   opacity: 0.78;
 }
 
-/* Tactile circular PIN keypad button — true circle, high daylight contrast,
-   crisp 75ms press without cartoonish 3D wobble. */
+/* Tactile circular PIN keypad button — true 88px circle at both 1024x768 and
+   1280x800 for fast arm's-length entry; only shrinks on very short viewports. */
 .pos-pin-key {
-  width: 5rem;
-  height: 5rem;
+  width: 5.5rem;
+  height: 5.5rem;
   border-radius: 999px;
   display: inline-flex;
   align-items: center;
@@ -179,12 +244,32 @@
   color: var(--ink);
   border: 1px solid var(--pos-key-border);
   box-shadow: 0 2px 0 0 var(--pos-key-lip);
-  font-size: 1.75rem;
+  font-size: 2rem;
   font-weight: 500;
   line-height: 1;
   font-variant-numeric: tabular-nums;
   transition: transform 75ms cubic-bezier(0.22, 1, 0.36, 1), background-color 90ms ease-out,
     border-color 100ms ease-out, box-shadow 75ms ease-out, opacity 150ms ease-out;
+}
+
+.pos-pin-action {
+  width: 5.5rem;
+  height: 5.5rem;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-soft);
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+
+.pos-pin-action:hover {
+  background: var(--row-hover);
+  color: var(--ink);
+}
+
+.pos-pin-action:active {
+  background: var(--row-press);
 }
 
 .pos-pin-key:hover {
@@ -203,12 +288,21 @@
   box-shadow: none;
 }
 
-@media (max-height: 775px) {
-  .pos-pin-key {
+@media (max-height: 670px) {
+  .pos-pin-key,
+  .pos-pin-action {
     width: 4.5rem;
     height: 4.5rem;
-    font-size: 1.6rem;
   }
+
+  .pos-pin-key {
+    font-size: 1.65rem;
+  }
+}
+
+:root[data-surface="pos"] .pin-dot {
+  width: 1rem;
+  height: 1rem;
 }
 
 /* Staff picker card — crisp 16px hairline card with tactile press. */
@@ -384,9 +478,37 @@
   transform: scale(0.985);
 }
 
-.pos-btn-danger-solid:disabled {
+.pos-btn-danger-solid:disabled,
+.pos-btn-danger-solid[aria-disabled="true"],
+.pos-btn-danger-solid[aria-disabled="true"]:hover,
+.pos-btn-danger-solid[aria-disabled="true"]:active {
+  background: #ecece8;
+  color: #666763;
+  box-shadow: inset 0 0 0 1px #dcdcd7;
+  filter: none;
+  opacity: 1;
   cursor: not-allowed;
-  opacity: 0.4;
+  transform: none;
+}
+
+:root[data-surface="pos"][data-theme="dark"] .pos-btn-danger-solid:disabled,
+:root[data-surface="pos"][data-theme="dark"] .pos-btn-danger-solid[aria-disabled="true"],
+:root[data-surface="pos"][data-theme="dark"] .pos-btn-danger-solid[aria-disabled="true"]:hover,
+:root[data-surface="pos"][data-theme="dark"] .pos-btn-danger-solid[aria-disabled="true"]:active {
+  background: #2f2f33;
+  color: #93949a;
+  box-shadow: inset 0 0 0 1px #3e3e44;
+  filter: none;
+  opacity: 1;
+  cursor: not-allowed;
+  transform: none;
+}
+
+/* Shift-result variance pill sits inside a tinted header; give it an opaque
+   porcelain seat so double-tinted rgba backgrounds never drop contrast. */
+:root[data-surface="pos"] .pos-result-pill {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border);
 }
 
 @media (prefers-reduced-motion: reduce) {

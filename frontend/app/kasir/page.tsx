@@ -92,10 +92,10 @@ function SetUpTill({ onPaired }: { onPaired: (token: string) => void }) {
         <span className="ink-soft text-sm font-medium">{t("Perangkat kasir", "POS terminal")}</span>
         <div className="flex items-center gap-2">
           <div className="segmented grid grid-cols-2 gap-[2px]" role="group" aria-label={t("Bahasa", "Language")}>
-            <button type="button" onClick={() => setLang("id")} aria-pressed={!isEn} className="segmented-item min-h-[2.25rem] px-3.5 text-xs font-semibold">
+            <button type="button" onClick={() => setLang("id")} aria-pressed={!isEn} className="segmented-item min-h-[2.75rem] px-4 text-sm font-semibold">
               ID
             </button>
-            <button type="button" onClick={() => setLang("en")} aria-pressed={isEn} className="segmented-item min-h-[2.25rem] px-3.5 text-xs font-semibold">
+            <button type="button" onClick={() => setLang("en")} aria-pressed={isEn} className="segmented-item min-h-[2.75rem] px-4 text-sm font-semibold">
               EN
             </button>
           </div>
@@ -105,10 +105,12 @@ function SetUpTill({ onPaired }: { onPaired: (token: string) => void }) {
 
       <main className="flex flex-1 items-center justify-center px-6 pb-14 pt-2">
         <div className="w-full max-w-[26rem] animate-scale-in">
-          <div className="flex justify-center">
-            <BrandMark size="md" showWordmark={!isEn} name={isEn ? "POS Setup" : "Poernama"} />
-          </div>
-          <h1 className="mt-7 text-center text-[1.75rem] font-semibold tracking-[-0.024em]">{t("Siapkan kasir", "Set up POS")}</h1>
+          {!isEn && (
+            <div className="flex justify-center">
+              <BrandMark size="md" showWordmark name="Poernama" />
+            </div>
+          )}
+          <h1 className={`${!isEn ? "mt-7" : ""} text-center text-[1.75rem] font-semibold tracking-[-0.024em]`}>{t("Siapkan kasir", "Set up POS")}</h1>
           <p className="ink-soft mx-auto mt-1.5 max-w-[21rem] text-center text-[15px] leading-relaxed">
             {t(
               "Sekali saja di tablet ini. Setelah itu kasir langsung terbuka di alamat ini.",

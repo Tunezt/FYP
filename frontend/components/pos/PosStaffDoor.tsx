@@ -40,14 +40,14 @@ export function PosDoorFrame({
 }) {
   return (
     <div className="flex min-h-[100dvh] flex-col">
-      <header className="flex items-center justify-between gap-4 px-6 py-4">
+      <header className="flex items-center justify-between gap-4 px-6 py-3">
         <div className="min-w-0">{left ?? <CounterClock />}</div>
         <div className="flex items-center gap-3">
           {left && <CounterClock />}
           <ThemeToggle scope="pos" className="h-11 w-11 rounded-xl" />
         </div>
       </header>
-      <main className="flex flex-1 items-center justify-center px-6 pb-12 pt-2">{children}</main>
+      <main className="flex flex-1 items-center justify-center px-6 pb-8 pt-1">{children}</main>
     </div>
   );
 }
@@ -95,7 +95,6 @@ export function PosStaffPicker({
         <div className={`mt-9 grid gap-4 ${gridClass}`}>
           {business.staff.map((s) => {
             const badge = roleLabel(s.role, t);
-            const isLead = s.role === "owner";
             return (
               <button
                 key={s.id}
@@ -105,11 +104,7 @@ export function PosStaffPicker({
               >
                 <span
                   className="flex h-16 w-16 items-center justify-center rounded-full text-xl font-semibold tracking-[-0.01em]"
-                  style={
-                    isLead
-                      ? { background: "var(--accent-fill)", color: "var(--on-accent)" }
-                      : { background: "var(--surface-inset)", color: "var(--ink)", boxShadow: "inset 0 0 0 1px var(--border)" }
-                  }
+                  style={{ background: "var(--surface-inset)", color: "var(--ink)", boxShadow: "inset 0 0 0 1px var(--border)" }}
                 >
                   {initials(s.name)}
                 </span>
@@ -190,22 +185,18 @@ export function PosPinPad({
     >
       <div className="w-full max-w-sm animate-scale-in text-center">
         <span
-          className="mx-auto flex h-16 w-16 items-center justify-center rounded-full text-xl font-semibold"
-          style={
-            staff.role === "owner"
-              ? { background: "var(--accent-fill)", color: "var(--on-accent)" }
-              : { background: "var(--surface)", color: "var(--ink)", boxShadow: "inset 0 0 0 1px var(--border)" }
-          }
+          className="mx-auto flex h-14 w-14 items-center justify-center rounded-full text-lg font-semibold xl:h-16 xl:w-16 xl:text-xl"
+          style={{ background: "var(--surface)", color: "var(--ink)", boxShadow: "inset 0 0 0 1px var(--border)" }}
         >
           {initials(staff.name)}
         </span>
-        <div className="mt-3.5 flex items-center justify-center gap-2">
+        <div className="mt-3 flex items-center justify-center gap-2">
           <h1 className="text-2xl font-semibold tracking-[-0.02em]">{t(`Halo, ${staff.name}`, `Hi, ${staff.name}`)}</h1>
           <span className={badge.tone === "good" ? "pill-good" : "pill-quiet"}>{badge.text}</span>
         </div>
 
         {/* Fixed-height slot prevents the keypad from shifting on error/cooldown. */}
-        <div className="mt-2.5 flex min-h-[3.25rem] items-center justify-center">
+        <div className="mt-1.5 flex min-h-[2.75rem] items-center justify-center">
           {notice ? (
             <p className="notice notice-bad max-w-xs py-2 text-[13px] leading-snug" role="alert">
               {notice}
@@ -220,7 +211,7 @@ export function PosPinPad({
         </div>
 
         <div
-          className={`mt-3 flex justify-center gap-4 ${shake ? "shake" : ""}`}
+          className={`mt-2 flex justify-center gap-4 ${shake ? "shake" : ""}`}
           role="img"
           aria-label={t(`${pin.length} dari 4 angka`, `${pin.length} of 4 digits`)}
         >
@@ -234,7 +225,7 @@ export function PosPinPad({
           ))}
         </div>
 
-        <div className="mx-auto mt-7 grid w-fit grid-cols-3 place-items-center gap-x-5 gap-y-3.5">
+        <div className="mx-auto mt-5 grid w-fit grid-cols-3 place-items-center gap-x-5 gap-y-3.5 xl:mt-6">
           {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => (
             <button key={d} type="button" onClick={() => onDigit(d)} data-muted={locked || undefined} className="pos-pin-key">
               {d}
@@ -243,7 +234,7 @@ export function PosPinPad({
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex h-[4.5rem] w-[4.5rem] items-center justify-center rounded-full text-[14px] font-semibold text-[color:var(--ink-soft)] transition-colors hover:bg-[color:var(--row-hover)] hover:text-[color:var(--ink)] active:bg-[color:var(--row-press)] sm:h-20 sm:w-20"
+            className="pos-pin-action text-[15px] font-semibold"
           >
             {t("Batal", "Cancel")}
           </button>
@@ -254,7 +245,7 @@ export function PosPinPad({
             type="button"
             onClick={onDelete}
             aria-label={t("hapus", "delete")}
-            className="inline-flex h-[4.5rem] w-[4.5rem] items-center justify-center rounded-full text-[color:var(--ink-soft)] transition-colors hover:bg-[color:var(--row-hover)] hover:text-[color:var(--ink)] active:bg-[color:var(--row-press)] sm:h-20 sm:w-20"
+            className="pos-pin-action"
           >
             <IconBackspace className="h-7 w-7" />
           </button>
