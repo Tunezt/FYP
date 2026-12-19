@@ -142,6 +142,8 @@ export function OrderPanel({
   const showTypeError = attempted && !empty && noType;
   const showTableError = attempted && bill && !tableLabel.trim();
   const showOjolError = attempted && ojol && !externalRef.trim();
+  const tableBlocking = (!empty || attempted) && bill && !tableLabel.trim();
+  const ojolBlocking = (!empty || attempted) && ojol && !externalRef.trim();
 
   function handlePayClick() {
     if (busy) return;
@@ -207,7 +209,7 @@ export function OrderPanel({
 
   return (
     <section aria-label={t("Ringkasan pesanan", "Order summary")} className="flex h-full min-h-0 flex-col">
-      <header className="flex items-center gap-2 px-4 pb-2 pt-3">
+      <header className="flex items-center gap-2 px-3.5 pb-2 pt-3 xl:px-4">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <h2 className="truncate text-[18px] font-semibold tracking-[-0.015em]">{title}</h2>
@@ -224,29 +226,29 @@ export function OrderPanel({
             type="button"
             onClick={onClear}
             disabled={busy}
-            className="ink-soft -mr-1 inline-flex h-10 shrink-0 items-center rounded-xl px-2.5 text-[13px] font-medium transition-colors hover:bg-[color:var(--row-hover)] hover:text-[color:var(--bad)] active:bg-[color:var(--row-press)]"
+            className="ink-soft -mr-1 inline-flex h-11 shrink-0 items-center rounded-xl px-3 text-[13px] font-medium transition-colors hover:bg-[color:var(--row-hover)] hover:text-[color:var(--bad)] active:bg-[color:var(--row-press)]"
           >
             {context.kind === "new" ? t("Kosongkan", "Clear") : t("Tutup", "Close")}
           </button>
         )}
         {onClose && (
-          <button type="button" onClick={onClose} aria-label={t("Tutup ringkasan", "Close summary")} className="icon-btn ink-soft h-10 w-10 shrink-0 rounded-full">
+          <button type="button" onClick={onClose} aria-label={t("Tutup ringkasan", "Close summary")} className="icon-btn ink-soft h-11 w-11 shrink-0 rounded-full">
             <IconClose className="h-5 w-5" />
           </button>
         )}
       </header>
 
-      <div className="px-4">
+      <div className="px-3.5 xl:px-4">
         {onOrderType && (
           <fieldset>
             <legend className="mb-1.5 flex items-baseline gap-1.5 text-[12.5px] font-semibold">
               {t("Jenis pesanan", "Order type")}
-              {showTypeError ? (
-                <span className="text-[12px] font-semibold text-[color:var(--bad)]">{t("· pilih dulu", "· required")}</span>
-              ) : noType ? (
-                <span className="ink-soft text-[12px] font-normal">{t("· wajib dipilih", "· required")}</span>
+              {noType ? (
+                <span className="text-[12.5px] font-semibold text-[color:var(--bad)]">
+                  {showTypeError ? t("· pilih dulu", "· required") : t("· wajib dipilih", "· required")}
+                </span>
               ) : (
-                serviceHint(orderType, lang) && <span className="ink-soft text-[12px] font-normal">· {serviceHint(orderType, lang)}</span>
+                serviceHint(orderType, lang) && <span className="ink-soft text-[12.5px] font-normal">· {serviceHint(orderType, lang)}</span>
               )}
             </legend>
             <div className="grid grid-cols-3 gap-1.5">
@@ -272,10 +274,11 @@ export function OrderPanel({
               ref={tableRef}
               value={tableLabel}
               onChange={(e) => onTableLabel(e.target.value.slice(0, 20))}
-              className="field min-h-[2.75rem] w-24 rounded-xl px-3 py-2 text-sm font-semibold"
+              className="field min-h-[2.75rem] w-28 rounded-xl px-3 py-2 text-sm font-semibold"
               placeholder={t("No. meja", "Table no.")}
               aria-label={t("Nomor meja", "Table number")}
               aria-required="true"
+              aria-invalid={tableBlocking || undefined}
               data-invalid={showTableError || undefined}
             />
           )}
@@ -284,10 +287,11 @@ export function OrderPanel({
               ref={ojolRef}
               value={externalRef}
               onChange={(e) => onExternalRef(e.target.value.slice(0, 40))}
-              className="field min-h-[2.75rem] w-36 rounded-xl px-3 py-2 text-sm font-semibold"
-              placeholder={t("Kode ojol", "App order code")}
+              className="field min-h-[2.75rem] w-[10.5rem] rounded-xl px-3 py-2 text-sm font-semibold"
+              placeholder={t("Kode pesanan ojol", "App order code")}
               aria-label={t("Kode pesanan ojol", "Delivery app order code")}
               aria-required="true"
+              aria-invalid={ojolBlocking || undefined}
               data-invalid={showOjolError || undefined}
               title={t("Nomor pesanan dari aplikasi GoFood / GrabFood / ShopeeFood", "Order number from GoFood / GrabFood / ShopeeFood")}
             />
@@ -302,9 +306,9 @@ export function OrderPanel({
         </div>
       </div>
 
-      <div className="mt-2.5 min-h-0 flex-1 overflow-y-auto overscroll-contain px-4">
+      <div className="mt-2.5 min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 xl:px-4">
         {empty ? (
-          <div className="flex h-full min-h-[8rem] flex-col items-center justify-center text-center">
+          <div className="flex h-full min-h-[8rem] flex-col items-center justify-center pb-20 text-center">
             <p className="text-[15px] font-semibold">{t("Belum ada item", "No items yet")}</p>
             <p className="ink-soft mt-1 max-w-[15.5rem] text-sm leading-relaxed">
               {t(
@@ -317,7 +321,7 @@ export function OrderPanel({
           <>
             {sentLines.length > 0 && (
               <>
-                <p className="ink-soft pb-1 text-[11.5px] font-semibold uppercase tracking-[0.05em]">{t("Sudah dikirim", "Sent")}</p>
+                <p className="ink-soft pb-1 text-[12px] font-semibold uppercase tracking-[0.05em]">{t("Sudah dikirim", "Sent")}</p>
                 <ul className="hairline-t">
                   {sentLines.map((l) => (
                     <li key={l.uid} className="hairline-b flex items-start gap-2.5 py-2.5">
@@ -330,7 +334,7 @@ export function OrderPanel({
                             <IconNote className="h-3.5 w-3.5 shrink-0" /> {l.notes}
                           </p>
                         )}
-                        <p className="ink-soft mt-0.5 flex items-center gap-1 text-[11.5px]">
+                        <p className="ink-soft mt-0.5 flex items-center gap-1 text-[12px]">
                           <IconLock className="h-3 w-3" /> {l.batch > 1 ? t(`Tambahan ${l.batch - 1}`, `Add-on ${l.batch - 1}`) : t("Kiriman pertama", "First batch")}
                         </p>
                       </div>
@@ -340,7 +344,7 @@ export function OrderPanel({
                           type="button"
                           onClick={() => onCancelSent(l.uid)}
                           disabled={busy}
-                          className="ink-soft -mr-1.5 inline-flex min-h-[2.25rem] items-center rounded-lg px-2 text-xs font-medium hover:bg-[color:var(--bad-bg)] hover:text-[color:var(--bad)]"
+                          className="ink-soft -mr-1.5 inline-flex min-h-[2.75rem] items-center rounded-lg px-2.5 text-xs font-medium hover:bg-[color:var(--bad-bg)] hover:text-[color:var(--bad)]"
                         >
                           {t("batalkan", "void")}
                         </button>
@@ -353,7 +357,7 @@ export function OrderPanel({
             {lines.length > 0 && (
               <>
                 {sentLines.length > 0 && (
-                  <p className="pb-1 pt-3.5 text-[11.5px] font-semibold uppercase tracking-[0.05em]" style={{ color: "var(--warn)" }}>
+                  <p className="pb-1 pt-3.5 text-[12px] font-semibold uppercase tracking-[0.05em]" style={{ color: "var(--warn)" }}>
                     {t("Belum dikirim", "Not sent yet")}
                   </p>
                 )}
@@ -369,7 +373,7 @@ export function OrderPanel({
                         >
                           <p className="text-[15px] font-semibold leading-snug">
                             {l.title}
-                            {l.guest && <span className="pill-warn ml-1.5 align-middle text-[11px]">{l.guest}</span>}
+                            {l.guest && <span className="pill-warn ml-1.5 align-middle">{l.guest}</span>}
                           </p>
                           {l.modifiers.length > 0 && <p className="ink-soft text-[12.5px] leading-snug">{l.modifiers.join(", ")}</p>}
                           {l.notes && (
@@ -395,13 +399,13 @@ export function OrderPanel({
                           )}
                         </p>
                       </div>
-                      {/* Short, unambiguous action labels prevent "Ubah c..." truncation beside a discount value. */}
+                      {/* 44px action chips + 48px steppers sized to avoid "Ubah c..." truncation beside discounts at 1024px. */}
                       <div className="mt-2 flex items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => onNote(l.uid)}
                           data-set={l.notes ? "note" : undefined}
-                          className="line-action h-10 shrink-0 px-3 text-[12.5px]"
+                          className="line-action h-11 shrink-0 gap-1 px-2.5 text-[12.5px] xl:gap-1.5 xl:px-3"
                           aria-label={l.notes ? t(`Ubah catatan ${l.title}: ${l.notes}`, `Edit note for ${l.title}: ${l.notes}`) : t(`Tambah catatan untuk ${l.title}`, `Add note for ${l.title}`)}
                         >
                           <IconNote className="h-3.5 w-3.5 shrink-0" />
@@ -412,7 +416,7 @@ export function OrderPanel({
                             type="button"
                             onClick={() => onDiscount(l.uid)}
                             data-set={l.discount > 0 ? "discount" : undefined}
-                            className="line-action h-10 shrink-0 px-3 text-[12.5px] tabular-nums"
+                            className="line-action h-11 shrink-0 gap-1 px-2.5 text-[12.5px] tabular-nums xl:gap-1.5 xl:px-3"
                             aria-label={l.discount > 0 ? t(`Ubah diskon ${l.title}`, `Edit discount for ${l.title}`) : t(`Beri diskon untuk ${l.title}`, `Add discount for ${l.title}`)}
                           >
                             <IconTag className="h-3.5 w-3.5 shrink-0" />
@@ -424,17 +428,17 @@ export function OrderPanel({
                             type="button"
                             onClick={() => onQty(l.uid, -1)}
                             aria-label={l.qty === 1 ? t(`Hapus ${l.title}`, `Remove ${l.title}`) : t(`Kurangi ${l.title}`, `Decrease ${l.title}`)}
-                            className="h-10 w-10 rounded-[10px] text-lg font-medium transition-colors hover:bg-[color:var(--surface)] active:bg-[color:var(--row-press)]"
+                            className="h-12 w-12 rounded-[10px] text-xl font-medium transition-colors hover:bg-[color:var(--surface)] active:bg-[color:var(--row-press)]"
                           >
                             −
                           </button>
-                          <span className="w-7 text-center text-sm font-semibold tabular-nums">{l.qty}</span>
+                          <span className="w-6 text-center text-sm font-semibold tabular-nums xl:w-7">{l.qty}</span>
                           <button
                             type="button"
                             onClick={() => onQty(l.uid, +1)}
                             disabled={l.qty >= l.maxQty}
                             aria-label={t(`Tambah ${l.title}`, `Increase ${l.title}`)}
-                            className="h-10 w-10 rounded-[10px] text-lg font-medium transition-colors hover:bg-[color:var(--surface)] active:bg-[color:var(--row-press)] disabled:opacity-30"
+                            className="h-12 w-12 rounded-[10px] text-xl font-medium transition-colors hover:bg-[color:var(--surface)] active:bg-[color:var(--row-press)] disabled:opacity-30"
                           >
                             +
                           </button>
@@ -449,7 +453,7 @@ export function OrderPanel({
         )}
       </div>
 
-      <footer className="hairline-t px-4 pb-3.5 pt-2.5">
+      <footer className="hairline-t px-3.5 pb-3.5 pt-2.5 xl:px-4">
         {!empty && quote && parts.length > 0 && (
           <dl className="mb-2 space-y-0.5 text-[12.5px] tabular-nums">
             {parts.map((p) => (
@@ -482,7 +486,7 @@ export function OrderPanel({
                 onClick={handleSendClick}
                 disabled={busy}
                 aria-disabled={!!sendMissing || undefined}
-                className={`btn-accent min-h-[3.25rem] min-w-0 flex-1 px-3 text-[15px] ${sendMissing ? "opacity-55" : ""}`}
+                className="btn-accent min-h-[3.25rem] min-w-0 flex-1 px-3 text-[15px]"
               >
                 {t(`Kirim ke dapur/bar · ${unsentCount}`, `Send to bar/kitchen · ${unsentCount}`)}
               </button>
@@ -490,7 +494,13 @@ export function OrderPanel({
           ) : (
             <>
               {onHold && lines.length > 0 && !bill && (
-                <button type="button" onClick={handleHoldClick} disabled={busy} className={`btn-quiet min-h-[3.25rem] shrink-0 px-3.5 text-sm ${noType ? "opacity-60" : ""}`}>
+                <button
+                  type="button"
+                  onClick={handleHoldClick}
+                  disabled={busy}
+                  aria-disabled={noType || undefined}
+                  className={`btn-quiet min-h-[3.25rem] shrink-0 px-3.5 text-sm ${noType ? "opacity-50" : ""}`}
+                >
                   {context.kind === "open" ? t("Simpan", "Save") : t("Simpan dulu", "Hold")}
                 </button>
               )}
@@ -499,7 +509,7 @@ export function OrderPanel({
                 onClick={handlePayClick}
                 disabled={busy || empty}
                 aria-disabled={(!empty && !!payMissing) || undefined}
-                className={`btn-accent min-h-[3.25rem] min-w-0 flex-1 px-3 text-base ${!empty && payMissing ? "opacity-55" : ""}`}
+                className="btn-accent min-h-[3.25rem] min-w-0 flex-1 px-3 text-base"
               >
                 {t("Bayar", "Pay")} {formatRupiah(total)}
               </button>
