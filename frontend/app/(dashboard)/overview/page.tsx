@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useOwnerData } from "@/lib/hooks";
-import { formatQty } from "@/lib/format";
+import { formatCompactRupiah, formatQty } from "@/lib/format";
 import { useLang, type Lang } from "@/lib/i18n";
 import { runsOutBeforeDelivery, type AlertRow, type InventoryItem, type Overview, type PnlMonth, type StaffMember, type TrendPoint } from "@/lib/types";
 import { AlertIcon, EmptyState, ErrorState, Glass, ItemIcon, RowChevron, Segmented, SeverityBadge, Skeleton } from "@/components/ui";
@@ -22,7 +22,7 @@ import { HelpTip } from "@/components/HelpTip";
 import { OnboardingTour } from "@/components/OnboardingTour";
 import { StatCard } from "@/components/StatCard";
 import { Figure, MoonPhase } from "@/components/motion";
-import { TrendChart } from "@/components/charts";
+import { completedAverage, TrendChart } from "@/components/charts";
 
 const PERIODS_ID = [
   { value: "today", label: "Hari Ini", days: 1, prior: "kemarin" },
@@ -108,6 +108,7 @@ export default function OverviewPage() {
   const previousTotal = previous.reduce((s, p) => s + p.revenue, 0);
   const trendDelta = previousTotal > 0 ? ((visibleTotal - previousTotal) / previousTotal) * 100 : null;
   const chartReady = visible.length >= 2;
+  const visibleAvg = completedAverage(visible);
 
   const months = pnl.data ?? [];
 
@@ -241,7 +242,7 @@ export default function OverviewPage() {
               />
               <div data-tour="month" className="min-w-0">
                 <StatCard
-                  valueClassName="text-[1.2rem] sm:text-[1.75rem] lg:text-[1.75rem] xl:text-[2.25rem]"
+                  valueClassName="text-[1.125rem] min-[420px]:text-[1.35rem] sm:text-[1.75rem] lg:text-[1.75rem] xl:text-[2.25rem]"
                   hideSparkBelowLg
                   label={t("Untung bulan ini", "Profit this month")}
                   help={
@@ -277,6 +278,8 @@ export default function OverviewPage() {
                     <p className="ink-faint text-[13px]">
                       {t("Belum ada transaksi hari ini", "No sales yet today")}
                     </p>
+                  ) : shownPeriod === "today" && o?.today_delta_pct !== null && o?.today_delta_pct !== undefined ? (
+                    <Delta pct={o.today_delta_pct} label={t("vs kemarin jam yang sama", "vs same time yesterday")} />
                   ) : (
                     <Delta pct={trendDelta} label={`vs ${periodDef.prior}`} />
                   )}
@@ -289,10 +292,12 @@ export default function OverviewPage() {
               <Segmented options={[...periods]} value={period} onChange={setPeriod} className="shrink-0 max-sm:w-full [&>button]:max-sm:px-1.5 [&>button]:max-sm:text-[13px]" />
               {trend.data && chartReady && (
                 <p className="ink-faint flex items-center gap-3.5 text-[11.5px] max-sm:justify-end">
-                  <span className="inline-flex items-center gap-1.5">
-                    <span className="inline-block w-3.5 border-t border-dashed border-[color:var(--ink-faint)]" aria-hidden />
-                    {t("Rata-rata", "Average")}
-                  </span>
+                  {visibleAvg !== null && visibleAvg > 0 && (
+                    <span className="inline-flex items-center gap-1.5 tabular-nums">
+                      <span className="inline-block w-3.5 border-t border-dashed border-[color:var(--ink-faint)]" aria-hidden />
+                      {t("Rata-rata", "Avg")} {formatCompactRupiah(Math.round(visibleAvg), lang)}
+                    </span>
+                  )}
                   <span className="inline-flex items-center gap-1.5">
                     <span className="inline-block w-3.5 border-t-2 border-dotted border-[color:var(--chart-1)]" aria-hidden />
                     {t("Hari ini", "Today")}
