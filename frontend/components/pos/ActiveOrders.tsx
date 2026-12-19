@@ -73,13 +73,22 @@ export function ActiveOrders({
   const filters = isEn ? FILTERS_EN : FILTERS_ID;
   const [filter, setFilter] = useState<Filter>("all");
   const [selected, setSelected] = useState<string | null>(null);
+  const [isWide, setIsWide] = useState(true);
   const [, tick] = useState(0);
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const sync = () => setIsWide(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
   useEffect(() => {
     const id = setInterval(() => tick((n) => n + 1), 30000);
     return () => clearInterval(id);
   }, []);
 
   const open = useMemo(() => (orders ?? []).filter((o) => o.payment === "unpaid"), [orders]);
+  const openSum = useMemo(() => open.reduce((s, o) => s + Number(o.total || 0), 0), [open]);
   const counts = useMemo(() => {
     const c: Record<Filter, number> = { all: 0, send: 0, tables: 0, counter: 0 };
     for (const o of open) for (const f of FILTERS_ID) if (matches(o, f.id)) c[f.id] += 1;
@@ -107,7 +116,7 @@ export function ActiveOrders({
                 >
                   {f.label}
                   {f.id === "send" && counts.send > 0 ? (
-                    <span className="pill-warn px-1.5 py-0 text-[11px] tabular-nums">{counts.send}</span>
+                    <span className="pill-warn px-2 py-0.5 tabular-nums">{counts.send}</span>
                   ) : (
                     <span className={`tabular-nums ${active ? "font-semibold" : "ink-soft"}`}>{counts[f.id]}</span>
                   )}
@@ -123,7 +132,7 @@ export function ActiveOrders({
             <div className="glass-card pos-pane mt-3.5 px-6 py-10 text-center">
               <p className="text-[17px] font-semibold">{t("Pesanan belum bisa dimuat", "Could not load orders")}</p>
               <p className="ink-soft mt-1 text-sm">{error}</p>
-              <button onClick={onRetry} className="btn-quiet mt-4 px-5 py-2.5 text-sm">
+              <button onClick={onRetry} className="btn-quiet mt-4 min-h-[2.75rem] px-5 py-2.5 text-sm">
                 {t("Coba lagi", "Try again")}
               </button>
             </div>
@@ -167,27 +176,45 @@ export function ActiveOrders({
       </div>
 
       {/* Detail: pinned right pane with fixed header and action footer */}
-      <aside className="hidden lg:block">
-        <div className="glass-card pos-pane sticky top-[4.5rem] flex h-[calc(100dvh-5.5rem)] flex-col overflow-hidden p-0">
-          {current ? (
-            <OrderDetail order={current} busy={busyId === current.id} actions={actions} onClose={() => setSelected(null)} printSlot={printSlot} />
-          ) : (
-            <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-              <p className="text-[15.5px] font-semibold">{t("Pilih pesanan", "Select an order")}</p>
-              <p className="ink-soft mt-1 max-w-[16rem] text-sm">
-                {t("Rincian item, pengiriman ke dapur/bar, dan pembayaran muncul di sini.", "Items, send to bar/kitchen, and checkout appear here.")}
-              </p>
-            </div>
-          )}
-        </div>
-      </aside>
-      {current && (
+      {isWide ? (
+        <aside className="hidden lg:block">
+          <div className="glass-card pos-pane sticky top-[4.25rem] flex h-[calc(100dvh-5rem)] flex-col overflow-hidden p-0 xl:top-[4.5rem] xl:h-[calc(100dvh-5.25rem)]">
+            {current ? (
+              <OrderDetail order={current} busy={busyId === current.id} actions={actions} onClose={() => setSelected(null)} printSlot={printSlot} />
+            ) : (
+              <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
+                <p className="text-[16px] font-semibold">{t("Pilih pesanan", "Select an order")}</p>
+                <p className="ink-soft mt-1 max-w-[16rem] text-sm">
+                  {t("Rincian item, pengiriman ke dapur/bar, dan pembayaran muncul di sini.", "Items, send to bar/kitchen, and checkout appear here.")}
+                </p>
+                {open.length > 0 && (
+                  <div className="surface-inset mt-5 w-full max-w-[16.5rem] rounded-2xl px-4 py-3 text-center tabular-nums">
+                    <p className="ink-soft text-[12px] font-medium">
+                      {isEn
+                        ? `${open.length} unpaid ${open.length === 1 ? "order" : "orders"} open`
+                        : `${open.length} pesanan belum dibayar`}
+                    </p>
+                    <p className="mt-0.5 text-[22px] font-semibold tracking-[-0.02em]">{formatRupiah(openSum)}</p>
+                    {counts.send > 0 && (
+                      <p className="mt-1 text-[12px] font-semibold" style={{ color: "var(--warn)" }}>
+                        {isEn
+                          ? `${counts.send} waiting to send`
+                          : `${counts.send} perlu dikirim ke dapur/bar`}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </aside>
+      ) : current ? (
         <div className="sheet-scrim lg:hidden" onClick={() => setSelected(null)}>
-          <div className="sheet-panel h-[86dvh] sm:max-w-lg" onClick={(e) => e.stopPropagation()}>
+          <div role="dialog" aria-modal="true" aria-label={t("Rincian pesanan", "Order details")} className="sheet-panel h-[86dvh] sm:max-w-lg" onClick={(e) => e.stopPropagation()}>
             <OrderDetail order={current} busy={busyId === current.id} actions={actions} onClose={() => setSelected(null)} printSlot={printSlot} />
           </div>
         </div>
-      )}
+      ) : null}
     </div>
   );
 }
@@ -206,7 +233,7 @@ export function SyncStatus({ stale, error, onRetry }: { stale: boolean; error: s
       <span className="h-2 w-2 rounded-full" style={{ background: "var(--warn)" }} />
       {error ? t("Koneksi terputus · data mungkin tidak terbaru", "Connection lost · data may be outdated") : t("Memperbarui…", "Updating…")}
       {error && (
-        <button onClick={onRetry} className="rounded-lg px-2 py-1 text-[13px] underline underline-offset-2">
+        <button onClick={onRetry} className="inline-flex min-h-[2.75rem] items-center rounded-xl px-3 text-[13px] font-semibold underline underline-offset-2">
           {t("Coba lagi", "Retry")}
         </button>
       )}
@@ -234,6 +261,7 @@ function StateBadges({ o, showSource = false }: { o: ActiveOrder; showSource?: b
       ) : (
         <span className="pill-quiet">{t("Disimpan", "Held")}</span>
       )}
+      <span className="pill-quiet">{t("Belum dibayar", "Unpaid")}</span>
       {o.price_changes.length > 0 && <span className="pill-warn">{t("Harga berubah", "Price changed")}</span>}
       {o.previous_day && <span className="pill-warn">{serviceDateLabel(o.service_date, lang)}</span>}
     </>
@@ -251,7 +279,7 @@ function OrderRow({ order: o, active, onOpen }: { order: ActiveOrder; active: bo
       aria-current={active}
       className="list-row-action pos-active-row mx-0 flex min-h-[5.25rem] w-full items-center gap-3.5 rounded-none px-4 py-3.5 text-left sm:px-5"
     >
-      <div className="w-[7.5rem] shrink-0">
+      <div className="w-[6.5rem] shrink-0 xl:w-[7.25rem]">
         <p className="whitespace-nowrap text-[17px] font-semibold leading-tight tabular-nums tracking-[-0.015em]">{head.main}</p>
         {head.sub && <p className="ink-soft mt-0.5 text-[12.5px] font-medium tabular-nums">{head.sub}</p>}
       </div>
@@ -291,6 +319,9 @@ function LineRow({ l }: { l: ActiveLine }) {
         <p className="text-[14.5px] font-semibold leading-snug">
           {l.name}
           {l.size ? <span className="font-normal"> · {l.size}</span> : null}
+          {l.from_guest && !l.sent_batch && (
+            <span className="pill-warn ml-1.5 align-middle">QR{l.guest_name ? ` · ${l.guest_name}` : ""}</span>
+          )}
         </p>
         {l.modifiers.length > 0 && <p className="ink-soft text-[12.5px] leading-snug">{l.modifiers.join(", ")}</p>}
         {l.notes && (
@@ -346,8 +377,15 @@ function OrderDetail({
           <div className="min-w-0">
             <h2 className="text-[26px] font-semibold leading-none tabular-nums tracking-[-0.025em]">{head.main}</h2>
             {head.sub && <p className="ink-soft mt-1 text-[14px] font-medium tabular-nums">{head.sub}</p>}
+            <p
+              className={`mt-1 text-[12.5px] tabular-nums ${needsSending(o) && waited >= 10 ? "font-semibold" : "ink-soft"}`}
+              style={needsSending(o) && waited >= 10 ? { color: "var(--warn)" } : undefined}
+            >
+              {t("Dibuka", "Opened")} {clockTime(o.placed_at, lang)} · {waitLabel(waited, lang)}
+              {waited >= 1 ? t(" lalu", " ago") : ""}
+            </p>
           </div>
-          <button type="button" onClick={onClose} aria-label={t("Tutup rincian", "Close details")} className="icon-btn ink-soft -mr-1.5 -mt-1 h-10 w-10 shrink-0 rounded-full">
+          <button type="button" onClick={onClose} aria-label={t("Tutup rincian", "Close details")} className="icon-btn ink-soft -mr-1.5 -mt-1 h-11 w-11 shrink-0 rounded-full">
             <IconClose className="h-5 w-5" />
           </button>
         </div>
@@ -356,9 +394,6 @@ function OrderDetail({
           <StateBadges o={o} showSource={false} />
           <span className="pill-quiet">{serviceLabel(o.order_type, lang)}</span>
           {o.guest_name && <span className="pill-quiet">{o.guest_name}</span>}
-          <span className="pill-quiet tabular-nums">
-            {clockTime(o.placed_at, lang)} · {waitLabel(waited, lang)}
-          </span>
         </div>
       </header>
 
@@ -377,11 +412,11 @@ function OrderDetail({
             </ul>
             <p className="mt-1">{t("Konfirmasi ke pelanggan, lalu perbarui sebelum dibayar.", "Confirm with the customer, then update before payment.")}</p>
             {o.price_changes.every((ch) => ch.now !== null) ? (
-              <button onClick={() => actions.reprice(o)} disabled={busy} className="btn-quiet mt-2 px-4 py-2 text-sm">
+              <button onClick={() => actions.reprice(o)} disabled={busy} className="btn-quiet mt-2 min-h-[2.75rem] px-4 py-2 text-sm">
                 {t("Perbarui ke harga sekarang", "Update to current prices")}
               </button>
             ) : (
-              <button onClick={() => actions.resume(o)} disabled={busy} className="btn-quiet mt-2 px-4 py-2 text-sm">
+              <button onClick={() => actions.resume(o)} disabled={busy} className="btn-quiet mt-2 min-h-[2.75rem] px-4 py-2 text-sm">
                 {t("Ubah pesanan", "Edit order")}
               </button>
             )}
@@ -390,7 +425,7 @@ function OrderDetail({
 
         {unsent.length > 0 && (
           <div>
-            <p className="pb-1 text-[11.5px] font-semibold uppercase tracking-[0.05em]" style={table ? { color: "var(--warn)" } : { color: "var(--ink-soft)" }}>
+            <p className="pb-1 text-[12px] font-semibold uppercase tracking-[0.05em]" style={table ? { color: "var(--warn)" } : { color: "var(--ink-soft)" }}>
               {table ? t("Belum dikirim ke dapur/bar", "Waiting to send") : t("Item pesanan", "Order items")}
             </p>
             <ul className="hairline-t">
@@ -402,7 +437,7 @@ function OrderDetail({
         )}
         {batches.map((b) => (
           <div key={b} className="mt-3">
-            <p className="ink-soft flex items-center gap-1 pb-1 text-[11.5px] font-semibold uppercase tracking-[0.05em]">
+            <p className="ink-soft flex items-center gap-1 pb-1 text-[12px] font-semibold uppercase tracking-[0.05em]">
               <IconLock className="h-3 w-3" /> {b === 1 ? t("Kiriman pertama", "First batch") : t(`Tambahan ${b - 1}`, `Add-on ${b - 1}`)}
             </p>
             <ul className="hairline-t">
@@ -416,7 +451,7 @@ function OrderDetail({
         ))}
         {o.cancelled_lines.length > 0 && (
           <div className="mt-3">
-            <p className="ink-soft pb-1 text-[11.5px] font-semibold uppercase tracking-[0.05em]">{t("Dibatalkan", "Cancelled")}</p>
+            <p className="ink-soft pb-1 text-[12px] font-semibold uppercase tracking-[0.05em]">{t("Dibatalkan", "Cancelled")}</p>
             <ul className="space-y-1">
               {o.cancelled_lines.map((c, i) => (
                 <li key={i} className="ink-soft text-[13px]">
@@ -438,7 +473,7 @@ function OrderDetail({
         <div className="flex items-baseline justify-between gap-3">
           <div>
             <span className="text-[14px] font-semibold">{table ? t("Total sementara", "Estimated bill") : t("Total sementara", "Estimated total")}</span>
-            <p className="ink-soft text-[11.5px]">{t("Belum dibayar · dihitung ulang saat bayar", "Unpaid · recalculated at checkout")}</p>
+            <p className="ink-soft text-[12px]">{t("Belum dibayar · dihitung ulang saat bayar", "Unpaid · recalculated at checkout")}</p>
           </div>
           <span className="text-[24px] font-semibold leading-none tabular-nums tracking-[-0.02em]">{formatRupiah(o.total)}</span>
         </div>
@@ -460,7 +495,7 @@ function OrderDetail({
                       setReason(r);
                       setAttemptedCancel(false);
                     }}
-                    className="choice-chip min-h-[2.25rem] px-3 py-1 text-xs"
+                    className="choice-chip min-h-[2.75rem] px-3 text-[13px]"
                   >
                     {r}
                   </button>
@@ -492,7 +527,7 @@ function OrderDetail({
                     )}
               </p>
               <div className="mt-2.5 flex gap-2">
-                <button type="button" onClick={() => setCancelling(false)} className="btn-quiet min-h-[2.75rem] flex-1 py-2 text-sm">
+                <button type="button" onClick={() => setCancelling(false)} className="btn-quiet min-h-[2.75rem] shrink-0 px-5 py-2 text-sm">
                   {t("Kembali", "Back")}
                 </button>
                 <button
@@ -506,7 +541,8 @@ function OrderDetail({
                     if (await actions.cancel(o, reason.trim())) setCancelling(false);
                   }}
                   disabled={busy}
-                  className="pos-btn-danger-solid min-h-[2.75rem] flex-1 py-2 text-sm"
+                  aria-disabled={(reasonNeeded && !reason.trim()) || undefined}
+                  className="pos-btn-danger-solid min-h-[2.75rem] flex-1 whitespace-nowrap px-4 py-2 text-sm"
                 >
                   {t("Batalkan pesanan", "Cancel order")}
                 </button>
