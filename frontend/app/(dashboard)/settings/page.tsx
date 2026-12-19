@@ -945,7 +945,7 @@ export default function SettingsPage() {
             {(staff.data ?? []).map((member) => (
               <li
                 key={member.id}
-                className={`list-row flex-wrap ${member.is_active ? "" : "opacity-70"}`}
+                className="list-row flex-wrap"
                 style={{ ["--row-inset" as string]: "4.25rem" }}
               >
                 <span
@@ -956,7 +956,7 @@ export default function SettingsPage() {
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="flex flex-wrap items-center gap-1.5 text-sm font-semibold">
-                    <span className="truncate">{member.name}</span>
+                    <span className={`truncate ${member.is_active ? "" : "ink-soft"}`}>{member.name}</span>
                     {member.role === "owner" && !["pemilik", "owner"].includes(member.name.trim().toLowerCase()) && (
                       <span className="pill-quiet">{t("pemilik", "owner")}</span>
                     )}
@@ -1843,11 +1843,11 @@ function ReceiptDetails({ business, loading, onSaved }: { business: Business | n
                 </button>
               )}
             </div>
-            <div className="surface-inset rounded-2xl px-4 py-4 text-center" aria-label={t("Pratinjau bagian atas dan bawah struk", "Receipt header and footer preview")}>
+            <div className="text-center" aria-label={t("Pratinjau bagian atas dan bawah struk", "Receipt header and footer preview")}>
               <p className="ink-soft mb-2.5 text-xs font-medium">
                 {t("Pratinjau struk", "Receipt preview")}
               </p>
-              <div className="rounded-xl bg-[color:var(--surface)] px-3.5 py-3.5 text-center font-mono text-[11.5px] leading-relaxed ring-1 ring-[color:var(--hairline)]">
+              <div className="border-y border-dashed border-[color:var(--border)] px-1 py-3.5 text-center font-mono text-xs leading-relaxed">
                 {business?.name === "Poernama" && business?.receipt_logo ? (
                   <Wordmark className="mx-auto mb-1.5 w-28 text-[color:var(--ink)]" title={t("Pratinjau logo struk", "Receipt logo preview")} />
                 ) : (
@@ -1862,7 +1862,7 @@ function ReceiptDetails({ business, loading, onSaved }: { business: Business | n
                   </p>
                 )}
                 <div className="my-2.5 border-t border-dashed border-[color:var(--border)]" aria-hidden />
-                <div className="ink-faint flex justify-between text-[11px] tabular-nums">
+                <div className="ink-faint flex justify-between text-xs tabular-nums">
                   <span>1× {t("Kopi Susu", "Latte")}</span>
                   <span>{formatRupiah(25000, lang)}</span>
                 </div>

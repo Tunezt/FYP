@@ -494,7 +494,7 @@ export default function PromosPage() {
               const dead = !v.is_active || spent || expired;
               const copied = copiedCode === v.code;
               return (
-                <li key={v.id} className={`list-row items-start ${dead ? "opacity-65" : ""}`}>
+                <li key={v.id} className="list-row items-start">
                   <div className={`min-w-0 flex-1 ${dead ? "ink-faint" : ""}`}>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className={`whitespace-nowrap font-mono text-[13px] font-semibold ${spent ? "line-through" : ""}`}>

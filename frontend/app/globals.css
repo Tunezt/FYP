@@ -68,7 +68,7 @@
   --chart-grid: #e6e6e2;
 
   /* Status — separate from the brand */
-  --good: #2c7a4f;
+  --good: #266b45;
   --good-bg: rgba(44, 122, 79, 0.1);
   --warn: #8a560b;
   --warn-bg: rgba(186, 120, 24, 0.13);
@@ -767,6 +767,11 @@ table {
   }
 
   .field::placeholder {
+    color: var(--ink-faint);
+  }
+
+  /* Search pills: Tailwind's default grey placeholder is 2.5:1; use the AA meta tone. */
+  .control-field::placeholder {
     color: var(--ink-faint);
   }
 
@@ -2070,7 +2075,7 @@ table {
 
 .subnav-label {
   padding: 0.45rem 0.75rem 0.2rem;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
