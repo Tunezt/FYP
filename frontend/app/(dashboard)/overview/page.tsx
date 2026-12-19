@@ -44,6 +44,28 @@ function stockPill(item: InventoryItem, lang: Lang): { text: string; cls: string
   return { text: `${formatQty(stock, lang)} ${item.unit}`, cls: "pill-warn" };
 }
 
+function stockMeter(item: InventoryItem): { pct: number; color: string } | null {
+  const stock = Number(item.current_stock);
+  const threshold = Number(item.reorder_threshold);
+  if (stock <= 0) return { pct: 4, color: "var(--bad)" };
+  const urgent = item.days_remaining !== null && item.days_remaining <= 1.5;
+  const color = urgent ? "var(--bad)" : "var(--warn)";
+  if (item.below_reorder_threshold && threshold > 0) {
+    return { pct: Math.max(8, Math.min(100, Math.round((stock / threshold) * 100))), color };
+  }
+  if (item.days_remaining !== null) {
+    return { pct: Math.max(8, Math.min(100, Math.round((item.days_remaining / 7) * 100))), color };
+  }
+  return null;
+}
+
+function alertHref(type: string): string {
+  if (type === "low_stock" || type === "stockout_risk" || type === "supplier_price") return "/inventory";
+  if (type === "anomaly" || type === "void_rate") return "/sales";
+  if (type === "margin_drop") return "/money";
+  return "/alerts";
+}
+
 function greeting(lang: Lang): string {
   const h = new Date().getHours();
   if (lang === "en") {
@@ -98,6 +120,13 @@ export default function OverviewPage() {
     )
     .sort((a, b) => Number(a.current_stock) - Number(b.current_stock));
   const unacked = (alerts.data ?? []).filter((a) => !a.is_acknowledged);
+  const alertSeverity: "high" | "medium" | "low" | "none" = unacked.some((a) => a.severity === "high")
+    ? "high"
+    : unacked.some((a) => a.severity === "medium")
+      ? "medium"
+      : unacked.length > 0
+        ? "low"
+        : "none";
 
   const days = fortnight.data ?? [];
 
@@ -134,6 +163,7 @@ export default function OverviewPage() {
             loading={items.loading || alerts.loading}
             lowStock={atRisk.length}
             openAlerts={unacked.length}
+            alertSeverity={alertSeverity}
             alertsCapped={(alerts.data?.length ?? 0) >= 100}
           />
         </div>
@@ -155,8 +185,10 @@ export default function OverviewPage() {
       <div className="grid grid-cols-1 gap-4 md:grid-cols-6 xl:grid-cols-12 xl:gap-5">
         <div className="pane-in md:col-span-6 xl:col-span-12" style={pane(1)} data-tour="today">
           {o ? (
-            <div className="glass-card grid divide-y divide-[color:var(--hairline)] lg:grid-cols-3 lg:divide-x lg:divide-y-0">
+            <div className="glass-card grid grid-cols-2 lg:grid-cols-3">
               <StatCard
+                className="col-span-2 border-b border-[color:var(--hairline)] lg:col-span-1 lg:border-b-0 lg:border-r"
+                valueClassName="text-[2.125rem] lg:text-[1.75rem] xl:text-[2.375rem]"
                 label={
                   <>
                     {t("Penjualan hari ini", "Today's sales")}{" "}
@@ -177,6 +209,8 @@ export default function OverviewPage() {
                 spark={days.map((d) => d.revenue)}
               />
               <StatCard
+                className="border-r border-[color:var(--hairline)]"
+                valueClassName="text-[1.5rem] sm:text-[1.875rem] lg:text-[1.75rem] xl:text-[2.25rem]"
                 label={t("Stok menipis", "Low stock")}
                 help={
                   <HelpTip title={t("Stok menipis", "Low stock")}>
@@ -190,7 +224,7 @@ export default function OverviewPage() {
                   items.loading ? "…" : (
                     <>
                       <Figure value={atRisk.length} kind="plain" />{" "}
-                      <span className="ink-soft font-sans text-base font-medium tracking-normal">
+                      <span className="ink-soft font-sans text-sm font-medium tracking-normal sm:text-base">
                         {t("item", atRisk.length === 1 ? "item" : "items")}
                       </span>
                     </>
@@ -207,6 +241,8 @@ export default function OverviewPage() {
               />
               <div data-tour="month" className="min-w-0">
                 <StatCard
+                  valueClassName="text-[1.2rem] sm:text-[1.75rem] lg:text-[1.75rem] xl:text-[2.25rem]"
+                  hideSparkBelowLg
                   label={t("Untung bulan ini", "Profit this month")}
                   help={
                     <HelpTip title={t("Untung bulan ini", "Profit this month")}>
@@ -224,11 +260,11 @@ export default function OverviewPage() {
               </div>
             </div>
           ) : (
-            <Skeleton className="h-[140px] rounded-3xl" />
+            <Skeleton className="h-[132px] rounded-3xl" />
           )}
         </div>
 
-        <Glass className="pane-in flex flex-col overflow-hidden md:col-span-6 xl:col-span-8" style={pane(4)}>
+        <Glass className={`pane-in flex flex-col overflow-hidden md:col-span-6 xl:col-span-8 ${trend.data && !chartReady ? "xl:self-start" : ""}`} style={pane(4)}>
           <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 px-5 pt-5 md:px-6 md:pt-6 lg:flex-nowrap">
             <div className="min-w-0 flex-1">
               <h2 className="section-title">{t("Tren penjualan", "Sales trend")}</h2>
@@ -237,16 +273,36 @@ export default function OverviewPage() {
                   <p className="figure text-[2rem] md:text-[2.375rem]">
                     <Figure value={visibleTotal} />
                   </p>
-                  <Delta pct={trendDelta} label={`vs ${periodDef.prior}`} />
+                  {shownPeriod === "today" && visibleTotal === 0 ? (
+                    <p className="ink-faint text-[13px]">
+                      {t("Belum ada transaksi hari ini", "No sales yet today")}
+                    </p>
+                  ) : (
+                    <Delta pct={trendDelta} label={`vs ${periodDef.prior}`} />
+                  )}
                 </div>
               ) : (
                 <Skeleton className="mt-2 h-10 w-52" />
               )}
             </div>
-            <Segmented options={[...periods]} value={period} onChange={setPeriod} className="shrink-0 max-sm:w-full [&>button]:max-sm:px-1.5 [&>button]:max-sm:text-[13px]" />
+            <div className="flex shrink-0 flex-col items-end gap-2 max-sm:w-full max-sm:items-stretch">
+              <Segmented options={[...periods]} value={period} onChange={setPeriod} className="shrink-0 max-sm:w-full [&>button]:max-sm:px-1.5 [&>button]:max-sm:text-[13px]" />
+              {trend.data && chartReady && (
+                <p className="ink-faint flex items-center gap-3.5 text-[11.5px] max-sm:justify-end">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="inline-block w-3.5 border-t border-dashed border-[color:var(--ink-faint)]" aria-hidden />
+                    {t("Rata-rata", "Average")}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="inline-block w-3.5 border-t-2 border-dotted border-[color:var(--chart-1)]" aria-hidden />
+                    {t("Hari ini", "Today")}
+                  </span>
+                </p>
+              )}
+            </div>
           </div>
           <div
-            className={`refetch ${chartReady || !trend.data ? "mt-2 h-56 w-full shrink-0 md:h-72 xl:h-auto xl:min-h-[18rem] xl:flex-1" : "w-full"}`}
+            className={`refetch ${chartReady || !trend.data ? "mt-1 h-56 w-full shrink-0 md:h-72 xl:h-auto xl:min-h-[18.5rem] xl:flex-1" : "w-full"}`}
             data-stale={trendStale}
           >
             {!trend.data && trend.loading && <Skeleton className="mx-6 mt-4 h-44" />}
@@ -285,70 +341,121 @@ export default function OverviewPage() {
                 )}
               </div>
             )}
-            {trend.data && chartReady && <TrendChart points={visible} />}
+            {trend.data && chartReady && <TrendChart points={visible} showAverage />}
           </div>
         </Glass>
 
-        <Glass className="pane-in flex flex-col px-5 py-5 md:col-span-3 md:px-6 xl:col-span-4" style={pane(5)} data-tour="attention">
-          <div className="mb-2 flex items-center justify-between gap-3">
-            <h2 className="section-title">{t("Stok menipis", "Low stock")}</h2>
-            {atRisk.length > 0 && (
-              <span className="pill-warn tabular-nums">
-                {atRisk.length} {t("item", atRisk.length === 1 ? "item" : "items")}
-              </span>
-            )}
-          </div>
-          {items.loading && !items.data ? (
-            <Skeleton className="mt-2 h-48" />
-          ) : atRisk.length === 0 ? (
-            <div className="flex flex-1 items-center justify-center">
-              <EmptyState icon={<IconLeaf className="h-5 w-5" />} title={t("Stok aman semua", "All stock healthy")}>
-                {t(
-                  "Tidak ada barang di bawah batas minimum. Sistem cek ulang tiap malam.",
-                  "No items below reorder threshold. Checked automatically every night."
-                )}
-              </EmptyState>
+        <div className="flex flex-col gap-4 md:col-span-6 md:grid md:grid-cols-2 md:items-stretch xl:col-span-4 xl:flex xl:gap-5">
+          <Glass className="pane-in flex flex-col px-5 py-4 md:px-6 md:py-5 xl:flex-1" style={pane(5)} data-tour="attention">
+            <div className="mb-1.5 flex items-center justify-between gap-3">
+              <h2 className="section-title">{t("Stok menipis", "Low stock")}</h2>
+              {atRisk.length > 0 && (
+                <span className="pill-warn tabular-nums">
+                  {atRisk.length} {t("item", atRisk.length === 1 ? "item" : "items")}
+                </span>
+              )}
             </div>
-          ) : (
-            <>
-              <ul>
-                {atRisk.slice(0, 5).map((item) => {
-                  const pill = stockPill(item, lang);
-                  return (
-                    <li key={item.id}>
-                      <Link href="/inventory" className="list-row list-row-action">
-                        <ItemIcon name={item.name} />
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-medium">{item.name}</p>
-                          <p className="ink-faint truncate text-xs">
-                            {item.days_remaining !== null
-                              ? t(
-                                  `±${item.days_remaining} hari lagi di laju sekarang`,
-                                  `~${item.days_remaining} days left`
-                                )
-                              : t("jarang terjual", "low turnover")}
-                          </p>
-                        </div>
-                        <div className="shrink-0 text-right">
-                          <span className={pill.cls}>{pill.text}</span>
-                          <p className="ink-faint mt-1 text-[11px] tabular-nums">
-                            {t("Minimum", "Min.")} {formatQty(item.reorder_threshold, lang)} {item.unit}
-                          </p>
-                        </div>
-                        <RowChevron />
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
-              <Link href="/inventory" className="btn-quiet mt-auto w-full px-4 py-2.5 text-sm">
-                {t("Lihat semua stok", "View all inventory")}
-              </Link>
-            </>
-          )}
-        </Glass>
+            {items.loading && !items.data ? (
+              <Skeleton className="mt-2 h-36" />
+            ) : atRisk.length === 0 ? (
+              <div className="flex flex-1 items-center justify-center">
+                <EmptyState icon={<IconLeaf className="h-5 w-5" />} title={t("Stok aman semua", "All stock healthy")}>
+                  {t(
+                    "Tidak ada barang di bawah batas minimum. Sistem cek ulang tiap malam.",
+                    "No items below reorder threshold. Checked automatically every night."
+                  )}
+                </EmptyState>
+              </div>
+            ) : (
+              <>
+                <ul>
+                  {atRisk.slice(0, 4).map((item) => {
+                    const pill = stockPill(item, lang);
+                    const meter = stockMeter(item);
+                    return (
+                      <li key={item.id}>
+                        <Link href="/inventory" className="list-row list-row-action">
+                          <ItemIcon name={item.name} />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-medium">{item.name}</p>
+                            <p className="ink-faint truncate text-xs tabular-nums">
+                              {item.days_remaining !== null
+                                ? t(
+                                    `±${formatQty(item.days_remaining, lang)} hari lagi`,
+                                    `~${formatQty(item.days_remaining, lang)} days left`
+                                  )
+                                : t("jarang terjual", "low turnover")}
+                            </p>
+                          </div>
+                          <div className="shrink-0 text-right">
+                            <span className={pill.cls}>{pill.text}</span>
+                            <p className="ink-faint mt-1 text-[11px] tabular-nums">
+                              {t("Min.", "Min.")} {formatQty(item.reorder_threshold, lang)} {item.unit}
+                            </p>
+                            {meter && (
+                              <span
+                                className="ml-auto mt-1 block h-1 w-14 overflow-hidden rounded-full bg-[color:var(--fill)]"
+                                aria-hidden
+                              >
+                                <span
+                                  className="block h-full rounded-full"
+                                  style={{ width: `${meter.pct}%`, background: meter.color }}
+                                />
+                              </span>
+                            )}
+                          </div>
+                          <RowChevron />
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <div className="mt-auto pt-3">
+                  <Link href="/inventory" className="btn-quiet w-full px-4 py-2 text-sm">
+                    {t("Lihat semua stok", "View all inventory")}
+                  </Link>
+                </div>
+              </>
+            )}
+          </Glass>
 
-        <Glass className="pane-in flex flex-col px-5 py-5 md:col-span-3 md:px-6 xl:col-span-7" style={pane(6)}>
+          <nav
+            className="pane-in grid grid-cols-2 gap-3 xl:gap-3.5"
+            style={pane(6)}
+            aria-label={t("Aksi cepat", "Quick actions")}
+          >
+            <QuickAction
+              href="/inventory"
+              icon={<IconPlus className="h-[17px] w-[17px]" />}
+              label={t("Tambah barang", "Add item")}
+              hint={t("Stok dan menu", "Stock & menu")}
+            />
+            <QuickAction
+              href="/sales"
+              icon={<IconChart className="h-[17px] w-[17px]" />}
+              label={t("Lihat laporan", "Sales report")}
+              hint={t("Riwayat transaksi", "Transaction history")}
+            />
+            <QuickAction
+              href="/settings#kasir"
+              icon={<IconGear className="h-[17px] w-[17px]" />}
+              label={t("Tautan kasir", "POS till link")}
+              hint={t("Tablet dan staf", "Tablet & staff")}
+            />
+            <QuickAction
+              href="/alerts"
+              icon={<IconBell className="h-[17px] w-[17px]" />}
+              label={t("Peringatan", "Alerts")}
+              hint={
+                unacked.length > 0
+                  ? t(`${unacked.length} perlu ditindak`, `${unacked.length} unread`)
+                  : t("Semua aman", "All clear")
+              }
+            />
+          </nav>
+        </div>
+
+        <Glass className="pane-in flex flex-col px-5 py-5 md:col-span-6 md:px-6 xl:col-span-12" style={pane(7)}>
           <div className="mb-2 flex items-center justify-between gap-3">
             <h2 className="section-title">{t("Peringatan", "Alerts")}</h2>
             {unacked.length > 0 && (
@@ -370,56 +477,28 @@ export default function OverviewPage() {
               </EmptyState>
             </div>
           ) : (
-            <ul>
+            <ul className="xl:grid xl:grid-cols-2 xl:gap-x-8">
               {unacked.slice(0, 4).map((alert) => (
-                <li key={alert.id} className="list-row">
-                  <AlertIcon type={alert.type} severity={alert.severity} />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium leading-snug">{alert.message}</p>
-                    <p className="ink-faint mt-0.5 text-xs">
-                      {new Date(alert.created_at).toLocaleDateString(isEn ? "en-GB" : "id-ID", {
-                        day: "numeric",
-                        month: "short",
-                      })}
-                    </p>
-                  </div>
-                  <SeverityBadge severity={alert.severity} />
+                <li key={alert.id} className="hairline-t first:border-t-0 xl:[&:nth-child(2)]:border-t-0">
+                  <Link href={alertHref(alert.type)} className="list-row list-row-action border-b-0">
+                    <AlertIcon type={alert.type} severity={alert.severity} />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium leading-snug">{alert.message}</p>
+                      <p className="ink-faint mt-0.5 text-xs">
+                        {new Date(alert.created_at).toLocaleDateString(isEn ? "en-GB" : "id-ID", {
+                          day: "numeric",
+                          month: "short",
+                        })}
+                      </p>
+                    </div>
+                    <SeverityBadge severity={alert.severity} />
+                    <RowChevron />
+                  </Link>
                 </li>
               ))}
             </ul>
           )}
         </Glass>
-
-        <nav
-          className="pane-in grid grid-cols-2 gap-4 md:col-span-6 md:grid-cols-4 xl:col-span-5 xl:grid-cols-2 xl:gap-5"
-          style={pane(7)}
-          aria-label={t("Aksi cepat", "Quick actions")}
-        >
-          <QuickAction
-            href="/inventory"
-            icon={<IconPlus className="h-[18px] w-[18px]" />}
-            label={t("Tambah barang", "Add item")}
-            hint={t("Stok dan menu", "Stock & menu")}
-          />
-          <QuickAction
-            href="/sales"
-            icon={<IconChart className="h-[18px] w-[18px]" />}
-            label={t("Lihat laporan", "Sales report")}
-            hint={t("Riwayat transaksi", "Transaction history")}
-          />
-          <QuickAction
-            href="/settings"
-            icon={<IconGear className="h-[18px] w-[18px]" />}
-            label={t("Tautan kasir", "POS till link")}
-            hint={t("Tablet dan staf", "Tablet & staff")}
-          />
-          <QuickAction
-            href="/alerts"
-            icon={<IconBell className="h-[18px] w-[18px]" />}
-            label={t("Peringatan", "Alerts")}
-            hint={t("Yang perlu ditindak", "Needs attention")}
-          />
-        </nav>
       </div>
     </div>
   );
@@ -446,14 +525,14 @@ function Delta({ pct, label, empty }: { pct: number | null; label: string; empty
 
 function QuickAction({ href, icon, label, hint }: { href: string; icon: React.ReactNode; label: string; hint: string }) {
   return (
-    <Link href={href} className="tile-link min-h-[7.25rem]">
+    <Link href={href} className="tile-link min-h-[5.5rem] !rounded-2xl !p-3.5">
       <span className="flex items-start justify-between">
-        <span className="icon-seat">{icon}</span>
-        <IconArrowUpRight className="tile-arrow h-[18px] w-[18px]" />
+        <span className="icon-seat !h-8 !w-8">{icon}</span>
+        <IconArrowUpRight className="tile-arrow h-4 w-4" />
       </span>
-      <span className="mt-4 block min-w-0">
-        <span className="block truncate text-[15px] font-semibold">{label}</span>
-        <span className="ink-faint block truncate text-xs">{hint}</span>
+      <span className="mt-2.5 block min-w-0">
+        <span className="block truncate text-[13.5px] font-semibold leading-tight">{label}</span>
+        <span className="ink-faint mt-0.5 block truncate text-[11.5px]">{hint}</span>
       </span>
     </Link>
   );
@@ -463,11 +542,13 @@ function OperationalSummary({
   loading,
   lowStock,
   openAlerts,
+  alertSeverity,
   alertsCapped,
 }: {
   loading: boolean;
   lowStock: number;
   openAlerts: number;
+  alertSeverity: "high" | "medium" | "low" | "none";
   alertsCapped: boolean;
 }) {
   const { t } = useLang();
@@ -499,7 +580,16 @@ function OperationalSummary({
       <span className="inline-flex items-center gap-2">
         <span
           className="h-1.5 w-1.5 shrink-0 rounded-full"
-          style={{ background: openAlerts > 0 ? "var(--bad)" : "var(--good)" }}
+          style={{
+            background:
+              alertSeverity === "high"
+                ? "var(--bad)"
+                : alertSeverity === "medium"
+                  ? "var(--warn)"
+                  : alertSeverity === "low"
+                    ? "var(--ink-faint)"
+                    : "var(--good)",
+          }}
           aria-hidden
         />
         {openAlerts > 0 ? (
