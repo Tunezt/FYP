@@ -85,7 +85,7 @@ export function KitchenHistory({
           </h1>
           <p className="ink-soft text-sm font-medium tabular-nums">
             {tickets.length} {isEn ? (tickets.length === 1 ? "order" : "orders") : "pesanan"}
-            {reversedCount > 0 ? ` · ${reversedCount} ${t("dibatalkan", "reversed")}` : ""}
+            {reversedCount > 0 ? ` · ${reversedCount} ${t("dibatalkan", "cancelled")}` : ""}
           </p>
         </div>
 
@@ -96,7 +96,7 @@ export function KitchenHistory({
                 [
                   { id: "all", label: t("Semua", "All"), count: tickets.length },
                   { id: "completed", label: t("Diserahkan", "Handed over"), count: completedCount },
-                  { id: "reversed", label: t("Dibatalkan", "Reversed"), count: reversedCount },
+                  { id: "reversed", label: t("Dibatalkan", "Cancelled"), count: reversedCount },
                 ] as const
               ).map((opt) => (
                 <button
@@ -179,11 +179,11 @@ export function KitchenHistory({
               return (
                 <li key={tk.order_id} className={`${styles.historyRow} ${i > 0 ? "hairline-t" : ""}`}>
                   <div className="min-w-0">
-                    <p className="whitespace-nowrap text-[1.125rem] font-bold leading-tight tracking-[-0.015em] tabular-nums">
+                    <p className={`${styles.brandNum} whitespace-nowrap text-[1.125rem] font-bold leading-tight tracking-[-0.015em]`}>
                       {head.main}
                     </p>
                     {head.sub ? (
-                      <p className="ink-soft mt-0.5 text-[13.5px] font-medium tabular-nums">{head.sub}</p>
+                      <p className={`${styles.cardMeta} mt-0.5 whitespace-nowrap`}>{head.sub}</p>
                     ) : null}
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
                       <ServiceBadge orderType={tk.order_type} />
@@ -259,12 +259,12 @@ export function KitchenHistory({
                               : t(`Selesai ${waitLabel(prepMinutes, lang)}`, `Done in ${waitLabel(prepMinutes, lang)}`)}
                           </span>
                         ) : null}
-                        <span className="text-[1.0625rem] font-bold leading-tight tabular-nums">
+                        <span className={`${styles.brandNum} text-[1.0625rem] font-bold leading-tight`}>
                           {tk.state_since ? clockTime(tk.state_since, lang) : ""}
                         </span>
                       </div>
                     )}
-                    <p className="ink-soft mt-1 text-[13px] font-medium tabular-nums">
+                    <p className={`${styles.cardMeta} mt-1`}>
                       {agoMinutes !== null
                         ? agoMinutes < 1
                           ? t("baru saja", "just now")
@@ -272,7 +272,7 @@ export function KitchenHistory({
                         : ""}
                       {tk.state_by ? ` · ${tk.state_by}` : ""}
                     </p>
-                    <p className="ink-faint mt-0.5 text-xs tabular-nums">
+                    <p className={`${styles.cardMeta} mt-0.5`}>
                       {t("bayar", "paid")} {clockTime(tk.sold_at, lang)}
                     </p>
                   </div>

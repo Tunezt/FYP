@@ -217,14 +217,14 @@ export function KitchenPinPad({
 
         <div className="mx-auto mt-2 grid max-w-[21rem] grid-cols-3 gap-3.5">
           {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => (
-            <button key={d} type="button" onClick={() => onDigit(d)} className={`${styles.pinKey} tabular-nums`}>
+            <button key={d} type="button" onClick={() => onDigit(d)} className={`${styles.pinKey} ${styles.brandNum}`}>
               {d}
             </button>
           ))}
           <button type="button" onClick={onBack} className={styles.pinKeyUtil}>
             {t("Batal", "Cancel")}
           </button>
-          <button type="button" onClick={() => onDigit("0")} className={`${styles.pinKey} tabular-nums`}>
+          <button type="button" onClick={() => onDigit("0")} className={`${styles.pinKey} ${styles.brandNum}`}>
             0
           </button>
           <button
