@@ -58,6 +58,8 @@ export default function MoneyPage() {
     fn(value);
   };
   const [openExpenseDays, setOpenExpenseDays] = useState<Record<string, boolean>>({});
+  const [shiftFilter, setShiftFilter] = useState<"all" | "variance">("all");
+  const [showAllShifts, setShowAllShifts] = useState(false);
   const [showAllApprovals, setShowAllApprovals] = useState(false);
   // till-1: recording an expense here, with or without a photo of the nota.
   const [addOpen, setAddOpen] = useState(false);
@@ -80,6 +82,9 @@ export default function MoneyPage() {
   const shiftRows = shifts.data ?? [];
   const closedShifts = shiftRows.filter((s) => s.status !== "open");
   const varianceShifts = closedShifts.filter((s) => Number(s.variance ?? 0) !== 0);
+  const filteredShifts = shiftFilter === "variance" ? varianceShifts : shiftRows;
+  const INITIAL_SHIFTS = 6;
+  const visibleShifts = showAllShifts || shiftFilter === "variance" ? filteredShifts : filteredShifts.slice(0, INITIAL_SHIFTS);
   const approvalRows = approvals.data ?? [];
   const INITIAL_APPROVALS = 6;
   const visibleApprovals = showAllApprovals ? approvalRows : approvalRows.slice(0, INITIAL_APPROVALS);
@@ -248,26 +253,50 @@ export default function MoneyPage() {
       {/* Till report (M7-T3) — every closed shift with the sum its count was
           checked against, and the cash that moved through it. */}
       <section>
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="flex items-center gap-2 section-title">
-            {t("Shift & kas laci", "Shifts & cash drawer")}
-            <HelpTip title={t("Kas seharusnya", "Expected cash")}>
-              {t(
-                "Modal awal + penjualan tunai − refund tunai + kas masuk − kas keluar. Selisihnya (uang dihitung − kas seharusnya) langsung masuk pembukuan, jadi laporan untung/rugi ikut menghitung kas yang hilang atau lebih.",
-                "Opening float + cash sales − cash refunds + cash in − cash out. Any variance (counted − expected) posts straight to the ledger so profit & loss reflects missing or extra cash."
-              )}
-            </HelpTip>
-          </h2>
-          {varianceShifts.length > 0 ? (
-            <span className="pill-bad tabular-nums">
-              {t(
-                `${varianceShifts.length} selisih`,
-                `${varianceShifts.length} ${varianceShifts.length === 1 ? "variance" : "variances"}`
-              )}
-            </span>
-          ) : closedShifts.length > 0 ? (
-            <span className="pill-good">{t("semua pas", "all exact")}</span>
-          ) : null}
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="flex items-center gap-2 section-title">
+              {t("Shift & kas laci", "Shifts & cash drawer")}
+              <HelpTip title={t("Kas seharusnya", "Expected cash")}>
+                {t(
+                  "Modal awal + penjualan tunai − refund tunai + kas masuk − kas keluar. Selisihnya (uang dihitung − kas seharusnya) langsung masuk pembukuan, jadi laporan untung/rugi ikut menghitung kas yang hilang atau lebih.",
+                  "Opening float + cash sales − cash refunds + cash in − cash out. Any variance (counted − expected) posts straight to the ledger so profit & loss reflects missing or extra cash."
+                )}
+              </HelpTip>
+            </h2>
+            {varianceShifts.length > 0 ? (
+              <span className="pill-bad tabular-nums">
+                {t(
+                  `${varianceShifts.length} selisih`,
+                  `${varianceShifts.length} ${varianceShifts.length === 1 ? "variance" : "variances"}`
+                )}
+              </span>
+            ) : closedShifts.length > 0 ? (
+              <span className="pill-good">{t("semua pas", "all exact")}</span>
+            ) : null}
+          </div>
+          {varianceShifts.length > 0 && (
+            <div className="flex items-center gap-1.5" role="group" aria-label={t("Filter shift", "Filter shifts")}>
+              <button
+                type="button"
+                onClick={() => setShiftFilter("all")}
+                aria-pressed={shiftFilter === "all"}
+                className="choice-chip"
+              >
+                {t("Semua", "All")}
+                <span className="tabular-nums opacity-70">{shiftRows.length}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShiftFilter("variance")}
+                aria-pressed={shiftFilter === "variance"}
+                className="choice-chip"
+              >
+                {t("Ada selisih", "Variances")}
+                <span className="tabular-nums opacity-70">{varianceShifts.length}</span>
+              </button>
+            </div>
+          )}
         </div>
         {shifts.loading && !shifts.data ? (
           <Skeleton className="mt-3 h-40" />
@@ -285,8 +314,9 @@ export default function MoneyPage() {
             </EmptyState>
           </Plate>
         ) : (
-          <div className="mt-3 grid gap-x-4 gap-y-0 md:grid-cols-2 xl:grid-cols-3 min-[1640px]:grid-cols-4">
-            {shifts.data.map((shift) => {
+          <>
+          <div className="mt-3 grid items-stretch gap-4 md:grid-cols-2 xl:grid-cols-3 min-[1640px]:grid-cols-4">
+            {visibleShifts.map((shift) => {
               const variance = Number(shift.variance ?? 0);
               const open = shift.status === "open";
               const movements = (cash.data ?? []).filter((m) => m.shift_id === shift.id);
@@ -294,7 +324,7 @@ export default function MoneyPage() {
               return (
                 <Glass
                   key={shift.id}
-                  className="mb-4 flex flex-col px-5 py-4 md:row-span-4 md:grid md:grid-rows-subgrid md:gap-y-0"
+                  className="flex h-full flex-col px-5 py-4"
                 >
                   <div className="flex items-baseline justify-between gap-3">
                     <p className="truncate text-sm font-semibold">{shift.staff_name}</p>
@@ -303,38 +333,38 @@ export default function MoneyPage() {
                       {shift.closed_at ? `–${timeLabel(new Date(shift.closed_at), tz, lang)}` : ""}
                     </p>
                   </div>
-                  <dl className="mt-3 space-y-1 pb-2 text-sm">
+                  <dl className="mt-3 space-y-1 text-sm">
                     <div className="flex justify-between gap-3">
                       <dt className="ink-soft">{t("Modal awal", "Opening float")}</dt>
-                      <dd className="tabular-nums">{formatRupiah(shift.opening_float, lang)}</dd>
+                      <dd className="text-right tabular-nums">{formatRupiah(shift.opening_float, lang)}</dd>
                     </div>
                     <div className="flex justify-between gap-3">
                       <dt className="ink-soft">{t("Penjualan tunai", "Cash sales")}</dt>
-                      <dd className="tabular-nums">+ {formatRupiah(shift.cash_sales, lang)}</dd>
+                      <dd className="text-right tabular-nums">+ {formatRupiah(shift.cash_sales, lang)}</dd>
                     </div>
                     {Number(shift.cash_refunds) > 0 && (
                       <div className="flex justify-between gap-3">
                         <dt className="ink-soft">{t("Refund tunai", "Cash refunds")}</dt>
-                        <dd className="tabular-nums">− {formatRupiah(shift.cash_refunds, lang)}</dd>
+                        <dd className="text-right tabular-nums">− {formatRupiah(shift.cash_refunds, lang)}</dd>
                       </div>
                     )}
                     {Number(shift.cash_in) > 0 && (
                       <div className="flex justify-between gap-3">
                         <dt className="ink-soft">{t("Kas masuk", "Cash in")}</dt>
-                        <dd className="tabular-nums">+ {formatRupiah(shift.cash_in, lang)}</dd>
+                        <dd className="text-right tabular-nums">+ {formatRupiah(shift.cash_in, lang)}</dd>
                       </div>
                     )}
                     {Number(shift.cash_out) > 0 && (
                       <div className="flex justify-between gap-3">
                         <dt className="ink-soft">{t("Kas keluar", "Cash out")}</dt>
-                        <dd className="tabular-nums">− {formatRupiah(shift.cash_out, lang)}</dd>
+                        <dd className="text-right tabular-nums">− {formatRupiah(shift.cash_out, lang)}</dd>
                       </div>
                     )}
                   </dl>
-                  <dl className="hairline-t space-y-1.5 pt-2 text-sm">
+                  <dl className="hairline-t mt-3 space-y-1.5 pt-2.5 text-sm">
                     <div className="flex justify-between gap-3">
                       <dt className="font-medium">{t("Kas seharusnya", "Expected cash")}</dt>
-                      <dd className="font-semibold tabular-nums">{formatRupiah(shift.expected_cash ?? 0, lang)}</dd>
+                      <dd className="text-right font-semibold tabular-nums">{formatRupiah(shift.expected_cash ?? 0, lang)}</dd>
                     </div>
                     {open ? (
                       <p className="ink-faint pt-0.5 text-xs">{t("Masih buka — belum dihitung.", "Still open — not counted yet.")}</p>
@@ -342,7 +372,7 @@ export default function MoneyPage() {
                       <>
                         <div className="flex justify-between gap-3">
                           <dt className="ink-soft">{t("Uang dihitung", "Counted cash")}</dt>
-                          <dd className="tabular-nums">{formatRupiah(shift.counted_cash ?? 0, lang)}</dd>
+                          <dd className="text-right tabular-nums">{formatRupiah(shift.counted_cash ?? 0, lang)}</dd>
                         </div>
                         <div className="flex items-center justify-between gap-3 pt-0.5">
                           <dt className="font-medium">{t("Selisih", "Variance")}</dt>
@@ -361,8 +391,8 @@ export default function MoneyPage() {
                       </>
                     )}
                   </dl>
-                  {hasFooter ? (
-                    <div className="pt-3">
+                  {hasFooter && (
+                    <div className="mt-auto pt-3">
                       <div className="surface-inset space-y-1 rounded-xl px-3 py-2 text-xs">
                         {shift.notes && <p className="ink-soft italic">“{shift.notes}”</p>}
                         {movements.map((m) => (
@@ -371,7 +401,7 @@ export default function MoneyPage() {
                               {cashKindLabel[m.kind]}
                               {m.supplier_name ? ` · ${m.supplier_name}` : ""} — {m.reason}
                             </span>
-                            <span className="shrink-0 font-medium tabular-nums">
+                            <span className="shrink-0 text-right font-medium tabular-nums">
                               {m.direction === "in" ? "+ " : "− "}
                               {formatRupiah(m.amount, lang)}
                             </span>
@@ -379,13 +409,25 @@ export default function MoneyPage() {
                         ))}
                       </div>
                     </div>
-                  ) : (
-                    <div className="hidden md:block" aria-hidden />
                   )}
                 </Glass>
               );
             })}
           </div>
+          {shiftFilter === "all" && filteredShifts.length > INITIAL_SHIFTS && (
+            <div className="mt-3 text-center">
+              <button
+                type="button"
+                onClick={() => setShowAllShifts((s) => !s)}
+                className="chip-btn"
+              >
+                {showAllShifts
+                  ? t("Tampilkan lebih sedikit", "Show fewer")
+                  : t(`Lihat semua shift (${filteredShifts.length})`, `Show all shifts (${filteredShifts.length})`)}
+              </button>
+            </div>
+          )}
+          </>
         )}
       </section>
 
@@ -444,7 +486,7 @@ export default function MoneyPage() {
                       {a.note ? ` · “${a.note}”` : ""}
                     </p>
                   </div>
-                  <span className="shrink-0 text-sm font-semibold tabular-nums">
+                  <span className="shrink-0 text-right text-sm font-semibold tabular-nums">
                     {a.amount ? formatRupiah(a.amount, lang) : "—"}
                   </span>
                 </li>

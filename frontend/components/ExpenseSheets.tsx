@@ -115,6 +115,7 @@ export function AddExpenseSheet({
   const [day, setDay] = useState(todayIso());
   const [note, setNote] = useState("");
   const [photo, setPhoto] = useState<Photo | null>(null);
+  const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -125,6 +126,7 @@ export function AddExpenseSheet({
     setDay(todayIso());
     setNote("");
     setPhoto(initialPhoto);
+    setSubmitted(false);
     setError(null);
   }, [open, initialPhoto]);
 
@@ -135,9 +137,14 @@ export function AddExpenseSheet({
     lang
   );
   const future = day > todayIso();
+  const hintMsg = future ? t("Tanggal tidak boleh setelah hari ini", "Date cannot be in the future") : missing;
 
   async function save() {
-    if (missing || future || busy) return;
+    if (busy) return;
+    if (missing || future) {
+      setSubmitted(true);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -158,7 +165,31 @@ export function AddExpenseSheet({
   }
 
   return (
-    <Sheet open={open} onClose={() => !busy && onClose()} title={t("Tambah pengeluaran", "Add expense")}>
+    <Sheet
+      open={open}
+      onClose={() => !busy && onClose()}
+      title={t("Tambah pengeluaran", "Add expense")}
+      footer={
+        <div>
+          <button
+            onClick={save}
+            disabled={busy}
+            aria-disabled={busy || !!missing || future || undefined}
+            className="btn-accent w-full py-3.5"
+          >
+            {busy
+              ? t("Menyimpan…", "Saving…")
+              : value > 0
+                ? t(`Simpan ${formatRupiah(value, lang)}`, `Save ${formatRupiah(value, lang)}`)
+                : t("Simpan pengeluaran", "Save expense")}
+          </button>
+          <FormHint
+            missing={hintMsg}
+            className={submitted && hintMsg ? "!text-[color:var(--bad)] font-medium" : ""}
+          />
+        </div>
+      }
+    >
       <div className="space-y-4">
         <label className="block">
           <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Jumlah (Rp)", "Amount (Rp)")}</span>
@@ -166,6 +197,7 @@ export function AddExpenseSheet({
             autoFocus
             className="field py-3 text-2xl font-semibold"
             placeholder="0"
+            aria-invalid={submitted && !(value > 0) ? true : undefined}
             required
             value={amount}
             onValue={setAmount}
@@ -173,7 +205,11 @@ export function AddExpenseSheet({
         </label>
         <div>
           <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Jenis", "Category")}</span>
-          <div className="flex flex-wrap gap-2" role="group" aria-label={t("Jenis pengeluaran", "Expense category")}>
+          <div
+            className={`flex flex-wrap gap-2 ${submitted && !category ? "rounded-2xl p-1.5 -m-1.5 ring-1 ring-[color:var(--bad)]" : ""}`}
+            role="group"
+            aria-label={t("Jenis pengeluaran", "Expense category")}
+          >
             {categories.map((c) => (
               <button
                 key={c.value}
@@ -220,18 +256,6 @@ export function AddExpenseSheet({
           label={t("Lampirkan foto nota (opsional)", "Attach receipt photo (optional)")}
         />
         {error && <p className="notice notice-bad">{error}</p>}
-        <div>
-          <button onClick={save} disabled={!!missing || future || busy} className="btn-accent w-full py-3.5">
-            {busy
-              ? t("Menyimpan…", "Saving…")
-              : value > 0
-                ? t(`Simpan ${formatRupiah(value, lang)}`, `Save ${formatRupiah(value, lang)}`)
-                : t("Simpan pengeluaran", "Save expense")}
-          </button>
-          <FormHint
-            missing={future ? t("Tanggal tidak boleh setelah hari ini", "Date cannot be in the future") : missing}
-          />
-        </div>
       </div>
     </Sheet>
   );
