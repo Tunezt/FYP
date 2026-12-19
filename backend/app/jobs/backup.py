@@ -456,13 +456,13 @@ def alert_message(result: BackupResult, business: Business) -> str:
     if en:
         return (
             f"Automatic database backup FAILED at {when}. {tail} "
-            "Business data has not been copied off-server, so if the server fails today "
-            "recent data cannot be recovered. Please contact support."
+            "Today's data is still on the main server, but not yet copied off-server — "
+            "please contact support to check the backup."
         )
     return (
         f"Backup otomatis database GAGAL pada {when}. {tail} "
-        "Data usaha belum tersalin ke luar server, jadi kalau server bermasalah hari ini "
-        "datanya tidak bisa dikembalikan. Silakan hubungi teknisi."
+        "Data hari ini masih ada di server utama, tapi belum tersalin ke luar server — "
+        "segera hubungi teknisi untuk cek backup."
     )
 
 

@@ -22,7 +22,7 @@ from app.whatsapp.client import send_template
 
 logger = logging.getLogger("jobs.delivery")
 
-MAX_DETAIL_CHARS = 550  # keep well inside template-parameter limits
+MAX_DETAIL_CHARS = 700  # keep well inside Meta's 1024-char template-parameter limit
 
 ALERT_KIND_LABEL = {
     "anomaly": "anomali penjualan", "low_stock": "stok menipis", "margin_drop": "margin turun",
@@ -61,7 +61,12 @@ async def deliver_unsent(session: AsyncSession, business: Business) -> int:
     # One template send per run: {{1}} kind, {{2}} business, {{3}} detail.
     en = getattr(business, "language_preference", "id") == "en"
     labels = ALERT_KIND_LABEL_EN if en else ALERT_KIND_LABEL
-    kinds = sorted({labels.get(a.type, a.type) for a in unsent})
+    kinds = sorted({
+        ("expense anomaly" if en else "anomali pengeluaran")
+        if a.type == "anomaly" and a.metric == "daily_expenses"
+        else labels.get(a.type, a.type)
+        for a in unsent
+    })
     detail_lines: list[str] = []
     for alert in unsent:
         line = alert.message
