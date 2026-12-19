@@ -1,10 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { Select } from "@/components/Select";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
-import { formatQty, formatRupiah, initials } from "@/lib/format";
+import { formatCompactRupiah, formatQty, formatRupiah, initials } from "@/lib/format";
 import { dayLabel } from "@/lib/dates";
 import { useLang, type Lang } from "@/lib/i18n";
 import { todayIso } from "@/lib/photo";
@@ -49,8 +49,10 @@ export default function CustomersPage() {
 
   const [editing, setEditing] = useState<CustomerRow | "new" | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY);
+  const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
   // Points (M8-T2): history of the customer being edited, and a manual adjustment.
   const editingId = editing && editing !== "new" ? editing.id : null;
   const history = useOwnerData<PointsMovementRow[]>(editingId ? `/api/customers/${editingId}/points?limit=20` : null);
@@ -79,7 +81,9 @@ export default function CustomersPage() {
 
   function open(c: CustomerRow | "new") {
     setEditing(c);
+    setSubmitted(false);
     setError(null);
+    setAdjust({ delta: "", notes: "" });
     setDraft(
       c === "new"
         ? EMPTY
@@ -89,7 +93,8 @@ export default function CustomersPage() {
 
   async function save() {
     if (!draft.name.trim()) {
-      setError(t("Nama tidak boleh kosong.", "Name cannot be empty."));
+      setSubmitted(true);
+      nameRef.current?.focus();
       return;
     }
     setBusy(true);
@@ -104,6 +109,7 @@ export default function CustomersPage() {
     try {
       if (editing === "new") await mutate("/api/customers", body);
       else if (editing) await mutate(`/api/customers/${editing.id}`, body, "PATCH");
+      setSubmitted(false);
       setEditing(null);
       customers.reload();
     } catch (e: unknown) {
@@ -204,7 +210,7 @@ export default function CustomersPage() {
             { value: "recent", label: t("Terakhir datang", "Most recent") },
           ]}
         />
-        <label className="ink-soft flex cursor-pointer items-center gap-2 text-sm">
+        <label className="ink-soft flex min-h-[44px] cursor-pointer items-center gap-2 text-sm xl:min-h-0">
           <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
           {t("Tampilkan yang nonaktif", "Show inactive")}
         </label>
@@ -250,11 +256,22 @@ export default function CustomersPage() {
                       </p>
                       <p className="ink-soft text-xs tabular-nums">{prettyPhone(c.phone)}</p>
                     </div>
-                    <button onClick={() => open(c)} className="chip-btn min-h-[34px] shrink-0 sm:min-h-0">
+                    <button onClick={() => open(c)} className="chip-btn shrink-0">
                       {t("Ubah", "Edit")}
                     </button>
                   </div>
-                  <dl className="hairline-t mt-3 grid grid-cols-2 gap-x-4 gap-y-2 pt-2.5 text-xs">
+                  <dl className="hairline-t mt-2.5 grid grid-cols-2 gap-x-4 gap-y-2 pt-2.5 text-xs">
+                    <div>
+                      <dt className="ink-faint">{t("Belanja", "Total spent")}</dt>
+                      <dd className="mt-0.5 text-sm font-semibold tabular-nums">
+                        {formatRupiah(c.total_spent, lang)}
+                        {c.visits > 0 && Number(c.total_spent) > 0 && (
+                          <span className="ink-faint ml-1 text-[11px] font-normal">
+                            · ~{formatCompactRupiah(Math.round(Number(c.total_spent) / c.visits), lang)}/{t("dtg", "visit")}
+                          </span>
+                        )}
+                      </dd>
+                    </div>
                     <div>
                       <dt className="ink-faint">{t("Poin", "Points")}</dt>
                       <dd className="mt-0.5 text-sm font-semibold tabular-nums" style={c.points_balance < 0 ? { color: "var(--bad)" } : undefined}>
@@ -264,10 +281,6 @@ export default function CustomersPage() {
                     <div>
                       <dt className="ink-faint">{t("Kunjungan", "Visits")}</dt>
                       <dd className="mt-0.5 text-sm font-semibold tabular-nums">{formatQty(c.visits, lang)}×</dd>
-                    </div>
-                    <div>
-                      <dt className="ink-faint">{t("Belanja", "Total spent")}</dt>
-                      <dd className="mt-0.5 text-sm font-semibold tabular-nums">{formatRupiah(c.total_spent, lang)}</dd>
                     </div>
                     <div>
                       <dt className="ink-faint">{t("Terakhir", "Last visit")}</dt>
@@ -314,12 +327,63 @@ export default function CustomersPage() {
         open={editing !== null}
         title={editing === "new" ? t("Pelanggan baru", "New customer") : t("Ubah pelanggan", "Edit customer")}
         onClose={() => !busy && setEditing(null)}
+        footer={
+          editing ? (
+            <div>
+              <div className="flex flex-col-reverse gap-2 sm:flex-row">
+                <button
+                  onClick={save}
+                  disabled={busy}
+                  aria-disabled={busy || !draft.name.trim() || undefined}
+                  className="btn-accent flex-1 py-3"
+                >
+                  {busy ? t("Menyimpan…", "Saving…") : t("Simpan", "Save")}
+                </button>
+                {editing !== "new" && (
+                  <button
+                    onClick={() => toggleActive(editing)}
+                    className={`btn-quiet px-4 py-3 ${editing.is_active ? "hover:!text-[color:var(--bad)]" : ""}`}
+                  >
+                    {editing.is_active ? t("Nonaktifkan", "Deactivate") : t("Aktifkan lagi", "Reactivate")}
+                  </button>
+                )}
+              </div>
+              <FormHint
+                missing={!draft.name.trim() ? t("Isi nama pelanggan", "Enter customer name") : null}
+                className={submitted && !draft.name.trim() ? "!text-[color:var(--bad)] font-medium" : ""}
+              />
+            </div>
+          ) : undefined
+        }
       >
         {editing && (
           <div className="space-y-3">
+            {liveEditing && liveEditing !== "new" && (
+              <dl className="surface-inset grid grid-cols-3 gap-2 rounded-2xl px-3.5 py-2.5 text-center">
+                <div>
+                  <dt className="ink-faint text-[11px] font-medium">{t("Belanja", "Spent")}</dt>
+                  <dd className="mt-0.5 text-sm font-semibold tabular-nums">{formatCompactRupiah(Number(liveEditing.total_spent), lang)}</dd>
+                </div>
+                <div className="border-x border-[color:var(--hairline)] px-1">
+                  <dt className="ink-faint text-[11px] font-medium">{t("Kunjungan", "Visits")}</dt>
+                  <dd className="mt-0.5 text-sm font-semibold tabular-nums">{formatQty(liveEditing.visits, lang)}×</dd>
+                </div>
+                <div>
+                  <dt className="ink-faint text-[11px] font-medium">{t("Poin", "Points")}</dt>
+                  <dd className="mt-0.5 text-sm font-semibold tabular-nums">{formatQty(liveEditing.points_balance, lang)}</dd>
+                </div>
+              </dl>
+            )}
             <label className="block">
               <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nama", "Name")}</span>
-              <input className="field" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} autoFocus />
+              <input
+                ref={nameRef}
+                className="field"
+                value={draft.name}
+                aria-invalid={submitted && !draft.name.trim() ? true : undefined}
+                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                autoFocus
+              />
             </label>
             <label className="block">
               <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nomor HP (WhatsApp)", "Phone number (WhatsApp)")}</span>
@@ -363,33 +427,46 @@ export default function CustomersPage() {
             </label>
             {editingId && (
               <div className="hairline-t pt-3">
-                <p className="text-sm font-semibold">
-                  {t("Poin", "Points")}:{" "}
-                  <span className="tabular-nums">
-                    {liveEditing && liveEditing !== "new" ? formatQty(liveEditing.points_balance, lang) : "0"}
-                  </span>
-                </p>
-                <div className="mt-2 grid grid-cols-[6rem_1fr_auto] gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-semibold">
+                    {t("Sesuaikan poin", "Adjust points")}
+                  </p>
+                  <div className="flex items-center gap-1.5" role="group" aria-label={t("Pilihan cepat poin", "Quick point presets")}>
+                    {["10", "50", "-10"].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setAdjust((a) => ({ ...a, delta: preset }))}
+                        className="chip-btn tabular-nums"
+                      >
+                        {Number(preset) > 0 ? `+${preset}` : `−${Math.abs(Number(preset))}`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="mt-2 grid grid-cols-[5.5rem_1fr_auto] gap-2">
                   <input
-                    className="field"
+                    className="field px-2.5 text-center tabular-nums"
                     inputMode="numeric"
+                    aria-label={t("Jumlah poin", "Point delta")}
                     placeholder="+10 / -5"
                     value={adjust.delta}
                     onChange={(e) => setAdjust({ ...adjust, delta: e.target.value.replace(/[^0-9-]/g, "") })}
                   />
                   <input
                     className="field"
+                    aria-label={t("Alasan penyesuaian", "Adjustment reason")}
                     placeholder={t("Alasan (mis. kompensasi)", "Reason (e.g. compensation)")}
                     value={adjust.notes}
                     onChange={(e) => setAdjust({ ...adjust, notes: e.target.value })}
                   />
                   <button onClick={saveAdjust} disabled={adjustBusy || !Number(adjust.delta)} className="btn-quiet px-3 text-sm">
-                    {t("Sesuaikan", "Adjust")}
+                    {t("Terapkan", "Apply")}
                   </button>
                 </div>
                 <FormHint
                   className="!text-left"
-                  missing={!Number(adjust.delta) ? t("Isi jumlah poin, mis. +10 atau -5", "Enter point amount, e.g. +10 or -5") : null}
+                  missing={!Number(adjust.delta) ? t("Pilih cepat atau isi jumlah poin, mis. +10 atau -5", "Tap a preset or enter points, e.g. +10 or -5") : null}
                 />
                 {history.data && history.data.length > 0 && (
                   <ul className="surface-inset mt-3 max-h-40 space-y-1 overflow-auto rounded-xl px-3 py-2 text-xs">
@@ -414,20 +491,6 @@ export default function CustomersPage() {
               </div>
             )}
             {error && <p className="notice notice-bad">{error}</p>}
-            <FormHint missing={!draft.name.trim() ? t("Isi nama pelanggan", "Enter customer name") : null} />
-            <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row">
-              <button onClick={save} disabled={busy || !draft.name.trim()} className="btn-accent flex-1 py-3">
-                {busy ? t("Menyimpan…", "Saving…") : t("Simpan", "Save")}
-              </button>
-              {editing !== "new" && (
-                <button
-                  onClick={() => toggleActive(editing)}
-                  className={`btn-quiet px-4 py-3 ${editing.is_active ? "hover:!text-[color:var(--bad)]" : ""}`}
-                >
-                  {editing.is_active ? t("Nonaktifkan", "Deactivate") : t("Aktifkan lagi", "Reactivate")}
-                </button>
-              )}
-            </div>
           </div>
         )}
       </Sheet>
