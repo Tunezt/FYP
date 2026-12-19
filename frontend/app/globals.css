@@ -40,6 +40,7 @@
   --ink: #242426; /* main text */
   --ink-soft: #636462; /* secondary text — 5.2:1 on canvas */
   --ink-faint: #696a67; /* tertiary/meta — 4.8:1 on canvas, 5.3:1 on surface */
+  --disabled-ink: #4a4b48; /* 6.8:1 on --fill — AA+ disabled label */
 
   --accent: #242426; /* links, selection marks, focus ring */
   --accent-fill: #29292b; /* primary action */
@@ -132,6 +133,7 @@
   --ink: #f1f1ee;
   --ink-soft: #b3b4ae; /* 7.4:1 on surface */
   --ink-faint: #9d9e98; /* 5.7:1 on surface */
+  --disabled-ink: #c2c3bd; /* 7.1:1 on --fill — AA+ disabled label */
 
   --accent: #f1f1ee;
   --accent-fill: #e3e4dc;
@@ -656,23 +658,30 @@ table {
       box-shadow 200ms ease-out;
   }
 
-  /* Pointed at, the primary action comes a little off the page. */
-  .btn-accent:hover:not(:disabled) {
+  .btn-accent:hover:not(:disabled):not([aria-disabled="true"]) {
     background: var(--accent-fill-hover);
     box-shadow: 0 1px 2px rgba(20, 20, 22, 0.16), 0 10px 22px -12px rgba(20, 20, 22, 0.55);
   }
 
-  .btn-accent:active {
+  .btn-accent:active:not(:disabled):not([aria-disabled="true"]) {
     transform: scale(0.98);
+  }
+
+  .btn-accent:disabled,
+  .btn-accent[aria-disabled="true"] {
+    background: var(--fill);
+    color: var(--disabled-ink);
+    box-shadow: inset 0 0 0 1px var(--border);
+    opacity: 1;
+    transform: none;
   }
 
   .btn-accent:disabled {
     @apply cursor-not-allowed;
-    background: var(--fill);
-    color: var(--ink-faint);
-    box-shadow: none;
-    opacity: 1;
-    transform: none;
+  }
+
+  .btn-accent[aria-disabled="true"] {
+    @apply cursor-pointer;
   }
 
   .btn-quiet {
@@ -683,18 +692,25 @@ table {
     transition: background-color 150ms ease-out, transform 120ms var(--ease-out), opacity 150ms ease-out;
   }
 
-  .btn-quiet:hover {
+  .btn-quiet:hover:not(:disabled):not([aria-disabled="true"]) {
     box-shadow: 0 0 0 1px var(--hairline-strong), 0 1px 2px rgba(50, 36, 10, 0.07);
   }
 
-  .btn-quiet:active {
+  .btn-quiet:active:not(:disabled):not([aria-disabled="true"]) {
     transform: scale(0.98);
+  }
+
+  .btn-quiet:disabled,
+  .btn-quiet[aria-disabled="true"] {
+    background: var(--surface-inset);
+    color: var(--disabled-ink);
+    box-shadow: inset 0 0 0 1px var(--border);
+    opacity: 1;
+    transform: none;
   }
 
   .btn-quiet:disabled {
     @apply cursor-not-allowed;
-    opacity: 0.45;
-    transform: none;
   }
 
   /* Destructive confirmation — tinted, never a loud red fill. */
@@ -705,16 +721,25 @@ table {
     transition: filter 150ms ease-out, transform 120ms var(--ease-out);
   }
 
-  .btn-danger:hover {
+  .btn-danger:hover:not(:disabled):not([aria-disabled="true"]) {
     box-shadow: inset 0 0 0 1px currentColor;
   }
 
-  .btn-danger:active {
+  .btn-danger:active:not(:disabled):not([aria-disabled="true"]) {
     transform: scale(0.98);
   }
 
+  .btn-danger:disabled,
+  .btn-danger[aria-disabled="true"] {
+    background: var(--fill);
+    color: var(--disabled-ink);
+    box-shadow: inset 0 0 0 1px var(--border);
+    opacity: 1;
+    transform: none;
+  }
+
   .btn-danger:disabled {
-    opacity: 0.45;
+    @apply cursor-not-allowed;
   }
 
   .field {
@@ -887,7 +912,7 @@ table {
   }
 
   .segmented-item {
-    @apply rounded-full px-4 py-1.5 text-sm font-medium;
+    @apply inline-flex min-h-[44px] items-center justify-center rounded-full px-4 py-1.5 text-sm font-medium xl:min-h-0;
     color: var(--ink-soft);
     transition: background-color 180ms var(--ease-out), color 150ms ease-out, box-shadow 180ms var(--ease-out);
   }
@@ -925,7 +950,7 @@ table {
   }
 
   .chip-btn {
-    @apply rounded-full px-3 py-1.5 text-xs font-semibold;
+    @apply inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold xl:min-h-[32px] xl:px-3;
     background: var(--surface);
     box-shadow: var(--shadow-raised);
     color: var(--ink-soft);
@@ -972,7 +997,7 @@ table {
 
   /* Choice chip (multi-select like "Service charge berlaku untuk"). */
   .choice-chip {
-    @apply inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-medium;
+    @apply inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] font-medium xl:min-h-[34px] xl:px-3;
     background: var(--surface);
     color: var(--ink-soft);
     box-shadow: 0 0 0 1px var(--border);
@@ -2081,6 +2106,9 @@ table {
 }
 
 .index-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   flex-shrink: 0;
   white-space: nowrap;
   border-radius: 999px;
@@ -2304,22 +2332,27 @@ html.theme-vt::view-transition-new(root) {
   }
 }
 
-/* driver.js tour popover — opaque surface so background text never bleeds through. */
+/* driver.js tour popover — opaque surface so background text never bleeds through,
+   using the product's own display and sans voices instead of driver.js's default stack. */
 .driver-popover {
   background: var(--surface) !important;
   color: var(--ink) !important;
   border: none;
   border-radius: 1.25rem !important;
   box-shadow: var(--shadow-float) !important;
-  font-family: inherit;
+  font-family: var(--font-inter), sans-serif !important;
   padding: 20px 20px 16px !important;
 }
 
+.driver-popover * {
+  font-family: var(--font-inter), sans-serif !important;
+}
+
 .driver-popover-close-btn {
-  width: 28px !important;
-  height: 28px !important;
-  top: 12px !important;
-  right: 12px !important;
+  width: 44px !important;
+  height: 44px !important;
+  top: 4px !important;
+  right: 4px !important;
   border-radius: 999px !important;
   color: var(--ink-soft) !important;
   font-size: 18px !important;
@@ -2348,26 +2381,31 @@ html.theme-vt::view-transition-new(root) {
 }
 
 .driver-popover-title {
-  font-weight: 600;
-  font-size: 1rem;
-  letter-spacing: -0.01em;
+  font-family: var(--font-display), var(--font-inter), sans-serif !important;
+  font-weight: 500 !important;
+  font-size: 1.0625rem !important;
+  letter-spacing: -0.012em !important;
+  padding-right: 28px !important;
 }
 
 .driver-popover-description {
   color: var(--ink-soft) !important;
-  font-size: 0.875rem;
-  line-height: 1.55;
+  font-size: 0.875rem !important;
+  line-height: 1.55 !important;
 }
 
 .driver-popover-progress-text {
   color: var(--ink-faint) !important;
-  font-size: 0.75rem;
+  font-size: 0.75rem !important;
+  font-variant-numeric: tabular-nums !important;
 }
 
 .driver-popover-navigation-btns button {
   border-radius: 999px !important;
-  padding: 0.4rem 0.9rem !important;
-  font-weight: 600;
+  min-height: 40px !important;
+  padding: 0.45rem 1rem !important;
+  font-size: 0.8125rem !important;
+  font-weight: 600 !important;
   text-shadow: none !important;
   border: none !important;
   background: var(--surface) !important;

@@ -197,7 +197,7 @@ export function DateRangePicker({
           ref={panelRef}
           role="dialog"
           aria-label={t("Pilih rentang tanggal", "Choose date range")}
-          className="popover-panel max-h-none p-3.5"
+          className="popover-panel max-h-[calc(100dvh-24px)] overflow-y-auto p-3.5"
           style={{ left: pos.left, top: pos.top, width: pos.width }}
         >
           <div className="mb-2 flex items-center justify-between">
@@ -205,7 +205,7 @@ export function DateRangePicker({
               type="button"
               aria-label={t("Bulan sebelumnya", "Previous month")}
               onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1))}
-              className="icon-btn"
+              className="icon-btn h-11 w-11 xl:h-8 xl:w-8"
             >
               <IconChevronLeft className="h-4 w-4" aria-hidden />
             </button>
@@ -216,7 +216,7 @@ export function DateRangePicker({
               type="button"
               aria-label={t("Bulan berikutnya", "Next month")}
               onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1))}
-              className="icon-btn"
+              className="icon-btn h-11 w-11 xl:h-8 xl:w-8"
             >
               <IconChevronRight className="h-4 w-4" aria-hidden />
             </button>

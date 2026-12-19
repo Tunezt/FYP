@@ -418,11 +418,14 @@ export function Sheet({
   open,
   onClose,
   title,
+  footer,
   children,
 }: {
   open: boolean;
   onClose: () => void;
   title: string;
+  /** Optional sticky footer pinned outside the scroll area so Save buttons are never hidden under the bottom fade. */
+  footer?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const { t } = useLang();
@@ -434,8 +437,8 @@ export function Sheet({
   // The sheet stays in the page for the length of its exit, showing what it
   // showed when it was told to close.
   const [present, setPresent] = useState(open);
-  const kept = useRef({ title, children });
-  if (open) kept.current = { title, children };
+  const kept = useRef({ title, footer, children });
+  if (open) kept.current = { title, footer, children };
   useEffect(() => {
     if (open) {
       setPresent(true);
@@ -538,14 +541,23 @@ export function Sheet({
               type="button"
               onClick={onClose}
               aria-label={t("Tutup", "Close")}
-              className="icon-btn rounded-full bg-[color:var(--row-hover)]"
+              className="icon-btn h-11 w-11 rounded-full bg-[color:var(--row-hover)] xl:h-8 xl:w-8"
             >
               <IconClose className="h-4 w-4" />
             </button>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-1 sm:px-6 sm:pb-6">
+          <div
+            className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-1 sm:px-6 ${
+              kept.current.footer ? "pb-4" : "pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6"
+            }`}
+          >
             {kept.current.children}
           </div>
+          {kept.current.footer && (
+            <div className="hairline-t shrink-0 px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 sm:px-6 sm:pb-5">
+              {kept.current.footer}
+            </div>
+          )}
         </div>
       </div>
     </Portal>

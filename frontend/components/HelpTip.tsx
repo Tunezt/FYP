@@ -13,10 +13,14 @@ export function HelpTip({ title, children }: { title: string; children: React.Re
         <button
           type="button"
           aria-label={isEn ? `What is ${title}?` : `Apa itu ${title}?`}
-          className="ink-faint inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold normal-case leading-none tracking-normal transition-colors hover:text-[color:var(--accent)] data-[state=open]:text-[color:var(--accent)]"
-          style={{ boxShadow: "inset 0 0 0 1.25px currentColor" }}
+          className="ink-faint group -mx-3 -my-3.5 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full normal-case tracking-normal transition-colors hover:text-[color:var(--accent)] data-[state=open]:text-[color:var(--accent)] xl:m-0 xl:h-5 xl:w-5"
         >
-          ?
+          <span
+            className="inline-flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-semibold leading-none"
+            style={{ boxShadow: "inset 0 0 0 1.25px currentColor" }}
+          >
+            ?
+          </span>
         </button>
       </Popover.Trigger>
       <Popover.Portal>
