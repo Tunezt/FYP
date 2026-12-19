@@ -5,7 +5,7 @@ import { FormHint } from "@/components/FormHint";
 import { IconClock, IconNote, IconPlus } from "@/components/icons";
 import { Figure, MoonSpinner, SlideIndicator, shake } from "@/components/motion";
 import { EmptyState } from "@/components/ui";
-import { displayName } from "@/lib/choices";
+import { displayName, isQuickAdd } from "@/lib/choices";
 import { formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import { taxLineLabel } from "@/lib/pos";
@@ -223,8 +223,9 @@ export function MenuCartSheet({
       title={t("Pesanan kamu", "Your order")}
       subtitle={
         !empty ? (
-          <p className="ink-soft text-[13px] tabular-nums">
-            {count} {isEn ? (count === 1 ? "item" : "items") : "item"}
+          <p className="ink-soft text-[13px]">
+            <span className="tabular-nums">{count}</span>{" "}
+            {isEn ? (count === 1 ? "item" : "items") : "item"}
           </p>
         ) : undefined
       }
@@ -242,7 +243,7 @@ export function MenuCartSheet({
       }
       closeLabel={t("Kembali ke menu", "Back to menu")}
       footer={footer}
-      bodyClassName={empty ? "pb-2" : "pb-5"}
+      bodyClassName={empty ? "pb-2" : "pb-4"}
     >
       {empty ? (
         <EmptyState
@@ -259,8 +260,12 @@ export function MenuCartSheet({
           <ul className="hairline-t">
             {cart.map((l) => {
               const unit = linePrice(l);
+              const editLabel =
+                isQuickAdd(l.item) && !l.notes
+                  ? t("Tambah catatan", "Add note")
+                  : t("Ubah", "Edit");
               return (
-                <li key={l.uid} className="hairline-b flex items-start gap-3 py-3.5">
+                <li key={l.uid} className="hairline-b flex items-start gap-3 py-2.5">
                   <button
                     type="button"
                     onClick={() => onEditLine(l)}
@@ -283,10 +288,10 @@ export function MenuCartSheet({
                         <span className="break-words">{l.notes}</span>
                       </p>
                     )}
-                    <p className="ink-faint mt-1 text-[12px] tabular-nums">
-                      {l.qty > 1 ? `${formatRupiah(unit)} · ` : ""}
+                    <p className="ink-faint mt-1 text-[12px]">
+                      {l.qty > 1 ? <span className="tabular-nums">{formatRupiah(unit)} · </span> : ""}
                       <span className="font-medium underline decoration-[color:var(--border)] underline-offset-2">
-                        {t("Ubah", "Edit")}
+                        {editLabel}
                       </span>
                     </p>
                   </button>
@@ -330,7 +335,7 @@ export function MenuCartSheet({
             })}
           </ul>
 
-          <div className="mt-4">
+          <div className="mt-3">
             {adding ? (
               <p className="rounded-2xl bg-[color:var(--surface-inset)] px-4 py-3 text-[13.5px] font-medium text-[color:var(--ink-soft)]">
                 {isEn
@@ -364,7 +369,7 @@ export function MenuCartSheet({
                   ))}
                 </div>
 
-                <div className="mt-3 grid grid-cols-2 gap-2.5">
+                <div className="mt-2.5 grid grid-cols-2 gap-2.5">
                   {orderType === "dine_in" && (
                     <div>
                       <p className="mb-1 flex items-baseline gap-1 px-1 text-[12px]" aria-hidden>
@@ -411,7 +416,7 @@ export function MenuCartSheet({
               </>
             )}
 
-            <div className="mt-2.5">
+            <div className="mt-2">
               <p className="mb-1 flex items-baseline gap-1 px-1 text-[12px]" aria-hidden>
                 <span className="ink-soft font-medium">
                   {t("Pesan untuk dapur", "Note for kitchen")}

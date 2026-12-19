@@ -295,6 +295,7 @@ export default function MenuPage() {
       setNote("");
       setCheckout(false);
       setPlaced(saved);
+      window.scrollTo(0, 0);
     } catch (e: unknown) {
       if (e instanceof ApiError) {
         setSubmitError(e.detail);
@@ -342,6 +343,7 @@ export default function MenuPage() {
     store(ORDER_KEY, null);
     setPlaced(null);
     setAdding(null);
+    window.scrollTo(0, 0);
   }
 
   const q = search.trim().toLocaleLowerCase(locale);
@@ -363,9 +365,15 @@ export default function MenuPage() {
       items: [...sec.items].sort((a, b) => Number(b.available) - Number(a.available)),
     }));
   }, [q, grouped, items]);
+  const menuVisible = !(placed && !adding);
   const spyEntries = useMemo(
-    () => sections.filter((s): s is { name: string; items: MenuItem[] } => s.name !== null).map((s) => ({ id: `menu-${s.name}`, label: s.name })),
-    [sections]
+    () =>
+      menuVisible
+        ? sections
+            .filter((s): s is { name: string; items: MenuItem[] } => s.name !== null)
+            .map((s) => ({ id: `menu-${s.name}`, label: s.name }))
+        : [],
+    [menuVisible, sections]
   );
   const { current: activeSection, go: goSection } = useSectionSpy(spyEntries);
 
@@ -390,6 +398,7 @@ export default function MenuPage() {
           submitRef.current = null;
           setSubmitError(null);
           setAdding({ table: tableLabel, orderNo: orderNo ?? null });
+          window.scrollTo(0, 0);
         }}
       />
     );
@@ -449,7 +458,7 @@ export default function MenuPage() {
         </h1>
         <p className="ink-soft mt-1 text-[13px] font-medium">
           {adding
-            ? `${t("Menambah ke pesanan", "Adding to order")}${adding.orderNo ? ` ${adding.orderNo}` : ""}${adding.table ? ` · ${adding.table}` : ""}`
+            ? t("Pesan tambahan · masuk ke tagihan meja", "Add-on round · joins your table bill")
             : t("Pesan dari meja · bayar di kasir", "Order from your table · pay at the counter")}
         </p>
       </header>
@@ -464,8 +473,8 @@ export default function MenuPage() {
               <IconChevronLeft className="h-4 w-4 shrink-0" />
               {t("Lihat pesananku", "View my order")}
             </button>
-            <span className="ink-soft truncate text-[12px] font-medium tabular-nums">
-              {adding.orderNo ? `#${adding.orderNo}` : ""}
+            <span className="ink-soft truncate text-[12px] font-medium">
+              {adding.orderNo ? <span className="tabular-nums">#{adding.orderNo}</span> : ""}
               {adding.orderNo && adding.table ? " · " : ""}
               {adding.table ?? ""}
             </span>
@@ -510,7 +519,11 @@ export default function MenuPage() {
         ) : sections.length > 1 && (
           <nav className="mt-2" aria-label={t("Kategori menu", "Menu categories")}>
             <div ref={chipRowRef} className="chip-row has-slide menu-chip-track">
-              <SlideIndicator className="menu-chip-pill" watch={`${activeSection}:${lang}`} />
+              <SlideIndicator
+                key={adding ? "add" : "main"}
+                className="menu-chip-pill"
+                watch={`${activeSection}:${lang}:${adding ? "a" : "m"}`}
+              />
               {sections.map((sec) => {
                 const sid = `menu-${sec.name}`;
                 const active = sid === (activeSection || `menu-${sections[0].name}`);
@@ -577,7 +590,7 @@ export default function MenuPage() {
           </ul>
         </div>
       ) : items.length === 0 ? (
-        <div className="glass-card mt-4 px-2 py-4">
+        <div className="glass-card mt-4 px-2 py-2">
           {q ? (
             <EmptyState
               icon={<IconSearch className="h-5 w-5" />}
@@ -633,8 +646,9 @@ export default function MenuPage() {
       ) : (
         <>
           {q && (
-            <p className="ink-faint mt-3 px-0.5 text-[12px] font-medium tabular-nums">
-              {items.length} {isEn ? (items.length === 1 ? "result" : "results") : "menu ditemukan"}
+            <p className="ink-faint mt-3 px-0.5 text-[12px] font-medium">
+              <span className="tabular-nums">{items.length}</span>{" "}
+              {isEn ? (items.length === 1 ? "result" : "results") : "menu ditemukan"}
             </p>
           )}
           {sections.map((sec, si) => (
@@ -680,9 +694,9 @@ export default function MenuPage() {
                       >
                         {item.name}
                       </p>
-                      <p className="mt-1 flex flex-wrap items-baseline gap-x-1 text-[14px] leading-snug tabular-nums">
+                      <p className="mt-1 flex flex-wrap items-baseline gap-x-1 text-[14px] leading-snug">
                         {sized && <span className="ink-soft font-normal">{t("dari", "from")}</span>}
-                        <span className="font-medium text-[color:var(--ink)]">{formatRupiah(from)}</span>
+                        <span className="font-medium tabular-nums text-[color:var(--ink)]">{formatRupiah(from)}</span>
                         {!quick && item.available && (
                           <span className="ink-faint font-normal">
                             · {sized ? t("pilih ukuran", "choose size") : t("pilih varian", "options")}
@@ -700,11 +714,14 @@ export default function MenuPage() {
 
                   if (singleLine) {
                     return (
-                      <li key={item.id} className={`flex min-h-[4.5rem] items-center gap-3 pr-3 ${i > 0 ? "hairline-t" : ""}`}>
+                      <li
+                        key={item.id}
+                        className={`flex min-h-[4.5rem] items-center gap-3 pr-3 transition-colors hover:bg-[color:var(--row-hover)] ${i > 0 ? "hairline-t" : ""}`}
+                      >
                         <button
                           type="button"
                           onClick={() => openPicker(item, singleLine.uid, lineSelection(singleLine))}
-                          className="min-w-0 flex-1 py-3.5 pl-4 pr-1 text-left transition-colors hover:bg-[color:var(--row-hover)] active:bg-[color:var(--row-press)]"
+                          className="min-w-0 flex-1 py-3.5 pl-4 pr-1 text-left"
                         >
                           {textBlock}
                         </button>

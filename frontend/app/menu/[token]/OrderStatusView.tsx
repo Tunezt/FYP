@@ -170,6 +170,10 @@ export function OrderStatusView({
   const others = ticket
     ? ticket.lines.some((l) => !l.mine) && ticket.lines.some((l) => l.mine)
     : false;
+  const hasMixedStatus =
+    ticket !== null &&
+    ticket.lines.some((l) => l.sent) &&
+    ticket.lines.some((l) => !l.sent);
   const displayNo = ticket ? ticket.order_no ?? ticket.code : "";
   const placedTime = ticket?.placed_at ? clockTime(ticket.placed_at, lang) : "";
   const elapsed =
@@ -216,18 +220,12 @@ export function OrderStatusView({
             onClick={() => void load(true)}
             disabled={refreshing}
             aria-label={t("Perbarui status pesanan", "Refresh order status")}
-            className="menu-press inline-flex min-h-[2.75rem] items-center gap-1.5 rounded-full bg-[color:var(--surface)] px-3 py-1.5 text-[12px] font-medium text-[color:var(--ink-soft)] ring-1 ring-inset ring-[color:var(--border)] hover:text-[color:var(--ink)] disabled:opacity-60"
+            className="menu-press inline-flex min-h-[2.75rem] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[color:var(--surface)] px-3 py-1.5 text-[12px] font-medium text-[color:var(--ink-soft)] ring-1 ring-inset ring-[color:var(--border)] hover:text-[color:var(--ink)] disabled:opacity-60"
           >
             <span className="menu-live-dot h-1.5 w-1.5 rounded-full bg-[color:var(--good)]" aria-hidden />
             <span>{elapsed || t("Otomatis", "Live")}</span>
             <IconRefresh className={`h-3.5 w-3.5 ${refreshing ? "menu-spin" : ""}`} />
           </button>
-        )}
-        {ticket && paid && (
-          <span className="pill-good gap-1">
-            <IconCheck className="h-3 w-3" />
-            {t("Selesai", "Done")}
-          </span>
         )}
       </header>
 
@@ -269,7 +267,7 @@ export function OrderStatusView({
           <span className="pill-bad">
             {ticket.status === "refunded" ? t("Dikembalikan", "Refunded") : t("Dibatalkan", "Cancelled")}
           </span>
-          <p className="mt-3 text-[60px] font-semibold leading-none tabular-nums tracking-[-0.03em] text-[color:var(--ink-soft)] line-through decoration-[color:var(--border)]">
+          <p className="mt-3 text-[60px] font-semibold leading-none tabular-nums tracking-[-0.03em] text-[color:var(--ink-soft)] line-through decoration-[color:var(--border)] decoration-[2px]">
             {displayNo}
           </p>
           <p className="ink-faint mt-1.5 text-[13px]">
@@ -283,7 +281,7 @@ export function OrderStatusView({
           <p className="ink-soft mx-auto mt-1.5 max-w-[19rem] text-[14.5px] leading-relaxed">{sub}</p>
         </section>
       ) : (
-        <section className="ink-card mt-3 px-5 pb-6 pt-5 text-center" aria-live="polite">
+        <section className="ink-card mt-2.5 px-5 pb-4 pt-4 text-center" aria-live="polite">
           <div className="flex flex-wrap items-center justify-between gap-2 text-left">
             {stage === "waiting" ? (
               <span className="menu-pass-pill menu-pass-pill-warn">
@@ -306,20 +304,20 @@ export function OrderStatusView({
                 {t("Lunas", "Paid")}
               </span>
             )}
-            <span className="menu-pass-pill menu-pass-pill-muted tabular-nums">
+            <span className="menu-pass-pill menu-pass-pill-muted">
               {placeTag}
-              {placedTime ? ` · ${placedTime}` : ""}
+              {placedTime ? <span className="tabular-nums">{` · ${placedTime}`}</span> : ""}
             </span>
           </div>
 
-          <p className="mt-5 text-[68px] font-semibold leading-none tabular-nums tracking-[-0.03em] text-[color:var(--shell-ink)]">
+          <p className="mt-3.5 text-[62px] font-semibold leading-none tabular-nums tracking-[-0.03em] text-[color:var(--shell-ink)]">
             {displayNo}
           </p>
-          <p className="mt-1.5 text-[12.5px] font-medium tracking-[0.02em] text-[color:var(--shell-ink-soft)]">
+          <p className="mt-1 text-[12.5px] font-medium tracking-[0.02em] text-[color:var(--shell-ink-soft)]">
             {t("Nomor pesanan", "Order number")}
           </p>
 
-          <div className="mt-4 flex items-center justify-center gap-2">
+          <div className="mt-3 flex items-center justify-center gap-2">
             {paid && (
               <span
                 className="paid-check flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
@@ -329,16 +327,16 @@ export function OrderStatusView({
                 <IconCheck className="h-4 w-4" />
               </span>
             )}
-            <h1 className="text-[20px] font-semibold leading-snug tracking-[-0.015em] text-[color:var(--shell-ink)]">
+            <h1 className="text-[19.5px] font-semibold leading-snug tracking-[-0.015em] text-[color:var(--shell-ink)]">
               {headline}
             </h1>
           </div>
-          <p className="mx-auto mt-1.5 max-w-[19rem] text-[14px] leading-relaxed text-[color:var(--shell-ink-soft)]">
+          <p className="mx-auto mt-1 max-w-[19rem] text-[13.5px] leading-snug text-[color:var(--shell-ink-soft)]">
             {sub}
           </p>
 
           <ol
-            className="mt-6 grid gap-2 text-left"
+            className="mt-4 grid gap-2 text-left"
             style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }}
             aria-label={t("Langkah pesanan", "Order progress")}
           >
@@ -405,12 +403,13 @@ export function OrderStatusView({
           className="glass-card mt-3 overflow-hidden p-0"
           aria-label={t("Isi pesanan", "Order items")}
         >
-          <div className="hairline-b flex items-center justify-between px-5 py-3">
+          <div className="hairline-b flex items-center justify-between px-5 py-2.5">
             <h2 className="text-[12px] font-semibold uppercase tracking-[0.09em] text-[color:var(--ink-soft)]">
               {t("Rincian pesanan", "Order summary")}
             </h2>
-            <span className="ink-faint text-[12.5px] tabular-nums">
-              {formatQty(itemCount, lang)} {isEn ? (itemCount === 1 ? "item" : "items") : "item"}
+            <span className="ink-faint text-[12.5px]">
+              <span className="tabular-nums">{formatQty(itemCount, lang)}</span>{" "}
+              {isEn ? (itemCount === 1 ? "item" : "items") : "item"}
             </span>
           </div>
 
@@ -418,7 +417,7 @@ export function OrderStatusView({
             {ticket.lines.map((l, i) => (
               <li
                 key={i}
-                className={`flex items-start justify-between gap-3 px-5 py-3.5 ${
+                className={`flex items-start justify-between gap-3 px-5 py-2.5 ${
                   i > 0 ? "hairline-t" : ""
                 }`}
               >
@@ -442,7 +441,7 @@ export function OrderStatusView({
                       <span className="break-words">{l.notes}</span>
                     </p>
                   )}
-                  {dineIn && ticket.status === "open" && (
+                  {dineIn && ticket.status === "open" && hasMixedStatus && (
                     <div className="mt-1.5">
                       {l.sent ? (
                         <span className="pill-good gap-1">
@@ -472,7 +471,7 @@ export function OrderStatusView({
           )}
 
           {hasExtras && (
-            <dl className="hairline-t space-y-1 px-5 py-3 text-[13px]">
+            <dl className="hairline-t space-y-1 px-5 py-2.5 text-[13px]">
               <div className="flex justify-between gap-3">
                 <dt className="ink-soft">Subtotal</dt>
                 <dd className="tabular-nums text-[color:var(--ink)]">
@@ -506,11 +505,11 @@ export function OrderStatusView({
             </dl>
           )}
 
-          <div className="hairline-t flex items-baseline justify-between gap-3 px-5 py-3.5">
+          <div className="hairline-t flex items-baseline justify-between gap-3 px-5 py-3">
             <span className="ink-soft text-[14px] font-medium">{totalLabel}</span>
             <span
               className={`text-[21px] font-semibold tabular-nums tracking-[-0.02em] ${
-                cancelled ? "ink-soft line-through" : "text-[color:var(--ink)]"
+                cancelled ? "ink-soft line-through decoration-[1.5px]" : "text-[color:var(--ink)]"
               }`}
             >
               {formatRupiah(ticket.total)}

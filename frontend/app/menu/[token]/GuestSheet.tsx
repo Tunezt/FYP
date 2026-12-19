@@ -151,7 +151,7 @@ export function GuestSheet({
             aria-hidden
           />
           <div
-            className="sheet-grab flex shrink-0 items-start justify-between gap-3 px-5 pb-3 pt-6 sm:px-6 sm:pt-5"
+            className="sheet-grab flex shrink-0 items-start justify-between gap-3 px-5 pb-2.5 pt-5 sm:px-6 sm:pt-5"
             onPointerDown={dragStart}
             onPointerMove={dragMove}
             onPointerUp={dragEnd}
@@ -185,7 +185,7 @@ export function GuestSheet({
             {snap.children}
           </div>
           {snap.footer && (
-            <div className="hairline-t shrink-0 px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-3.5 sm:px-6 sm:pb-5">
+            <div className="hairline-t shrink-0 px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 sm:px-6 sm:pb-5">
               {snap.footer}
             </div>
           )}

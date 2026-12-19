@@ -140,22 +140,23 @@ export function MenuItemSheet({
 
         <div className="min-w-0 flex-1 text-right">
           {showBreakdown ? (
-            <p className="ink-soft text-[12.5px] leading-snug tabular-nums">
-              {variant || !sized ? formatRupiah(base) : `${t("dari", "from")} ${formatRupiah(minPrice)}`}
+            <p className="ink-soft text-[13px] leading-snug">
+              <span className="tabular-nums">
+                {variant || !sized ? formatRupiah(base) : formatRupiah(minPrice)}
+              </span>
               {paidMods.map((m) => {
                 const d = Number(m.price_delta);
                 return ` ${d > 0 ? "+" : "−"} ${m.name}`;
               })}
-              {cappedQty > 1 ? ` · ×${cappedQty}` : ""}
+              {cappedQty > 1 ? <span className="tabular-nums">{` · ×${cappedQty}`}</span> : ""}
             </p>
           ) : (
-            <p className="ink-faint text-[12.5px]">
-              {sized && !variant ? t("Harga mulai", "Starting at") : t("Harga satuan", "Unit price")}
+            <p className="ink-faint text-[13px]">
+              {sized && !variant
+                ? t("Harga mulai dari", "Starting price")
+                : t("Subtotal item", "Item subtotal")}
             </p>
           )}
-          <p className="text-[19px] font-semibold leading-tight tabular-nums tracking-[-0.02em] text-[color:var(--ink)]">
-            <Figure value={total} quick />
-          </p>
         </div>
       </div>
 
@@ -184,8 +185,11 @@ export function MenuItemSheet({
               ? t("Simpan perubahan", "Save changes")
               : t("Tambah ke pesanan", "Add to order")}
           </span>
-          <span className="shrink-0 font-semibold tabular-nums">
-            {sized && !variant ? `${t("dari", "from")} ${formatRupiah(total)}` : formatRupiah(total)}
+          <span className="shrink-0 font-semibold">
+            {sized && !variant ? `${t("dari", "from")} ` : ""}
+            <span className="tabular-nums">
+              <Figure value={total} quick />
+            </span>
           </span>
         </button>
       </div>
@@ -209,10 +213,9 @@ export function MenuItemSheet({
       onClose={onClose}
       title={product.name}
       subtitle={
-        <p className="ink-soft text-[14px] tabular-nums">
-          {sized && !variant
-            ? `${t("dari", "from")} ${formatRupiah(minPrice)}`
-            : formatRupiah(base)}
+        <p className="ink-soft text-[14px]">
+          {sized && !variant ? `${t("dari", "from")} ` : ""}
+          <span className="tabular-nums">{formatRupiah(sized && !variant ? minPrice : base)}</span>
         </p>
       }
       footer={footer}
@@ -340,13 +343,20 @@ export function MenuItemSheet({
                       aria-checked={on}
                       disabled={!on && full}
                       onClick={() => setSel((cur) => toggleModifier(cur, g, m.id))}
-                      className={`menu-press flex min-h-[3.1rem] items-center justify-center gap-1.5 rounded-2xl px-2 py-2.5 text-center text-[13.5px] font-medium leading-tight disabled:cursor-not-allowed disabled:opacity-40 ${
+                      className={`menu-press flex min-h-[3.1rem] items-center justify-center gap-1.5 rounded-2xl px-2 py-2.5 text-center text-[13.5px] leading-tight disabled:cursor-not-allowed disabled:opacity-40 ${
                         on
-                          ? "bg-[color:var(--accent-fill)] text-[color:var(--on-accent)] font-semibold"
-                          : "toggle-off"
+                          ? "toggle-on font-semibold text-[color:var(--ink)]"
+                          : "toggle-off font-medium"
                       }`}
                     >
-                      {on && <IconCheck className="h-3.5 w-3.5 shrink-0" />}
+                      {on && (
+                        <span
+                          aria-hidden
+                          className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[color:var(--accent-fill)] text-[color:var(--on-accent)]"
+                        >
+                          <IconCheck className="h-2.5 w-2.5" />
+                        </span>
+                      )}
                       <span className="break-words">{m.name}</span>
                     </button>
                   );
