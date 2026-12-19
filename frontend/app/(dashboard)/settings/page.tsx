@@ -16,18 +16,54 @@ import { PinLockouts } from "@/components/PinLockouts";
 import { PrinterTokens } from "@/components/PrinterTokens";
 import { FormHint, missingText } from "@/components/FormHint";
 import { IconCheck, IconDownload, IconPlus, IconUpload } from "@/components/icons";
-import { initials } from "@/lib/format";
+import { formatRupiah, initials } from "@/lib/format";
 
 const ROLE_LABEL: Record<string, string> = {
-  owner: "pemilik",
+  owner: "akses penuh kasir & dashboard",
   manager: "manajer — bisa setujui batal, refund & diskon",
   staff: "staf kasir",
 };
 const ROLE_LABEL_EN: Record<string, string> = {
-  owner: "owner",
+  owner: "full POS & dashboard access",
   manager: "manager — can approve voids, refunds & discounts",
   staff: "cashier staff",
 };
+
+/** Live preview of a Rp 50,000 dine-in bill under the owner's current tax,
+ * service charge, and rounding settings so she never guesses inclusive vs exclusive. */
+function sampleBill(form: PricingForm) {
+  const base = 50_000;
+  const taxRate = Math.max(0, Number(form.tax_percent) || 0) / 100;
+  const svcRate = form.service_types.includes("dine_in") ? Math.max(0, Number(form.service_percent) || 0) / 100 : 0;
+  let subtotal = base;
+  let service = 0;
+  let tax = 0;
+  if (form.tax_inclusive) {
+    if (form.service_before_tax) {
+      service = Math.round(base * svcRate);
+      const gross = base + service;
+      tax = taxRate > 0 ? Math.round(gross - gross / (1 + taxRate)) : 0;
+      subtotal = gross - tax - service;
+    } else {
+      tax = taxRate > 0 ? Math.round(base - base / (1 + taxRate)) : 0;
+      subtotal = base - tax;
+      service = Math.round(base * svcRate);
+    }
+  } else {
+    service = Math.round(base * svcRate);
+    const taxable = form.service_before_tax ? base + service : base;
+    tax = Math.round(taxable * taxRate);
+  }
+  const rawTotal = form.tax_inclusive ? base + service : base + service + tax;
+  const unit = Math.max(0, Number(form.rounding_unit) || 0);
+  let total = rawTotal;
+  if (unit > 0) {
+    if (form.rounding_mode === "up") total = Math.ceil(rawTotal / unit) * unit;
+    else if (form.rounding_mode === "down") total = Math.floor(rawTotal / unit) * unit;
+    else total = Math.round(rawTotal / unit) * unit;
+  }
+  return { base, subtotal, service, tax, rounding: total - rawTotal, total };
+}
 
 type PricingForm = {
   tax_percent: string;
@@ -98,6 +134,7 @@ export default function SettingsPage() {
     pin: "",
     role: "staff",
   });
+  const [staffSubmitted, setStaffSubmitted] = useState(false);
   const [staffBusy, setStaffBusy] = useState(false);
   const [staffError, setStaffError] = useState<string | null>(null);
   const [pairing, setPairing] = useState<string | null>(null);
@@ -108,6 +145,7 @@ export default function SettingsPage() {
   const [confirmRepair, setConfirmRepair] = useState(false);
   const [pinFor, setPinFor] = useState<StaffMember | null>(null);
   const [pinDraft, setPinDraft] = useState("");
+  const [pinSubmitted, setPinSubmitted] = useState(false);
   const [pinBusy, setPinBusy] = useState(false);
   // The QR e-menu (M11-T1): one link for every table, rendered as a QR to print.
   const [menuLink, setMenuLink] = useState<string | null>(null);
@@ -272,10 +310,15 @@ export default function SettingsPage() {
   }
 
   async function createStaff() {
+    if (!staffDraft.name.trim() || staffDraft.pin.length !== 4) {
+      setStaffSubmitted(true);
+      return;
+    }
     setStaffBusy(true);
     setStaffError(null);
     try {
       await mutate("/auth/staff", { name: staffDraft.name.trim(), pin: staffDraft.pin, role: staffDraft.role });
+      setStaffSubmitted(false);
       setStaffSheet(false);
       setStaffDraft({ name: "", pin: "", role: "staff" });
       staff.reload();
@@ -338,9 +381,14 @@ export default function SettingsPage() {
 
   async function resetPin() {
     if (!pinFor) return;
+    if (pinDraft.length !== 4) {
+      setPinSubmitted(true);
+      return;
+    }
     setPinBusy(true);
     try {
       await mutate(`/auth/staff/${pinFor.id}/pin`, { pin: pinDraft });
+      setPinSubmitted(false);
       setPinFor(null);
       setPinDraft("");
     } finally {
@@ -434,7 +482,7 @@ export default function SettingsPage() {
                 onChange={(value) => setProfileDraft({ ...draft, day_start_hour: Number(value) })}
               />
             </label>
-            <label className="flex items-start gap-3 pt-1">
+            <label className="flex min-h-[44px] cursor-pointer items-start gap-3 pt-1">
               <input
                 type="checkbox"
                 className="mt-1"
@@ -482,24 +530,84 @@ export default function SettingsPage() {
 
       {/* Pricing (M7-T4): tax, service charge, rounding, discount gate */}
       <section id="pajak">
-        <h2 className="mb-2 flex items-center gap-2 section-title">
-          {t("Pajak, service & pembulatan", "Tax, service & rounding")}
-          <HelpTip title={t("Cara struk dihitung", "How bills are calculated")}>
-            {t(
-              "Pajak bisa sudah termasuk di harga menu (harga yang tertulis = yang dibayar) atau ditambahkan di struk. Service charge bisa ikut kena pajak atau tidak. Pembulatan berlaku pada total akhir. Semua berlaku untuk transaksi berikutnya — yang sudah tercatat tidak berubah.",
-              "Tax can be included in menu prices (listed price = price paid) or added on top. Service charge can be taxed or untaxed. Rounding applies to the final total. Changes affect future transactions only — past records stay untouched."
-            )}
-          </HelpTip>
-        </h2>
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <h2 className="flex items-center gap-2 section-title">
+            {t("Pajak, service & pembulatan", "Tax, service & rounding")}
+            <HelpTip title={t("Cara struk dihitung", "How bills are calculated")}>
+              {t(
+                "Pajak bisa sudah termasuk di harga menu (harga yang tertulis = yang dibayar) atau ditambahkan di struk. Service charge bisa ikut kena pajak atau tidak. Pembulatan berlaku pada total akhir. Semua berlaku untuk transaksi berikutnya — yang sudah tercatat tidak berubah.",
+                "Tax can be included in menu prices (listed price = price paid) or added on top. Service charge can be taxed or untaxed. Rounding applies to the final total. Changes affect future transactions only — past records stay untouched."
+              )}
+            </HelpTip>
+          </h2>
+          {pricing.data && (
+            <span className={Number(pricingForm.tax_percent || 0) > 0 ? "pill-good tabular-nums" : "pill-quiet"}>
+              {Number(pricingForm.tax_percent || 0) > 0
+                ? `${pricingForm.tax_label || t("Pajak", "Tax")} ${pricingForm.tax_percent}% · ${
+                    pricingForm.tax_inclusive ? t("termasuk harga", "tax-inclusive") : t("ditambahkan", "added on top")
+                  }`
+                : t("Tanpa pajak", "No tax")}
+            </span>
+          )}
+        </div>
         {pricing.loading && !pricing.data ? (
           <Skeleton className="h-56" />
         ) : (
-          <Plate className="space-y-4 px-6 py-5">
+          <Plate className="space-y-4 px-5 py-5 sm:px-6">
+            {(() => {
+              const preview = sampleBill(pricingForm);
+              return (
+                <div className="surface-inset rounded-2xl px-4 py-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="ink-soft font-medium">
+                      {t("Simulasi struk makan di tempat", "Sample dine-in bill preview")}
+                    </span>
+                    <span className="font-semibold tabular-nums text-[color:var(--ink)]">
+                      {t("Bayar", "Customer pays")} {formatRupiah(preview.total, lang)}
+                    </span>
+                  </div>
+                  <p className="ink-faint mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
+                    <span>
+                      {t("Menu", "Menu")} {formatRupiah(preview.base, lang)}
+                    </span>
+                    {preview.service > 0 && (
+                      <>
+                        <span aria-hidden>·</span>
+                        <span>
+                          Service {pricingForm.service_percent}% (+{formatRupiah(preview.service, lang)})
+                        </span>
+                      </>
+                    )}
+                    {preview.tax > 0 && (
+                      <>
+                        <span aria-hidden>·</span>
+                        <span>
+                          {pricingForm.tax_label || t("Pajak", "Tax")} {pricingForm.tax_percent}% (
+                          {pricingForm.tax_inclusive
+                            ? t(`termasuk ${formatRupiah(preview.tax, lang)}`, `incl. ${formatRupiah(preview.tax, lang)}`)
+                            : `+${formatRupiah(preview.tax, lang)}`}
+                          )
+                        </span>
+                      </>
+                    )}
+                    {preview.rounding !== 0 && (
+                      <>
+                        <span aria-hidden>·</span>
+                        <span>
+                          {t("Pembulatan", "Rounding")} {preview.rounding > 0 ? "+" : "−"}
+                          {formatRupiah(Math.abs(preview.rounding), lang)}
+                        </span>
+                      </>
+                    )}
+                  </p>
+                </div>
+              );
+            })()}
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="block">
                 <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Pajak (%)", "Tax (%)")}</span>
                 <input
-                  className="field"
+                  className="field tabular-nums"
                   inputMode="decimal"
                   value={pricingForm.tax_percent}
                   onChange={(e) => setPricingDraft({ ...pricingForm, tax_percent: e.target.value })}
@@ -515,33 +623,52 @@ export default function SettingsPage() {
                 )}
               </label>
               <label className="block">
-                <span className="ink-soft mb-1.5 block text-[13px] font-medium">Service charge (%)</span>
+                <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nama pajak di struk", "Tax label on receipt")}</span>
                 <input
                   className="field"
+                  maxLength={20}
+                  value={pricingForm.tax_label}
+                  onChange={(e) => setPricingDraft({ ...pricingForm, tax_label: e.target.value })}
+                  placeholder={isEn ? "Tax" : "PB1"}
+                />
+                <span className="ink-faint mt-1 block text-xs">
+                  {t(
+                    'Pajak restoran adalah PBJT / PB1 (maks. 10%, bukan PPN). Di struk tampil mis. "PB1 10%".',
+                    'Regional F&B tax (PBJT / PB1, up to 10%). Printed on receipts as e.g. "Tax 10%".'
+                  )}
+                </span>
+              </label>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block">
+                <span className="ink-soft mb-1.5 block text-[13px] font-medium">Service charge (%)</span>
+                <input
+                  className="field tabular-nums"
                   inputMode="decimal"
                   value={pricingForm.service_percent}
                   onChange={(e) => setPricingDraft({ ...pricingForm, service_percent: e.target.value })}
                   placeholder="0"
                 />
               </label>
+              <label className="block">
+                <span className="ink-soft mb-1.5 block text-[13px] font-medium">
+                  {t("Ongkos kirim pesanan antar (Rp)", "Delivery fee (Rp)")}
+                </span>
+                <MoneyInput
+                  className="field"
+                  value={pricingForm.delivery_fee}
+                  onValue={(v) => setPricingDraft({ ...pricingForm, delivery_fee: v })}
+                  placeholder="0"
+                />
+                <span className="ink-faint mt-1 block text-xs">
+                  {t(
+                    "Ditambahkan otomatis ke pesanan antar sebagai pendapatan ongkir.",
+                    "Added automatically to delivery orders as delivery fee revenue."
+                  )}
+                </span>
+              </label>
             </div>
-            <label className="block sm:w-1/2">
-              <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nama pajak di struk", "Tax label on receipt")}</span>
-              <input
-                className="field"
-                maxLength={20}
-                value={pricingForm.tax_label}
-                onChange={(e) => setPricingDraft({ ...pricingForm, tax_label: e.target.value })}
-                placeholder={isEn ? "Tax" : "PB1"}
-              />
-              <span className="ink-faint mt-1 block text-xs">
-                {t(
-                  'Pajak restoran adalah pajak daerah — namanya kini PBJT, dulu Pajak Restoran / PB1 — maksimal 10%, bukan PPN. Tarifnya ditetapkan per kabupaten/kota; tanyakan ke Bapenda. Di struk tertulis mis. "PB1 10%" di bawah Subtotal, lalu Total sudah termasuk pajak.',
-                  'Restaurant tax is a regional tax (PBJT / PB1, up to 10%). Shown on receipts as e.g. "Tax 10%" below Subtotal, with Total including tax.'
-                )}
-              </span>
-            </label>
-            <label className="flex items-start gap-3">
+            <label className="flex min-h-[44px] cursor-pointer items-start gap-3">
               <input
                 type="checkbox"
                 className="mt-1"
@@ -558,7 +685,7 @@ export default function SettingsPage() {
                 </span>
               </span>
             </label>
-            <label className="flex items-start gap-3">
+            <label className="flex min-h-[44px] cursor-pointer items-start gap-3">
               <input
                 type="checkbox"
                 className="mt-1"
@@ -611,23 +738,6 @@ export default function SettingsPage() {
                 )}
               </span>
             </div>
-            <label className="block sm:w-1/2">
-              <span className="ink-soft mb-1.5 block text-[13px] font-medium">
-                {t("Ongkos kirim pesanan antar (Rp)", "Delivery fee (Rp)")}
-              </span>
-              <MoneyInput
-                className="field"
-                value={pricingForm.delivery_fee}
-                onValue={(v) => setPricingDraft({ ...pricingForm, delivery_fee: v })}
-                placeholder="0"
-              />
-              <span className="ink-faint mt-1 block text-xs">
-                {t(
-                  "Ditambahkan otomatis ke pesanan antar dan dicatat sebagai pendapatan ongkir.",
-                  "Added automatically to delivery orders and recorded as delivery fee revenue."
-                )}
-              </span>
-            </label>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="block">
                 <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Pembulatan total (Rp)", "Total rounding (Rp)")}</span>
@@ -664,7 +774,7 @@ export default function SettingsPage() {
                 />
               </label>
             </div>
-            <label className="flex items-start gap-3">
+            <label className="flex min-h-[44px] cursor-pointer items-start gap-3">
               <input
                 type="checkbox"
                 className="mt-1"
@@ -698,20 +808,28 @@ export default function SettingsPage() {
 
       {/* Points programme (M8-T2) */}
       <section id="poin">
-        <h2 className="mb-2 flex items-center gap-2 section-title">
-          {t("Program poin", "Loyalty points")}
-          <HelpTip title={t("Cara poin bekerja", "How points work")}>
-            {t(
-              'Pelanggan yang dikaitkan di kasir dapat poin dari bagian yang dibayar uang (bukan dari poin). Poin bisa dipakai bayar di kasir senilai "nilai satu poin". Biaya poin masuk pembukuan sebagai beban pemasaran dan liabilitas poin, jadi laporan tetap jujur.',
-              'Customers linked at the till earn points on the amount paid in cash/digital (not points). Points can be redeemed at checkout at the "value per point". Point cost posts to marketing expense and point liability so your books stay accurate.'
-            )}
-          </HelpTip>
-        </h2>
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <h2 className="flex items-center gap-2 section-title">
+            {t("Program poin", "Loyalty points")}
+            <HelpTip title={t("Cara poin bekerja", "How points work")}>
+              {t(
+                'Pelanggan yang dikaitkan di kasir dapat poin dari bagian yang dibayar uang (bukan dari poin). Poin bisa dipakai bayar di kasir senilai "nilai satu poin". Biaya poin masuk pembukuan sebagai beban pemasaran dan liabilitas poin, jadi laporan tetap jujur.',
+                'Customers linked at the till earn points on the amount paid in cash/digital (not points). Points can be redeemed at checkout at the "value per point". Point cost posts to marketing expense and point liability so your books stay accurate.'
+              )}
+            </HelpTip>
+          </h2>
+          {loyalty.data && (
+            <span className={loyaltyForm.is_active ? "pill-good gap-1" : "pill-quiet"}>
+              {loyaltyForm.is_active && <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden />}
+              {loyaltyForm.is_active ? t("Aktif", "Active") : t("Mati", "Off")}
+            </span>
+          )}
+        </div>
         {loyalty.loading && !loyalty.data ? (
           <Skeleton className="h-40" />
         ) : (
-          <Plate className="space-y-4 px-6 py-5">
-            <label className="flex items-start gap-3">
+          <Plate className="space-y-4 px-5 py-5 sm:px-6">
+            <label className="flex min-h-[44px] cursor-pointer items-start gap-3">
               <input
                 type="checkbox"
                 className="mt-1"
@@ -745,18 +863,38 @@ export default function SettingsPage() {
               <label className="block">
                 <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Minimal tukar (poin)", "Minimum redeem (points)")}</span>
                 <input
-                  className="field"
+                  className="field tabular-nums"
                   inputMode="numeric"
                   value={loyaltyForm.min_redeem_points}
                   onChange={(e) => setLoyaltyDraft({ ...loyaltyForm, min_redeem_points: e.target.value.replace(/[^0-9]/g, "") })}
                 />
               </label>
             </div>
-            <p className="ink-faint text-xs">
-              {isEn
-                ? `Example: spend Rp ${Number(loyaltyForm.rupiah_per_point || 0).toLocaleString(locale)} = 1 point; 100 points = Rp ${(100 * Number(loyaltyForm.point_value || 0)).toLocaleString(locale)} off.`
-                : `Contoh: belanja Rp ${Number(loyaltyForm.rupiah_per_point || 0).toLocaleString(locale)} = 1 poin; 100 poin = Rp ${(100 * Number(loyaltyForm.point_value || 0)).toLocaleString(locale)} potongan.`}
-            </p>
+            {(() => {
+              const per = Number(loyaltyForm.rupiah_per_point || 0);
+              const val = Number(loyaltyForm.point_value || 0);
+              const cashback = per > 0 ? (val / per) * 100 : null;
+              const cashbackStr =
+                cashback !== null
+                  ? isEn
+                    ? cashback.toFixed(cashback >= 10 || Number.isInteger(cashback) ? 0 : 1)
+                    : cashback.toFixed(cashback >= 10 || Number.isInteger(cashback) ? 0 : 1).replace(".", ",")
+                  : null;
+              return (
+                <div className="surface-inset flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-3 text-xs tabular-nums">
+                  <span className="ink-soft">
+                    {isEn
+                      ? `Spend Rp ${per.toLocaleString(locale)} → 1 point · 100 points = Rp ${(100 * val).toLocaleString(locale)} off`
+                      : `Belanja Rp ${per.toLocaleString(locale)} → 1 poin · 100 poin = potongan Rp ${(100 * val).toLocaleString(locale)}`}
+                  </span>
+                  {cashbackStr !== null && (
+                    <span className={cashback! > 15 ? "pill-warn" : "pill-quiet"}>
+                      {t(`efektif ${cashbackStr}% cashback`, `≈ ${cashbackStr}% cashback`)}
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
             {loyaltyError && <p className="notice notice-bad">{loyaltyError}</p>}
             {loyaltyDraft && (
               <div>
@@ -789,7 +927,14 @@ export default function SettingsPage() {
               </span>
             )}
           </div>
-          <button onClick={() => setStaffSheet(true)} className="btn-quiet px-3.5 py-2 text-sm">
+          <button
+            onClick={() => {
+              setStaffSubmitted(false);
+              setStaffError(null);
+              setStaffSheet(true);
+            }}
+            className="btn-quiet min-h-[44px] px-3.5 py-2 text-sm xl:min-h-0"
+          >
             <IconPlus className="h-4 w-4" /> {t("Tambah staf", "Add staff")}
           </button>
         </div>
@@ -832,6 +977,7 @@ export default function SettingsPage() {
                   <button
                     onClick={() => {
                       setPinDraft("");
+                      setPinSubmitted(false);
                       setPinFor(member);
                     }}
                     className="chip-btn shrink-0"
@@ -857,6 +1003,7 @@ export default function SettingsPage() {
                     <button
                       onClick={() => {
                         setPinDraft("");
+                        setPinSubmitted(false);
                         setPinFor(member);
                       }}
                       className="chip-btn"
@@ -885,54 +1032,76 @@ export default function SettingsPage() {
 
       {/* POS pairing */}
       <section id="kasir">
-        <h2 className="mb-2 flex items-center gap-2 section-title">
-          {t("Layar kasir (POS)", "POS terminal")}
-          <HelpTip title={t("Layar kasir", "POS terminal")}>
-            {isEn ? (
-              <>
-                Open this link once on the cashier tablet browser. After that, the till always lives at{" "}
-                <b>/kasir</b> on that tablet (and can be added to the home screen) — staff just pick their name and
-                enter their PIN.
-              </>
-            ) : (
-              <>
-                Buka tautan ini sekali di browser tablet kasir. Setelah itu kasir selalu ada di alamat
-                pendek <b>/kasir</b> di tablet itu (bisa ditambahkan ke layar utama) — staf tinggal pilih
-                nama dan masukkan PIN.
-              </>
-            )}
-          </HelpTip>
-        </h2>
-        <Plate className="space-y-3 px-6 py-5">
-          <p className="ink-soft text-sm">
-            {isEn ? (
-              <>
-                On the cashier tablet, open <span className="font-medium text-[color:var(--ink)]">/kasir</span> and enter the owner phone and PIN once. No link needed. If you prefer sending a pairing link, generate one below — it stays valid until revoked and only opens the POS, not this dashboard.
-              </>
-            ) : (
-              <>
-                Di tablet kasir, buka alamat <span className="font-medium text-[color:var(--ink)]">/kasir</span> lalu isi nomor HP
-                dan PIN pemilik, sekali saja. Tidak perlu tautan. Kalau lebih suka mengirim tautan, buat di bawah: tautan berlaku
-                terus (sampai kamu memutuskannya) dan hanya membuka layar kasir — bukan dashboard ini.
-              </>
-            )}
-          </p>
-          {pairing ? (
-            <div className="space-y-2">
-              <CopyField value={pairing} />
-              {/* bill-3: the kitchen screen is kept but hidden for now — the kitchen
-                  works from printed Dapur slips (owner's decision, 2026-09-18). */}
-            </div>
-          ) : (
-            <button onClick={generatePairing} disabled={pairingBusy} className="btn-accent px-5 py-2.5 text-sm">
-              {pairingBusy ? t("Membuat…", "Creating…") : t("Buat tautan kasir", "Generate POS link")}
-            </button>
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <h2 className="flex items-center gap-2 section-title">
+            {t("Layar kasir (POS)", "POS terminal")}
+            <HelpTip title={t("Layar kasir", "POS terminal")}>
+              {isEn ? (
+                <>
+                  Open this link once on the cashier tablet browser. After that, the till always lives at{" "}
+                  <b>/kasir</b> on that tablet (and can be added to the home screen) — staff just pick their name and
+                  enter their PIN.
+                </>
+              ) : (
+                <>
+                  Buka tautan ini sekali di browser tablet kasir. Setelah itu kasir selalu ada di alamat
+                  pendek <b>/kasir</b> di tablet itu (bisa ditambahkan ke layar utama) — staf tinggal pilih
+                  nama dan masukkan PIN.
+                </>
+              )}
+            </HelpTip>
+          </h2>
+          {b && (
+            <span className={b.till_device_lock ? "pill-good gap-1" : "pill-quiet"}>
+              {b.till_device_lock && <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden />}
+              {b.till_device_lock ? t("1 tablet terkunci", "Single-device lock") : t("Semua perangkat", "Any device")}
+            </span>
           )}
+        </div>
+        <Plate className="space-y-4 px-5 py-5 sm:px-6">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="surface-inset rounded-2xl p-4">
+              <p className="text-[13px] font-semibold">
+                {t("Cara 1 — Langsung di tablet", "Option 1 — Direct on tablet")}
+              </p>
+              <p className="ink-soft mt-1 text-xs leading-relaxed">
+                {isEn ? (
+                  <>
+                    Open <span className="font-mono font-semibold text-[color:var(--ink)]">/kasir</span> on the cashier tablet and sign in once with the owner phone and PIN.
+                  </>
+                ) : (
+                  <>
+                    Buka <span className="font-mono font-semibold text-[color:var(--ink)]">/kasir</span> di tablet kasir lalu masuk sekali dengan nomor HP dan PIN pemilik.
+                  </>
+                )}
+              </p>
+            </div>
+            <div className="surface-inset flex flex-col justify-between gap-2.5 rounded-2xl p-4">
+              <div>
+                <p className="text-[13px] font-semibold">
+                  {t("Cara 2 — Kirim tautan kasir", "Option 2 — Send pairing link")}
+                </p>
+                <p className="ink-soft mt-1 text-xs leading-relaxed">
+                  {t(
+                    "Hanya membuka layar kasir — tidak bisa melihat laporan atau pengaturan ini.",
+                    "Opens the POS till only — staff cannot access reports or settings."
+                  )}
+                </p>
+              </div>
+              {pairing ? (
+                <CopyField value={pairing} />
+              ) : (
+                <button onClick={generatePairing} disabled={pairingBusy} className="btn-accent min-h-[44px] w-full px-4 py-2.5 text-sm xl:min-h-0">
+                  {pairingBusy ? t("Membuat…", "Creating…") : t("Buat tautan kasir", "Generate POS link")}
+                </button>
+              )}
+            </div>
+          </div>
 
           {/* kasir-1 — the till on one tablet only. Off until the owner turns it on. */}
           {b && (
             <div className="hairline-t pt-3">
-              <label className="flex cursor-pointer items-start gap-3">
+              <label className="flex min-h-[44px] cursor-pointer items-start gap-3">
                 <input
                   type="checkbox"
                   className="mt-0.5"
@@ -982,15 +1151,15 @@ export default function SettingsPage() {
                     "All old POS links stop working and any active till sessions — including working tablets — are signed out immediately. Use this if a tablet is lost or stolen, then open the new link on the replacement device. Past transactions are unaffected."
                   )}
                 </p>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <button
                     onClick={repairDevices}
                     disabled={pairingBusy}
-                    className="btn-danger px-4 py-2 text-sm"
+                    className="btn-danger min-h-[44px] px-4 py-2 text-sm xl:min-h-0"
                   >
                     {pairingBusy ? t("Memutuskan…", "Disconnecting…") : t("Ya, putuskan semua", "Yes, disconnect all")}
                   </button>
-                  <button onClick={() => setConfirmRepair(false)} className="btn-quiet px-4 py-2 text-sm">
+                  <button onClick={() => setConfirmRepair(false)} className="btn-quiet min-h-[44px] px-4 py-2 text-sm xl:min-h-0">
                     {t("Batal", "Cancel")}
                   </button>
                 </div>
@@ -998,7 +1167,7 @@ export default function SettingsPage() {
             ) : (
               <button
                 onClick={() => setConfirmRepair(true)}
-                className="ink-faint text-xs hover:text-[color:var(--bad)]"
+                className="ink-soft inline-flex min-h-[44px] items-center text-xs font-medium underline decoration-[color:var(--hairline-strong)] underline-offset-[3px] transition-colors hover:text-[color:var(--bad)] hover:decoration-current xl:min-h-0"
               >
                 {t("Tablet hilang? Putuskan perangkat lama & buat tautan baru", "Lost tablet? Disconnect old devices & create a new link")}
               </button>
@@ -1028,13 +1197,27 @@ export default function SettingsPage() {
             )}
           </HelpTip>
         </h2>
-        <Plate className="space-y-3 px-6 py-5">
+        <Plate className="space-y-4 px-5 py-5 sm:px-6">
           <p className="ink-soft text-sm">
             {t(
-              "Satu tautan untuk semua meja, berlaku terus tanpa batas waktu. Tautan ini hanya membuka menu dan mengirim pesanan — tidak bisa melihat stok, harga modal, atau dashboard.",
-              "One link for every table, valid indefinitely. It only shows the menu and submits orders — guests cannot see stock, cost prices, or the dashboard."
+              "Satu tautan untuk semua meja, berlaku terus tanpa batas waktu. Hanya membuka menu dan mengirim pesanan — tidak bisa melihat stok, modal, atau dashboard.",
+              "One link for every table, valid indefinitely. Only shows the menu and submits orders — guests cannot see stock, costs, or the dashboard."
             )}
           </p>
+          <ol className="surface-inset grid gap-2 rounded-2xl px-4 py-3 text-xs sm:grid-cols-3">
+            <li className="flex items-center gap-2">
+              <span className="pill-quiet tabular-nums">1</span>
+              <span className="ink-soft">{t("Buat tautan & kode QR", "Generate link & QR")}</span>
+            </li>
+            <li className="flex items-center gap-2">
+              <span className="pill-quiet tabular-nums">2</span>
+              <span className="ink-soft">{t("Cetak & tempel di meja", "Print & place on tables")}</span>
+            </li>
+            <li className="flex items-center gap-2">
+              <span className="pill-quiet tabular-nums">3</span>
+              <span className="ink-soft">{t("Pesanan masuk antrean kasir", "Orders queue at POS")}</span>
+            </li>
+          </ol>
           {menuLink ? (
             <div className="space-y-3">
               <CopyField value={menuLink} />
@@ -1053,7 +1236,7 @@ export default function SettingsPage() {
                         "Print and place on tables. Guests scan with their phone camera to browse the menu and order."
                       )}
                     </p>
-                    <a href={menuQr} download="menu-qr.png" className="btn-quiet inline-flex px-4 py-2 text-sm">
+                    <a href={menuQr} download="menu-qr.png" className="btn-quiet inline-flex min-h-[44px] px-4 py-2 text-sm xl:min-h-0">
                       <IconDownload className="h-4 w-4" /> {t("Unduh QR (PNG)", "Download QR (PNG)")}
                     </a>
                   </div>
@@ -1061,7 +1244,7 @@ export default function SettingsPage() {
               )}
             </div>
           ) : (
-            <button onClick={generateMenuLink} disabled={menuBusy} className="btn-accent px-5 py-2.5 text-sm">
+            <button onClick={generateMenuLink} disabled={menuBusy} className="btn-accent min-h-[44px] px-5 py-2.5 text-sm xl:min-h-0">
               {menuBusy ? t("Membuat…", "Creating…") : t("Buat tautan menu QR", "Generate QR menu link")}
             </button>
           )}
@@ -1071,11 +1254,18 @@ export default function SettingsPage() {
       {/* Stock template */}
       <section id="template">
         <h2 className="mb-2 section-title">{t("Template stok", "Stock template")}</h2>
-        <Plate className="space-y-3 px-5 py-5 sm:px-6">
+        <Plate className="space-y-3.5 px-5 py-5 sm:px-6">
           <p className="ink-soft max-w-xl text-sm">
             {t(
               "Isi template Excel ini lalu kirim ke asisten WhatsApp untuk mengisi stok awal sekaligus. Bisa juga langsung foto buku stok — nanti dibaca otomatis.",
               "Fill in this Excel template and send it to the WhatsApp assistant to import opening stock in bulk, or snap a photo of your stock sheet for automatic reading."
+            )}
+          </p>
+          <p className="surface-inset ink-faint rounded-xl px-3.5 py-2.5 text-xs">
+            <span className="font-medium text-[color:var(--ink-soft)]">{t("Kolom di berkas:", "Columns included:")}</span>{" "}
+            {t(
+              "Nama · Satuan · Stok awal · Harga modal · Harga jual · Batas minimum",
+              "Name · Unit · Opening stock · Cost price · Sell price · Reorder threshold"
             )}
           </p>
           <a
@@ -1096,7 +1286,7 @@ export default function SettingsPage() {
                   URL.revokeObjectURL(url);
                 });
             }}
-            className="btn-quiet inline-flex px-4 py-2.5 text-sm"
+            className="btn-quiet inline-flex min-h-[44px] px-4 py-2.5 text-sm xl:min-h-0"
           >
             <IconDownload className="h-4 w-4" /> {t("Unduh template-stok.xlsx", "Download stock-template.xlsx")}
           </a>
@@ -1106,14 +1296,24 @@ export default function SettingsPage() {
       {/* Catalogue import (M4-T6) */}
       <section id="impor">
         <h2 className="mb-2 section-title">{t("Impor katalog", "Catalog import")}</h2>
-        <Plate className="space-y-3 px-5 py-5 sm:px-6">
+        <Plate className="space-y-3.5 px-5 py-5 sm:px-6">
           <p className="ink-soft max-w-xl text-sm">
             {t(
-              "Satu berkas Excel untuk barang, ukuran (varian), pilihan tambahan, satuan, konversi, dan resep. Semua baris diperiksa dulu — kalau ada yang salah, tidak ada yang disimpan dan setiap baris bermasalah disebutkan.",
-              "One Excel workbook for items, sizes (variants), modifiers, units, conversions, and recipes. Every row is validated first — if anything fails, nothing is saved and each issue is listed."
+              "Satu berkas Excel untuk seluruh menu dan bahan. Semua baris diperiksa dulu — kalau ada yang salah, tidak ada yang disimpan dan setiap baris bermasalah disebutkan.",
+              "One Excel workbook for your full menu and ingredients. Every row is validated first — if anything fails, nothing is saved and each issue is listed."
             )}
           </p>
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap gap-1.5">
+            {(isEn
+              ? ["Items", "Variants", "Modifiers", "Units", "Conversions", "Recipes"]
+              : ["Barang", "Varian", "Pilihan", "Satuan", "Konversi", "Resep"]
+            ).map((tab) => (
+              <span key={tab} className="pill-quiet">
+                {tab}
+              </span>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-3 pt-0.5">
             <button
               onClick={() => {
                 const token = localStorage.getItem("wp_owner_token");
@@ -1130,11 +1330,11 @@ export default function SettingsPage() {
                     URL.revokeObjectURL(url);
                   });
               }}
-              className="btn-quiet px-4 py-2.5 text-sm"
+              className="btn-quiet min-h-[44px] px-4 py-2.5 text-sm xl:min-h-0"
             >
               <IconDownload className="h-4 w-4" /> {t("Unduh template-katalog.xlsx", "Download catalog-template.xlsx")}
             </button>
-            <label className="btn-accent cursor-pointer px-4 py-2.5 text-sm focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[color:var(--accent)]">
+            <label className="btn-accent min-h-[44px] cursor-pointer px-4 py-2.5 text-sm focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[color:var(--accent)] xl:min-h-0">
               {importBusy ? t("Memeriksa…", "Checking…") : (
                 <>
                   <IconUpload className="h-4 w-4" /> {t("Impor berkas Excel", "Import Excel file")}
@@ -1163,7 +1363,32 @@ export default function SettingsPage() {
 
       </div>
 
-      <Sheet open={pinFor !== null} onClose={() => setPinFor(null)} title={t(`Ganti PIN ${pinFor?.name ?? ""}`, `Change PIN for ${pinFor?.name ?? ""}`)}>
+      <Sheet
+        open={pinFor !== null}
+        onClose={() => {
+          setPinSubmitted(false);
+          setPinFor(null);
+        }}
+        title={t(`Ganti PIN ${pinFor?.name ?? ""}`, `Change PIN for ${pinFor?.name ?? ""}`)}
+        footer={
+          pinFor ? (
+            <div>
+              <button
+                onClick={resetPin}
+                disabled={pinBusy}
+                aria-disabled={pinBusy || pinDraft.length !== 4 || undefined}
+                className="btn-accent w-full py-3.5"
+              >
+                {pinBusy ? t("Menyimpan…", "Saving…") : t("Simpan PIN baru", "Save new PIN")}
+              </button>
+              <FormHint
+                missing={pinDraft.length !== 4 ? t("PIN baru harus 4 angka", "New PIN must be 4 digits") : null}
+                className={pinSubmitted && pinDraft.length !== 4 ? "!text-[color:var(--bad)] font-medium" : ""}
+              />
+            </div>
+          ) : undefined
+        }
+      >
         <div className="space-y-3">
           <p className="ink-soft text-sm">
             {t(
@@ -1178,29 +1403,48 @@ export default function SettingsPage() {
               inputMode="numeric"
               maxLength={4}
               value={pinDraft}
+              aria-invalid={pinSubmitted && pinDraft.length !== 4 ? true : undefined}
               onChange={(e) => setPinDraft(e.target.value.replace(/\D/g, ""))}
               placeholder="••••"
               required
             />
           </label>
-          <button
-            onClick={resetPin}
-            disabled={pinBusy || pinDraft.length !== 4}
-            className="btn-accent w-full py-3.5"
-          >
-            {pinBusy ? t("Menyimpan…", "Saving…") : t("Simpan PIN baru", "Save new PIN")}
-          </button>
-          <FormHint missing={pinDraft.length !== 4 ? t("PIN baru harus 4 angka", "New PIN must be 4 digits") : null} />
         </div>
       </Sheet>
 
-      <Sheet open={staffSheet} onClose={() => setStaffSheet(false)} title={t("Staf baru", "New staff member")}>
+      <Sheet
+        open={staffSheet}
+        onClose={() => {
+          setStaffSubmitted(false);
+          setStaffSheet(false);
+        }}
+        title={t("Staf baru", "New staff member")}
+        footer={
+          staffSheet ? (
+            <div>
+              <button
+                onClick={createStaff}
+                disabled={staffBusy}
+                aria-disabled={staffBusy || !!staffMissing || undefined}
+                className="btn-accent w-full py-3.5"
+              >
+                {staffBusy ? t("Menyimpan…", "Saving…") : t("Tambah staf", "Add staff")}
+              </button>
+              <FormHint
+                missing={staffMissing}
+                className={staffSubmitted && staffMissing ? "!text-[color:var(--bad)] font-medium" : ""}
+              />
+            </div>
+          ) : undefined
+        }
+      >
         <div className="space-y-3">
           <label className="block">
             <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nama", "Name")}</span>
             <input
               className="field"
               value={staffDraft.name}
+              aria-invalid={staffSubmitted && !staffDraft.name.trim() ? true : undefined}
               onChange={(e) => setStaffDraft({ ...staffDraft, name: e.target.value })}
               placeholder={t("cth. Sari", "e.g. Hannah")}
               required
@@ -1213,6 +1457,7 @@ export default function SettingsPage() {
               inputMode="numeric"
               maxLength={4}
               value={staffDraft.pin}
+              aria-invalid={staffSubmitted && staffDraft.pin.length !== 4 ? true : undefined}
               onChange={(e) => setStaffDraft({ ...staffDraft, pin: e.target.value.replace(/\D/g, "") })}
               placeholder="••••"
               required
@@ -1233,20 +1478,10 @@ export default function SettingsPage() {
             />
           </label>
           {staffError && (
-            <p
-              className="notice notice-bad"
-            >
+            <p className="notice notice-bad">
               {staffError}
             </p>
           )}
-          <button
-            onClick={createStaff}
-            disabled={staffBusy || !staffDraft.name.trim() || staffDraft.pin.length !== 4}
-            className="btn-accent w-full py-3.5"
-          >
-            {staffBusy ? t("Menyimpan…", "Saving…") : t("Tambah staf", "Add staff")}
-          </button>
-          <FormHint missing={staffMissing} />
         </div>
       </Sheet>
     </div>
@@ -1286,17 +1521,24 @@ function AssistantNumbers({
   const mutate = useOwnerMutation();
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
+  const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const numbers = business?.extra_owner_numbers ?? [];
+  const addMissing = !name.trim() || !phone.trim();
 
   async function add() {
+    if (addMissing) {
+      setSubmitted(true);
+      return;
+    }
     setBusy("add");
     setError(null);
     try {
       await mutate("/api/business/owner-numbers", { name: name.trim(), phone: phone.trim() });
       setName("");
       setPhone("");
+      setSubmitted(false);
       onSaved();
     } catch (e) {
       setError(e instanceof ApiError ? e.detail : t("Gagal menambah nomor — coba lagi ya.", "Could not add number — please try again."));
@@ -1390,6 +1632,7 @@ function AssistantNumbers({
                   className="field"
                   value={name}
                   maxLength={60}
+                  aria-invalid={submitted && !name.trim() ? true : undefined}
                   onChange={(e) => setName(e.target.value)}
                   placeholder={t("cth. Dewi (Manajer)", "e.g. Hannah (Manager)")}
                 />
@@ -1403,14 +1646,16 @@ function AssistantNumbers({
                   autoComplete="off"
                   value={phone}
                   maxLength={40}
+                  aria-invalid={submitted && !phone.trim() ? true : undefined}
                   onChange={(e) => setPhone(e.target.value)}
                   placeholder={t("0812… atau +60 12…", "0812… or +60 12…")}
                 />
               </label>
               <button
                 type="submit"
-                disabled={busy !== null || !name.trim() || !phone.trim()}
-                className="btn-quiet px-3.5 py-2.5 text-sm"
+                disabled={busy !== null}
+                aria-disabled={busy !== null || addMissing || undefined}
+                className="btn-quiet min-h-[44px] px-3.5 py-2.5 text-sm xl:min-h-0"
               >
                 <IconPlus className="h-4 w-4" /> {busy === "add" ? t("Menambah…", "Adding…") : t("Tambah nomor", "Add number")}
               </button>
@@ -1488,96 +1733,145 @@ function ReceiptDetails({ business, loading, onSaved }: { business: Business | n
     }
   }
 
+  const askMode = (business?.receipt_mode ?? "always") === "ask";
+  const fieldByKey = (key: "address" | "contact_phone" | "instagram" | "receipt_footer") =>
+    detailFields.find((f) => f.key === key)!;
+  const renderField = (key: "address" | "contact_phone" | "instagram" | "receipt_footer") => {
+    const f = fieldByKey(key);
+    const problem = problems.find(([k]) => k === f.key)?.[1] ?? null;
+    return (
+      <label key={f.key} className="block">
+        <span className="ink-soft mb-1.5 flex items-center gap-2 text-[13px] font-medium">{f.label}</span>
+        <input
+          className="field"
+          maxLength={f.max}
+          value={current[f.key]}
+          placeholder={f.hint}
+          onChange={(e) => setDraft({ ...current, [f.key]: e.target.value })}
+          aria-invalid={problem ? true : undefined}
+          aria-describedby={problem ? `detail-${f.key}-err` : undefined}
+        />
+        {problem && (
+          <span id={`detail-${f.key}-err`} className="mt-1 block text-xs text-[color:var(--bad)]">
+            {problem}
+          </span>
+        )}
+      </label>
+    );
+  };
+
   return (
     <section>
-      <h2 className="mb-2 flex items-center gap-2 section-title">
-        {t("Data di struk", "Receipt details")}
-        <HelpTip title={t("Data di struk", "Receipt details")}>
-          {t(
-            "Dicetak di bawah nama usaha pada setiap struk pelanggan, dan tampil di struk digital. Kosongkan yang tidak ingin dicetak.",
-            "Printed below the business name on every customer receipt and shown on digital receipts. Leave any field blank to omit it."
-          )}
-        </HelpTip>
-      </h2>
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <h2 className="flex items-center gap-2 section-title">
+          {t("Data di struk", "Receipt details")}
+          <HelpTip title={t("Data di struk", "Receipt details")}>
+            {t(
+              "Dicetak di bawah nama usaha pada setiap struk pelanggan, dan tampil di struk digital. Kosongkan yang tidak ingin dicetak.",
+              "Printed below the business name on every customer receipt and shown on digital receipts. Leave any field blank to omit it."
+            )}
+          </HelpTip>
+        </h2>
+        {business && (
+          <span className="pill-quiet">
+            {askMode ? t("Tanya sebelum cetak", "Ask before printing") : t("Cetak otomatis", "Auto-print")}
+          </span>
+        )}
+      </div>
       {loading ? (
         <Skeleton className="h-40" />
       ) : (
-        <Plate className="space-y-3 px-6 py-5">
+        <Plate className="space-y-4 px-5 py-5 sm:px-6">
           {missing.length > 0 && (
-            <p className="surface-inset ink-soft rounded-2xl px-4 py-3 text-sm" role="status">
+            <p className="notice notice-warn text-xs sm:text-sm" role="status">
               {isEn
                 ? `Fill in ${missing.join(" and ")} before printing your first receipt — blank fields are omitted.`
                 : `Isi ${missing.join(" dan ")} sebelum struk pertama dicetak — yang kosong tidak dicetak.`}
             </p>
           )}
-          {/* till-12: the signage lettering at the top of every receipt (Poernama wordmark only) */}
-          {business?.name === "Poernama" && (
-            <label className="flex items-start gap-3 pb-1">
-              <input
-                type="checkbox"
-                className="mt-1"
-                checked={!!business?.receipt_logo}
-                disabled={busy}
-                onChange={async (e) => {
-                  setBusy(true);
-                  setError(null);
-                  try {
-                    await mutate("/api/business", { receipt_logo: e.target.checked }, "PATCH");
-                    onSaved();
-                  } catch (err) {
-                    setError(err instanceof Error ? err.message : t("Gagal menyimpan — coba lagi.", "Could not save — please try again."));
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              />
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-medium">{t("Cetak logo di atas struk", "Print logo at top of receipt")}</span>
-                <span className="ink-faint block text-xs">
-                  {t(
-                    "Huruf papan nama Poernama, dicetak hitam-putih selebar dua pertiga kertas. Tidak dicentang: nama usaha dalam huruf biasa.",
-                    "Prints the Poernama wordmark in black and white across two-thirds of the paper width. Unchecked: prints the business name in plain text."
-                  )}
-                </span>
-                <span className="mt-2 block w-48 rounded-lg bg-white px-3 py-2 text-black ring-1 ring-[color:var(--border)]">
-                  <Wordmark className="w-full" title={t("Pratinjau logo struk", "Receipt logo preview")} />
-                </span>
-              </span>
-            </label>
-          )}
-          {detailFields.map((f) => {
-            const problem = problems.find(([k]) => k === f.key)?.[1] ?? null;
-            return (
-              <label key={f.key} className="block">
-                <span className="ink-soft mb-1.5 flex items-center gap-2 text-[13px] font-medium">{f.label}</span>
-                <input
-                  className="field"
-                  maxLength={f.max}
-                  value={current[f.key]}
-                  placeholder={f.hint}
-                  onChange={(e) => setDraft({ ...current, [f.key]: e.target.value })}
-                  aria-invalid={problem ? true : undefined}
-                  aria-describedby={problem ? `detail-${f.key}-err` : undefined}
-                />
-                {problem && (
-                  <span id={`detail-${f.key}-err`} className="mt-1 block text-xs text-[color:var(--bad)]">
-                    {problem}
+          <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_15rem] lg:items-start">
+            <div className="space-y-3">
+              {/* till-12: the signage lettering at the top of every receipt (Poernama wordmark only) */}
+              {business?.name === "Poernama" && (
+                <label className="flex min-h-[44px] cursor-pointer items-start gap-3 pb-1">
+                  <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={!!business?.receipt_logo}
+                    disabled={busy}
+                    onChange={async (e) => {
+                      setBusy(true);
+                      setError(null);
+                      try {
+                        await mutate("/api/business", { receipt_logo: e.target.checked }, "PATCH");
+                        onSaved();
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : t("Gagal menyimpan — coba lagi.", "Could not save — please try again."));
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-medium">{t("Cetak logo di atas struk", "Print logo at top of receipt")}</span>
+                    <span className="ink-faint block text-xs">
+                      {t(
+                        "Huruf papan nama Poernama, dicetak hitam-putih selebar dua pertiga kertas. Tidak dicentang: nama usaha dalam huruf biasa.",
+                        "Prints the Poernama wordmark in black and white across two-thirds of the paper width. Unchecked: prints the business name in plain text."
+                      )}
+                    </span>
                   </span>
+                </label>
+              )}
+              {renderField("address")}
+              <div className="grid gap-3 sm:grid-cols-2">
+                {renderField("contact_phone")}
+                {renderField("instagram")}
+              </div>
+              {renderField("receipt_footer")}
+              {error && <p className="notice notice-bad">{error}</p>}
+              {draft && (
+                <button onClick={save} disabled={busy || hasProblem} className="btn-accent px-5 py-2.5 text-sm">
+                  {busy ? t("Menyimpan…", "Saving…") : t("Simpan data struk", "Save receipt details")}
+                </button>
+              )}
+            </div>
+            <div className="surface-inset rounded-2xl px-4 py-4 text-center" aria-label={t("Pratinjau bagian atas dan bawah struk", "Receipt header and footer preview")}>
+              <p className="ink-soft mb-2.5 text-xs font-medium">
+                {t("Pratinjau struk", "Receipt preview")}
+              </p>
+              <div className="rounded-xl bg-[color:var(--surface)] px-3.5 py-3.5 text-center font-mono text-[11.5px] leading-relaxed ring-1 ring-[color:var(--hairline)]">
+                {business?.name === "Poernama" && business?.receipt_logo ? (
+                  <Wordmark className="mx-auto mb-1.5 w-28 text-[color:var(--ink)]" title={t("Pratinjau logo struk", "Receipt logo preview")} />
+                ) : (
+                  <p className="font-sans text-sm font-semibold tracking-tight text-[color:var(--ink)]">
+                    {business?.name || t("Nama usaha", "Business name")}
+                  </p>
                 )}
-              </label>
-            );
-          })}
-          {error && <p className="notice notice-bad">{error}</p>}
-          {draft && (
-            <button onClick={save} disabled={busy || hasProblem} className="btn-accent px-5 py-2.5 text-sm">
-              {busy ? t("Menyimpan…", "Saving…") : t("Simpan data struk", "Save receipt details")}
-            </button>
-          )}
-          <label className="hairline-t flex items-start gap-3 pt-3">
+                {current.address.trim() && <p className="ink-soft mt-0.5 break-words">{current.address.trim()}</p>}
+                {(current.contact_phone.trim() || current.instagram.trim()) && (
+                  <p className="ink-faint mt-0.5 break-words">
+                    {[current.contact_phone.trim(), current.instagram.trim()].filter(Boolean).join(" · ")}
+                  </p>
+                )}
+                <div className="my-2.5 border-t border-dashed border-[color:var(--border)]" aria-hidden />
+                <div className="ink-faint flex justify-between text-[11px] tabular-nums">
+                  <span>1× {t("Kopi Susu", "Latte")}</span>
+                  <span>{formatRupiah(25000, lang)}</span>
+                </div>
+                <div className="my-2.5 border-t border-dashed border-[color:var(--border)]" aria-hidden />
+                {current.receipt_footer.trim() && (
+                  <p className="ink-soft mb-1 break-words">{current.receipt_footer.trim()}</p>
+                )}
+                <p className="ink-faint">{t("Terima kasih!", "Thank you!")}</p>
+              </div>
+            </div>
+          </div>
+          <label className="hairline-t flex min-h-[44px] cursor-pointer items-start gap-3 pt-3">
             <input
               type="checkbox"
               className="mt-1"
-              checked={(business?.receipt_mode ?? "always") === "ask"}
+              checked={askMode}
               disabled={busy}
               onChange={async (e) => {
                 setBusy(true);
