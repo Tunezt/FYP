@@ -232,10 +232,10 @@ export default function CustomersPage() {
         </Glass>
       ) : (
         <>
-          <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-3 min-[1640px]:grid-cols-4">
+          <ul className="grid gap-3.5 md:grid-cols-2 xl:grid-cols-3 min-[1640px]:grid-cols-4">
             {sortedRows.map((c) => (
               <li key={c.id}>
-                <Glass className={`flex h-full flex-col px-5 py-4 ${c.is_active ? "" : "opacity-70"}`}>
+                <Glass className={`flex h-full flex-col px-5 py-3.5 ${c.is_active ? "" : "opacity-70"}`}>
                   <div className="flex items-start gap-3">
                     <span
                       className="surface-inset ink-soft flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[13px] font-semibold"
@@ -254,7 +254,7 @@ export default function CustomersPage() {
                       {t("Ubah", "Edit")}
                     </button>
                   </div>
-                  <dl className="hairline-t mt-4 grid grid-cols-2 gap-x-4 gap-y-2.5 pt-3 text-xs">
+                  <dl className="hairline-t mt-3 grid grid-cols-2 gap-x-4 gap-y-2 pt-2.5 text-xs">
                     <div>
                       <dt className="ink-faint">{t("Poin", "Points")}</dt>
                       <dd className="mt-0.5 text-sm font-semibold tabular-nums" style={c.points_balance < 0 ? { color: "var(--bad)" } : undefined}>
@@ -275,7 +275,7 @@ export default function CustomersPage() {
                     </div>
                   </dl>
                   {(c.address || c.birthday || c.notes) && (
-                    <p className="hairline-t ink-faint mt-3 line-clamp-2 pt-2.5 text-xs leading-relaxed">
+                    <p className="hairline-t ink-faint mt-2.5 line-clamp-2 pt-2 text-xs leading-snug">
                       {[
                         c.address,
                         c.birthday
