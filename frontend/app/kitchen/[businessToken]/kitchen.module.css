@@ -1323,6 +1323,14 @@
   color: color-mix(in srgb, var(--on-accent) 90%, transparent);
 }
 
+.cancelScope {
+  margin-top: 0.3rem;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--on-accent);
+}
+
 .cancelNotice {
   margin-top: 0.4rem;
   display: inline-flex;

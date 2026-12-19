@@ -695,13 +695,27 @@ function Board({
                         <span>{t("Hentikan", "Stop")}</span>
                       </span>
                       <div className="min-w-0 flex-1">
-                        <p className="text-[1.1875rem] font-bold leading-tight tracking-[-0.015em] tabular-nums xl:text-[1.3125rem]">
+                        <p className={`${styles.brandNum} text-[1.1875rem] font-bold leading-tight tracking-[-0.015em] xl:text-[1.3125rem]`}>
                           {head.main}
                           {head.sub ? ` · ${head.sub}` : ""}{" "}
                           {tk.status === "refunded" ? t("dikembalikan", "refunded") : t("dibatalkan", "voided")}
                         </p>
                         <p className="mt-0.5 text-[15.5px] font-semibold leading-snug xl:text-[16.5px]">
                           {lineText(tk.lines)}
+                        </p>
+                        {/* A voided order never stays on the board, so say which cards are NOT affected:
+                            the cook must not throw away another order from the same table. */}
+                        <p className={styles.cancelScope}>
+                          {(() => {
+                            const table = tableOf(tk);
+                            const others = table
+                              ? tickets.filter((o) => o.order_id !== tk.order_id && tableOf(o)?.toLowerCase() === table.toLowerCase())
+                              : [];
+                            const removed = t("Sudah dihapus dari antrean — jangan buat item ini.", "Removed from the queue — do not make these items.");
+                            if (others.length === 0) return removed;
+                            const nos = others.map((o) => o.order_no).join(", ");
+                            return `${removed} ${t(`Pesanan lain Meja ${table} (${nos}) tetap dibuat.`, `Other Table ${table} orders (${nos}) carry on.`)}`;
+                          })()}
                         </p>
                         {(tk.reversed_by || tk.reversal_reason) ? (
                           <p className={styles.cancelMeta}>
@@ -857,6 +871,12 @@ function Board({
       </div>
     </main>
   );
+}
+
+/** Dine-in table label without its "Meja"/"Table" prefix, or null. */
+function tableOf(tk: KitchenTicket): string | null {
+  if (tk.order_type !== "dine_in") return null;
+  return (tk.table_label ?? "").trim().replace(/^(meja|table)\s*/i, "") || null;
 }
 
 function lineText(lines: KitchenLine[]) {
