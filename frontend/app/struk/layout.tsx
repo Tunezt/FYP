@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import "./struk.css";
 
 /** A scanned receipt is read on a customer's phone (till-5b) — the same
  * forced light, high-contrast variant the POS and the QR menu use. */
