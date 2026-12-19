@@ -244,8 +244,13 @@ def _lead_contract_ok(lead: str, contract: LeadContract) -> bool:
     if "\x00BAD\x00" in rest:
         return False
 
+    plain_rest = rest
+    for ename in contract.entity_names:
+        if ename:
+            plain_rest = re.sub(re.escape(ename), " ", plain_rest, flags=re.I)
+
     plain_tokens: list[tuple[Decimal, str]] = []
-    for m in _PLAIN_SIGNED_RE.finditer(rest):
+    for m in _PLAIN_SIGNED_RE.finditer(plain_rest):
         sign = m.group(1) or ""
         whole, sep, frac, suf = m.group(2), m.group(3), m.group(4), (m.group(5) or "").lower()
         raw = whole + (f"{sep}{frac}" if sep and frac else "")

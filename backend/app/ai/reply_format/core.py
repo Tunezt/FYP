@@ -82,6 +82,7 @@ class LeadContract:
     polarity: str | None = None
     forbidden_labels: tuple[str, ...] = ()
     required_labels: tuple[str, ...] = ()
+    entity_names: tuple[str, ...] = ()
 
 
 @dataclass
