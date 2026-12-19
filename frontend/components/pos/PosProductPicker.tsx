@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { IconCheck, IconClose } from "@/components/icons";
 import { formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
@@ -47,6 +47,8 @@ export function PosProductPicker({
 }) {
   const { lang, t } = useLang();
   const [sel, setSel] = useState<Selection>(initial);
+  const [attempted, setAttempted] = useState(false);
+  const options = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const noteId = useId();
 
@@ -98,9 +100,9 @@ export function PosProductPicker({
           </button>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+        <div ref={options} className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
           {hasSizeChoice(product) && (
-            <ChoiceGroup label={t("Ukuran", "Size")} required answered={!!variant} hint={null}>
+            <ChoiceGroup label={t("Ukuran", "Size")} required answered={!!variant} attempted={attempted} hint={null}>
               <div
                 role="radiogroup"
                 aria-label={t("Ukuran", "Size")}
@@ -137,7 +139,7 @@ export function PosProductPicker({
                 : null;
             const isThree = g.modifiers.length === 3;
             return (
-              <ChoiceGroup key={g.id} label={g.name} required={required} answered={picked.length >= Math.max(1, min)} hint={hint}>
+              <ChoiceGroup key={g.id} label={g.name} required={required} answered={picked.length >= min} attempted={attempted} hint={hint}>
                 <div
                   role={g.selection === "single" ? "radiogroup" : "group"}
                   aria-label={g.name}
@@ -246,8 +248,15 @@ export function PosProductPicker({
             )}
             <button
               type="button"
-              onClick={() => ready && onSubmit({ ...sel, qty: cappedQty, notes: sel.notes.trim() })}
-              disabled={!ready}
+              onClick={() => {
+                if (ready) return onSubmit({ ...sel, qty: cappedQty, notes: sel.notes.trim() });
+                setAttempted(true);
+                const first = options.current?.querySelector("[data-missing]");
+                first?.scrollIntoView({ block: "nearest" });
+                first?.querySelector("button")?.focus({ preventScroll: true });
+              }}
+              disabled={maxQty <= 0}
+              aria-disabled={!ready || undefined}
               className="btn-accent min-h-[3.25rem] flex-1 text-base"
             >
               {editing ? t("Simpan perubahan", "Save changes") : t("Tambah ke pesanan", "Add to order")}
@@ -255,7 +264,7 @@ export function PosProductPicker({
           </div>
           <p
             className="mt-2 min-h-[1.125rem] text-center text-[13px] font-medium"
-            style={{ color: maxQty <= 0 ? "var(--bad)" : explain ? "var(--warn)" : "var(--ink-soft)" }}
+            style={{ color: maxQty <= 0 || (attempted && explain) ? "var(--bad)" : explain ? "var(--warn)" : "var(--ink-soft)" }}
             aria-live="polite"
           >
             {maxQty <= 0 ? t("Stok habis", "Out of stock") : explain ?? ""}
@@ -270,20 +279,24 @@ function ChoiceGroup({
   label,
   required,
   answered,
+  attempted,
   hint,
   children,
 }: {
   label: string;
   required: boolean;
   answered: boolean;
+  attempted: boolean;
   hint: string | null;
   children: React.ReactNode;
 }) {
   const { t } = useLang();
+  const missing = required && !answered;
+  const invalid = attempted && missing;
   return (
-    <section className="mt-4 first:mt-0">
+    <section data-missing={missing || undefined} aria-invalid={invalid || undefined} className="mt-4 first:mt-0">
       <div className="mb-2 flex items-center justify-between gap-3">
-        <h3 className="text-[14.5px] font-semibold">{label}</h3>
+        <h3 className="text-[14.5px] font-semibold" style={invalid ? { color: "var(--bad)" } : undefined}>{label}</h3>
         <span className="flex items-center gap-1.5 text-[12px] font-medium">
           {required ? (
             answered ? (
@@ -291,7 +304,7 @@ function ChoiceGroup({
                 <IconCheck className="h-3 w-3" /> {t("Terpilih", "Selected")}
               </span>
             ) : (
-              <span className="pill-warn">{hint ?? t("Wajib pilih", "Required")}</span>
+              <span className={invalid ? "pill-bad" : "pill-warn"}>{hint ?? t("Wajib pilih", "Required")}</span>
             )
           ) : (
             <span className="ink-soft">{hint ?? t("Opsional", "Optional")}</span>
