@@ -131,7 +131,7 @@ export function KitchenStaffPicker({
                 </span>
                 <span className={styles.staffRoleSlot}>
                   {isOwner ? (
-                    <span className="pill-good text-xs">{roleLabel(s.role, t)}</span>
+                    <span className={styles.ownerRolePill}>{roleLabel(s.role, t)}</span>
                   ) : (
                     <span className="ink-faint text-[13px] font-medium">{roleLabel(s.role, t)}</span>
                   )}

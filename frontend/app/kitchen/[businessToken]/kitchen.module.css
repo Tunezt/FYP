@@ -126,6 +126,20 @@
   justify-content: center;
 }
 
+.ownerRolePill {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  border-radius: 999px;
+  padding: 0.125rem 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1rem;
+  background: var(--good-bg);
+  color: color-mix(in srgb, var(--good) 80%, var(--ink));
+  border: 1px solid color-mix(in srgb, var(--good) 28%, transparent);
+}
+
 .pinDot {
   width: 1.0625rem;
   height: 1.0625rem;
@@ -629,13 +643,13 @@
 
 .laneCountReady {
   background: var(--good-bg);
-  color: color-mix(in srgb, var(--good) 85%, var(--ink));
+  color: color-mix(in srgb, var(--good) 78%, var(--ink));
   border-color: color-mix(in srgb, var(--good) 28%, transparent);
 }
 
 .laneCountEmpty {
   background: transparent;
-  color: var(--ink-faint);
+  color: var(--ink-soft);
   border-color: var(--border);
 }
 
@@ -646,7 +660,7 @@
   text-align: center;
   font-size: 0.875rem;
   font-weight: 500;
-  color: var(--ink-faint);
+  color: var(--ink-soft);
 }
 
 /* ── Ticket card (2m legibility) ───────────────────────────────────────────── */
@@ -761,7 +775,7 @@
 
 .ageReady {
   background: var(--good-bg);
-  color: color-mix(in srgb, var(--good) 88%, var(--ink));
+  color: color-mix(in srgb, var(--good) 78%, var(--ink));
   border: 1px solid color-mix(in srgb, var(--good) 28%, transparent);
 }
 
@@ -899,7 +913,7 @@
 
 .qtyTileDone {
   background: var(--fill);
-  color: var(--ink-faint);
+  color: color-mix(in srgb, var(--ink-soft) 88%, var(--ink));
   border-color: var(--hairline);
 }
 
@@ -948,7 +962,7 @@
 
 .itemNoteDone {
   background: var(--fill);
-  color: var(--ink-faint);
+  color: color-mix(in srgb, var(--ink-soft) 88%, var(--ink));
   border-color: var(--hairline);
   font-weight: 500;
 }

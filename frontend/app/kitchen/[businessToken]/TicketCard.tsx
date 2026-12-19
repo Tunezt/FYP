@@ -75,6 +75,13 @@ export function TicketCard({
   const dimmedByFocus = focusItemKey !== null && !hasFocusedPending;
 
   const readyMinutes = tk.state_since ? minutesSince(tk.state_since, now) : null;
+  const readyLevel = !isReady
+    ? null
+    : readyMinutes !== null && readyMinutes >= 10
+      ? "long"
+      : readyMinutes !== null && readyMinutes >= 5
+        ? "warm"
+        : "fresh";
   const ageText = isReady
     ? readyMinutes !== null && readyMinutes < 60
       ? `${t("Siap", "Ready")} ${waitLabel(readyMinutes, lang)}`
@@ -83,33 +90,42 @@ export function TicketCard({
       ? t("Baru masuk", "Just in")
       : waitLabel(waited, lang);
 
-  const stripClass =
-    level === "ready"
-      ? styles.stripReady
-      : level === "long"
-        ? styles.stripLong
-        : level === "warm"
-          ? styles.stripWarm
-          : tk.state === "new"
-            ? styles.stripNew
-            : styles.stripFresh;
+  const stripClass = isReady
+    ? readyLevel === "long"
+      ? styles.stripLong
+      : readyLevel === "warm"
+        ? styles.stripWarm
+        : styles.stripReady
+    : level === "long"
+      ? styles.stripLong
+      : level === "warm"
+        ? styles.stripWarm
+        : tk.state === "new"
+          ? styles.stripNew
+          : styles.stripFresh;
 
-  const ageClass =
-    level === "ready"
-      ? styles.ageReady
-      : level === "long"
-        ? styles.ageLong
-        : level === "warm"
-          ? styles.ageWarm
-          : justIn
-            ? styles.ageJustIn
-            : styles.ageFresh;
+  const ageClass = isReady
+    ? readyLevel === "long"
+      ? styles.ageLong
+      : readyLevel === "warm"
+        ? styles.ageWarm
+        : styles.ageReady
+    : level === "long"
+      ? styles.ageLong
+      : level === "warm"
+        ? styles.ageWarm
+        : justIn
+          ? styles.ageJustIn
+          : styles.ageFresh;
 
   const hasExtras = tk.batch_no > 0 || tk.source === "menu" || Boolean(tk.guest_name);
+  const isTableMain =
+    tk.order_type === "dine_in" &&
+    Boolean((tk.table_label ?? "").trim().replace(/^(meja|table)\s*/i, ""));
 
   return (
     <article
-      className={`${styles.ticket} ${level === "long" ? styles.ticketLong : ""} ${
+      className={`${styles.ticket} ${level === "long" || readyLevel === "long" ? styles.ticketLong : ""} ${
         justIn && !dimmedByFocus ? styles.ticketJustIn : ""
       } ${hasFocusedPending ? styles.ticketFocused : ""} ${dimmedByFocus ? styles.ticketDimmed : ""}`}
       aria-label={orderLabel(tk, lang)}
@@ -122,9 +138,9 @@ export function TicketCard({
             {head.main}
           </p>
           <span className={`${styles.ageBadge} ${ageClass} tabular-nums`}>
-            {isReady ? (
+            {isReady && readyLevel === "fresh" ? (
               <IconCheck className="h-3.5 w-3.5 shrink-0" />
-            ) : level === "warm" || level === "long" ? (
+            ) : readyLevel === "warm" || readyLevel === "long" || level === "warm" || level === "long" ? (
               <IconClock className="h-3.5 w-3.5 shrink-0" />
             ) : null}
             <span>{ageText}</span>
@@ -133,14 +149,14 @@ export function TicketCard({
 
         <div className="mt-1 flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
-            {head.sub && !hasExtras ? (
+            {isTableMain && !hasExtras ? (
               <>
                 <ServiceBadge orderType={tk.order_type} />
                 <span className="truncate text-[13px] font-semibold text-[color:var(--ink-soft)] tabular-nums xl:text-[13.5px]">
                   {head.sub}
                 </span>
               </>
-            ) : head.sub ? (
+            ) : isTableMain ? (
               <span className="truncate text-[13px] font-semibold text-[color:var(--ink-soft)] tabular-nums xl:text-[13.5px]">
                 {t(`Pesanan ${tk.order_no}`, `Order ${tk.order_no}`)}
                 {tk.guest_name ? ` · ${tk.guest_name}` : ""}
@@ -156,16 +172,14 @@ export function TicketCard({
 
         {hasExtras ? (
           <div className="mt-1 flex flex-wrap items-center gap-1">
-            {head.sub ? <ServiceBadge orderType={tk.order_type} /> : null}
+            {isTableMain ? <ServiceBadge orderType={tk.order_type} /> : null}
             {tk.batch_no > 0 ? (
               <span className={styles.addonTag}>
-                {tk.batch_no > 1
-                  ? `${t("Tambahan", "Add-on")} ${tk.batch_no}`
-                  : t("Tambahan", "Add-on")}
+                {t(`Tambahan ${tk.batch_no}`, `Add-on ${tk.batch_no}`)}
               </span>
             ) : null}
             {tk.source === "menu" ? <span className={styles.sourceTag}>QR</span> : null}
-            {!head.sub && tk.guest_name ? (
+            {!isTableMain && tk.guest_name ? (
               <span className="min-w-0 truncate text-[13px] font-medium text-[color:var(--ink-soft)]">
                 {tk.guest_name}
               </span>
