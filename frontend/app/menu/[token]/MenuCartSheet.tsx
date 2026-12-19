@@ -372,7 +372,7 @@ export function MenuCartSheet({
                 <div className="mt-2.5 grid grid-cols-2 gap-2.5">
                   {orderType === "dine_in" && (
                     <div>
-                      {/* Owner rule (till-9): an empty required field is red from the start. */}
+                      {/* Owner decision 2 Dec: required fields turn red only after a blocked submit tap. */}
                       <p className="mb-1 flex items-baseline gap-1 px-1 text-[12px]" aria-hidden>
                         <span
                           className={`font-medium ${
@@ -381,7 +381,7 @@ export function MenuCartSheet({
                         >
                           {t("Nomor meja", "Table number")}
                         </span>
-                        <span className={needsTable ? "text-[color:var(--bad)]" : "ink-faint"}>
+                        <span className={tableInvalid ? "text-[color:var(--bad)]" : "ink-faint"}>
                           · {t("wajib", "required")}
                         </span>
                       </p>
