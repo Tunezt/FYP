@@ -50,7 +50,7 @@ export function useOwnerData<T>(path: string | null) {
         if (generation.current !== current) return;
         if (e instanceof ApiError && e.status === 401) {
           localStorage.removeItem(OWNER_TOKEN_KEY);
-          router.replace("/login");
+          router.replace("/login?expired=1");
           return;
         }
         setError(
@@ -89,7 +89,7 @@ export function useOwnerMutation() {
       } catch (e) {
         if (e instanceof ApiError && e.status === 401) {
           localStorage.removeItem(OWNER_TOKEN_KEY);
-          router.replace("/login");
+          router.replace("/login?expired=1");
         }
         throw e;
       }
