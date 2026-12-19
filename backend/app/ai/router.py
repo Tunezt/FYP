@@ -11,13 +11,14 @@ data cannot answer — handled deterministically from a phrase table, in the
 owner's language, offering what the assistant can answer instead.
 """
 import logging
+import re
 from dataclasses import dataclass, field
 
 from google.genai import types
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai import tools as tools_module
-from app.ai.composer import VOICE_RULE, compose_reply
+from app.ai.composer import VOICE_RULE, compose_reply, resolve_reply_language
 from app.ai.gemini import force_tool_call
 from app.ai.memory import with_history
 from app.ai.refusal import looks_like_a_figure, refusal_reply
@@ -40,7 +41,7 @@ CLARIFY = types.FunctionDeclaration(
     description=(
         "Use ONLY when the message cannot be handled by any other function — "
         "greetings, unclear requests, or things outside business data. "
-        "Provide a short helpful clarification/greeting in the owner's language."
+        "Provide a short helpful clarification/greeting strictly in the owner's language."
     ),
     parameters=types.Schema(
         type=types.Type.OBJECT,
@@ -48,8 +49,14 @@ CLARIFY = types.FunctionDeclaration(
             "reply": types.Schema(
                 type=types.Type.STRING,
                 description=(
-                    "The clarification or greeting to send, in the owner's language, short, "
-                    "with at most one emoji. " + VOICE_RULE
+                    "The clarification or greeting to send, strictly matching the owner's language "
+                    "(English message or English-default business -> English ONLY; Indonesian -> Indonesian ONLY). "
+                    "Two short lines max, zero trailing emoji, and NO numbers or digits. "
+                    "Line 1: warm one-line greeting or clarifying question. "
+                    "Line 2 (italic, after a blank line): one quick-start example of what they can ask "
+                    "(e.g. EN: `_Try asking: sales today, low stock, or send a receipt photo._`; "
+                    "ID: `_Coba tanya: omzet hari ini, stok menipis, atau kirim foto nota._`). "
+                    + VOICE_RULE
                 ),
             )
         },
@@ -109,15 +116,37 @@ def _declarations() -> list[types.FunctionDeclaration]:
     return [*tools_module.TOOL_DECLARATIONS, OUT_OF_SCOPE, CLARIFY]
 
 
+_ID_CLARIFY_LEAK = re.compile(
+    r"\b(halo|selamat|bisa aku bantu|coba tanya|omzet|stok menipis|kirim foto nota)\b",
+    re.I,
+)
+_CLARIFY_FALLBACK_EN = (
+    "Hi! What can I help you check today?\n\n"
+    "_Try asking: sales today, low stock, or send a receipt photo._"
+)
+
+
+def _classifier_system(business: Business, text: str = "", history: list[dict] | None = None) -> str:
+    system = _CLASSIFIER_SYSTEM.format(
+        business_name=business.name, business_type=business.business_type
+    )
+    reply_lang = resolve_reply_language(text, getattr(business, "language_preference", "id") or "id")
+    if reply_lang == "en":
+        system += "\n\nIf you call clarify or out_of_scope, write its text strictly in ENGLISH (never Indonesian)."
+    elif reply_lang == "ms":
+        system += "\n\nIf you call clarify or out_of_scope, write its text in Bahasa Malaysia (Malay)."
+    else:
+        system += "\n\nIf you call clarify or out_of_scope, write its text in Indonesian."
+    if history:
+        system += _FOLLOW_UP_RULE
+    return system
+
+
 async def handle_text(
     session: AsyncSession, business: Business, text: str, history: list[dict] | None = None
 ) -> RoutedReply:
     """`history`: the chat's last turns (app/ai/memory.py), for follow-ups."""
-    system = _CLASSIFIER_SYSTEM.format(
-        business_name=business.name, business_type=business.business_type
-    )
-    if history:
-        system += _FOLLOW_UP_RULE
+    system = _classifier_system(business, text, history)
     call = await force_tool_call(system=system, message=with_history(text, history or []), tools=_declarations())
     routed = await _answer(session, business, text, call)
     if call is not None:
@@ -142,6 +171,9 @@ async def _answer(session: AsyncSession, business: Business, text: str, call) ->
             # it is invented by definition. Refuse instead of forwarding it.
             logger.warning("clarify reply carried a figure; refusing instead: %r", reply[:80])
             return RoutedReply(intent="refuse", reply=refusal_reply(business, text))
+        reply_lang = resolve_reply_language(text, getattr(business, "language_preference", "id") or "id")
+        if reply_lang == "en" and _ID_CLARIFY_LEAK.search(reply):
+            return RoutedReply(intent="clarify", reply=_CLARIFY_FALLBACK_EN)
         return RoutedReply(intent="clarify", reply=reply)
 
     executor = tools_module.TOOL_EXECUTORS.get(call.name)
