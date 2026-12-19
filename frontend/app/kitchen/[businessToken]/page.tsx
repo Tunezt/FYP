@@ -437,7 +437,7 @@ function Board({
 
   const columns: { state: PrepState; title: string; hint: string; empty: string }[] = [
     { state: "new", title: t("Baru", "New"), hint: t("Sudah dibayar, belum dimulai", "Paid, not started yet"), empty: t("Tidak ada pesanan baru", "No new orders") },
-    { state: "preparing", title: t("Disiapkan", "Preparing"), hint: t("Sedang dibuat, yang terlama di atas", "Being made, oldest on top"), empty: t("Belum ada yang dimasak", "Nothing preparing") },
+    { state: "preparing", title: t("Disiapkan", "Preparing"), hint: t("Centang item jika ada beberapa menu", "Tick items on multi-item orders"), empty: t("Belum ada yang dimasak", "Nothing preparing") },
     { state: "ready", title: t("Siap diambil", "Ready"), hint: t("Tunggu sampai diserahkan", "Waiting for handover"), empty: t("Belum ada yang siap", "Nothing ready") },
   ];
   const tickets = board?.tickets ?? [];
@@ -674,12 +674,12 @@ function Board({
         ) : (
           <div className="flex min-h-0 flex-1 flex-col">
             {showBanner && banner ? (
-              <div role="alert" className="notice notice-warn mb-3 flex shrink-0 items-center justify-between gap-3 text-[15px]">
+              <div role="alert" className="notice notice-warn mb-3 flex shrink-0 items-center justify-between gap-3 text-[15.5px] font-semibold">
                 <p className="flex min-w-0 items-center gap-2.5">
                   <IconAlert className="h-5 w-5 shrink-0" />
                   <span className="min-w-0">{banner.message}</span>
                 </p>
-                <button type="button" onClick={() => setBanner(null)} className="min-h-[2.75rem] shrink-0 rounded-xl px-3.5 text-sm font-semibold underline underline-offset-2">
+                <button type="button" onClick={() => setBanner(null)} className="min-h-[2.75rem] shrink-0 rounded-xl px-3.5 text-[15px] font-semibold underline underline-offset-2">
                   {t("Tutup", "Close")}
                 </button>
               </div>

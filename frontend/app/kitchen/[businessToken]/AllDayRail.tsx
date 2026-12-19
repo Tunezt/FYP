@@ -121,12 +121,12 @@ export function AllDayRail({
                   </span>
                   <span className="min-w-0 truncate text-[14px] font-semibold tracking-[-0.01em]">
                     {item.name}
-                    {item.size ? (
-                      <span className={active ? "font-normal opacity-80" : "ink-soft font-medium"}>
-                        {" "}· {item.size}
-                      </span>
-                    ) : null}
                   </span>
+                  {item.size ? (
+                    <span className={`${styles.allDaySize} ${active ? styles.allDaySizeActive : ""}`}>
+                      {item.size}
+                    </span>
+                  ) : null}
                   {item.hasNotes ? (
                     <span role="img" aria-label={t("ada catatan atau pilihan", "has notes or options")}>
                       <IconNote

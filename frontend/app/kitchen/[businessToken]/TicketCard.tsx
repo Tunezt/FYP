@@ -1,6 +1,6 @@
 "use client";
 
-import { IconCheck, IconClock, IconNote } from "@/components/icons";
+import { IconAlert, IconCheck, IconClock, IconNote } from "@/components/icons";
 import { formatQty } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import {
@@ -133,7 +133,7 @@ export function TicketCard({
     >
       <div className={styles.ticketHead}>
         <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-          <p className={`${styles.brandNum} whitespace-nowrap text-[1.5rem] font-bold leading-[1.06] tracking-[-0.02em] xl:text-[1.75rem] 2xl:text-[1.875rem]`}>
+          <p className={`${styles.brandNum} whitespace-nowrap text-[1.5rem] font-bold leading-[1.06] tracking-[-0.02em] xl:text-[1.8125rem] 2xl:text-[1.9375rem]`}>
             {head.main}
           </p>
           <span className={`${styles.ageBadge} ${ageClass} tabular-nums`}>
@@ -146,13 +146,13 @@ export function TicketCard({
           </span>
         </div>
 
-        <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
-          <div className={`flex items-center gap-1.5 ${isTableMain && hasExtras ? "min-w-0" : ""}`}>
+        <div className="mt-1 flex flex-nowrap items-center justify-between gap-x-2">
+          <div className="flex min-w-0 items-center gap-1.5">
             {isTableMain && !hasExtras ? (
               <>
                 <ServiceBadge orderType={tk.order_type} />
-                <span className={`${styles.cardMeta} whitespace-nowrap`}>
-                  {head.sub}
+                <span className={`${styles.cardMeta} truncate whitespace-nowrap`}>
+                  {!isEn && head.sub ? head.sub.replace(/^Pesanan\s+/, "No. ") : head.sub}
                 </span>
               </>
             ) : isTableMain ? (
@@ -164,7 +164,7 @@ export function TicketCard({
               <ServiceBadge orderType={tk.order_type} />
             )}
           </div>
-          <span className={`${styles.cardMeta} shrink-0`}>
+          <span className={`${styles.cardMeta} shrink-0 whitespace-nowrap`}>
             {t("bayar", "paid")} {clockTime(tk.sold_at, lang)}
           </span>
         </div>
@@ -211,7 +211,7 @@ export function TicketCard({
               </span>
 
               <span className={`min-w-0 flex-1 ${isDone ? styles.lineTextDone : ""}`}>
-                <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[17.5px] font-semibold leading-[1.2] tracking-[-0.012em] xl:text-[18.5px] 2xl:text-[20px]">
+                <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[18.5px] font-semibold leading-[1.2] tracking-[-0.012em] xl:text-[19.5px] 2xl:text-[20.5px]">
                   <span className={isDone ? "line-through decoration-2" : ""}>
                     {l.item_name || l.name}
                   </span>
@@ -223,14 +223,14 @@ export function TicketCard({
                 </span>
 
                 {l.modifiers.length > 0 ? (
-                  <span className="mt-0.5 block text-[14px] font-medium leading-snug text-[color:var(--ink-soft)] xl:text-[15px]">
+                  <span className={styles.itemModifiers}>
                     {l.modifiers.join(" · ")}
                   </span>
                 ) : null}
 
                 {l.notes ? (
                   <span className={`${styles.itemNote} ${isDone ? styles.itemNoteDone : ""}`}>
-                    <IconNote className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <IconNote className="mt-[3px] h-4 w-4 shrink-0" />
                     <span>{l.notes}</span>
                   </span>
                 ) : null}
@@ -290,8 +290,9 @@ export function TicketCard({
 
       <div className={`${styles.ticketFoot} hairline-t`}>
         {notice ? (
-          <p role="alert" className="notice notice-warn mb-2 px-3 py-2 text-[13.5px]">
-            {notice}
+          <p role="alert" className={styles.cardNotice}>
+            <IconAlert className="mt-0.5 h-[18px] w-[18px] shrink-0" />
+            <span>{notice}</span>
           </p>
         ) : null}
 

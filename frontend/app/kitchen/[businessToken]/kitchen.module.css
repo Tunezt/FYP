@@ -520,7 +520,7 @@
   gap: 0.45rem;
   min-height: 2.75rem;
   height: 2.75rem;
-  max-width: 16.5rem;
+  max-width: 19rem;
   padding: 0 0.75rem 0 0.35rem;
   border-radius: 999px;
   background: var(--surface-inset);
@@ -537,7 +537,7 @@
 
 @media (min-width: 1280px) {
   .allDayChip {
-    max-width: 19rem;
+    max-width: 21.5rem;
   }
 }
 
@@ -585,6 +585,28 @@
   background: var(--on-accent);
   color: var(--ink);
   border-color: var(--on-accent);
+}
+
+/* Kept outside the truncating name span so sizes never get cut off. */
+.allDaySize {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.08rem 0.42rem;
+  border-radius: 0.3125rem;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.allDaySizeActive {
+  background: color-mix(in srgb, var(--on-accent) 16%, transparent);
+  color: var(--on-accent);
+  border-color: color-mix(in srgb, var(--on-accent) 32%, transparent);
 }
 
 /* Same note icon the ticket uses for a cook's note, so it needs no legend. */
@@ -807,7 +829,7 @@
 
 @media (min-width: 1280px) {
   .ticketHead {
-    padding: 0.55rem 0.9rem 0.525rem;
+    padding: 0.45rem 0.85rem 0.425rem;
   }
 }
 
@@ -939,7 +961,7 @@
   .lineBtn,
   .lineStatic {
     gap: 0.7rem;
-    padding: 0.475rem 0.9rem;
+    padding: 0.375rem 0.85rem;
   }
 }
 
@@ -1026,19 +1048,46 @@
   border-color: var(--hairline);
 }
 
+/* Modifiers stay at 16px in full body ink so cooks read Oat milk / Less ice /
+   Warmed from 1-2 m; greying applies only after the row is ticked off. */
+.itemModifiers {
+  margin-top: 0.15rem;
+  display: block;
+  font-size: 1rem;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ink);
+}
+
+@media (min-width: 1280px) {
+  .itemModifiers {
+    font-size: 1.03125rem;
+  }
+}
+
+.lineTextDone .itemModifiers {
+  color: inherit;
+}
+
 .itemNote {
   margin-top: 0.25rem;
   display: flex;
   align-items: flex-start;
-  gap: 0.35rem;
+  gap: 0.375rem;
   border-radius: 0.4375rem;
-  padding: 0.22rem 0.5rem;
+  padding: 0.24rem 0.55rem;
   background: var(--warn-bg);
   color: color-mix(in srgb, var(--warn) 88%, var(--ink));
   border: 1px solid color-mix(in srgb, var(--warn) 32%, transparent);
-  font-size: 0.84375rem;
+  font-size: 0.9375rem;
   font-weight: 600;
-  line-height: 1.25;
+  line-height: 1.28;
+}
+
+@media (min-width: 1280px) {
+  .itemNote {
+    font-size: 0.96875rem;
+  }
 }
 
 .itemNoteDone {
@@ -1090,20 +1139,36 @@
   display: flex;
   align-items: flex-start;
   gap: 0.4rem;
-  padding: 0.3rem 0.75rem;
+  padding: 0.32rem 0.75rem;
   background: var(--warn-bg);
   border-top: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
   color: color-mix(in srgb, var(--warn) 88%, var(--ink));
-  font-size: 0.84375rem;
+  font-size: 0.9375rem;
   font-weight: 600;
-  line-height: 1.25;
+  line-height: 1.28;
 }
 
 @media (min-width: 1280px) {
   .orderNote {
-    padding: 0.4rem 0.9rem;
-    font-size: 0.875rem;
+    padding: 0.34rem 0.85rem;
+    font-size: 0.96875rem;
   }
+}
+
+.cardNotice {
+  margin-bottom: 0.5rem;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  border-radius: 0.625rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--warn-bg);
+  color: color-mix(in srgb, var(--warn) 88%, var(--ink));
+  border: 1px solid color-mix(in srgb, var(--warn) 36%, transparent);
+  font-size: 0.96875rem;
+  font-weight: 600;
+  line-height: 1.35;
+  animation: arrival-pop 180ms var(--ease-out) backwards;
 }
 
 .ticketFoot {
@@ -1113,7 +1178,7 @@
 
 @media (min-width: 1280px) {
   .ticketFoot {
-    padding: 0.5rem 0.8rem 0.55rem;
+    padding: 0.425rem 0.8rem 0.475rem;
   }
 }
 
@@ -1679,6 +1744,7 @@
   .arrivalChip,
   .ticketJustIn,
   .cancelBanner,
+  .cardNotice,
   .pinError {
     animation: none;
   }
