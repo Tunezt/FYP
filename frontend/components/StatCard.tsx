@@ -49,7 +49,7 @@ export function StatCard({
         {help}
       </p>
       <div className="mt-2.5 flex items-end justify-between gap-3 md:mt-3 md:gap-4">
-        <p className={`figure min-w-0 shrink-0 text-[1.875rem] lg:text-[1.75rem] xl:text-[2.25rem] ${valueClassName}`}>
+        <p className={`figure min-w-0 shrink-0 ${valueClassName || "text-[1.875rem] lg:text-[1.75rem] xl:text-[2.25rem]"}`}>
           {value}
         </p>
         {spark && moves && (

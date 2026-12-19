@@ -78,6 +78,14 @@ const dayShort = (iso: string, lang: Lang) =>
 const dayFull = (iso: string, lang: Lang) =>
   new Date(iso).toLocaleDateString(lang === "en" ? "en-GB" : "id-ID", { weekday: "short", day: "numeric", month: "short" });
 
+/** Average revenue across completed days (excluding the final in-progress day)
+ * so an early-morning Rp 0 never drags the reference figure down. */
+export function completedAverage(points: TrendPoint[]): number | null {
+  if (points.length < 3) return null;
+  const completed = points.slice(0, -1);
+  return completed.reduce((sum, p) => sum + p.revenue, 0) / completed.length;
+}
+
 /** Sales over time. Point at it (or drag a finger, or use the arrow keys) and
  * a lit point travels the line to the nearest day and says what that day
  * took. The last point is today: it carries the lamp. */
@@ -121,11 +129,7 @@ export function TrendChart({
     const area = `${whole}L${xy[n - 1][0].toFixed(2)},${yBase}L${xy[0][0].toFixed(2)},${yBase}Z`;
     // Average across completed days (excluding the final in-progress day) so an
     // early morning Rp 0 never drags the reference line down.
-    const completed = n >= 3 ? points.slice(0, -1) : points;
-    const avg =
-      showAverage && n >= 3
-        ? completed.reduce((sum, p) => sum + p.revenue, 0) / completed.length
-        : null;
+    const avg = showAverage ? completedAverage(points) : null;
     // As many date labels as fit, counted back from today so today is always named.
     const every = Math.max(1, Math.ceil(n / Math.max(2, Math.floor((x1 - x0) / 68))));
     const labels = points.map((_, i) => i).filter((i) => (n - 1 - i) % every === 0);
@@ -192,17 +196,7 @@ export function TrendChart({
             </g>
           ))}
           {geo.avg !== null && geo.avg > 0 && (
-            <g>
-              <line x1={geo.left} x2={w - geo.right} y1={geo.y(geo.avg)} y2={geo.y(geo.avg)} className="chart-avg" />
-              <text
-                x={geo.left + 4}
-                y={Math.max(geo.top + 8, geo.y(geo.avg) - 6)}
-                textAnchor="start"
-                className="chart-avg-label"
-              >
-                {t("Rata-rata", "Avg")} {formatCompactRupiah(Math.round(geo.avg), lang)}
-              </text>
-            </g>
+            <line x1={geo.left} x2={w - geo.right} y1={geo.y(geo.avg)} y2={geo.y(geo.avg)} className="chart-avg" />
           )}
           {geo.labels.map((i) => (
             <text key={points[i].date} x={geo.xy[i][0]} y={geo.yBase + 22} textAnchor="middle" className="chart-tick">
