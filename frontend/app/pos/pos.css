@@ -135,6 +135,7 @@
 /* Product grid tile: keeps .glass-card class for capture/hook compatibility,
    replaces wide bubbly shadow with crisp 16px hairline + subtle tactile lip. */
 .pos-tile.glass-card {
+  overflow: hidden;
   border-radius: 1rem;
   background: var(--pos-tile-bg);
   border: 1px solid var(--pos-tile-border);

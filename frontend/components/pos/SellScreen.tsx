@@ -725,7 +725,7 @@ export function SellScreen({
   const appAmount = payMode === "app" ? moneyDue : 0;
   const splitValid = payMode !== "split" || (cashAmount > 0 && cashAmount < moneyDue) || moneyDue === 0;
   const tenderedValue = payMode === "cash" ? Number(tendered || 0) : 0;
-  const tenderedShort = tendered !== "" && tenderedValue < cashAmount;
+  const tenderedShort = payMode === "cash" && tendered !== "" && tenderedValue < cashAmount;
 
   const payFill = missingText(
     t("Isi", "Enter"),
@@ -1148,7 +1148,7 @@ export function SellScreen({
         data-selected={inCart > 0 || undefined}
         data-soldout={out || undefined}
         onClick={() => openProduct(item)}
-        className="glass-card pos-tile group relative flex min-h-[5.25rem] flex-col items-start px-3 py-2.5 text-left disabled:cursor-not-allowed"
+        className="glass-card pos-tile group relative flex min-h-[4.625rem] flex-col items-start px-3 py-2 text-left disabled:cursor-not-allowed xl:min-h-[5.25rem] xl:py-2.5"
       >
         {inCart > 0 && (
           <span
@@ -1158,12 +1158,12 @@ export function SellScreen({
             {inCart}
           </span>
         )}
-        <span className={`line-clamp-2 text-[14.5px] font-semibold leading-snug ${inCart > 0 ? "pr-7" : ""} ${out ? "ink-soft line-through" : ""}`}>
+        <span className={`line-clamp-2 text-[14px] font-semibold leading-snug xl:text-[15px] ${inCart > 0 ? "pr-7" : ""} ${out ? "ink-soft line-through" : ""}`}>
           {item.name}
         </span>
-        <span className="mt-auto flex w-full items-center justify-between gap-1.5 pt-2">
-          <span className={`whitespace-nowrap text-[14.5px] font-semibold tabular-nums ${out ? "ink-soft font-medium" : ""}`}>
-            {item.variants.length > 1 ? <span className="ink-soft text-[11.5px] font-normal">{t("dari ", "from ")}</span> : null}
+        <span className="mt-auto flex w-full items-center justify-between gap-1 pt-1.5 xl:gap-1.5 xl:pt-2">
+          <span className={`whitespace-nowrap text-[13.5px] font-semibold tabular-nums xl:text-[14.5px] ${out ? "ink-soft font-medium" : ""}`}>
+            {item.variants.length > 1 ? <span className="ink-soft text-[11px] font-normal xl:text-[11.5px]">{t("dari ", "from ")}</span> : null}
             {formatRupiah(item.variants.length > 1 ? minPrice : item.sell_price)}
           </span>
           {out ? (
@@ -1171,9 +1171,9 @@ export function SellScreen({
           ) : low ? (
             <span className="pill-warn shrink-0 px-1.5 py-0 text-[11px] tabular-nums">{t(`Sisa ${formatQty(stock)}`, `${formatQty(stock)} left`)}</span>
           ) : asks ? (
-            <span className="ink-soft inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap text-[11.5px] font-medium">
-              {t("Opsi", "Options")}
-              <IconChevronRight className="h-3 w-3" />
+            <span className="ink-soft inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap text-[11.5px] font-medium" aria-label={t("ada pilihan", "options")}>
+              <span className="hidden xl:inline">{t("Opsi", "Options")}</span>
+              <IconChevronRight className="h-3.5 w-3.5 xl:h-3 xl:w-3" />
             </span>
           ) : null}
         </span>
@@ -1400,9 +1400,9 @@ export function SellScreen({
                 </p>
               )}
               {items === null ? (
-                <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2 xl:grid-cols-[repeat(auto-fill,minmax(9.25rem,1fr))]">
+                <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:gap-2.5">
                   {Array.from({ length: 12 }).map((_, i) => (
-                    <div key={i} className="glass-card pos-tile skeleton h-[5.25rem]" />
+                    <div key={i} className="glass-card pos-tile skeleton h-[4.625rem] xl:h-[5.25rem]" />
                   ))}
                 </div>
               ) : visible.length === 0 ? (
@@ -1432,7 +1432,7 @@ export function SellScreen({
                         : `${visible.length} menu ditemukan`}
                     </p>
                   )}
-                  <div className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2 xl:grid-cols-[repeat(auto-fill,minmax(9.25rem,1fr))]">
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:gap-2.5">
                     {visible.map(productTile)}
                   </div>
                 </div>
@@ -1462,13 +1462,13 @@ export function SellScreen({
                   {groups
                     .filter((g) => activeCategory === null || g.name === activeCategory)
                     .map((g) => (
-                      <section key={g.name} className="mt-2.5" aria-labelledby={`cat-${g.name}`}>
+                      <section key={g.name} className="mt-2 xl:mt-2.5" aria-labelledby={`cat-${g.name}`}>
                         <h2 id={`cat-${g.name}`} className="mb-1.5 flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-[0.08em] text-[color:var(--ink-soft)]">
                           <span>{g.name}</span>
                           <span className="tabular-nums opacity-75">{g.items.length}</span>
                           <span className="h-px flex-1 bg-[color:var(--border)]" aria-hidden />
                         </h2>
-                        <div className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2 xl:grid-cols-[repeat(auto-fill,minmax(9.25rem,1fr))]">
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:gap-2.5">
                           {g.items.map(productTile)}
                         </div>
                       </section>
@@ -1681,14 +1681,14 @@ export function SellScreen({
               />
             </label>
             {presets.length > 0 && (
-              <div className="mt-2.5 flex flex-wrap gap-1.5" role="group" aria-label={t("Pilihan cepat diskon", "Quick discount presets")}>
+              <div className="mt-2.5 grid grid-cols-3 gap-1.5" role="group" aria-label={t("Pilihan cepat diskon", "Quick discount presets")}>
                 {presets.map((p) => (
                   <button
                     key={p.label}
                     type="button"
                     aria-pressed={value === p.amount}
                     onClick={() => setLineDiscountDraft(String(p.amount))}
-                    className="choice-chip min-h-[2.5rem] px-3 text-[13px] tabular-nums"
+                    className="choice-chip min-h-[2.625rem] justify-center px-2.5 text-[13px] tabular-nums"
                   >
                     {p.label}
                   </button>
@@ -2267,7 +2267,7 @@ export function SellScreen({
         const expected = Number(shift?.expected_cash ?? 0);
         const counted = shiftAmount === "" ? null : Number(shiftAmount);
         const liveVariance = counted !== null ? counted - expected : null;
-        const floatPresets = [0, 100000, 200000, 300000, 500000];
+        const floatPresets = [0, 100000, 300000, 500000];
         return (
         <div className="sheet-scrim" onClick={() => !busy && setShiftSheet(null)}>
           <div className="sheet-panel max-h-[min(92dvh,720px)] sm:max-w-[30rem]" onClick={(e) => e.stopPropagation()}>
@@ -2378,7 +2378,7 @@ export function SellScreen({
               </div>
 
               {isOpenMode && (
-                <div className="mt-2.5 flex flex-wrap gap-1.5" role="group" aria-label={t("Pilihan cepat modal awal", "Quick opening float")}>
+                <div className="mt-2.5 grid grid-cols-4 gap-1.5" role="group" aria-label={t("Pilihan cepat modal awal", "Quick opening float")}>
                   {floatPresets.map((v) => (
                     <button
                       key={v}
@@ -2388,7 +2388,7 @@ export function SellScreen({
                         setShiftAmount(String(v));
                         setShiftAttempted(false);
                       }}
-                      className="choice-chip min-h-[2.5rem] px-3 text-[13px] tabular-nums"
+                      className="choice-chip min-h-[2.625rem] justify-center px-2 text-[12.5px] tabular-nums"
                     >
                       {v === 0 ? "Rp 0" : formatRupiah(v, lang)}
                     </button>
@@ -2555,8 +2555,8 @@ export function SellScreen({
                   />
                 </div>
               </label>
-              <div className="mt-2.5 flex flex-wrap gap-1.5" role="group" aria-label={t("Pilihan cepat modal awal", "Quick opening float")}>
-                {[0, 100000, 200000, 300000, 500000].map((v) => (
+              <div className="mt-2.5 grid grid-cols-4 gap-1.5" role="group" aria-label={t("Pilihan cepat modal awal", "Quick opening float")}>
+                {[0, 100000, 300000, 500000].map((v) => (
                   <button
                     key={v}
                     type="button"
@@ -2565,7 +2565,7 @@ export function SellScreen({
                       setShiftAmount(String(v));
                       setShiftAttempted(false);
                     }}
-                    className="choice-chip min-h-[2.5rem] px-3 text-[13px] tabular-nums"
+                    className="choice-chip min-h-[2.625rem] justify-center px-2 text-[12.5px] tabular-nums"
                   >
                     {v === 0 ? "Rp 0" : formatRupiah(v, lang)}
                   </button>
@@ -2862,8 +2862,8 @@ export function SellScreen({
           0
         );
         return (
-        <div className="fixed inset-x-0 bottom-24 z-40 flex justify-center px-4 lg:bottom-6" role="status">
-          <div className="dock flex max-w-2xl animate-scale-in items-center gap-3.5 rounded-2xl border border-[color:var(--border)] px-4 py-3">
+        <div className="pointer-events-none fixed inset-x-0 bottom-24 z-40 flex justify-center px-4 lg:bottom-6 lg:right-[396px] xl:right-[436px]" role="status">
+          <div className="dock pointer-events-auto flex max-w-2xl animate-scale-in items-center gap-3.5 rounded-2xl border border-[color:var(--border)] px-4 py-3">
             <span className="paid-check flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white" style={{ background: "var(--good)" }}>
               <IconCheck className="h-5 w-5" />
             </span>
@@ -2914,7 +2914,7 @@ export function SellScreen({
       )}
 
       {toast && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-6 z-[70] flex justify-center px-4" role="status" aria-live="polite">
+        <div className="pointer-events-none fixed inset-x-0 bottom-6 z-[70] flex justify-center px-4 lg:right-[396px] xl:right-[436px]" role="status" aria-live="polite">
           <p className="dock animate-scale-in rounded-full border border-[color:var(--border)] px-4 py-2.5 text-sm font-medium">{toast}</p>
         </div>
       )}
