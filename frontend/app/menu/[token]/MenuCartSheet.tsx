@@ -372,6 +372,7 @@ export function MenuCartSheet({
                 <div className="mt-2.5 grid grid-cols-2 gap-2.5">
                   {orderType === "dine_in" && (
                     <div>
+                      {/* Owner rule (till-9): an empty required field is red from the start. */}
                       <p className="mb-1 flex items-baseline gap-1 px-1 text-[12px]" aria-hidden>
                         <span
                           className={`font-medium ${
@@ -380,7 +381,7 @@ export function MenuCartSheet({
                         >
                           {t("Nomor meja", "Table number")}
                         </span>
-                        <span className={tableInvalid ? "text-[color:var(--bad)]" : "ink-faint"}>
+                        <span className={needsTable ? "text-[color:var(--bad)]" : "ink-faint"}>
                           · {t("wajib", "required")}
                         </span>
                       </p>
@@ -389,8 +390,9 @@ export function MenuCartSheet({
                         value={table}
                         onChange={(e) => onTable(e.target.value.slice(0, 20))}
                         enterKeyHint="next"
-                        className="field menu-field-calm"
-                        placeholder={t("Nomor meja", "Table number")}
+                        autoComplete="off"
+                        className="field"
+                        placeholder={t("mis. 12", "e.g. 12")}
                         aria-required="true"
                         aria-invalid={tableInvalid || undefined}
                         aria-label={t("Nomor meja", "Table number")}
@@ -408,7 +410,7 @@ export function MenuCartSheet({
                       enterKeyHint="next"
                       autoComplete="given-name"
                       className="field"
-                      placeholder={t("Nama (opsional)", "Name (optional)")}
+                      placeholder={t("Untuk dipanggil", "So we can call you")}
                       aria-label={t("Nama", "Name")}
                     />
                   </div>
@@ -428,7 +430,7 @@ export function MenuCartSheet({
                 onChange={(e) => onNote(e.target.value.slice(0, 200))}
                 enterKeyHint="done"
                 className="field"
-                placeholder={t("Pesan untuk dapur (opsional)", "Note for kitchen (optional)")}
+                placeholder={t("mis. jangan pedas, alergi kacang", "e.g. not spicy, nut allergy")}
                 aria-label={t("Pesan untuk dapur", "Note for kitchen")}
               />
             </div>
