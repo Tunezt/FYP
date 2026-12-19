@@ -475,7 +475,7 @@ export function ReceiptSheet({ receipt, onClose }: { receipt: Receipt; onClose: 
         onClick={(e) => e.stopPropagation()}
         className="receipt-print-panel sheet-panel w-full sm:max-w-md print:shadow-none"
       >
-        <div className="px-5 pb-3.5 pt-4 print:hidden">
+        <div className="px-5 pb-3 pt-3.5 print:hidden">
           <p id="receipt-sheet-title" className="flex items-center gap-2 text-[17px] font-semibold tracking-[-0.015em]">
             <IconPrinter className="h-5 w-5 shrink-0" />
             <span>{t("Struk pelanggan", "Customer receipt")}</span>
@@ -485,18 +485,18 @@ export function ReceiptSheet({ receipt, onClose }: { receipt: Receipt; onClose: 
           </p>
         </div>
 
-        <div className="receipt-print-tray hairline-t hairline-b min-h-0 flex-1 overflow-y-auto bg-[color:var(--surface-inset)] px-4 py-5 print:border-0 print:bg-white print:p-0">
+        <div className="receipt-print-tray hairline-t hairline-b min-h-0 flex-1 overflow-y-auto bg-[color:var(--surface-inset)] px-4 py-3.5 print:border-0 print:bg-white print:p-0">
           <div
             id="receipt"
-            className="mx-auto w-[302px] max-w-full bg-white px-4 py-5 font-mono text-[12px] leading-[1.45] text-black shadow-[0_6px_22px_-8px_rgba(36,36,38,0.22)]"
+            className="mx-auto w-[302px] max-w-full bg-white px-4 py-3.5 font-mono text-[12px] leading-[1.34] text-black shadow-[0_6px_22px_-8px_rgba(36,36,38,0.22)]"
           >
             {/* till-12: laid out like the paper — logo, details, number between double rules */}
             {receipt.business_logo ? (
-              <Wordmark className="mx-auto w-[68%]" title={receipt.business_name} />
+              <Wordmark className="mx-auto w-[60%]" title={receipt.business_name} />
             ) : (
               <p className="text-center text-sm font-bold uppercase tracking-wide">{receipt.business_name}</p>
             )}
-            {receipt.business_address && <p className="mt-1 text-balance text-center">{receipt.business_address}</p>}
+            {receipt.business_address && <p className="mt-1 text-center">{receipt.business_address}</p>}
             {contact && <p className="text-center">{contact}</p>}
             <hr className="my-2 h-[5px] border-x-0 border-y border-solid border-black" />
             <p className="text-center text-2xl font-bold leading-tight">{head.main}</p>
@@ -625,7 +625,7 @@ export function ReceiptSheet({ receipt, onClose }: { receipt: Receipt; onClose: 
           </div>
         </div>
 
-        <div className="flex gap-2 px-5 pb-4 pt-3.5 print:hidden">
+        <div className="flex gap-2 px-5 pb-3.5 pt-3 print:hidden">
           <button type="button" onClick={onClose} className="btn-quiet flex-1 py-2.5 text-sm">
             {t("Tutup", "Close")}
           </button>
