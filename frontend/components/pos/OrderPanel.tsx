@@ -368,7 +368,7 @@ export function OrderPanel({
                         >
                           <span className="text-[17px] font-semibold leading-snug">
                             {l.title}
-                            {l.guest && <span className="pill-warn ml-2 align-middle">{l.guest}</span>}
+                            {l.guest && <>{" "}<span className="pill-warn align-middle">{l.guest}</span></>}
                           </span>
                           <span className="ink-soft flex flex-wrap gap-x-3 text-[14px] font-medium leading-snug">
                             {l.qty > 1 && (

@@ -331,7 +331,7 @@ function LineRow({ l, table }: { l: ActiveLine; table: boolean }) {
         <p className="text-[17px] font-semibold leading-snug">
           {l.name}
           {l.size ? ` · ${l.size}` : ""}
-          {l.from_guest && !l.sent_batch && <span className="pill-warn ml-2 align-middle">QR{l.guest_name ? ` · ${l.guest_name}` : ""}</span>}
+          {l.from_guest && !l.sent_batch && <>{" "}<span className="pill-warn align-middle">QR{l.guest_name ? ` · ${l.guest_name}` : ""}</span></>}
         </p>
         <p className="ink-soft text-[14px] font-medium leading-snug">
           {l.modifiers.length > 0 ? l.modifiers.join(", ") : qty > 1 && l.line_total ? `${formatRupiah(Number(l.line_total) / qty)} ${t("per item", "each")}` : ""}

@@ -241,6 +241,12 @@ export function SellScreen({
     // Bad news stays long enough to be read twice.
     window.setTimeout(() => setToast((cur) => (cur === next ? null : cur)), bad ? 6000 : 3500);
   }, []);
+  // The next item is on its way in: old good news makes room for its line.
+  const cartLines = useRef(0);
+  useEffect(() => {
+    if (cart.length > cartLines.current) setToast((cur) => (cur?.bad ? cur : null));
+    cartLines.current = cart.length;
+  }, [cart.length]);
 
   function resetOrder() {
     setCart([]);
@@ -1890,8 +1896,8 @@ export function SellScreen({
         return (
           <div role="dialog" aria-modal="true" aria-label={t("Pembayaran", "Payment")} className="till till-full till-fade z-[55]">
             <StepHeader businessName={businessName} title={t("Bayar", "Pay")} staffName={staffName} />
-            <div className="till-body max-lg:block max-lg:overflow-y-auto">
-              <div className="till-scroll till-pad flex flex-col pb-6 pt-5 max-lg:overflow-visible">
+            <div className="till-body max-lg:!block max-lg:overflow-y-auto">
+              <div className="till-scroll till-pad flex flex-col pb-6 pt-5 max-lg:!overflow-visible">
                 <p className={label}>{t("Cara bayar", "Payment method")}</p>
                 <div className="grid grid-cols-3 gap-2.5" role="group" aria-label={t("Cara bayar", "Payment method")}>
                   {(
@@ -1917,8 +1923,8 @@ export function SellScreen({
                       </label>
                       <span className="ink-soft text-[15px] font-medium">{t("opsional, untuk kembalian", "optional, to work out change")}</span>
                     </div>
-                    <div className="grid grid-cols-4 gap-2.5 min-[1200px]:grid-cols-[minmax(0,1.45fr)_repeat(4,minmax(0,1fr))]">
-                      <div className="relative col-span-4 min-[1200px]:col-span-1">
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 min-[1200px]:grid-cols-[minmax(0,1.45fr)_repeat(4,minmax(0,1fr))]">
+                      <div className="relative col-span-2 sm:col-span-4 min-[1200px]:!col-span-1">
                         <MoneyField
                           id="tendered"
                           value={tendered}
@@ -1974,7 +1980,7 @@ export function SellScreen({
                 )}
 
                 {/* The one number that matters now, readable from an arm's length. */}
-                <div className="flex min-h-[13rem] flex-1 shrink-0 flex-col justify-center py-5" role="status">
+                <div className="flex min-h-[13rem] shrink-0 grow basis-auto flex-col justify-center py-5" role="status">
                   {payMode === "split" ? (
                     <>
                       <div className="grid grid-cols-2 gap-6">
@@ -2066,7 +2072,7 @@ export function SellScreen({
                 {customerNew && !customer && (
                   <div className="mb-3">
                     <p className={label}>{t("Pelanggan baru", "New customer")}</p>
-                    <div className="grid grid-cols-[1fr_1fr_auto_auto] gap-2.5">
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-[1fr_1fr_auto_auto]">
                       <input
                         ref={customerNameRef}
                         autoFocus
@@ -2208,7 +2214,7 @@ export function SellScreen({
                     {t("belum dibayar", "unpaid")}
                   </p>
                 </div>
-                <ul className="till-scroll till-pad mt-2 flex-1 max-lg:overflow-visible">
+                <ul className="till-scroll till-pad mt-2 flex-1 max-lg:!overflow-visible">
                   {billLines.map((l) => (
                     <li key={l.key} className="flex gap-3 border-b border-[color:var(--border)] py-3.5 text-[17px] font-semibold leading-snug">
                       <span className="w-7 shrink-0 tabular-nums">{l.qty}×</span>

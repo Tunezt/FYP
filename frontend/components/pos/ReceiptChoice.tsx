@@ -73,7 +73,7 @@ export function ReceiptChoiceSheet({
   return (
     <div className="till till-full till-fade z-[75]" role="dialog" aria-modal="true" aria-labelledby="receipt-choice-title">
       <StepHeader businessName={businessName} staffName={staffName} title={shown ? (shown.kind === "qr" ? t("Struk QR", "QR receipt") : t("Struk WhatsApp", "WhatsApp receipt")) : justPaid ? t("Lunas", "Paid") : t("Struk", "Receipt")} />
-      <div className="till-body max-lg:block max-lg:overflow-y-auto">
+      <div className="till-body max-lg:!block max-lg:overflow-y-auto">
         {shown ? (
           <div className="till-scroll flex flex-col items-center px-6 py-6">
             <div className="my-auto text-center">
@@ -97,7 +97,7 @@ export function ReceiptChoiceSheet({
             </div>
           </div>
         ) : (
-          <div className="till-paid till-scroll till-pad flex flex-col pb-10 pt-9">
+          <div className="till-paid till-scroll till-pad max-lg:!overflow-visible flex flex-col pb-10 pt-9">
             <div className="flex items-center gap-4">
               <span className="till-paid-disc">
                 <IconCheck className="h-8 w-8" />
