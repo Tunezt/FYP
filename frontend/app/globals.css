@@ -571,8 +571,7 @@ table {
     text-wrap: balance;
   }
 
-  /* The letters come up one after another; at night a line is drawn under
-     them. Words stay whole, so a long greeting still wraps between words. */
+  /* The letters come up one after another. */
   .page-title .word {
     display: inline-block;
     white-space: nowrap;
@@ -589,29 +588,10 @@ table {
     animation-delay: calc(var(--n) * 18ms);
   }
 
-  :root[data-theme="dark"] .page-title::after {
-    content: "";
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 5px;
-    border-radius: 0 9px 9px 0;
-    background: #ffffff66;
-    transform-origin: left;
-    animation: draw 450ms cubic-bezier(0.6, 0, 0.21, 1) 310ms backwards;
-  }
-
   @keyframes letter {
     from {
       opacity: 0;
       transform: translateY(108%);
-    }
-  }
-
-  @keyframes draw {
-    from {
-      transform: scaleX(0);
     }
   }
 
@@ -2482,7 +2462,6 @@ html.theme-vt::view-transition-new(root) {
   .animate-fade-up > *,
   .pair-in > *,
   .page-title .letter,
-  .page-title::after,
   .skeleton,
   .chart-series,
   .chart-bar,

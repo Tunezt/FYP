@@ -165,7 +165,7 @@ export default function CustomersPage() {
             </HelpTip>
           </div>
           {customers.data && (
-            <p className="ink-soft mt-1 text-sm tabular-nums">
+            <p className="ink-soft mt-[7px] text-sm tabular-nums">
               {formatQty(customers.data.total, lang)} {isEn ? (customers.data.total === 1 ? "customer" : "customers") : "pelanggan"}
               {fullListLoaded && totalSpentAll > 0 && (
                 <>

@@ -304,7 +304,7 @@ export default function PromosPage() {
             </HelpTip>
           </div>
           {allPromos.length > 0 && (
-            <p className="ink-soft mt-1 text-sm tabular-nums">
+            <p className="ink-soft mt-[7px] text-sm tabular-nums">
               {activePromos.length} {t("aktif", "active")}
               {inactivePromos.length > 0 ? ` · ${inactivePromos.length} ${t("nonaktif", "inactive")}` : ""}
               {" · "}

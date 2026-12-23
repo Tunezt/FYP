@@ -70,7 +70,7 @@ function riskPill(item: InventoryItem, lang: Lang): { text: string; cls: string 
   return { text: en ? "in stock" : "aman", cls: "pill-good" };
 }
 
-function stockMeter(item: InventoryItem, includeSafe = false): { pct: number; color: string } | null {
+function stockMeter(item: InventoryItem): { pct: number; color: string } | null {
   if (item.made_to_order) return null;
   const stock = Number(item.current_stock);
   const threshold = Number(item.reorder_threshold);
@@ -85,12 +85,6 @@ function stockMeter(item: InventoryItem, includeSafe = false): { pct: number; co
       return { pct: Math.max(8, Math.min(100, Math.round((item.days_remaining / 7) * 100))), color };
     }
     return { pct: 25, color };
-  }
-  if (includeSafe && threshold > 0) {
-    return {
-      pct: Math.max(28, Math.min(100, Math.round((stock / (threshold * 2.5)) * 100))),
-      color: "var(--good)",
-    };
   }
   return null;
 }
@@ -228,7 +222,7 @@ export default function InventoryPage() {
       <header className="page-head">
         <div className="min-w-0">
           <PageTitle>{t("Stok", "Inventory")}</PageTitle>
-          <p className="ink-soft mt-1 text-sm leading-relaxed">
+          <p className="ink-soft mt-1.5 text-sm leading-relaxed">
             {t(
               "Perkiraan hari tersisa dihitung dari penjualan 14 hari terakhir",
               "Estimated days remaining based on the last 14 days of sales"
@@ -397,7 +391,7 @@ export default function InventoryPage() {
                     <h2 className="section-title">{t("Perlu perhatian", "Needs attention")}</h2>
                     <span className="pill-warn tabular-nums">{filteredRisky.length}</span>
                   </div>
-                  <ItemRows items={filteredRisky} onEdit={openEdit} splitMin={2} showMeter />
+                  <ItemRows items={filteredRisky} onEdit={openEdit} splitMin={2} />
                 </section>
               )}
               {filteredSafe.length > 0 && (
@@ -408,7 +402,7 @@ export default function InventoryPage() {
                     </h2>
                     <span className="pill-quiet tabular-nums">{filteredSafe.length}</span>
                   </div>
-                  <ItemRows items={filteredSafe} onEdit={openEdit} splitMin={6} showMeter />
+                  <ItemRows items={filteredSafe} onEdit={openEdit} splitMin={6} />
                 </section>
               )}
             </div>
@@ -624,13 +618,11 @@ function ItemRows({
   items,
   onEdit,
   splitMin = 0,
-  showMeter = false,
   stretch = false,
 }: {
   items: InventoryItem[];
   onEdit: (i: InventoryItem) => void;
   splitMin?: number;
-  showMeter?: boolean;
   stretch?: boolean;
 }) {
   const { lang, t } = useLang();
@@ -640,8 +632,8 @@ function ItemRows({
     const singleRow = items.length === 2;
     return (
       <div className={`grid grid-cols-2 gap-5 [&>.group-card]:!mt-0 ${singleRow ? "items-stretch" : "items-start"}`}>
-        <ItemRows items={items.slice(0, half)} onEdit={onEdit} showMeter={showMeter} stretch={singleRow} />
-        <ItemRows items={items.slice(half)} onEdit={onEdit} showMeter={showMeter} stretch={singleRow} />
+        <ItemRows items={items.slice(0, half)} onEdit={onEdit} stretch={singleRow} />
+        <ItemRows items={items.slice(half)} onEdit={onEdit} stretch={singleRow} />
       </div>
     );
   }
@@ -649,7 +641,7 @@ function ItemRows({
     <ul className={`group-card group-body ${stretch ? "flex h-full flex-col" : ""}`}>
       {items.map((item) => {
         const pill = riskPill(item, lang);
-        const meter = showMeter ? stockMeter(item, true) : null;
+        const meter = stockMeter(item);
         return (
           <li key={item.id} className={stretch ? "flex flex-1" : undefined}>
             <button

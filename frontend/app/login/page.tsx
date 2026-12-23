@@ -118,7 +118,7 @@ export default function LoginPage() {
 
         <div className="glass-card flex flex-col justify-center px-6 pb-6 pt-6 sm:px-8 sm:py-9">
           <div className="mb-5 flex items-center justify-between gap-2">
-            <h2 className="page-title after:hidden !text-[1.625rem] lg:!text-[1.75rem]">{t("Masuk", "Sign in")}</h2>
+            <h2 className="page-title !text-[1.625rem] lg:!text-[1.75rem]">{t("Masuk", "Sign in")}</h2>
             <div className="segmented ml-auto grid grid-cols-2 gap-[2px]" role="group" aria-label={t("Bahasa", "Language")}>
               <button
                 type="button"

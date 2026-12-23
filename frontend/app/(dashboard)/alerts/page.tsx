@@ -130,7 +130,7 @@ export default function AlertsPage() {
             )}
           </HelpTip>
         </div>
-        <p className="ink-soft mt-1 text-sm">
+        <p className="ink-soft mt-[7px] text-sm">
           {t(
             "Dihitung otomatis tiap malam — murni dari data kasir & nota, bukan tebakan AI.",
             "Calculated automatically every night — straight from POS and receipt data, never AI guesswork."

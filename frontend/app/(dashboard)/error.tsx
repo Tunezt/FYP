@@ -22,7 +22,7 @@ export default function DashboardError({
         >
           <IconAlert className="h-6 w-6" />
         </span>
-        <h1 className="page-title after:hidden mx-auto mt-4 !text-[1.5rem]">
+        <h1 className="page-title mx-auto mt-4 !text-[1.5rem]">
           {t("Halaman ini belum bisa ditampilkan", "Could not display this page")}
         </h1>
         <p className="ink-soft mx-auto mt-2 max-w-sm text-sm leading-relaxed">
