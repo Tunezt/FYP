@@ -40,6 +40,7 @@
   --ink: #242426; /* main text */
   --ink-soft: #636462; /* secondary text — 5.2:1 on canvas */
   --ink-faint: #696a67; /* tertiary/meta — 4.8:1 on canvas, 5.3:1 on surface */
+  --disabled-ink: #4a4b48; /* 6.8:1 on --fill — AA+ disabled label */
 
   --accent: #242426; /* links, selection marks, focus ring */
   --accent-fill: #29292b; /* primary action */
@@ -67,7 +68,7 @@
   --chart-grid: #e6e6e2;
 
   /* Status — separate from the brand */
-  --good: #2c7a4f;
+  --good: #266b45;
   --good-bg: rgba(44, 122, 79, 0.1);
   --warn: #8a560b;
   --warn-bg: rgba(186, 120, 24, 0.13);
@@ -132,6 +133,7 @@
   --ink: #f1f1ee;
   --ink-soft: #b3b4ae; /* 7.4:1 on surface */
   --ink-faint: #9d9e98; /* 5.7:1 on surface */
+  --disabled-ink: #c2c3bd; /* 7.1:1 on --fill — AA+ disabled label */
 
   --accent: #f1f1ee;
   --accent-fill: #e3e4dc;
@@ -656,19 +658,26 @@ table {
       box-shadow 200ms ease-out;
   }
 
-  /* Pointed at, the primary action comes a little off the page. */
-  .btn-accent:hover:not(:disabled) {
-    background: var(--accent-fill-hover);
-    box-shadow: 0 1px 2px rgba(20, 20, 22, 0.16), 0 10px 22px -12px rgba(20, 20, 22, 0.55);
-  }
-
-  .btn-accent:active {
+  .btn-accent:active:not(:disabled):not([data-incomplete="true"]) {
     transform: scale(0.98);
   }
 
   .btn-accent:disabled {
     @apply cursor-not-allowed;
-    opacity: 0.32;
+    background: var(--fill);
+    color: var(--ink-faint);
+    box-shadow: none;
+    opacity: 0.72;
+    transform: none;
+  }
+
+  .btn-accent[data-incomplete="true"] {
+    @apply cursor-pointer font-medium;
+    background: var(--surface-inset);
+    color: var(--ink-soft);
+    border: 1px dashed var(--hairline-strong);
+    box-shadow: none;
+    opacity: 1;
     transform: none;
   }
 
@@ -680,17 +689,25 @@ table {
     transition: background-color 150ms ease-out, transform 120ms var(--ease-out), opacity 150ms ease-out;
   }
 
-  .btn-quiet:hover {
-    box-shadow: 0 0 0 1px var(--hairline-strong), 0 1px 2px rgba(50, 36, 10, 0.07);
-  }
-
-  .btn-quiet:active {
+  .btn-quiet:active:not(:disabled):not([data-incomplete="true"]) {
     transform: scale(0.98);
   }
 
   .btn-quiet:disabled {
     @apply cursor-not-allowed;
-    opacity: 0.45;
+    background: transparent;
+    color: var(--ink-faint);
+    box-shadow: inset 0 0 0 1px var(--hairline);
+    opacity: 0.58;
+    transform: none;
+  }
+
+  .btn-quiet[data-incomplete="true"] {
+    @apply cursor-pointer;
+    background: var(--surface-inset);
+    color: var(--ink-soft);
+    box-shadow: inset 0 0 0 1px var(--border);
+    opacity: 1;
     transform: none;
   }
 
@@ -702,16 +719,42 @@ table {
     transition: filter 150ms ease-out, transform 120ms var(--ease-out);
   }
 
-  .btn-danger:hover {
-    box-shadow: inset 0 0 0 1px currentColor;
-  }
-
-  .btn-danger:active {
+  .btn-danger:active:not(:disabled):not([data-incomplete="true"]) {
     transform: scale(0.98);
   }
 
   .btn-danger:disabled {
-    opacity: 0.45;
+    @apply cursor-not-allowed;
+    background: var(--fill);
+    color: var(--ink-faint);
+    box-shadow: none;
+    opacity: 0.72;
+    transform: none;
+  }
+
+  .btn-danger[data-incomplete="true"] {
+    @apply cursor-pointer font-medium;
+    background: var(--surface-inset);
+    color: var(--ink-soft);
+    border: 1px dashed var(--hairline-strong);
+    box-shadow: none;
+    opacity: 1;
+    transform: none;
+  }
+
+  @media (hover: hover) {
+    .btn-accent:hover:not(:disabled):not([data-incomplete="true"]) {
+      background: var(--accent-fill-hover);
+      box-shadow: 0 1px 2px rgba(20, 20, 22, 0.16), 0 10px 22px -12px rgba(20, 20, 22, 0.55);
+    }
+
+    .btn-quiet:hover:not(:disabled):not([data-incomplete="true"]) {
+      box-shadow: 0 0 0 1px var(--hairline-strong), 0 1px 2px rgba(50, 36, 10, 0.07);
+    }
+
+    .btn-danger:hover:not(:disabled):not([data-incomplete="true"]) {
+      box-shadow: inset 0 0 0 1px currentColor;
+    }
   }
 
   .field {
@@ -747,6 +790,11 @@ table {
   }
 
   .field::placeholder {
+    color: var(--ink-faint);
+  }
+
+  /* Search pills: Tailwind's default grey placeholder is 2.5:1; use the AA meta tone. */
+  .control-field::placeholder {
     color: var(--ink-faint);
   }
 
@@ -892,7 +940,7 @@ table {
   }
 
   .segmented-item {
-    @apply rounded-full px-4 py-1.5 text-sm font-medium;
+    @apply inline-flex min-h-[44px] items-center justify-center rounded-full px-4 py-1.5 text-sm font-medium xl:min-h-0;
     color: var(--ink-soft);
     transition: background-color 180ms var(--ease-out), color 150ms ease-out, box-shadow 180ms var(--ease-out);
   }
@@ -930,16 +978,30 @@ table {
   }
 
   .chip-btn {
-    @apply rounded-full px-3 py-1.5 text-xs font-semibold;
+    @apply inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold xl:min-h-[32px] xl:px-3;
     background: var(--surface);
     box-shadow: var(--shadow-raised);
     color: var(--ink-soft);
     transition: background-color 150ms ease-out, color 150ms ease-out;
   }
 
-  .chip-btn:hover {
-    background: var(--fill);
-    color: var(--ink);
+  .chip-btn:disabled {
+    @apply cursor-not-allowed;
+    background: transparent;
+    color: var(--ink-faint);
+    box-shadow: inset 0 0 0 1px var(--hairline);
+    opacity: 0.6;
+  }
+
+  @media (hover: hover) {
+    .chip-btn:hover:not(:disabled) {
+      background: var(--fill);
+      color: var(--ink);
+    }
+
+    .chip-btn-danger:hover:not(:disabled) {
+      color: var(--bad);
+    }
   }
 
   /* An action on a cart line (note, discount): icon and word in an outlined
@@ -977,7 +1039,7 @@ table {
 
   /* Choice chip (multi-select like "Service charge berlaku untuk"). */
   .choice-chip {
-    @apply inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-medium;
+    @apply inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] font-medium xl:min-h-[34px] xl:px-3;
     background: var(--surface);
     color: var(--ink-soft);
     box-shadow: 0 0 0 1px var(--border);
@@ -992,6 +1054,16 @@ table {
     background: var(--accent-fill);
     color: var(--on-accent);
     box-shadow: 0 0 0 1px var(--accent-fill);
+  }
+
+  .chip-count {
+    @apply tabular-nums;
+    color: var(--ink-soft);
+  }
+
+  .choice-chip[aria-pressed="true"] .chip-count {
+    color: var(--on-accent);
+    opacity: 0.9;
   }
 
   /* Choice card: pick one of a few consequential options (void vs refund,
@@ -1040,7 +1112,7 @@ table {
   /* ── Floating layer ──────────────────────────────────────────────────── */
   .popover-panel {
     @apply fixed z-[60] max-h-72 overflow-auto rounded-2xl p-1.5;
-    background: var(--surface-float);
+    background: color-mix(in srgb, var(--surface) 97%, transparent);
     -webkit-backdrop-filter: var(--float-blur);
     backdrop-filter: var(--float-blur);
     box-shadow: var(--shadow-float);
@@ -1063,7 +1135,7 @@ table {
   }
 
   .sheet-panel {
-    @apply flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-4xl sm:max-h-[min(88dvh,760px)] sm:rounded-4xl;
+    @apply flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-4xl sm:max-h-[min(92dvh,820px)] sm:rounded-4xl;
     background: var(--surface-float);
     -webkit-backdrop-filter: var(--float-blur);
     backdrop-filter: var(--float-blur);
@@ -1378,9 +1450,9 @@ table {
   }
 
   /* The opened receipt under a transaction row: set in from the row's text
-     column on a recessed ground, so the items read as belonging to it. */
+     column on wider screens, full-width on narrow phones so item names fit. */
   .receipt-lines {
-    @apply mb-3 ml-[4.25rem] mr-4 rounded-2xl px-3.5 py-2.5 md:mr-5;
+    @apply mb-3 ml-3 mr-3 rounded-2xl px-3.5 py-2.5 sm:ml-[4.25rem] sm:mr-5;
     background: var(--surface-inset);
   }
 
@@ -1672,6 +1744,14 @@ table {
   shape-rendering: crispEdges;
 }
 
+.chart-avg {
+  stroke: var(--ink-faint);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+  opacity: 0.65;
+  shape-rendering: crispEdges;
+}
+
 .chart-tick {
   font-family: var(--font-inter), sans-serif;
   font-size: 11px;
@@ -1831,6 +1911,15 @@ table {
 
 .chart-net-down {
   fill: var(--bad);
+}
+
+.chart-net-zero {
+  fill: var(--ink-faint);
+  font-weight: 400;
+}
+
+.chart-stub {
+  fill: var(--border);
 }
 
 .chart-key {
@@ -1995,12 +2084,20 @@ table {
 
 /* A long page's contents (components/SectionIndex.tsx). Sections land a
    little below the top edge, clear of the sticky chip row on a phone. */
+.settings-flow {
+  padding-bottom: 58vh;
+}
+
 .settings-flow > * {
   margin-bottom: 2.25rem;
   scroll-margin-top: 4.75rem;
 }
 
 @media (min-width: 1280px) {
+  .settings-flow {
+    padding-bottom: 68vh;
+  }
+
   .settings-flow > * {
     scroll-margin-top: 2rem;
   }
@@ -2024,7 +2121,7 @@ table {
 }
 
 .subnav-label {
-  padding: 0.7rem 0.75rem 0.25rem;
+  padding: 0.45rem 0.75rem 0.2rem;
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.06em;
@@ -2036,9 +2133,9 @@ table {
 .subnav-link {
   display: block;
   border-radius: 0.5rem;
-  padding: 0.3rem 0.75rem;
-  font-size: 13px;
-  line-height: 1.4;
+  padding: 0.24rem 0.75rem;
+  font-size: 12.5px;
+  line-height: 1.35;
   color: var(--shell-ink-soft);
   transition: background-color 160ms ease-out, color 160ms ease-out;
 }
@@ -2061,6 +2158,9 @@ table {
 }
 
 .index-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   flex-shrink: 0;
   white-space: nowrap;
   border-radius: 999px;
@@ -2284,53 +2384,81 @@ html.theme-vt::view-transition-new(root) {
   }
 }
 
-/* driver.js tour popover — restyled to the float material. */
+/* driver.js tour popover — opaque surface so background text never bleeds through,
+   using the product's own display and sans voices instead of driver.js's default stack. */
 .driver-popover {
-  background: var(--surface-float) !important;
-  -webkit-backdrop-filter: var(--float-blur);
-  backdrop-filter: var(--float-blur);
+  background: var(--surface) !important;
   color: var(--ink) !important;
   border: none;
   border-radius: 1.25rem !important;
   box-shadow: var(--shadow-float) !important;
-  font-family: inherit;
-  padding: 18px 18px 14px !important;
+  font-family: var(--font-inter), sans-serif !important;
+  padding: 20px 20px 16px !important;
+}
+
+.driver-popover * {
+  font-family: var(--font-inter), sans-serif !important;
+}
+
+.driver-popover .driver-popover-close-btn {
+  width: 44px !important;
+  height: 44px !important;
+  top: 6px !important;
+  right: 6px !important;
+  border-radius: 999px !important;
+  background: var(--row-hover) !important;
+  color: var(--ink-soft) !important;
+  font-size: 18px !important;
+  line-height: 1 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+
+.driver-popover .driver-popover-close-btn:hover {
+  background: var(--row-press) !important;
+  color: var(--ink) !important;
 }
 
 .driver-popover-arrow-side-left.driver-popover-arrow {
-  border-left-color: var(--surface-float) !important;
+  border-left-color: var(--surface) !important;
 }
 .driver-popover-arrow-side-right.driver-popover-arrow {
-  border-right-color: var(--surface-float) !important;
+  border-right-color: var(--surface) !important;
 }
 .driver-popover-arrow-side-top.driver-popover-arrow {
-  border-top-color: var(--surface-float) !important;
+  border-top-color: var(--surface) !important;
 }
 .driver-popover-arrow-side-bottom.driver-popover-arrow {
-  border-bottom-color: var(--surface-float) !important;
+  border-bottom-color: var(--surface) !important;
 }
 
 .driver-popover-title {
-  font-weight: 600;
-  font-size: 1rem;
-  letter-spacing: -0.01em;
+  font-family: var(--font-display), var(--font-inter), sans-serif !important;
+  font-weight: 500 !important;
+  font-size: 1.0625rem !important;
+  letter-spacing: -0.012em !important;
+  padding-right: 28px !important;
 }
 
 .driver-popover-description {
   color: var(--ink-soft) !important;
-  font-size: 0.875rem;
-  line-height: 1.55;
+  font-size: 0.875rem !important;
+  line-height: 1.55 !important;
 }
 
 .driver-popover-progress-text {
   color: var(--ink-faint) !important;
-  font-size: 0.75rem;
+  font-size: 0.75rem !important;
+  font-variant-numeric: tabular-nums !important;
 }
 
 .driver-popover-navigation-btns button {
   border-radius: 999px !important;
-  padding: 0.4rem 0.9rem !important;
-  font-weight: 600;
+  min-height: 40px !important;
+  padding: 0.45rem 1rem !important;
+  font-size: 0.8125rem !important;
+  font-weight: 600 !important;
   text-shadow: none !important;
   border: none !important;
   background: var(--surface) !important;
@@ -2343,6 +2471,10 @@ html.theme-vt::view-transition-new(root) {
   background: var(--accent-fill) !important;
   color: var(--on-accent) !important;
   box-shadow: none;
+}
+
+.driver-popover-navigation-btns button.driver-popover-btn-disabled {
+  display: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

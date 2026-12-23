@@ -13,7 +13,7 @@
  * click, and it puts a person rather than a session into the audit trail.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { FormHint, missingText } from "@/components/FormHint";
 import { formatQty, formatRupiah } from "@/lib/format";
@@ -53,12 +53,17 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
 
   const [openId, setOpenId] = useState<string | null>(null);
   const [mode, setMode] = useState<"void" | "refund" | null>(null);
+  const [scope, setScope] = useState<"reversible" | "all">("reversible");
+  const [showAll, setShowAll] = useState(false);
   const [restock, setRestock] = useState(true);
   const [pin, setPin] = useState("");
   const [note, setNote] = useState("");
+  const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const noteRef = useRef<HTMLInputElement>(null);
+  const pinRef = useRef<HTMLInputElement>(null);
 
   const opened = useOwnerData<Receipt>(openId ? `/api/orders/${openId}/receipt` : null);
   const receipt = openId ? opened.data : null;
@@ -69,6 +74,7 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
     setRestock(true);
     setPin("");
     setNote("");
+    setSubmitted(false);
     setError(null);
   }, []);
 
@@ -80,6 +86,12 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
 
   async function submit() {
     if (!receipt || !mode) return;
+    if (!note.trim() || pin.length < 4) {
+      setSubmitted(true);
+      if (!note.trim()) noteRef.current?.focus();
+      else pinRef.current?.focus();
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -104,7 +116,20 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
     }
   }
 
-  const rows = orders.data?.rows ?? [];
+  const allRows = orders.data?.rows ?? [];
+  const reversibleRows = allRows.filter((r) => r.status === "completed");
+  const hasReversed = allRows.length > reversibleRows.length;
+  const rows = query.trim() || scope === "all" || !hasReversed ? allRows : reversibleRows;
+  const INITIAL_ROWS = 8;
+  const visibleRows = query.trim() || showAll ? rows : rows.slice(0, INITIAL_ROWS);
+  const reversalMissing = missingText(
+    t("Isi", "Enter"),
+    [
+      !note.trim() && t("alasan", "a reason"),
+      pin.length < 4 && t("PIN pemilik atau manajer", "owner or manager PIN"),
+    ],
+    lang
+  );
 
   return (
     <section>
@@ -130,6 +155,34 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
             aria-label={t("Cari nomor struk", "Search receipt reference")}
           />
         </div>
+        {!query.trim() && hasReversed && (
+          <div className="mt-2.5 flex flex-wrap gap-1.5" role="group" aria-label={t("Filter transaksi", "Filter sales")}>
+            <button
+              type="button"
+              onClick={() => {
+                setScope("reversible");
+                reset();
+              }}
+              aria-pressed={scope === "reversible"}
+              className="choice-chip"
+            >
+              {t("Bisa dibalik", "Reversible")}
+              <span className="tabular-nums opacity-70">{reversibleRows.length}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setScope("all");
+                reset();
+              }}
+              aria-pressed={scope === "all"}
+              className="choice-chip"
+            >
+              {t("Semua", "All")}
+              <span className="tabular-nums opacity-70">{allRows.length}</span>
+            </button>
+          </div>
+        )}
 
         {orders.loading && !orders.data ? (
           <Skeleton className="my-3 h-32" />
@@ -140,8 +193,9 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
               : t("Belum ada transaksi yang tercatat.", "No recorded transactions yet.")}
           </EmptyState>
         ) : (
+          <>
           <ul className="mt-2">
-            {rows.map((row) => {
+            {visibleRows.map((row) => {
               const isOpen = openId === row.id;
               const label = statusMap[row.status] ?? row.status;
               return (
@@ -156,18 +210,20 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
                       <span className="block tabular-nums">{timeLabel(new Date(row.sold_at), tz, lang)}</span>
                     </span>
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium">
-                        #{row.number}
-                        {label && <span className="ink-faint font-normal"> · {label}</span>}
+                      <p className="flex flex-wrap items-center gap-1.5 text-sm font-medium">
+                        <span className="tabular-nums">#{row.number}</span>
+                        {label && (
+                          <span className={row.status === "voided" ? "pill-bad" : "pill-warn"}>{label}</span>
+                        )}
                       </p>
-                      <p className="ink-faint text-xs">
+                      <p className="ink-faint truncate text-xs">
                         {row.line_count} {t("item", row.line_count === 1 ? "item" : "items")}
                         {row.staff_name ? ` · ${row.staff_name}` : ""}
                         {row.customer_name ? ` · ${row.customer_name}` : ""}
                         {row.entry_source === "manual_backdated" && t(" · dari nota kertas", " · from paper slip")}
                       </p>
                     </div>
-                    <span className="shrink-0 text-sm font-semibold tabular-nums">
+                    <span className={`shrink-0 text-sm font-semibold tabular-nums ${row.status === "voided" ? "ink-faint line-through" : ""}`}>
                       {formatRupiah(row.total, lang)}
                     </span>
                     <IconChevronDown
@@ -177,7 +233,7 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
                   </button>
 
                   {isOpen && (
-                    <div className="pb-4 sm:pl-[5.75rem]">
+                    <div className="pb-4 pt-0.5">
                       {!receipt ? (
                         <Skeleton className="h-24" />
                       ) : (
@@ -208,7 +264,10 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
                               <div className="grid gap-2 sm:grid-cols-2">
                                 <button
                                   type="button"
-                                  onClick={() => setMode("void")}
+                                  onClick={() => {
+                                    setMode("void");
+                                    setSubmitted(false);
+                                  }}
                                   aria-pressed={mode === "void"}
                                   className="choice-card"
                                 >
@@ -219,7 +278,10 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => setMode("refund")}
+                                  onClick={() => {
+                                    setMode("refund");
+                                    setSubmitted(false);
+                                  }}
                                   aria-pressed={mode === "refund"}
                                   className="choice-card"
                                 >
@@ -233,7 +295,7 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
                               {mode && (
                                 <>
                                   {mode === "refund" && (
-                                    <label className="flex cursor-pointer items-center justify-between gap-3 text-sm">
+                                    <label className="flex min-h-[44px] cursor-pointer items-center justify-between gap-3 text-sm">
                                       <span>
                                         {t("Barang kembali ke stok", "Return items to stock")}
                                         <span className="ink-faint block text-xs">
@@ -256,11 +318,13 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
                                         {t("Alasan", "Reason")}
                                       </span>
                                       <input
+                                        ref={noteRef}
                                         className="field"
                                         value={note}
                                         onChange={(e) => setNote(e.target.value.slice(0, 200))}
                                         placeholder={t("cth. salah pencet menu", "e.g. wrong item tapped")}
-                                        aria-required="true"
+                                        aria-invalid={submitted && !note.trim() ? true : undefined}
+                                        required
                                       />
                                     </label>
                                     <label className="block">
@@ -268,20 +332,23 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
                                         {t("PIN pemilik / manajer", "Owner / manager PIN")}
                                       </span>
                                       <input
+                                        ref={pinRef}
                                         className="field tabular-nums"
                                         type="password"
                                         inputMode="numeric"
                                         value={pin}
                                         onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
                                         placeholder="••••"
-                                        aria-required="true"
+                                        aria-invalid={submitted && pin.length < 4 ? true : undefined}
+                                        required
                                       />
                                     </label>
                                   </div>
                                   <button
                                     onClick={submit}
-                                    disabled={busy || pin.length < 4 || !note.trim()}
-                                    className="btn-accent px-5 py-2.5 text-sm"
+                                    disabled={busy}
+                                    data-incomplete={reversalMissing ? "true" : undefined}
+                                    className="btn-danger min-h-[44px] px-5 py-2.5 text-sm xl:min-h-0"
                                   >
                                     {busy
                                       ? t("Memproses…", "Processing…")
@@ -293,15 +360,8 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
                                           )}
                                   </button>
                                   <FormHint
-                                    className="!text-left"
-                                    missing={missingText(
-                                      t("Isi", "Enter"),
-                                      [
-                                        !note.trim() && t("alasan", "a reason"),
-                                        pin.length < 4 && t("PIN pemilik atau manajer", "owner or manager PIN"),
-                                      ],
-                                      lang
-                                    )}
+                                    className={`!text-left ${submitted && reversalMissing ? "!text-[color:var(--bad)] font-medium" : ""}`}
+                                    missing={reversalMissing}
                                   />
                                 </>
                               )}
@@ -316,6 +376,20 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
               );
             })}
           </ul>
+          {!query.trim() && rows.length > INITIAL_ROWS && (
+            <div className="hairline-t py-2.5 text-center">
+              <button
+                type="button"
+                onClick={() => setShowAll((s) => !s)}
+                className="chip-btn"
+              >
+                {showAll
+                  ? t("Tampilkan lebih sedikit", "Show fewer")
+                  : t(`Lihat semua (${rows.length})`, `Show all (${rows.length})`)}
+              </button>
+            </div>
+          )}
+          </>
         )}
       </Glass>
     </section>

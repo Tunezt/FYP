@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useOwnerData } from "@/lib/hooks";
-import { formatQty } from "@/lib/format";
+import { formatCompactRupiah, formatQty } from "@/lib/format";
 import { useLang, type Lang } from "@/lib/i18n";
 import { runsOutBeforeDelivery, type AlertRow, type InventoryItem, type Overview, type PnlMonth, type StaffMember, type TrendPoint } from "@/lib/types";
 import { AlertIcon, EmptyState, ErrorState, Glass, ItemIcon, RowChevron, Segmented, SeverityBadge, Skeleton } from "@/components/ui";
@@ -22,7 +22,7 @@ import { HelpTip } from "@/components/HelpTip";
 import { OnboardingTour } from "@/components/OnboardingTour";
 import { StatCard } from "@/components/StatCard";
 import { Figure, MoonPhase } from "@/components/motion";
-import { TrendChart } from "@/components/charts";
+import { completedAverage, TrendChart } from "@/components/charts";
 
 const PERIODS_ID = [
   { value: "today", label: "Hari Ini", days: 1, prior: "kemarin" },
@@ -42,6 +42,28 @@ function stockPill(item: InventoryItem, lang: Lang): { text: string; cls: string
   const stock = Number(item.current_stock);
   if (stock <= 0) return { text: `0 ${item.unit}`, cls: "pill-bad" };
   return { text: `${formatQty(stock, lang)} ${item.unit}`, cls: "pill-warn" };
+}
+
+function stockMeter(item: InventoryItem): { pct: number; color: string } | null {
+  const stock = Number(item.current_stock);
+  const threshold = Number(item.reorder_threshold);
+  if (stock <= 0) return { pct: 4, color: "var(--bad)" };
+  const urgent = item.days_remaining !== null && item.days_remaining <= 1.5;
+  const color = urgent ? "var(--bad)" : "var(--warn)";
+  if (item.below_reorder_threshold && threshold > 0) {
+    return { pct: Math.max(8, Math.min(100, Math.round((stock / threshold) * 100))), color };
+  }
+  if (item.days_remaining !== null) {
+    return { pct: Math.max(8, Math.min(100, Math.round((item.days_remaining / 7) * 100))), color };
+  }
+  return null;
+}
+
+function alertHref(type: string): string {
+  if (type === "low_stock" || type === "stockout_risk" || type === "supplier_price") return "/inventory";
+  if (type === "anomaly" || type === "void_rate") return "/sales";
+  if (type === "margin_drop") return "/money";
+  return "/alerts";
 }
 
 function greeting(lang: Lang): string {
@@ -86,6 +108,16 @@ export default function OverviewPage() {
   const previousTotal = previous.reduce((s, p) => s + p.revenue, 0);
   const trendDelta = previousTotal > 0 ? ((visibleTotal - previousTotal) / previousTotal) * 100 : null;
   const chartReady = visible.length >= 2;
+  const todayCollapsed = trend.data !== null && !chartReady;
+  const visibleAvg = completedAverage(visible);
+
+  // One consistent rule for today's sales comparison across KPI and Today trend:
+  // Rp 0 before the first sale stays calm and neutral instead of flashing red -100%.
+  const todayHasSales = o !== null && o.today_revenue > 0;
+  const todayDeltaPct = todayHasSales ? o.today_delta_pct : null;
+  const todayDeltaEmpty = !todayHasSales
+    ? t("Belum ada penjualan hari ini", "No sales yet today")
+    : t("Belum ada pembanding", "No comparison yet");
 
   const months = pnl.data ?? [];
 
@@ -98,6 +130,13 @@ export default function OverviewPage() {
     )
     .sort((a, b) => Number(a.current_stock) - Number(b.current_stock));
   const unacked = (alerts.data ?? []).filter((a) => !a.is_acknowledged);
+  const alertSeverity: "high" | "medium" | "low" | "none" = unacked.some((a) => a.severity === "high")
+    ? "high"
+    : unacked.some((a) => a.severity === "medium")
+      ? "medium"
+      : unacked.length > 0
+        ? "low"
+        : "none";
 
   const days = fortnight.data ?? [];
 
@@ -120,11 +159,159 @@ export default function OverviewPage() {
     );
   }
 
+  const alertsCard = (
+    <Glass
+      className={`pane-in flex flex-col px-5 py-5 md:px-6 ${todayCollapsed ? "" : "md:col-span-6 xl:col-span-12"}`}
+      style={pane(7)}
+    >
+      <div className="mb-2 flex items-center justify-between gap-3">
+        <h2 className="section-title">{t("Peringatan", "Alerts")}</h2>
+        {unacked.length > 0 && (
+          <Link
+            href="/alerts"
+            className="inline-flex min-h-[44px] items-center text-[13px] font-semibold text-[color:var(--accent)] underline decoration-[color:var(--hairline-strong)] underline-offset-[3px] hover:decoration-[color:var(--ink)] xl:min-h-0"
+          >
+            {t("Lihat semua", "View all")} ({unacked.length}
+            {(alerts.data?.length ?? 0) >= 100 ? "+" : ""})
+          </Link>
+        )}
+      </div>
+      {alerts.loading && !alerts.data ? (
+        <Skeleton className="mt-2 h-40" />
+      ) : unacked.length === 0 ? (
+        <div className="flex flex-1 items-center justify-center">
+          <EmptyState icon={<IconBell className="h-5 w-5" />} title={t("Tidak ada peringatan", "No open alerts")}>
+            {t(
+              "Kalau ada penjualan yang aneh atau stok kritis, kabarnya muncul di sini dan di WhatsApp.",
+              "Unusual sales trends or critical stock warnings will appear here and on WhatsApp."
+            )}
+          </EmptyState>
+        </div>
+      ) : (
+        <ul className={todayCollapsed ? "" : "xl:grid xl:grid-cols-2 xl:gap-x-8"}>
+          {unacked.slice(0, 4).map((alert) => (
+            <li
+              key={alert.id}
+              className={`hairline-t first:border-t-0 ${todayCollapsed ? "" : "xl:[&:nth-child(2)]:border-t-0"}`}
+            >
+              <Link href={alertHref(alert.type)} className="list-row list-row-action border-b-0">
+                <AlertIcon type={alert.type} severity={alert.severity} />
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium leading-snug">{alert.message}</p>
+                  <p className="ink-faint mt-0.5 text-xs">
+                    {new Date(alert.created_at).toLocaleDateString(isEn ? "en-GB" : "id-ID", {
+                      day: "numeric",
+                      month: "short",
+                    })}
+                  </p>
+                </div>
+                <SeverityBadge severity={alert.severity} />
+                <RowChevron />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Glass>
+  );
+
+  const trendCard = (
+    <Glass className={`pane-in flex flex-col overflow-hidden ${todayCollapsed ? "" : "md:col-span-6 xl:col-span-8"}`} style={pane(4)}>
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2.5 px-4 pt-4 md:px-6 md:pt-6 lg:flex-nowrap">
+        <div className="min-w-0 flex-1">
+          <h2 className="section-title">{t("Tren penjualan", "Sales trend")}</h2>
+          {trend.data ? (
+            <div className="refetch mt-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-1 md:mt-2" data-stale={trendStale}>
+              <p className="figure text-[1.875rem] md:text-[2.375rem]">
+                <Figure value={visibleTotal} />
+              </p>
+              {shownPeriod === "today" ? (
+                <Delta
+                  pct={todayDeltaPct}
+                  label={t("vs kemarin jam yang sama", "vs same time yesterday")}
+                  empty={todayDeltaEmpty}
+                />
+              ) : (
+                <Delta pct={trendDelta} label={`vs ${periodDef.prior}`} />
+              )}
+            </div>
+          ) : (
+            <Skeleton className="mt-2 h-10 w-52" />
+          )}
+        </div>
+        <div className="flex shrink-0 flex-col items-end gap-2 max-sm:w-full max-sm:items-stretch">
+          <Segmented
+            options={[...periods]}
+            value={period}
+            onChange={setPeriod}
+            className="shrink-0 max-sm:w-full [&>button]:max-sm:px-1.5 [&>button]:max-sm:text-[13px]"
+          />
+          {trend.data && chartReady && (
+            <p className="ink-soft flex items-center gap-3.5 text-[13px] max-sm:justify-end">
+              {visibleAvg !== null && visibleAvg > 0 && (
+                <span className="inline-flex items-center gap-1.5 tabular-nums">
+                  <span className="inline-block w-3.5 border-t border-dashed border-[color:var(--ink-faint)]" aria-hidden />
+                  {t("Rata-rata", "Avg")} {formatCompactRupiah(Math.round(visibleAvg), lang)}
+                </span>
+              )}
+              <span className="inline-flex items-center gap-1.5">
+                <span className="inline-block w-3.5 border-t-2 border-dotted border-[color:var(--chart-1)]" aria-hidden />
+                {t("Hari ini", "Today")}
+              </span>
+            </p>
+          )}
+        </div>
+      </div>
+      <div
+        className={`refetch ${chartReady || !trend.data ? "mt-1 h-52 w-full shrink-0 md:h-72 xl:h-auto xl:min-h-[18.5rem] xl:flex-1" : "w-full"}`}
+        data-stale={trendStale}
+      >
+        {!trend.data && trend.loading && <Skeleton className="mx-6 mt-4 h-44" />}
+        {!trend.data && !trend.loading && trend.error && <ErrorState onRetry={trend.reload} />}
+        {trend.data && !chartReady && (
+          <div className="surface-inset mx-4 mb-4 mt-3.5 flex flex-col gap-3 rounded-2xl px-4 py-3.5 sm:flex-row sm:items-center md:mx-6 md:mb-6 md:mt-4 md:py-4">
+            <span className="icon-seat ink-soft" aria-hidden>
+              <IconChart className="h-[18px] w-[18px]" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium">
+                {shownPeriod === "today"
+                  ? t("Tren muncul mulai rentang 2 hari", "Trend charts start at 2+ days")
+                  : t("Riwayat penjualan belum cukup", "Not enough sales history yet")}
+              </p>
+              <p className="ink-soft mt-0.5 text-[13px] leading-relaxed">
+                {shownPeriod === "today"
+                  ? t(
+                      "Angka hari ini sudah tercatat di atas. Grafik butuh setidaknya 2 hari untuk dibandingkan.",
+                      "Today's total is shown above. The chart needs at least 2 days to plot a trend."
+                    )
+                  : t(
+                      "Grafik muncul setelah ada penjualan di setidaknya 2 hari.",
+                      "The chart appears once sales are recorded across at least 2 days."
+                    )}
+              </p>
+            </div>
+            {shownPeriod === "today" && (
+              <button
+                type="button"
+                onClick={() => setPeriod("week")}
+                className="btn-quiet min-h-[44px] shrink-0 px-4 py-2 text-sm xl:min-h-0"
+              >
+                {t("Lihat 7 hari", "View 7 days")}
+              </button>
+            )}
+          </div>
+        )}
+        {trend.data && chartReady && <TrendChart points={visible} showAverage />}
+      </div>
+    </Glass>
+  );
+
   return (
-    <div className="space-y-6 xl:space-y-7">
+    <div className="space-y-4 sm:space-y-6 xl:space-y-7">
       <OnboardingTour enabled={o !== null && !o.onboarding_completed} />
 
-      <header className="pane-in flex flex-wrap items-end justify-between gap-x-8 gap-y-4" style={pane(0)}>
+      <header className="pane-in flex flex-wrap items-end justify-between gap-x-8 gap-y-2.5 sm:gap-y-4" style={pane(0)}>
         <div className="min-w-0">
           <h1 className="page-title">
             {greeting(lang)}
@@ -134,16 +321,17 @@ export default function OverviewPage() {
             loading={items.loading || alerts.loading}
             lowStock={atRisk.length}
             openAlerts={unacked.length}
+            alertSeverity={alertSeverity}
             alertsCapped={(alerts.data?.length ?? 0) >= 100}
           />
         </div>
-        <p className="ink-soft flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-          <span className="inline-flex items-center gap-2 tabular-nums">
+        <p className="ink-soft flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] sm:gap-x-3 sm:text-sm">
+          <span className="inline-flex items-center gap-1.5 tabular-nums sm:gap-2">
             <MoonPhase date={new Date()} className="text-[15px] text-[color:var(--ink)]" />
             {new Date().toLocaleDateString(isEn ? "en-GB" : "id-ID", { weekday: "long", day: "numeric", month: "long" })}
           </span>
           <span
-            className="inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-[13px] font-medium"
+            className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium sm:gap-2 sm:px-3 sm:py-1.5 sm:text-[13px]"
             style={{ background: "var(--good-bg)", color: "var(--good)" }}
           >
             <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden />
@@ -155,8 +343,10 @@ export default function OverviewPage() {
       <div className="grid grid-cols-1 gap-4 md:grid-cols-6 xl:grid-cols-12 xl:gap-5">
         <div className="pane-in md:col-span-6 xl:col-span-12" style={pane(1)} data-tour="today">
           {o ? (
-            <div className="glass-card grid divide-y divide-[color:var(--hairline)] lg:grid-cols-3 lg:divide-x lg:divide-y-0">
+            <div className="glass-card grid grid-cols-2 lg:grid-cols-3">
               <StatCard
+                className="col-span-2 border-b border-[color:var(--hairline)] lg:col-span-1 lg:border-b-0 lg:border-r"
+                valueClassName="text-[2rem] sm:text-[2.125rem] lg:text-[1.75rem] xl:text-[2.375rem]"
                 label={
                   <>
                     {t("Penjualan hari ini", "Today's sales")}{" "}
@@ -172,11 +362,14 @@ export default function OverviewPage() {
                   </HelpTip>
                 }
                 value={<Figure value={o.today_revenue} />}
-                deltaPct={o.today_delta_pct}
+                deltaPct={todayDeltaPct}
                 deltaLabel={t("vs kemarin jam yang sama", "vs same time yesterday")}
+                deltaEmpty={todayDeltaEmpty}
                 spark={days.map((d) => d.revenue)}
               />
               <StatCard
+                className="border-r border-[color:var(--hairline)]"
+                valueClassName="text-[1.5rem] sm:text-[1.875rem] lg:text-[1.75rem] xl:text-[2.25rem]"
                 label={t("Stok menipis", "Low stock")}
                 help={
                   <HelpTip title={t("Stok menipis", "Low stock")}>
@@ -190,7 +383,7 @@ export default function OverviewPage() {
                   items.loading ? "…" : (
                     <>
                       <Figure value={atRisk.length} kind="plain" />{" "}
-                      <span className="ink-soft font-sans text-base font-medium tracking-normal">
+                      <span className="ink-soft font-sans text-sm font-medium tracking-normal sm:text-base">
                         {t("item", atRisk.length === 1 ? "item" : "items")}
                       </span>
                     </>
@@ -199,7 +392,7 @@ export default function OverviewPage() {
                 footer={
                   <Link
                     href="/inventory"
-                    className="inline-flex items-center gap-0.5 text-[13px] font-semibold text-[color:var(--accent)] hover:underline"
+                    className="inline-flex min-h-[36px] items-center gap-0.5 text-[13px] font-semibold text-[color:var(--accent)] hover:underline xl:min-h-0"
                   >
                     {t("Lihat detail", "View details")} <IconChevronRight className="h-3.5 w-3.5" />
                   </Link>
@@ -207,6 +400,8 @@ export default function OverviewPage() {
               />
               <div data-tour="month" className="min-w-0">
                 <StatCard
+                  valueClassName="text-[1.125rem] min-[420px]:text-[1.35rem] sm:text-[1.75rem] lg:text-[1.75rem] xl:text-[2.25rem]"
+                  hideSparkBelowLg
                   label={t("Untung bulan ini", "Profit this month")}
                   help={
                     <HelpTip title={t("Untung bulan ini", "Profit this month")}>
@@ -224,202 +419,134 @@ export default function OverviewPage() {
               </div>
             </div>
           ) : (
-            <Skeleton className="h-[140px] rounded-3xl" />
+            <Skeleton className="h-[132px] rounded-3xl" />
           )}
         </div>
 
-        <Glass className="pane-in flex flex-col overflow-hidden md:col-span-6 xl:col-span-8" style={pane(4)}>
-          <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 px-5 pt-5 md:px-6 md:pt-6 lg:flex-nowrap">
-            <div className="min-w-0 flex-1">
-              <h2 className="section-title">{t("Tren penjualan", "Sales trend")}</h2>
-              {trend.data ? (
-                <div className="refetch mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1" data-stale={trendStale}>
-                  <p className="figure text-[2rem] md:text-[2.375rem]">
-                    <Figure value={visibleTotal} />
-                  </p>
-                  <Delta pct={trendDelta} label={`vs ${periodDef.prior}`} />
-                </div>
-              ) : (
-                <Skeleton className="mt-2 h-10 w-52" />
+        {todayCollapsed ? (
+          <div className="flex flex-col gap-4 md:col-span-6 xl:col-span-8 xl:gap-5">
+            {trendCard}
+            {alertsCard}
+          </div>
+        ) : (
+          trendCard
+        )}
+
+        <div className="flex flex-col gap-4 md:col-span-6 md:grid md:grid-cols-2 md:items-stretch xl:col-span-4 xl:flex xl:gap-5">
+          <Glass
+            className={`pane-in flex flex-col px-5 py-4 md:px-6 md:py-5 ${todayCollapsed ? "" : "xl:flex-1"}`}
+            style={pane(5)}
+            data-tour="attention"
+          >
+            <div className="mb-1.5 flex items-center justify-between gap-3">
+              <h2 className="section-title">{t("Stok menipis", "Low stock")}</h2>
+              {atRisk.length > 0 && (
+                <span className="pill-warn tabular-nums">
+                  {atRisk.length} {t("item", atRisk.length === 1 ? "item" : "items")}
+                </span>
               )}
             </div>
-            <Segmented options={[...periods]} value={period} onChange={setPeriod} className="shrink-0 max-sm:w-full [&>button]:max-sm:px-1.5 [&>button]:max-sm:text-[13px]" />
-          </div>
-          <div
-            className={`refetch ${chartReady || !trend.data ? "mt-2 h-56 w-full shrink-0 md:h-72 xl:h-auto xl:min-h-[18rem] xl:flex-1" : "w-full"}`}
-            data-stale={trendStale}
-          >
-            {!trend.data && trend.loading && <Skeleton className="mx-6 mt-4 h-44" />}
-            {!trend.data && !trend.loading && trend.error && <ErrorState onRetry={trend.reload} />}
-            {trend.data && !chartReady && (
-              <div className="surface-inset mx-5 mb-5 mt-4 flex flex-col gap-3 rounded-2xl px-4 py-4 sm:flex-row sm:items-center md:mx-6 md:mb-6">
-                <span className="icon-seat ink-soft" aria-hidden>
-                  <IconChart className="h-[18px] w-[18px]" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium">
-                    {shownPeriod === "today"
-                      ? t("Tren muncul mulai rentang 2 hari", "Trend charts start at 2+ days")
-                      : t("Riwayat penjualan belum cukup", "Not enough sales history yet")}
-                  </p>
-                  <p className="ink-soft mt-0.5 text-[13px] leading-relaxed">
-                    {shownPeriod === "today"
-                      ? t(
-                          "Angka hari ini sudah tercatat di atas. Grafik butuh setidaknya 2 hari untuk dibandingkan.",
-                          "Today's total is shown above. The chart needs at least 2 days to plot a trend."
-                        )
-                      : t(
-                          "Grafik muncul setelah ada penjualan di setidaknya 2 hari.",
-                          "The chart appears once sales are recorded across at least 2 days."
-                        )}
-                  </p>
-                </div>
-                {shownPeriod === "today" && (
-                  <button
-                    type="button"
-                    onClick={() => setPeriod("week")}
-                    className="btn-quiet shrink-0 px-4 py-2 text-sm"
-                  >
-                    {t("Lihat 7 hari", "View 7 days")}
-                  </button>
-                )}
+            {items.loading && !items.data ? (
+              <Skeleton className="mt-2 h-36" />
+            ) : atRisk.length === 0 ? (
+              <div className="flex flex-1 items-center justify-center">
+                <EmptyState icon={<IconLeaf className="h-5 w-5" />} title={t("Stok aman semua", "All stock healthy")}>
+                  {t(
+                    "Tidak ada barang di bawah batas minimum. Sistem cek ulang tiap malam.",
+                    "No items below reorder threshold. Checked automatically every night."
+                  )}
+                </EmptyState>
               </div>
+            ) : (
+              <>
+                <ul>
+                  {atRisk.slice(0, 4).map((item) => {
+                    const pill = stockPill(item, lang);
+                    const meter = stockMeter(item);
+                    return (
+                      <li key={item.id}>
+                        <Link href="/inventory" className="list-row list-row-action">
+                          <ItemIcon name={item.name} />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-medium">{item.name}</p>
+                            <p className="ink-faint truncate text-xs tabular-nums">
+                              {item.days_remaining !== null
+                                ? t(
+                                    `±${formatQty(item.days_remaining, lang)} hari lagi`,
+                                    `~${formatQty(item.days_remaining, lang)} days left`
+                                  )
+                                : t("jarang terjual", "low turnover")}
+                            </p>
+                          </div>
+                          <div className="shrink-0 text-right">
+                            <span className={pill.cls}>{pill.text}</span>
+                            <p className="ink-faint mt-1 text-[11px] tabular-nums">
+                              {t("Min.", "Min.")} {formatQty(item.reorder_threshold, lang)} {item.unit}
+                            </p>
+                            {meter && (
+                              <span
+                                className="ml-auto mt-1 block h-1 w-14 overflow-hidden rounded-full bg-[color:var(--fill)]"
+                                aria-hidden
+                              >
+                                <span
+                                  className="block h-full rounded-full"
+                                  style={{ width: `${meter.pct}%`, background: meter.color }}
+                                />
+                              </span>
+                            )}
+                          </div>
+                          <RowChevron />
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <div className="mt-auto pt-3">
+                  <Link href="/inventory" className="btn-quiet min-h-[44px] w-full px-4 py-2 text-sm xl:min-h-0">
+                    {t("Lihat semua stok", "View all inventory")}
+                  </Link>
+                </div>
+              </>
             )}
-            {trend.data && chartReady && <TrendChart points={visible} />}
-          </div>
-        </Glass>
+          </Glass>
 
-        <Glass className="pane-in flex flex-col px-5 py-5 md:col-span-3 md:px-6 xl:col-span-4" style={pane(5)} data-tour="attention">
-          <div className="mb-2 flex items-center justify-between gap-3">
-            <h2 className="section-title">{t("Stok menipis", "Low stock")}</h2>
-            {atRisk.length > 0 && (
-              <span className="pill-warn tabular-nums">
-                {atRisk.length} {t("item", atRisk.length === 1 ? "item" : "items")}
-              </span>
-            )}
-          </div>
-          {items.loading && !items.data ? (
-            <Skeleton className="mt-2 h-48" />
-          ) : atRisk.length === 0 ? (
-            <div className="flex flex-1 items-center justify-center">
-              <EmptyState icon={<IconLeaf className="h-5 w-5" />} title={t("Stok aman semua", "All stock healthy")}>
-                {t(
-                  "Tidak ada barang di bawah batas minimum. Sistem cek ulang tiap malam.",
-                  "No items below reorder threshold. Checked automatically every night."
-                )}
-              </EmptyState>
-            </div>
-          ) : (
-            <>
-              <ul>
-                {atRisk.slice(0, 5).map((item) => {
-                  const pill = stockPill(item, lang);
-                  return (
-                    <li key={item.id}>
-                      <Link href="/inventory" className="list-row list-row-action">
-                        <ItemIcon name={item.name} />
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-medium">{item.name}</p>
-                          <p className="ink-faint truncate text-xs">
-                            {item.days_remaining !== null
-                              ? t(
-                                  `±${item.days_remaining} hari lagi di laju sekarang`,
-                                  `~${item.days_remaining} days left`
-                                )
-                              : t("jarang terjual", "low turnover")}
-                          </p>
-                        </div>
-                        <div className="shrink-0 text-right">
-                          <span className={pill.cls}>{pill.text}</span>
-                          <p className="ink-faint mt-1 text-[11px] tabular-nums">
-                            {t("Minimum", "Min.")} {formatQty(item.reorder_threshold, lang)} {item.unit}
-                          </p>
-                        </div>
-                        <RowChevron />
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
-              <Link href="/inventory" className="btn-quiet mt-auto w-full px-4 py-2.5 text-sm">
-                {t("Lihat semua stok", "View all inventory")}
-              </Link>
-            </>
-          )}
-        </Glass>
+          <nav
+            className="pane-in grid grid-cols-2 gap-3 xl:gap-3.5"
+            style={pane(6)}
+            aria-label={t("Aksi cepat", "Quick actions")}
+          >
+            <QuickAction
+              href="/inventory"
+              icon={<IconPlus className="h-[17px] w-[17px]" />}
+              label={t("Tambah barang", "Add item")}
+              hint={t("Stok dan menu", "Stock & menu")}
+            />
+            <QuickAction
+              href="/sales"
+              icon={<IconChart className="h-[17px] w-[17px]" />}
+              label={t("Lihat laporan", "Sales report")}
+              hint={t("Riwayat transaksi", "Transaction history")}
+            />
+            <QuickAction
+              href="/settings#kasir"
+              icon={<IconGear className="h-[17px] w-[17px]" />}
+              label={t("Tautan kasir", "POS till link")}
+              hint={t("Tablet dan staf", "Tablet & staff")}
+            />
+            <QuickAction
+              href="/alerts"
+              icon={<IconBell className="h-[17px] w-[17px]" />}
+              label={t("Peringatan", "Alerts")}
+              hint={
+                unacked.length > 0
+                  ? t(`${unacked.length} perlu ditindak`, `${unacked.length} unread`)
+                  : t("Semua aman", "All clear")
+              }
+            />
+          </nav>
+        </div>
 
-        <Glass className="pane-in flex flex-col px-5 py-5 md:col-span-3 md:px-6 xl:col-span-7" style={pane(6)}>
-          <div className="mb-2 flex items-center justify-between gap-3">
-            <h2 className="section-title">{t("Peringatan", "Alerts")}</h2>
-            {unacked.length > 0 && (
-              <Link href="/alerts" className="text-[13px] font-semibold text-[color:var(--accent)] underline decoration-[color:var(--hairline-strong)] underline-offset-[3px] hover:decoration-[color:var(--ink)]">
-                {t("Lihat semua", "View all")} ({unacked.length}
-                {(alerts.data?.length ?? 0) >= 100 ? "+" : ""})
-              </Link>
-            )}
-          </div>
-          {alerts.loading && !alerts.data ? (
-            <Skeleton className="mt-2 h-40" />
-          ) : unacked.length === 0 ? (
-            <div className="flex flex-1 items-center justify-center">
-              <EmptyState icon={<IconBell className="h-5 w-5" />} title={t("Tidak ada peringatan", "No open alerts")}>
-                {t(
-                  "Kalau ada penjualan yang aneh atau stok kritis, kabarnya muncul di sini dan di WhatsApp.",
-                  "Unusual sales trends or critical stock warnings will appear here and on WhatsApp."
-                )}
-              </EmptyState>
-            </div>
-          ) : (
-            <ul>
-              {unacked.slice(0, 4).map((alert) => (
-                <li key={alert.id} className="list-row">
-                  <AlertIcon type={alert.type} severity={alert.severity} />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium leading-snug">{alert.message}</p>
-                    <p className="ink-faint mt-0.5 text-xs">
-                      {new Date(alert.created_at).toLocaleDateString(isEn ? "en-GB" : "id-ID", {
-                        day: "numeric",
-                        month: "short",
-                      })}
-                    </p>
-                  </div>
-                  <SeverityBadge severity={alert.severity} />
-                </li>
-              ))}
-            </ul>
-          )}
-        </Glass>
-
-        <nav
-          className="pane-in grid grid-cols-2 gap-4 md:col-span-6 md:grid-cols-4 xl:col-span-5 xl:grid-cols-2 xl:gap-5"
-          style={pane(7)}
-          aria-label={t("Aksi cepat", "Quick actions")}
-        >
-          <QuickAction
-            href="/inventory"
-            icon={<IconPlus className="h-[18px] w-[18px]" />}
-            label={t("Tambah barang", "Add item")}
-            hint={t("Stok dan menu", "Stock & menu")}
-          />
-          <QuickAction
-            href="/sales"
-            icon={<IconChart className="h-[18px] w-[18px]" />}
-            label={t("Lihat laporan", "Sales report")}
-            hint={t("Riwayat transaksi", "Transaction history")}
-          />
-          <QuickAction
-            href="/settings"
-            icon={<IconGear className="h-[18px] w-[18px]" />}
-            label={t("Tautan kasir", "POS till link")}
-            hint={t("Tablet dan staf", "Tablet & staff")}
-          />
-          <QuickAction
-            href="/alerts"
-            icon={<IconBell className="h-[18px] w-[18px]" />}
-            label={t("Peringatan", "Alerts")}
-            hint={t("Yang perlu ditindak", "Needs attention")}
-          />
-        </nav>
+        {!todayCollapsed && alertsCard}
       </div>
     </div>
   );
@@ -446,14 +573,14 @@ function Delta({ pct, label, empty }: { pct: number | null; label: string; empty
 
 function QuickAction({ href, icon, label, hint }: { href: string; icon: React.ReactNode; label: string; hint: string }) {
   return (
-    <Link href={href} className="tile-link min-h-[7.25rem]">
+    <Link href={href} className="tile-link min-h-[5.5rem] !rounded-2xl !p-3.5">
       <span className="flex items-start justify-between">
-        <span className="icon-seat">{icon}</span>
-        <IconArrowUpRight className="tile-arrow h-[18px] w-[18px]" />
+        <span className="icon-seat !h-8 !w-8">{icon}</span>
+        <IconArrowUpRight className="tile-arrow h-4 w-4" />
       </span>
-      <span className="mt-4 block min-w-0">
-        <span className="block truncate text-[15px] font-semibold">{label}</span>
-        <span className="ink-faint block truncate text-xs">{hint}</span>
+      <span className="mt-2.5 block min-w-0">
+        <span className="block truncate text-[13.5px] font-semibold leading-tight">{label}</span>
+        <span className="ink-faint mt-0.5 block truncate text-[11.5px]">{hint}</span>
       </span>
     </Link>
   );
@@ -463,11 +590,13 @@ function OperationalSummary({
   loading,
   lowStock,
   openAlerts,
+  alertSeverity,
   alertsCapped,
 }: {
   loading: boolean;
   lowStock: number;
   openAlerts: number;
+  alertSeverity: "high" | "medium" | "low" | "none";
   alertsCapped: boolean;
 }) {
   const { t } = useLang();
@@ -477,8 +606,8 @@ function OperationalSummary({
     "font-medium text-[color:var(--ink)] underline decoration-[color:var(--hairline-strong)] underline-offset-[3px] transition-colors hover:decoration-[color:var(--ink)]";
 
   return (
-    <p className="ink-soft mt-3 flex flex-col gap-x-2 gap-y-1 text-[15px] sm:flex-row sm:flex-wrap sm:items-center">
-      <span className="inline-flex items-center gap-2">
+    <p className="ink-soft mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13.5px] sm:mt-3 sm:text-[15px]">
+      <span className="inline-flex items-center gap-1.5 sm:gap-2">
         <span
           className="h-1.5 w-1.5 shrink-0 rounded-full"
           style={{ background: lowStock > 0 ? "var(--warn)" : "var(--good)" }}
@@ -495,11 +624,20 @@ function OperationalSummary({
           <span>{t("Stok aman", "Stock healthy")}</span>
         )}
       </span>
-      <span aria-hidden className="ink-faint hidden sm:inline">·</span>
-      <span className="inline-flex items-center gap-2">
+      <span aria-hidden className="ink-faint">·</span>
+      <span className="inline-flex items-center gap-1.5 sm:gap-2">
         <span
           className="h-1.5 w-1.5 shrink-0 rounded-full"
-          style={{ background: openAlerts > 0 ? "var(--bad)" : "var(--good)" }}
+          style={{
+            background:
+              alertSeverity === "high"
+                ? "var(--bad)"
+                : alertSeverity === "medium"
+                  ? "var(--warn)"
+                  : alertSeverity === "low"
+                    ? "var(--ink-faint)"
+                    : "var(--good)",
+          }}
           aria-hidden
         />
         {openAlerts > 0 ? (

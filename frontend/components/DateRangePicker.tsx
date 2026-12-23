@@ -58,23 +58,29 @@ export function DateRangePicker({
     return new Date(base.getFullYear(), base.getMonth(), 1);
   });
   const [pending, setPending] = useState<string | null>(null);
-  const [pos, setPos] = useState<{ left: number; top: number; above: boolean } | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number; width: number; above: boolean } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
   const today = iso(new Date());
   const PANEL_W = 316;
-  const PANEL_H = 388;
+  const PANEL_H = 400;
 
   const place = () => {
     const el = triggerRef.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
-    const below = window.innerHeight - r.bottom;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const narrow = vw < 480;
+    const width = narrow ? Math.min(344, vw - 24) : PANEL_W;
+    const below = vh - r.bottom;
     const above = below < PANEL_H + 16 && r.top > below;
+    const rawTop = above ? r.top - PANEL_H - 8 : r.bottom + 8;
     setPos({
-      left: Math.max(12, Math.min(r.left, window.innerWidth - PANEL_W - 12)),
-      top: above ? r.top - PANEL_H - 8 : r.bottom + 8,
+      left: narrow ? Math.round((vw - width) / 2) : Math.max(12, Math.min(r.left, vw - width - 12)),
+      top: Math.max(12, Math.min(rawTop, vh - PANEL_H - 12)),
+      width,
       above,
     });
   };
@@ -191,15 +197,15 @@ export function DateRangePicker({
           ref={panelRef}
           role="dialog"
           aria-label={t("Pilih rentang tanggal", "Choose date range")}
-          className="popover-panel max-h-none p-3"
-          style={{ left: pos.left, top: pos.top, width: PANEL_W }}
+          className="popover-panel max-h-[calc(100dvh-24px)] overflow-y-auto p-3.5"
+          style={{ left: pos.left, top: pos.top, width: pos.width }}
         >
           <div className="mb-2 flex items-center justify-between">
             <button
               type="button"
               aria-label={t("Bulan sebelumnya", "Previous month")}
               onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1))}
-              className="icon-btn"
+              className="icon-btn h-11 w-11 xl:h-8 xl:w-8"
             >
               <IconChevronLeft className="h-4 w-4" aria-hidden />
             </button>
@@ -210,11 +216,16 @@ export function DateRangePicker({
               type="button"
               aria-label={t("Bulan berikutnya", "Next month")}
               onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1))}
-              className="icon-btn"
+              className="icon-btn h-11 w-11 xl:h-8 xl:w-8"
             >
               <IconChevronRight className="h-4 w-4" aria-hidden />
             </button>
           </div>
+          {!single && pending && (
+            <p className="ink-faint mb-2 text-center text-[11px] font-medium">
+              {t("Pilih tanggal akhir", "Pick an end date")}
+            </p>
+          )}
 
           <div className="grid grid-cols-7 gap-y-0.5">
             {dayNames.map((d) => (

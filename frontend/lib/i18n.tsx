@@ -438,7 +438,7 @@ function _translateValidationFields(fields: string): string {
 }
 
 function _rpEn(text: string): string {
-  return text.replace(/Rp\s*([\d.]+)/g, (_m, n: string) => `Rp ${n.replace(/\./g, ",")}`);
+  return text.replace(/Rp\s*([\d.]+)/g, (_m, n: string) => `Rp\u00A0${n.replace(/\./g, ",")}`);
 }
 
 const PATTERN_API_ERRORS: [RegExp, (...m: string[]) => string][] = [
@@ -464,11 +464,11 @@ const PATTERN_API_ERRORS: [RegExp, (...m: string[]) => string][] = [
   ],
   [
     /^Minimal belanja\s+Rp\s*([\d.,]+)/i,
-    (_all, amt) => `Minimum spend is Rp ${amt.replace(/\./g, ",")}.`,
+    (_all, amt) => `Minimum spend is Rp\u00A0${amt.replace(/\./g, ",")}.`,
   ],
   [
     /^Voucher ini berlaku untuk belanja minimal\s+Rp\s*([\d.,]+)/i,
-    (_all, amt) => `This voucher requires a minimum spend of Rp ${amt.replace(/\./g, ",")}.`,
+    (_all, amt) => `This voucher requires a minimum spend of Rp\u00A0${amt.replace(/\./g, ",")}.`,
   ],
   [
     /^Stok tidak cukup\s*[—-]\s*(.+?)\s+tersisa\s+([\d.,]+)\s*(.*)$/i,

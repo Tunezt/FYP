@@ -12,6 +12,7 @@ import {
   IconChart,
   IconCheck,
   IconClock,
+  IconCopy,
   IconReceipt,
   IconTag,
   IconWallet,
@@ -418,11 +419,14 @@ export function Sheet({
   open,
   onClose,
   title,
+  footer,
   children,
 }: {
   open: boolean;
   onClose: () => void;
   title: string;
+  /** Optional sticky footer pinned outside the scroll area so Save buttons are never hidden under the bottom fade. */
+  footer?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const { t } = useLang();
@@ -434,8 +438,8 @@ export function Sheet({
   // The sheet stays in the page for the length of its exit, showing what it
   // showed when it was told to close.
   const [present, setPresent] = useState(open);
-  const kept = useRef({ title, children });
-  if (open) kept.current = { title, children };
+  const kept = useRef({ title, footer, children });
+  if (open) kept.current = { title, footer, children };
   useEffect(() => {
     if (open) {
       setPresent(true);
@@ -538,14 +542,23 @@ export function Sheet({
               type="button"
               onClick={onClose}
               aria-label={t("Tutup", "Close")}
-              className="icon-btn rounded-full bg-[color:var(--row-hover)]"
+              className="icon-btn h-11 w-11 rounded-full bg-[color:var(--row-hover)] xl:h-8 xl:w-8"
             >
               <IconClose className="h-4 w-4" />
             </button>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-1 sm:px-6 sm:pb-6">
+          <div
+            className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-1 sm:px-6 ${
+              kept.current.footer ? "pb-8" : "pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6"
+            }`}
+          >
             {kept.current.children}
           </div>
+          {kept.current.footer && (
+            <div className="hairline-t shrink-0 px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 sm:px-6 sm:pb-5">
+              {kept.current.footer}
+            </div>
+          )}
         </div>
       </div>
     </Portal>
@@ -563,16 +576,18 @@ export function CopyField({ value }: { value: string }) {
         setCopied(true);
         setTimeout(() => setCopied(false), 1600);
       }}
-      className="field flex w-full items-center justify-between gap-3 text-left"
+      className="field flex min-h-[48px] w-full items-center justify-between gap-2.5 py-1.5 pl-4 pr-1.5 text-left"
     >
-      <span className="truncate text-[13px] tabular-nums">{value}</span>
-      <span className="flex shrink-0 items-center gap-1 text-xs font-semibold text-[color:var(--accent)]">
+      <span className="truncate font-mono text-[13px] tabular-nums">{value}</span>
+      <span className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full bg-[color:var(--surface)] px-3 py-1.5 text-xs font-semibold text-[color:var(--ink)] shadow-[0_0_0_1px_var(--border)]">
         {copied ? (
           <>
-            <IconCheck className="h-3.5 w-3.5" /> {t("tersalin", "copied")}
+            <IconCheck className="h-3.5 w-3.5 text-[color:var(--good)]" /> {t("Tersalin", "Copied")}
           </>
         ) : (
-          t("salin", "copy")
+          <>
+            <IconCopy className="h-3.5 w-3.5" /> {t("Salin", "Copy")}
+          </>
         )}
       </span>
     </button>

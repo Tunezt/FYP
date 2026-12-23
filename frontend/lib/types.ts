@@ -229,7 +229,17 @@ export type Receipt = {
   sold_at: string;
   lines: ReceiptLine[];
   subtotal: string;
+  discount_total?: string;
+  promo_total?: string;
+  voucher_total?: string;
+  service_charge?: string;
+  tax_total?: string;
+  tax_inclusive?: boolean;
+  tax_label?: string;
+  delivery_fee?: string;
+  rounding?: string;
   total: string;
+  payments?: { id: string; method: string; amount: string; reference?: string | null; tendered?: string | null }[];
 };
 
 export type ReversalResult = {

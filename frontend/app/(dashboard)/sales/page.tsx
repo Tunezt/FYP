@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useOwnerData } from "@/lib/hooks";
-import { formatRupiah } from "@/lib/format";
+import { formatCompactRupiah, formatQty, formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import type { Business, OrdersPage, StaffMember, TrendPoint } from "@/lib/types";
 import { ErrorState, Glass, Segmented, Skeleton } from "@/components/ui";
@@ -12,7 +12,7 @@ import { HistoryFilters } from "@/components/HistoryFilters";
 import { ReversalPanel } from "@/components/ReversalPanel";
 import { BackdatedSaleForm } from "@/components/BackdatedSaleForm";
 import { Figure } from "@/components/motion";
-import { TrendChart } from "@/components/charts";
+import { completedAverage, TrendChart } from "@/components/charts";
 
 const RANGES_ID = [
   { value: "7", label: "7 hari" },
@@ -57,6 +57,7 @@ export default function SalesPage() {
   const points = trend.data ?? [];
   const best = points.reduce<TrendPoint | null>((top, p) => (!top || p.revenue > top.revenue ? p : top), null);
   const daysShown = trend.data ? trend.data.length : range;
+  const salesAvg = completedAverage(points);
 
   return (
     <div className="animate-fade-up space-y-7">
@@ -66,7 +67,7 @@ export default function SalesPage() {
       </header>
 
       <div className="grid gap-4 xl:grid-cols-12 xl:gap-5">
-        <Glass className="flex flex-col p-5 md:p-6 xl:order-2 xl:col-span-4">
+        <section className="ink-card flex flex-col p-5 md:p-6 xl:order-2 xl:col-span-4">
           <h2 className="ink-soft text-sm font-medium">
             {t(`Total ${daysShown} hari terakhir`, `Last ${daysShown} days total`)}
             <span className="ink-faint font-normal"> · {t("sebelum pajak", "before tax")}</span>
@@ -79,7 +80,7 @@ export default function SalesPage() {
               <dl className="mt-auto grid grid-cols-2 gap-x-4 gap-y-4 pt-6 text-sm xl:grid-cols-1 xl:gap-y-0">
                 <div className="xl:flex xl:items-baseline xl:justify-between xl:gap-3 xl:py-2.5">
                   <dt className="ink-soft">{t("Transaksi", "Transactions")}</dt>
-                  <dd className="font-semibold tabular-nums">{rangeTx}</dd>
+                  <dd className="font-semibold tabular-nums">{formatQty(rangeTx, lang)}</dd>
                 </div>
                 <div className="xl:hairline-t xl:flex xl:items-baseline xl:justify-between xl:gap-3 xl:py-2.5">
                   <dt className="ink-soft">{t("Rata-rata per hari", "Daily average")}</dt>
@@ -113,18 +114,38 @@ export default function SalesPage() {
               </dl>
             </>
           ) : (
-            <Skeleton className="mt-4 h-40" />
+            <div className="mt-4 flex flex-1 animate-pulse flex-col gap-4">
+              <span className="h-11 w-52 max-w-full rounded-2xl bg-white/10" />
+              <span className="mt-auto h-28 rounded-2xl bg-white/10" />
+            </div>
           )}
-        </Glass>
+        </section>
 
         <Glass className="flex flex-col overflow-hidden pt-5 xl:order-1 xl:col-span-8">
-          <div className="h-60 w-full shrink-0 md:h-72 xl:h-auto xl:min-h-[20rem] xl:flex-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-5 pb-1 md:px-6">
+            <h2 className="section-title">{t("Penjualan harian", "Daily sales")}</h2>
+            {trend.data && trend.data.length >= 2 && (
+              <p className="ink-faint flex items-center gap-3.5 text-xs">
+                {salesAvg !== null && salesAvg > 0 && (
+                  <span className="inline-flex items-center gap-1.5 tabular-nums">
+                    <span className="inline-block w-3.5 border-t border-dashed border-[color:var(--ink-faint)]" aria-hidden />
+                    {t("Rata-rata", "Avg")} {formatCompactRupiah(Math.round(salesAvg), lang)}
+                  </span>
+                )}
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="inline-block w-3.5 border-t-2 border-dotted border-[color:var(--chart-1)]" aria-hidden />
+                  {t("Hari ini", "Today")}
+                </span>
+              </p>
+            )}
+          </div>
+          <div className="h-60 w-full shrink-0 md:h-72 xl:h-auto xl:min-h-[19rem] xl:flex-1">
             {trend.loading && !trend.data ? (
               <Skeleton className="mx-6 h-44" />
             ) : trend.error && !trend.data ? (
               <ErrorState onRetry={trend.reload} />
             ) : trend.data ? (
-              <TrendChart points={trend.data} axis={false} />
+              <TrendChart points={trend.data} axis showAverage />
             ) : (
               <Skeleton className="mx-6 h-44" />
             )}
@@ -135,10 +156,10 @@ export default function SalesPage() {
       <div className="grid items-start gap-x-8 gap-y-8 min-[1440px]:grid-cols-12">
         <section className="min-w-0 min-[1440px]:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="section-title">
+            <h2 className="flex items-center gap-2 section-title">
               {t("Riwayat transaksi", "Transaction history")}
               {filtered && sales.data && (
-                <span className="ink-soft ml-2 text-sm font-medium tabular-nums">
+                <span className="pill-quiet tabular-nums">
                   {sales.data.total} {t("hasil", sales.data.total === 1 ? "result" : "results")}
                 </span>
               )}

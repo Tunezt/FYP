@@ -4,13 +4,21 @@ import { useState } from "react";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { Select } from "@/components/Select";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
-import { formatRupiah } from "@/lib/format";
+import { formatQty, formatRupiah } from "@/lib/format";
 import { useLang, type Lang } from "@/lib/i18n";
 import type { InventoryItem, PromoCondition, PromoRow, VoucherRow } from "@/lib/types";
 import { EmptyState, ErrorState, Glass, MoneyInput, Plate, Sheet, Skeleton, TimeField } from "@/components/ui";
 import { HelpTip } from "@/components/HelpTip";
 import { FormHint } from "@/components/FormHint";
-import { IconCheck, IconPlus, IconSearch, IconSpark, IconTicket } from "@/components/icons";
+import { IconCheck, IconCopy, IconPlus, IconSearch, IconSpark, IconTicket } from "@/components/icons";
+
+function formatShortDate(iso: string, lang: Lang): string {
+  return new Date(iso).toLocaleDateString(lang === "en" ? "en-GB" : "id-ID", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
 
 const DAYS_ID = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
 const DAYS_EN = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -49,14 +57,13 @@ const EMPTY: Draft = {
 function describeConditions(conds: PromoCondition[], lang: Lang): string[] {
   const en = lang === "en";
   const days = en ? DAYS_EN : DAYS_ID;
-  const locale = en ? "en-US" : "id-ID";
   const out: string[] = [];
   for (const c of conds) {
     if (c.kind === "day_of_week" && c.days_of_week) out.push(c.days_of_week.map((d) => days[d]).join(", "));
     if (c.kind === "time_window") out.push(`${(c.time_start ?? "").slice(0, 5)}–${(c.time_end ?? "").slice(0, 5)}`);
     if (c.kind === "date_range")
       out.push(
-        `${c.starts_at ? new Date(c.starts_at).toLocaleDateString(locale) : "…"} ${en ? "to" : "s/d"} ${c.ends_at ? new Date(c.ends_at).toLocaleDateString(locale) : "…"}`
+        `${c.starts_at ? formatShortDate(c.starts_at, lang) : "…"} ${en ? "to" : "s/d"} ${c.ends_at ? formatShortDate(c.ends_at, lang) : "…"}`
       );
     if (c.kind === "min_spend" && c.amount)
       out.push(`${en ? "min. spend" : "min. belanja"} ${formatRupiah(c.amount, lang)}`);
@@ -88,27 +95,32 @@ export default function PromosPage() {
   const { lang, isEn, t } = useLang();
   const days = isEn ? DAYS_EN : DAYS_ID;
   const kindLabel = isEn ? KIND_LABEL_EN : KIND_LABEL;
-  const locale = isEn ? "en-US" : "id-ID";
   const promos = useOwnerData<PromoRow[]>("/api/promos?include_inactive=true");
+  const [promoFilter, setPromoFilter] = useState<"all" | "active" | "inactive">("all");
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [voucherQuery, setVoucherQuery] = useState("");
   const vouchers = useOwnerData<VoucherRow[]>(`/api/vouchers?q=${encodeURIComponent(voucherQuery)}&include_inactive=true&limit=200`);
   const [voucherSheet, setVoucherSheet] = useState(false);
   const [vdraft, setVdraft] = useState<VoucherDraft>(EMPTY_VOUCHER);
+  const [vsubmitted, setVsubmitted] = useState(false);
   const [vbusy, setVbusy] = useState(false);
   const [verror, setVerror] = useState<string | null>(null);
   const [made, setMade] = useState<VoucherRow[] | null>(null);
 
+  const vNum = Number(vdraft.value);
+  const voucherMissing = !(vNum > 0)
+    ? vdraft.kind === "percent_off"
+      ? t("Isi persen potongan (1–100)", "Enter discount percent (1–100)")
+      : t("Isi potongan rupiah", "Enter discount amount")
+    : vdraft.kind === "percent_off" && vNum > 100
+      ? t("Persen potongan paling banyak 100", "Discount percent cannot exceed 100")
+      : vdraft.mode === "single" && vdraft.code.trim().length < 3
+        ? t("Isi kode, minimal 3 karakter", "Enter a code of at least 3 characters")
+        : null;
+
   async function saveVoucher() {
-    if (!(Number(vdraft.value) > 0)) {
-      setVerror(
-        vdraft.kind === "percent_off"
-          ? t("Isi persen potongan (1–100).", "Enter discount percent (1–100).")
-          : t("Isi potongan rupiah.", "Enter discount amount.")
-      );
-      return;
-    }
-    if (vdraft.mode === "single" && vdraft.code.trim().length < 3) {
-      setVerror(t("Kode minimal 3 karakter.", "Code must be at least 3 characters."));
+    if (voucherMissing) {
+      setVsubmitted(true);
       return;
     }
     setVbusy(true);
@@ -127,6 +139,7 @@ export default function PromosPage() {
         max_uses: Math.max(1, Number(vdraft.max_uses || 1)),
       });
       setMade(Array.isArray(rows) ? rows : null);
+      setVsubmitted(false);
       setVoucherSheet(false);
       setVdraft(EMPTY_VOUCHER);
       vouchers.reload();
@@ -150,12 +163,27 @@ export default function PromosPage() {
   const mutate = useOwnerMutation();
   const [editing, setEditing] = useState<PromoRow | "new" | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY);
+  const [psubmitted, setPsubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const itemName = (id: string | null) => (items.data ?? []).find((i) => i.id === id)?.name ?? "—";
 
+  const pNum = Number(draft.value);
+  const promoMissing = !draft.name.trim()
+    ? t("Isi nama promo", "Enter a promo name")
+    : draft.kind !== "bonus_item" && !(pNum > 0)
+      ? draft.kind === "percent_off"
+        ? t("Isi persen diskon (1–100)", "Enter discount percent (1–100)")
+        : t("Isi potongan rupiah", "Enter discount amount")
+      : draft.kind === "percent_off" && pNum > 100
+        ? t("Persen diskon paling banyak 100", "Discount percent cannot exceed 100")
+        : draft.kind === "bonus_item" && !draft.item_id
+          ? t("Pilih barang yang dibeli", "Select the item purchased")
+          : null;
+
   function open(p: PromoRow | "new") {
     setEditing(p);
+    setPsubmitted(false);
     setError(null);
     if (p === "new") {
       setDraft(EMPTY);
@@ -196,20 +224,8 @@ export default function PromosPage() {
   }
 
   async function save() {
-    if (!draft.name.trim()) {
-      setError(t("Nama promo tidak boleh kosong.", "Promo name cannot be empty."));
-      return;
-    }
-    if (draft.kind !== "bonus_item" && !(Number(draft.value) > 0)) {
-      setError(
-        draft.kind === "percent_off"
-          ? t("Isi persen diskon (1–100).", "Enter discount percent (1–100).")
-          : t("Isi potongan rupiah.", "Enter discount amount.")
-      );
-      return;
-    }
-    if (draft.kind === "bonus_item" && !draft.item_id) {
-      setError(t("Bonus barang perlu barang yang dibeli.", "Bonus item requires a purchased item."));
+    if (promoMissing) {
+      setPsubmitted(true);
       return;
     }
     setBusy(true);
@@ -254,6 +270,25 @@ export default function PromosPage() {
     promos.reload();
   }
 
+  function copyCode(code: string) {
+    void navigator.clipboard?.writeText(code).catch(() => {});
+    setCopiedCode(code);
+    window.setTimeout(() => setCopiedCode((c) => (c === code ? null : c)), 1500);
+  }
+
+  const allPromos = promos.data ?? [];
+  const activePromos = allPromos.filter((p) => p.is_active);
+  const inactivePromos = allPromos.filter((p) => !p.is_active);
+  const visiblePromos =
+    promoFilter === "active" ? activePromos : promoFilter === "inactive" ? inactivePromos : allPromos;
+  const totalPromoCost = allPromos.reduce((s, p) => s + Number(p.given_away), 0);
+  const allVouchers = vouchers.data ?? [];
+  const now = new Date();
+  const spentVouchers = allVouchers.filter((v) => v.uses >= v.max_uses).length;
+  const usableVouchers = allVouchers.filter(
+    (v) => v.is_active && v.uses < v.max_uses && (!v.expires_at || new Date(v.expires_at) > now)
+  ).length;
+
   return (
     <div className="animate-fade-up space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-3">
@@ -267,6 +302,15 @@ export default function PromosPage() {
               )}
             </HelpTip>
           </h1>
+          {allPromos.length > 0 && (
+            <p className="ink-soft mt-1 text-sm tabular-nums">
+              {activePromos.length} {t("aktif", "active")}
+              {inactivePromos.length > 0 ? ` · ${inactivePromos.length} ${t("nonaktif", "inactive")}` : ""}
+              {" · "}
+              {t("total biaya", "total cost")}{" "}
+              <span className="font-medium text-[color:var(--ink)]">{formatRupiah(totalPromoCost, lang)}</span>
+            </p>
+          )}
         </div>
         <button onClick={() => open("new")} className="btn-accent px-4 py-2.5 text-sm">
           <IconPlus className="h-4 w-4" /> {t("Promo baru", "New promo")}
@@ -279,7 +323,7 @@ export default function PromosPage() {
         <Glass>
           <ErrorState onRetry={promos.reload} />
         </Glass>
-      ) : !promos.data || promos.data.length === 0 ? (
+      ) : allPromos.length === 0 ? (
         <Plate>
           <EmptyState icon={<IconSpark className="h-5 w-5" />} title={t("Belum ada promo", "No promos yet")}>
             {t(
@@ -289,66 +333,112 @@ export default function PromosPage() {
           </EmptyState>
         </Plate>
       ) : (
-        <ul className="grid gap-4 md:grid-cols-2 min-[1500px]:grid-cols-3">
-          {promos.data.map((p) => (
-            <li key={p.id} className="min-w-0">
-              <Glass className="flex h-full flex-col px-5 py-4">
-                <div className="flex min-w-0 items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <p className={`flex min-w-0 items-start gap-2 text-[15px] font-semibold leading-snug ${p.is_active ? "" : "ink-soft"}`}>
-                      <span className="line-clamp-2 [overflow-wrap:anywhere]">{p.name}</span>
-                      {!p.is_active && <span className="pill-quiet mt-px shrink-0">{t("mati", "off")}</span>}
-                    </p>
-                    <p className="ink-soft mt-0.5 text-[13px] leading-snug">
-                      {kindLabel[p.kind]}
-                      {p.kind === "percent_off" ? ` · ${Math.round(Number(p.value) * 10000) / 100}%` : ""}
-                      {p.kind === "amount_off" ? ` · ${formatRupiah(p.value)}` : ""}
-                      {p.item_id ? ` · ${itemName(p.item_id)}` : p.kind !== "bonus_item" ? t(" · seluruh struk", " · whole bill") : ""}
-                      {p.kind === "bonus_item"
-                        ? t(
-                            ` → gratis ${Number(p.bonus_quantity)} ${p.bonus_item_id ? itemName(p.bonus_item_id) : "barang yang sama"}`,
-                            ` → free ${Number(p.bonus_quantity)} ${p.bonus_item_id ? itemName(p.bonus_item_id) : "same item"}`
-                          )
-                        : ""}
-                      {p.max_per_order ? t(` · maks ${p.max_per_order}×/struk`, ` · max ${p.max_per_order}×/bill`) : ""}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 gap-1.5">
-                    <button onClick={() => open(p)} className="chip-btn">{t("Ubah", "Edit")}</button>
-                    <button onClick={() => toggle(p)} className="chip-btn">
-                      {p.is_active ? t("Matikan", "Turn off") : t("Nyalakan", "Turn on")}
-                    </button>
-                  </div>
-                </div>
-                <p className="ink-faint mb-3 mt-2 text-xs">{describeConditions(p.conditions, lang).join(" · ")}</p>
-                <dl className="hairline-t mt-auto grid grid-cols-2 gap-2 pt-3 text-xs">
-                  <div>
-                    <dt className="ink-faint">{t("Dipakai", "Used")}</dt>
-                    <dd className="mt-0.5 text-sm font-semibold tabular-nums">{p.applications}×</dd>
-                  </div>
-                  <div>
-                    <dt className="ink-faint">{t("Biaya promo", "Promo cost")}</dt>
-                    <dd className="mt-0.5 text-sm font-semibold tabular-nums">{formatRupiah(p.given_away)}</dd>
-                  </div>
-                </dl>
-              </Glass>
-            </li>
-          ))}
-        </ul>
+        <>
+          <div className="chip-row flex items-center gap-1.5 overflow-x-auto py-0.5" role="group" aria-label={t("Filter status promo", "Filter promo status")}>
+            {(
+              [
+                { id: "all", label: t("Semua", "All"), count: allPromos.length },
+                { id: "active", label: t("Aktif", "Active"), count: activePromos.length },
+                { id: "inactive", label: t("Nonaktif", "Inactive"), count: inactivePromos.length },
+              ] as const
+            ).map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => setPromoFilter(chip.id)}
+                aria-pressed={promoFilter === chip.id}
+                className="choice-chip shrink-0 whitespace-nowrap"
+              >
+                {chip.label}
+                <span className="tabular-nums opacity-70">{chip.count}</span>
+              </button>
+            ))}
+          </div>
+          {visiblePromos.length === 0 ? (
+            <Plate>
+              <EmptyState icon={<IconSpark className="h-5 w-5" />} title={t("Tidak ada promo di kategori ini", "No promos in this filter")} />
+            </Plate>
+          ) : (
+            <ul className="grid gap-4 md:grid-cols-2 min-[1500px]:grid-cols-3">
+              {visiblePromos.map((p) => (
+                <li key={p.id} className="min-w-0">
+                  <Glass className={`flex h-full flex-col px-5 py-4 transition-opacity ${p.is_active ? "" : "opacity-70"}`}>
+                    <div className="flex min-w-0 items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <p className={`flex min-w-0 flex-wrap items-center gap-2 text-[15px] font-semibold leading-snug ${p.is_active ? "" : "ink-soft"}`}>
+                          <span className="line-clamp-2 [overflow-wrap:anywhere]">{p.name}</span>
+                          {p.is_active ? (
+                            <span className="pill-good shrink-0 gap-1">
+                              <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden />
+                              {t("aktif", "active")}
+                            </span>
+                          ) : (
+                            <span className="pill-quiet shrink-0">{t("mati", "off")}</span>
+                          )}
+                        </p>
+                        <p className="ink-soft mt-1 text-[13px] leading-snug">
+                          {kindLabel[p.kind]}
+                          {p.kind === "percent_off" ? ` · ${Math.round(Number(p.value) * 10000) / 100}%` : ""}
+                          {p.kind === "amount_off" ? ` · ${formatRupiah(p.value, lang)}` : ""}
+                          {p.item_id ? ` · ${itemName(p.item_id)}` : p.kind !== "bonus_item" ? t(" · seluruh struk", " · whole bill") : ""}
+                          {p.kind === "bonus_item"
+                            ? t(
+                                ` → gratis ${Number(p.bonus_quantity)} ${p.bonus_item_id ? itemName(p.bonus_item_id) : "barang yang sama"}`,
+                                ` → free ${Number(p.bonus_quantity)} ${p.bonus_item_id ? itemName(p.bonus_item_id) : "same item"}`
+                              )
+                            : ""}
+                          {p.max_per_order ? t(` · maks ${p.max_per_order}×/struk`, ` · max ${p.max_per_order}×/bill`) : ""}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 gap-1.5">
+                        <button onClick={() => open(p)} className="chip-btn">{t("Ubah", "Edit")}</button>
+                        <button
+                          onClick={() => toggle(p)}
+                          className={`chip-btn ${p.is_active ? "hover:!text-[color:var(--bad)]" : ""}`}
+                        >
+                          {p.is_active ? t("Matikan", "Turn off") : t("Nyalakan", "Turn on")}
+                        </button>
+                      </div>
+                    </div>
+                    <p className="ink-faint mb-3 mt-2 text-xs">{describeConditions(p.conditions, lang).join(" · ")}</p>
+                    <dl className="hairline-t mt-auto grid grid-cols-2 gap-2 pt-3 text-xs">
+                      <div>
+                        <dt className="ink-faint">{t("Dipakai", "Used")}</dt>
+                        <dd className="mt-0.5 text-sm font-semibold tabular-nums">{formatQty(p.applications, lang)}×</dd>
+                      </div>
+                      <div>
+                        <dt className="ink-faint">{t("Biaya promo", "Promo cost")}</dt>
+                        <dd className="mt-0.5 text-sm font-semibold tabular-nums">{formatRupiah(p.given_away, lang)}</dd>
+                      </div>
+                    </dl>
+                  </Glass>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
       )}
 
       {/* Vouchers (M8-T4) */}
       <section className="space-y-3 pt-4">
         <div className="flex flex-wrap items-end justify-between gap-3">
-          <h2 className="flex items-center gap-2 section-title">
-            {t("Voucher", "Vouchers")}
-            <HelpTip title={t("Voucher", "Vouchers")}>
-              {t(
-                "Kode yang diketik kasir saat bayar. Satu kode bisa sekali pakai atau berkali-kali, punya masa berlaku dan minimal belanja. Dua kasir yang memakai kode sekali-pakai bersamaan: hanya satu yang berhasil.",
-                "Codes cashiers type at checkout. A code can be single-use or multi-use, with an expiry date and minimum spend. If two cashiers enter a single-use code at the same time, only one succeeds."
-              )}
-            </HelpTip>
-          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="flex items-center gap-2 section-title">
+              {t("Voucher", "Vouchers")}
+              <HelpTip title={t("Voucher", "Vouchers")}>
+                {t(
+                  "Kode yang diketik kasir saat bayar. Satu kode bisa sekali pakai atau berkali-kali, punya masa berlaku dan minimal belanja. Dua kasir yang memakai kode sekali-pakai bersamaan: hanya satu yang berhasil.",
+                  "Codes cashiers type at checkout. A code can be single-use or multi-use, with an expiry date and minimum spend. If two cashiers enter a single-use code at the same time, only one succeeds."
+                )}
+              </HelpTip>
+            </h2>
+            {allVouchers.length > 0 && (
+              <span className="pill-quiet tabular-nums">
+                {usableVouchers} {t("aktif", "active")}
+                {spentVouchers > 0 ? ` · ${spentVouchers} ${t("habis", "used")}` : ""}
+              </span>
+            )}
+          </div>
           <div className="flex w-full items-center gap-2 sm:w-auto">
             <div className="relative min-w-0 flex-1 sm:w-48 sm:flex-none">
               <IconSearch className="ink-faint pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2" />
@@ -361,7 +451,14 @@ export default function PromosPage() {
                 onChange={(e) => setVoucherQuery(e.target.value)}
               />
             </div>
-            <button onClick={() => { setVerror(null); setVoucherSheet(true); }} className="btn-quiet shrink-0 px-3.5 py-2 text-sm">
+            <button
+              onClick={() => {
+                setVerror(null);
+                setVsubmitted(false);
+                setVoucherSheet(true);
+              }}
+              className="btn-quiet min-h-[44px] shrink-0 px-3.5 py-2 text-sm xl:min-h-0"
+            >
               <IconPlus className="h-4 w-4" /> {t("Buat voucher", "Create voucher")}
             </button>
           </div>
@@ -393,25 +490,56 @@ export default function PromosPage() {
           <ul className="group-card group-body md:hidden">
             {vouchers.data.map((v) => {
               const spent = v.uses >= v.max_uses;
-              const expired = v.expires_at ? new Date(v.expires_at) <= new Date() : false;
+              const expired = v.expires_at ? new Date(v.expires_at) <= now : false;
               const dead = !v.is_active || spent || expired;
+              const copied = copiedCode === v.code;
               return (
                 <li key={v.id} className="list-row items-start">
                   <div className={`min-w-0 flex-1 ${dead ? "ink-faint" : ""}`}>
-                    <p className="whitespace-nowrap font-mono text-[13px] font-semibold">{v.code}</p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className={`whitespace-nowrap font-mono text-[13px] font-semibold ${spent ? "line-through" : ""}`}>
+                        {v.code}
+                      </span>
+                      {!dead && (
+                        <button
+                          type="button"
+                          onClick={() => copyCode(v.code)}
+                          aria-label={t(`Salin kode ${v.code}`, `Copy code ${v.code}`)}
+                          className="icon-btn -my-2 h-11 w-11 xl:my-0 xl:h-8 xl:w-8"
+                        >
+                          {copied ? <IconCheck className="h-4 w-4 text-[color:var(--good)]" /> : <IconCopy className="h-4 w-4" />}
+                        </button>
+                      )}
+                      {spent && <span className="pill-quiet">{t("habis", "used")}</span>}
+                      {!spent && expired && <span className="pill-warn">{t("kedaluwarsa", "expired")}</span>}
+                      {!spent && !expired && !v.is_active && <span className="pill-quiet">{t("mati", "off")}</span>}
+                    </div>
                     <p className="mt-0.5 text-[13px] tabular-nums">
-                      {v.kind === "percent_off" ? `${Math.round(Number(v.value) * 10000) / 100}%` : formatRupiah(v.value)}
-                      {v.max_discount ? ` (${t("maks", "max")} ${formatRupiah(v.max_discount)})` : ""}
-                      {Number(v.min_spend) > 0 ? ` · min ${formatRupiah(v.min_spend)}` : ""}
+                      {v.kind === "percent_off" ? `${Math.round(Number(v.value) * 10000) / 100}%` : formatRupiah(v.value, lang)}
+                      {v.max_discount ? ` (${t("maks", "max")} ${formatRupiah(v.max_discount, lang)})` : ""}
+                      {Number(v.min_spend) > 0 ? ` · min ${formatRupiah(v.min_spend, lang)}` : ""}
                     </p>
                     <p className="ink-faint mt-0.5 text-xs tabular-nums">
-                      {v.uses} / {v.max_uses} {t("dipakai", "used")}
-                      {v.expires_at ? ` · ${t("s/d", "until")} ${new Date(v.expires_at).toLocaleDateString(locale)}` : ""}
-                      {expired ? t(" · kedaluwarsa", " · expired") : ""}
+                      {formatQty(v.uses, lang)} / {formatQty(v.max_uses, lang)} {t("dipakai", "used")}
+                      {v.expires_at ? ` · ${t("s/d", "until")} ${formatShortDate(v.expires_at, lang)}` : ""}
                       {v.batch_name ? ` · ${v.batch_name}` : ""}
                     </p>
+                    {v.max_uses > 1 && (
+                      <span className="mt-1.5 block h-1 w-24 overflow-hidden rounded-full bg-[color:var(--fill)]" aria-hidden>
+                        <span
+                          className="block h-full rounded-full"
+                          style={{
+                            width: `${Math.min(100, Math.round((v.uses / v.max_uses) * 100))}%`,
+                            background: spent ? "var(--ink-faint)" : "var(--accent-fill)",
+                          }}
+                        />
+                      </span>
+                    )}
                   </div>
-                  <button onClick={() => toggleVoucher(v)} className="chip-btn mt-0.5 shrink-0">
+                  <button
+                    onClick={() => toggleVoucher(v)}
+                    className={`chip-btn mt-0.5 shrink-0 ${v.is_active ? "hover:!text-[color:var(--bad)]" : ""}`}
+                  >
                     {v.is_active ? t("Matikan", "Turn off") : t("Nyalakan", "Turn on")}
                   </button>
                 </li>
@@ -419,37 +547,72 @@ export default function PromosPage() {
             })}
           </ul>
           <Glass className="hidden overflow-x-auto md:block">
-            <table className="w-full min-w-[640px] text-sm">
+            <table className="w-full min-w-[660px] text-sm">
               <thead className="table-head text-left">
                 <tr>
-                  <th className="px-5 pb-2 pt-3 font-medium">{t("Kode", "Code")}</th>
-                  <th className="px-4 pb-2 pt-3 font-medium">{t("Potongan", "Discount")}</th>
-                  <th className="px-4 pb-2 pt-3 text-right font-medium">{t("Dipakai", "Used")}</th>
-                  <th className="px-4 pb-2 pt-3 font-medium">{t("Berlaku sampai", "Expires")}</th>
-                  <th className="px-4 pb-2 pt-3 font-medium">{t("Batch", "Batch")}</th>
-                  <th className="px-5 pb-2 pt-3" />
+                  <th className="px-5 pb-2 pt-3.5 font-medium">{t("Kode", "Code")}</th>
+                  <th className="px-4 pb-2 pt-3.5 font-medium">{t("Potongan", "Discount")}</th>
+                  <th className="px-4 pb-2 pt-3.5 text-right font-medium">{t("Dipakai", "Used")}</th>
+                  <th className="px-4 pb-2 pt-3.5 font-medium">{t("Berlaku sampai", "Expires")}</th>
+                  <th className="px-4 pb-2 pt-3.5 font-medium">{t("Batch", "Batch")}</th>
+                  <th className="px-5 pb-2 pt-3.5" />
                 </tr>
               </thead>
               <tbody>
                 {vouchers.data.map((v) => {
                   const spent = v.uses >= v.max_uses;
-                  const expired = v.expires_at ? new Date(v.expires_at) <= new Date() : false;
+                  const expired = v.expires_at ? new Date(v.expires_at) <= now : false;
+                  const dead = !v.is_active || spent || expired;
+                  const copied = copiedCode === v.code;
                   return (
-                    <tr key={v.id} className={`hairline-t ${!v.is_active || spent || expired ? "ink-faint" : ""}`}>
-                      <td className="whitespace-nowrap px-5 py-3 font-mono text-[13px] font-medium">{v.code}</td>
-                      <td className="px-4 py-3 tabular-nums">
-                        {v.kind === "percent_off" ? `${Math.round(Number(v.value) * 10000) / 100}%` : formatRupiah(v.value)}
-                        {v.max_discount ? ` (${t("maks", "max")} ${formatRupiah(v.max_discount)})` : ""}
-                        {Number(v.min_spend) > 0 ? ` · min ${formatRupiah(v.min_spend)}` : ""}
+                    <tr key={v.id} className={`hairline-t transition-colors hover:bg-[color:var(--row-hover)] ${dead ? "ink-faint" : ""}`}>
+                      <td className="whitespace-nowrap px-5 py-3">
+                        <div className="flex items-center gap-2">
+                          <span className={`font-mono text-[13px] font-semibold ${spent ? "line-through" : ""}`}>{v.code}</span>
+                          {!dead && (
+                            <button
+                              type="button"
+                              onClick={() => copyCode(v.code)}
+                              title={copied ? t("Tersalin", "Copied") : t("Salin kode", "Copy code")}
+                              aria-label={t(`Salin kode ${v.code}`, `Copy code ${v.code}`)}
+                              className="icon-btn -my-1.5 h-11 w-11 xl:my-0 xl:h-8 xl:w-8"
+                            >
+                              {copied ? <IconCheck className="h-4 w-4 text-[color:var(--good)]" /> : <IconCopy className="h-4 w-4" />}
+                            </button>
+                          )}
+                          {spent && <span className="pill-quiet">{t("habis", "used")}</span>}
+                          {!spent && expired && <span className="pill-warn">{t("kedaluwarsa", "expired")}</span>}
+                          {!spent && !expired && !v.is_active && <span className="pill-quiet">{t("mati", "off")}</span>}
+                        </div>
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">{v.uses} / {v.max_uses}</td>
                       <td className="px-4 py-3 tabular-nums">
-                        {v.expires_at ? new Date(v.expires_at).toLocaleDateString(locale) : "—"}
-                        {expired ? t(" · kedaluwarsa", " · expired") : ""}
+                        {v.kind === "percent_off" ? `${Math.round(Number(v.value) * 10000) / 100}%` : formatRupiah(v.value, lang)}
+                        {v.max_discount ? ` (${t("maks", "max")} ${formatRupiah(v.max_discount, lang)})` : ""}
+                        {Number(v.min_spend) > 0 ? ` · min ${formatRupiah(v.min_spend, lang)}` : ""}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">
+                        <span>{formatQty(v.uses, lang)} / {formatQty(v.max_uses, lang)}</span>
+                        {v.max_uses > 1 && (
+                          <span className="ml-auto mt-1 block h-1 w-14 overflow-hidden rounded-full bg-[color:var(--fill)]" aria-hidden>
+                            <span
+                              className="block h-full rounded-full"
+                              style={{
+                                width: `${Math.min(100, Math.round((v.uses / v.max_uses) * 100))}%`,
+                                background: spent ? "var(--ink-faint)" : "var(--accent-fill)",
+                              }}
+                            />
+                          </span>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 tabular-nums">
+                        {v.expires_at ? formatShortDate(v.expires_at, lang) : "—"}
                       </td>
                       <td className="px-4 py-3">{v.batch_name ?? "—"}</td>
                       <td className="px-5 py-3 text-right">
-                        <button onClick={() => toggleVoucher(v)} className="chip-btn">
+                        <button
+                          onClick={() => toggleVoucher(v)}
+                          className={`chip-btn ${dead ? "opacity-65" : ""} ${v.is_active ? "hover:!text-[color:var(--bad)]" : ""}`}
+                        >
                           {v.is_active ? t("Matikan", "Turn off") : t("Nyalakan", "Turn on")}
                         </button>
                       </td>
@@ -463,7 +626,33 @@ export default function PromosPage() {
         )}
       </section>
 
-      <Sheet open={voucherSheet} title={t("Buat voucher", "Create voucher")} onClose={() => !vbusy && setVoucherSheet(false)}>
+      <Sheet
+        open={voucherSheet}
+        title={t("Buat voucher", "Create voucher")}
+        onClose={() => !vbusy && setVoucherSheet(false)}
+        footer={
+          voucherSheet ? (
+            <div>
+              <button
+                onClick={saveVoucher}
+                disabled={vbusy}
+                data-incomplete={voucherMissing ? "true" : undefined}
+                className="btn-accent w-full py-3.5"
+              >
+                {vbusy
+                  ? t("Membuat…", "Creating…")
+                  : vdraft.mode === "batch"
+                    ? t(`Buat ${vdraft.count || 1} kode`, `Create ${vdraft.count || 1} codes`)
+                    : t("Buat kode", "Create code")}
+              </button>
+              <FormHint
+                missing={voucherMissing}
+                className={vsubmitted && voucherMissing ? "!text-[color:var(--bad)] font-medium" : ""}
+              />
+            </div>
+          ) : undefined
+        }
+      >
         {voucherSheet && (
           <div className="space-y-3">
             <div className="segmented flex w-full" role="group" aria-label={t("Jumlah kode", "Code count")}>
@@ -481,7 +670,8 @@ export default function PromosPage() {
                 <input
                   className="field font-mono"
                   placeholder={t("HEMAT5", "SAVE5")}
-                  aria-required="true"
+                  aria-invalid={vsubmitted && vdraft.code.trim().length < 3 ? true : undefined}
+                  required
                   value={vdraft.code}
                   onChange={(e) => setVdraft({ ...vdraft, code: e.target.value.toUpperCase() })}
                   autoFocus
@@ -523,20 +713,33 @@ export default function PromosPage() {
                   {vdraft.kind === "percent_off" ? t("Diskon (%)", "Discount (%)") : t("Potongan (Rp)", "Amount off (Rp)")}
                 </span>
                 {vdraft.kind === "percent_off" ? (
-                  <input className="field tabular-nums" inputMode="decimal" value={vdraft.value} onChange={(e) => setVdraft({ ...vdraft, value: e.target.value.replace(/[^0-9.]/g, "") })} />
+                  <input
+                    className="field tabular-nums"
+                    placeholder="15"
+                    inputMode="decimal"
+                    aria-invalid={vsubmitted && (!(vNum > 0) || vNum > 100) ? true : undefined}
+                    value={vdraft.value}
+                    onChange={(e) => setVdraft({ ...vdraft, value: e.target.value.replace(/[^0-9.]/g, "") })}
+                  />
                 ) : (
-                  <MoneyInput className="field" value={vdraft.value} onValue={(v) => setVdraft({ ...vdraft, value: v })} />
+                  <MoneyInput
+                    className="field"
+                    placeholder={isEn ? "5,000" : "5.000"}
+                    aria-invalid={vsubmitted && !(vNum > 0) ? true : undefined}
+                    value={vdraft.value}
+                    onValue={(v) => setVdraft({ ...vdraft, value: v })}
+                  />
                 )}
               </label>
               {vdraft.kind === "percent_off" && (
                 <label className="block">
                   <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Maksimal potongan (Rp)", "Max discount (Rp)")}</span>
-                  <MoneyInput className="field" value={vdraft.max_discount} onValue={(v) => setVdraft({ ...vdraft, max_discount: v })} />
+                  <MoneyInput className="field" placeholder={isEn ? "15,000" : "15.000"} value={vdraft.max_discount} onValue={(v) => setVdraft({ ...vdraft, max_discount: v })} />
                 </label>
               )}
               <label className="block">
                 <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Minimal belanja (Rp)", "Minimum spend (Rp)")}</span>
-                <MoneyInput className="field" value={vdraft.min_spend} onValue={(v) => setVdraft({ ...vdraft, min_spend: v })} />
+                <MoneyInput className="field" placeholder="0" value={vdraft.min_spend} onValue={(v) => setVdraft({ ...vdraft, min_spend: v })} />
               </label>
               <label className="block">
                 <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Berlaku sampai", "Expires on")}</span>
@@ -555,30 +758,6 @@ export default function PromosPage() {
               </label>
             </div>
             {verror && <p className="notice notice-bad">{verror}</p>}
-            {(() => {
-              const v = Number(vdraft.value);
-              const voucherMissing = !(v > 0)
-                ? vdraft.kind === "percent_off"
-                  ? t("Isi persen potongan (1–100)", "Enter discount percent (1–100)")
-                  : t("Isi potongan rupiah", "Enter discount amount")
-                : vdraft.kind === "percent_off" && v > 100
-                  ? t("Persen potongan paling banyak 100", "Discount percent cannot exceed 100")
-                  : vdraft.mode === "single" && vdraft.code.trim().length < 3
-                    ? t("Isi kode, minimal 3 karakter", "Enter a code of at least 3 characters")
-                    : null;
-              return (
-                <div>
-                  <button onClick={saveVoucher} disabled={vbusy || !!voucherMissing} className="btn-accent w-full py-3.5">
-                    {vbusy
-                      ? t("Membuat…", "Creating…")
-                      : vdraft.mode === "batch"
-                        ? t(`Buat ${vdraft.count || 1} kode`, `Create ${vdraft.count || 1} codes`)
-                        : t("Buat kode", "Create code")}
-                  </button>
-                  <FormHint missing={voucherMissing} />
-                </div>
-              );
-            })()}
           </div>
         )}
       </Sheet>
@@ -587,12 +766,37 @@ export default function PromosPage() {
         open={editing !== null}
         title={editing === "new" ? t("Promo baru", "New promo") : t("Ubah promo", "Edit promo")}
         onClose={() => !busy && setEditing(null)}
+        footer={
+          editing ? (
+            <div>
+              <button
+                onClick={save}
+                disabled={busy}
+                data-incomplete={promoMissing ? "true" : undefined}
+                className="btn-accent w-full py-3.5"
+              >
+                {busy ? t("Menyimpan…", "Saving…") : t("Simpan", "Save")}
+              </button>
+              <FormHint
+                missing={promoMissing}
+                className={psubmitted && promoMissing ? "!text-[color:var(--bad)] font-medium" : ""}
+              />
+            </div>
+          ) : undefined
+        }
       >
         {editing && (
           <div className="space-y-3">
             <label className="block">
               <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nama", "Name")}</span>
-              <input className="field" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} autoFocus />
+              <input
+                className="field"
+                placeholder={t("cth. Happy Hour Sore", "e.g. Afternoon Happy Hour")}
+                aria-invalid={psubmitted && !draft.name.trim() ? true : undefined}
+                value={draft.name}
+                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                autoFocus
+              />
             </label>
             {editing === "new" && (
               <label className="block">
@@ -617,9 +821,22 @@ export default function PromosPage() {
                   {draft.kind === "percent_off" ? t("Diskon (%)", "Discount (%)") : t("Potongan (Rp)", "Amount off (Rp)")}
                 </span>
                 {draft.kind === "percent_off" ? (
-                  <input className="field tabular-nums" inputMode="decimal" value={draft.value} onChange={(e) => setDraft({ ...draft, value: e.target.value.replace(/[^0-9.]/g, "") })} />
+                  <input
+                    className="field tabular-nums"
+                    placeholder="15"
+                    inputMode="decimal"
+                    aria-invalid={psubmitted && (!(pNum > 0) || pNum > 100) ? true : undefined}
+                    value={draft.value}
+                    onChange={(e) => setDraft({ ...draft, value: e.target.value.replace(/[^0-9.]/g, "") })}
+                  />
                 ) : (
-                  <MoneyInput className="field" value={draft.value} onValue={(v) => setDraft({ ...draft, value: v })} />
+                  <MoneyInput
+                    className="field"
+                    placeholder={isEn ? "10,000" : "10.000"}
+                    aria-invalid={psubmitted && !(pNum > 0) ? true : undefined}
+                    value={draft.value}
+                    onValue={(v) => setDraft({ ...draft, value: v })}
+                  />
                 )}
               </label>
             )}
@@ -630,6 +847,7 @@ export default function PromosPage() {
                 </span>
                 <Select
                   variant="field"
+                  className={psubmitted && draft.kind === "bonus_item" && !draft.item_id ? "!border-[color:var(--bad)]" : ""}
                   placeholder={draft.kind === "bonus_item" ? t("— pilih barang —", "— select item —") : t("Seluruh struk", "Whole bill")}
                   ariaLabel={draft.kind === "bonus_item" ? t("Barang yang dibeli", "Item purchased") : t("Berlaku untuk", "Applies to")}
                   options={(items.data ?? []).map((i) => ({ value: i.id, label: i.name }))}
@@ -673,7 +891,7 @@ export default function PromosPage() {
               <span className="ink-soft mb-1.5 block text-[13px] font-medium">
                 {t("Maksimal per struk (kosong = tanpa batas)", "Max per bill (blank = unlimited)")}
               </span>
-              <input className="field" inputMode="numeric" value={draft.max_per_order} onChange={(e) => setDraft({ ...draft, max_per_order: e.target.value.replace(/[^0-9]/g, "") })} />
+              <input className="field" placeholder={t("cth. 2", "e.g. 2")} inputMode="numeric" value={draft.max_per_order} onChange={(e) => setDraft({ ...draft, max_per_order: e.target.value.replace(/[^0-9]/g, "") })} />
             </label>
 
             <div className="hairline-t !mt-5 pt-4">
@@ -733,31 +951,9 @@ export default function PromosPage() {
             </div>
             <label className="block">
               <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Minimal belanja (Rp)", "Minimum spend (Rp)")}</span>
-              <MoneyInput className="field" value={draft.min_spend} onValue={(v) => setDraft({ ...draft, min_spend: v })} />
+              <MoneyInput className="field" placeholder="0" value={draft.min_spend} onValue={(v) => setDraft({ ...draft, min_spend: v })} />
             </label>
             {error && <p className="notice notice-bad">{error}</p>}
-            {(() => {
-              const v = Number(draft.value);
-              const promoMissing = !draft.name.trim()
-                ? t("Isi nama promo", "Enter a promo name")
-                : draft.kind !== "bonus_item" && !(v > 0)
-                  ? draft.kind === "percent_off"
-                    ? t("Isi persen diskon (1–100)", "Enter discount percent (1–100)")
-                    : t("Isi potongan rupiah", "Enter discount amount")
-                  : draft.kind === "percent_off" && v > 100
-                    ? t("Persen diskon paling banyak 100", "Discount percent cannot exceed 100")
-                    : draft.kind === "bonus_item" && !draft.item_id
-                      ? t("Pilih barang yang dibeli", "Select the item purchased")
-                      : null;
-              return (
-                <div>
-                  <button onClick={save} disabled={busy || !!promoMissing} className="btn-accent w-full py-3.5">
-                    {busy ? t("Menyimpan…", "Saving…") : t("Simpan", "Save")}
-                  </button>
-                  <FormHint missing={promoMissing} />
-                </div>
-              );
-            })()}
           </div>
         )}
       </Sheet>

@@ -149,9 +149,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
           <div className="shell-divider mx-3 mb-3 h-px" aria-hidden />
 
-          <div className="shell-scroll -mx-1 min-h-0 flex-1 overflow-y-auto px-1">
+          <div className="flex min-h-0 flex-1 flex-col">
             <nav
-              className="has-slide flex flex-col gap-1 max-xl:items-center"
+              className={`has-slide flex flex-col gap-1 max-xl:items-center ${
+                pathname.startsWith("/settings") ? "shrink-0" : "shell-scroll -mx-1 min-h-0 flex-1 overflow-y-auto px-1"
+              }`}
               data-tour="nav"
               aria-label={t("Menu utama", "Main menu")}
             >
@@ -270,23 +272,39 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           {SECONDARY_MOBILE.map(({ href, label, labelEn, Icon }) => {
             const active = pathname.startsWith(href);
             const count = href === "/alerts" ? openAlerts : 0;
+            const hint =
+              href === "/customers"
+                ? t("Poin & riwayat kunjungan", "Loyalty points & visit history")
+                : href === "/promos"
+                  ? t("Diskon otomatis & kode voucher", "Auto promos & voucher codes")
+                  : href === "/alerts"
+                    ? openAlerts > 0
+                      ? t(
+                          `${openAlerts} peringatan perlu ditindak`,
+                          `${openAlerts} ${openAlerts === 1 ? "alert needs" : "alerts need"} attention`
+                        )
+                      : t("Semua aman, tidak ada yang baru", "All clear, no open alerts")
+                    : t("Pajak, staf, kasir & menu QR", "Tax, staff, POS & QR menu");
             return (
               <li key={href}>
                 <Link
                   href={href}
                   aria-current={active ? "page" : undefined}
-                  className="list-row list-row-action"
-                  style={{ ["--row-inset" as string]: "3.5rem" }}
+                  className="list-row list-row-action min-h-[60px]"
+                  style={{ ["--row-inset" as string]: "3.75rem" }}
                 >
                   <span
-                    className={`flex h-9 w-9 items-center justify-center rounded-full ${
+                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
                       active ? "bg-[color:var(--accent-fill)] text-[color:var(--on-accent)]" : "surface-inset ink-soft"
                     }`}
                   >
-                    <Icon className="h-[18px] w-[18px]" />
+                    <Icon className="h-[19px] w-[19px]" />
                   </span>
-                  <span className={`flex-1 text-[15px] ${active ? "font-semibold" : "font-medium"}`}>
-                    {isEn ? labelEn : label}
+                  <span className="min-w-0 flex-1">
+                    <span className={`block text-[15px] leading-snug ${active ? "font-semibold" : "font-medium"}`}>
+                      {isEn ? labelEn : label}
+                    </span>
+                    <span className="ink-faint block truncate text-xs">{hint}</span>
                   </span>
                   {count > 0 && <span className="glow-pill">{count > 99 ? "99+" : count}</span>}
                   <IconChevronRight className="row-chevron h-4 w-4" aria-hidden />
@@ -298,7 +316,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
         <div className="surface-inset mt-4 flex items-center gap-3 rounded-3xl py-2.5 pl-3 pr-2" style={{ boxShadow: "inset 0 0 0 1px var(--hairline)" }}>
           <span
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-[color:var(--on-accent)]"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-[color:var(--on-accent)]"
             style={{ background: "var(--accent-fill)" }}
           >
             {owner ? initials(owner.name) : "…"}
@@ -307,14 +325,17 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             <span className="block truncate text-[15px] font-semibold leading-tight">
               {owner?.name ?? t("Pemilik", "Owner")}
             </span>
-            <span className="ink-faint block text-xs">{t("Pemilik", "Owner")}</span>
+            <span className="ink-faint block truncate text-xs">
+              {t("Pemilik", "Owner")}
+              {bizName ? ` · ${bizName}` : ""}
+            </span>
           </span>
-          <ThemeToggle />
+          <ThemeToggle className="h-11 w-11" />
           <button
             onClick={logout}
             aria-label={t("Keluar", "Sign out")}
             title={t("Keluar", "Sign out")}
-            className="icon-btn hover:text-[color:var(--bad)]"
+            className="icon-btn h-11 w-11 hover:text-[color:var(--bad)]"
           >
             <IconLogout className="h-[18px] w-[18px]" />
           </button>

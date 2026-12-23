@@ -1,17 +1,27 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { DateRangePicker } from "@/components/DateRangePicker";
+import { Select } from "@/components/Select";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
-import { formatRupiah } from "@/lib/format";
+import { formatCompactRupiah, formatQty, formatRupiah, initials } from "@/lib/format";
 import { dayLabel } from "@/lib/dates";
-import { useLang } from "@/lib/i18n";
+import { useLang, type Lang } from "@/lib/i18n";
+import { todayIso } from "@/lib/photo";
 import type { Business, CustomerRow, Page, PointsMovementRow } from "@/lib/types";
 import { EmptyState, ErrorState, Glass, Sheet, Skeleton } from "@/components/ui";
 import { HelpTip } from "@/components/HelpTip";
 import { FormHint } from "@/components/FormHint";
 import { IconChevronLeft, IconChevronRight, IconPlus, IconSearch, IconUsers } from "@/components/icons";
-import { initials } from "@/lib/format";
+
+function prettyBirthday(isoDate: string, lang: Lang): string {
+  const [, m, d] = isoDate.split("-").map(Number);
+  if (!m || !d) return isoDate;
+  return new Date(2000, m - 1, d).toLocaleDateString(lang === "en" ? "en-GB" : "id-ID", {
+    day: "numeric",
+    month: "short",
+  });
+}
 
 type Draft = { name: string; phone: string; address: string; birthday: string; notes: string };
 const EMPTY: Draft = { name: "", phone: "", address: "", birthday: "", notes: "" };
@@ -28,6 +38,7 @@ export default function CustomersPage() {
   const [q, setQ] = useState("");
   const [page, setPage] = useState(1);
   const [showInactive, setShowInactive] = useState(false);
+  const [sortBy, setSortBy] = useState<"name" | "spent" | "points" | "visits" | "recent">("name");
   const customers = useOwnerData<Page<CustomerRow>>(
     `/api/customers?q=${encodeURIComponent(q)}&page=${page}&page_size=30&include_inactive=${showInactive}`
   );
@@ -38,8 +49,10 @@ export default function CustomersPage() {
 
   const [editing, setEditing] = useState<CustomerRow | "new" | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY);
+  const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
   // Points (M8-T2): history of the customer being edited, and a manual adjustment.
   const editingId = editing && editing !== "new" ? editing.id : null;
   const history = useOwnerData<PointsMovementRow[]>(editingId ? `/api/customers/${editingId}/points?limit=20` : null);
@@ -68,7 +81,9 @@ export default function CustomersPage() {
 
   function open(c: CustomerRow | "new") {
     setEditing(c);
+    setSubmitted(false);
     setError(null);
+    setAdjust({ delta: "", notes: "" });
     setDraft(
       c === "new"
         ? EMPTY
@@ -78,7 +93,8 @@ export default function CustomersPage() {
 
   async function save() {
     if (!draft.name.trim()) {
-      setError(t("Nama tidak boleh kosong.", "Name cannot be empty."));
+      setSubmitted(true);
+      nameRef.current?.focus();
       return;
     }
     setBusy(true);
@@ -93,6 +109,7 @@ export default function CustomersPage() {
     try {
       if (editing === "new") await mutate("/api/customers", body);
       else if (editing) await mutate(`/api/customers/${editing.id}`, body, "PATCH");
+      setSubmitted(false);
       setEditing(null);
       customers.reload();
     } catch (e: unknown) {
@@ -112,6 +129,23 @@ export default function CustomersPage() {
   }
 
   const totalPages = customers.data ? Math.max(1, Math.ceil(customers.data.total / customers.data.page_size)) : 1;
+  const sortedRows = useMemo(() => {
+    const rows = [...(customers.data?.rows ?? [])];
+    if (sortBy === "spent") return rows.sort((a, b) => Number(b.total_spent) - Number(a.total_spent));
+    if (sortBy === "points") return rows.sort((a, b) => b.points_balance - a.points_balance);
+    if (sortBy === "visits") return rows.sort((a, b) => b.visits - a.visits);
+    if (sortBy === "recent") {
+      return rows.sort((a, b) => (b.last_visit ? Date.parse(b.last_visit) : 0) - (a.last_visit ? Date.parse(a.last_visit) : 0));
+    }
+    return rows.sort((a, b) => a.name.localeCompare(b.name, isEn ? "en" : "id"));
+  }, [customers.data?.rows, sortBy, isEn]);
+  const fullListLoaded = Boolean(customers.data && !q && customers.data.rows.length === customers.data.total && customers.data.total > 0);
+  const totalSpentAll = fullListLoaded
+    ? (customers.data?.rows ?? []).reduce((s, c) => s + Number(c.total_spent), 0)
+    : 0;
+  const liveEditing = editing && editing !== "new"
+    ? (customers.data?.rows ?? []).find((c) => c.id === editing.id) ?? editing
+    : editing;
   const pointReasonLabel: Record<PointsMovementRow["reason"], string> = isEn
     ? { earn: "earned", redeem: "redeemed", adjust: "adjustment", reversal: "reversed", expire: "expired" }
     : { earn: "dapat", redeem: "dipakai", adjust: "penyesuaian", reversal: "dibatalkan", expire: "kedaluwarsa" };
@@ -130,8 +164,15 @@ export default function CustomersPage() {
             </HelpTip>
           </h1>
           {customers.data && (
-            <p className="ink-soft mt-1 text-sm">
-              {customers.data.total} {isEn ? (customers.data.total === 1 ? "customer" : "customers") : "pelanggan"}
+            <p className="ink-soft mt-1 text-sm tabular-nums">
+              {formatQty(customers.data.total, lang)} {isEn ? (customers.data.total === 1 ? "customer" : "customers") : "pelanggan"}
+              {fullListLoaded && totalSpentAll > 0 && (
+                <>
+                  {" · "}
+                  {t("total belanja", "total spent")}{" "}
+                  <span className="font-medium text-[color:var(--ink)]">{formatRupiah(totalSpentAll, lang)}</span>
+                </>
+              )}
             </p>
           )}
         </div>
@@ -140,22 +181,36 @@ export default function CustomersPage() {
         </button>
       </header>
 
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
         <div className="relative w-full sm:max-w-xs">
           <IconSearch className="ink-faint pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2" />
           <input
-          className="control-field cursor-text pl-10"
-          type="search"
-          aria-label={t("Cari pelanggan", "Search customers")}
-          placeholder={t("Cari nama atau nomor HP", "Search name or phone")}
-          value={q}
-          onChange={(e) => {
-            setQ(e.target.value);
-            setPage(1);
-          }}
-        />
+            className="control-field cursor-text pl-10"
+            type="search"
+            aria-label={t("Cari pelanggan", "Search customers")}
+            placeholder={t("Cari nama atau nomor HP", "Search name or phone")}
+            value={q}
+            onChange={(e) => {
+              setQ(e.target.value);
+              setPage(1);
+            }}
+          />
         </div>
-        <label className="ink-soft flex cursor-pointer items-center gap-2 text-sm">
+        <Select
+          allowEmpty={false}
+          ariaLabel={t("Urutkan pelanggan", "Sort customers")}
+          value={sortBy}
+          onChange={(v) => setSortBy(v as typeof sortBy)}
+          className="w-44"
+          options={[
+            { value: "name", label: t("Nama A–Z", "Name A–Z") },
+            { value: "spent", label: t("Belanja tertinggi", "Highest spend") },
+            { value: "visits", label: t("Paling sering", "Most visits") },
+            { value: "points", label: t("Poin terbanyak", "Most points") },
+            { value: "recent", label: t("Terakhir datang", "Most recent") },
+          ]}
+        />
+        <label className="ink-soft flex min-h-[44px] cursor-pointer items-center gap-2 text-sm xl:min-h-0">
           <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
           {t("Tampilkan yang nonaktif", "Show inactive")}
         </label>
@@ -183,10 +238,10 @@ export default function CustomersPage() {
         </Glass>
       ) : (
         <>
-          <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-3 min-[1640px]:grid-cols-4">
-            {customers.data.rows.map((c) => (
+          <ul className="grid gap-3.5 md:grid-cols-2 xl:grid-cols-3 min-[1640px]:grid-cols-4">
+            {sortedRows.map((c) => (
               <li key={c.id}>
-                <Glass className="flex h-full flex-col px-5 py-4">
+                <Glass className={`flex h-full flex-col px-5 py-3.5 ${c.is_active ? "" : "opacity-70"}`}>
                   <div className="flex items-start gap-3">
                     <span
                       className="surface-inset ink-soft flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[13px] font-semibold"
@@ -196,8 +251,8 @@ export default function CustomersPage() {
                     </span>
                     <div className="min-w-0 flex-1">
                       <p className={`flex items-center gap-2 truncate text-[15px] font-semibold ${c.is_active ? "" : "ink-soft"}`}>
-                        {c.name}
-                        {!c.is_active && <span className="pill-quiet">{t("nonaktif", "inactive")}</span>}
+                        <span className="truncate">{c.name}</span>
+                        {!c.is_active && <span className="pill-quiet shrink-0">{t("nonaktif", "inactive")}</span>}
                       </p>
                       <p className="ink-soft text-xs tabular-nums">{prettyPhone(c.phone)}</p>
                     </div>
@@ -205,20 +260,27 @@ export default function CustomersPage() {
                       {t("Ubah", "Edit")}
                     </button>
                   </div>
-                  <dl className="hairline-t mt-4 grid grid-cols-2 gap-x-4 gap-y-2.5 pt-3 text-xs">
+                  <dl className="hairline-t mt-2.5 grid grid-cols-2 gap-x-4 gap-y-2 pt-2.5 text-xs">
+                    <div>
+                      <dt className="ink-faint">{t("Belanja", "Total spent")}</dt>
+                      <dd className="mt-0.5 text-sm font-semibold tabular-nums">
+                        {formatRupiah(c.total_spent, lang)}
+                        {c.visits > 0 && Number(c.total_spent) > 0 && (
+                          <span className="ink-faint ml-1 text-[11px] font-normal">
+                            · ~{formatCompactRupiah(Math.round(Number(c.total_spent) / c.visits), lang)}/{t("dtg", "visit")}
+                          </span>
+                        )}
+                      </dd>
+                    </div>
                     <div>
                       <dt className="ink-faint">{t("Poin", "Points")}</dt>
                       <dd className="mt-0.5 text-sm font-semibold tabular-nums" style={c.points_balance < 0 ? { color: "var(--bad)" } : undefined}>
-                        {c.points_balance}
+                        {formatQty(c.points_balance, lang)}
                       </dd>
                     </div>
                     <div>
                       <dt className="ink-faint">{t("Kunjungan", "Visits")}</dt>
-                      <dd className="mt-0.5 text-sm font-semibold tabular-nums">{c.visits}×</dd>
-                    </div>
-                    <div>
-                      <dt className="ink-faint">{t("Belanja", "Total spent")}</dt>
-                      <dd className="mt-0.5 text-sm font-semibold tabular-nums">{formatRupiah(c.total_spent)}</dd>
+                      <dd className="mt-0.5 text-sm font-semibold tabular-nums">{formatQty(c.visits, lang)}×</dd>
                     </div>
                     <div>
                       <dt className="ink-faint">{t("Terakhir", "Last visit")}</dt>
@@ -226,13 +288,13 @@ export default function CustomersPage() {
                     </div>
                   </dl>
                   {(c.address || c.birthday || c.notes) && (
-                    <p className="ink-faint mt-2 line-clamp-2 text-xs">
+                    <p className="hairline-t ink-faint mt-2.5 line-clamp-2 pt-2 text-xs leading-snug">
                       {[
                         c.address,
                         c.birthday
                           ? t(
-                              `ulang tahun ${c.birthday.slice(5).split("-").reverse().join("/")}`,
-                              `birthday ${c.birthday.slice(5).split("-").reverse().join("/")}`
+                              `ulang tahun ${prettyBirthday(c.birthday, lang)}`,
+                              `birthday ${prettyBirthday(c.birthday, lang)}`
                             )
                           : null,
                         c.notes,
@@ -265,12 +327,63 @@ export default function CustomersPage() {
         open={editing !== null}
         title={editing === "new" ? t("Pelanggan baru", "New customer") : t("Ubah pelanggan", "Edit customer")}
         onClose={() => !busy && setEditing(null)}
+        footer={
+          editing ? (
+            <div>
+              <div className="flex flex-col-reverse gap-2 sm:flex-row">
+                <button
+                  onClick={save}
+                  disabled={busy}
+                  data-incomplete={(!draft.name.trim() ? "true" : undefined)}
+                  className="btn-accent flex-1 py-3"
+                >
+                  {busy ? t("Menyimpan…", "Saving…") : t("Simpan", "Save")}
+                </button>
+                {editing !== "new" && (
+                  <button
+                    onClick={() => toggleActive(editing)}
+                    className={`btn-quiet px-4 py-3 ${editing.is_active ? "hover:!text-[color:var(--bad)]" : ""}`}
+                  >
+                    {editing.is_active ? t("Nonaktifkan", "Deactivate") : t("Aktifkan lagi", "Reactivate")}
+                  </button>
+                )}
+              </div>
+              <FormHint
+                missing={!draft.name.trim() ? t("Isi nama pelanggan", "Enter customer name") : null}
+                className={submitted && !draft.name.trim() ? "!text-[color:var(--bad)] font-medium" : ""}
+              />
+            </div>
+          ) : undefined
+        }
       >
         {editing && (
           <div className="space-y-3">
+            {liveEditing && liveEditing !== "new" && (
+              <dl className="surface-inset grid grid-cols-3 gap-2 rounded-2xl px-3.5 py-2.5 text-center">
+                <div>
+                  <dt className="ink-faint text-[11px] font-medium">{t("Belanja", "Spent")}</dt>
+                  <dd className="mt-0.5 text-sm font-semibold tabular-nums">{formatCompactRupiah(Number(liveEditing.total_spent), lang)}</dd>
+                </div>
+                <div className="border-x border-[color:var(--hairline)] px-1">
+                  <dt className="ink-faint text-[11px] font-medium">{t("Kunjungan", "Visits")}</dt>
+                  <dd className="mt-0.5 text-sm font-semibold tabular-nums">{formatQty(liveEditing.visits, lang)}×</dd>
+                </div>
+                <div>
+                  <dt className="ink-faint text-[11px] font-medium">{t("Poin", "Points")}</dt>
+                  <dd className="mt-0.5 text-sm font-semibold tabular-nums">{formatQty(liveEditing.points_balance, lang)}</dd>
+                </div>
+              </dl>
+            )}
             <label className="block">
               <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nama", "Name")}</span>
-              <input className="field" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} autoFocus />
+              <input
+                ref={nameRef}
+                className="field"
+                value={draft.name}
+                aria-invalid={submitted && !draft.name.trim() ? true : undefined}
+                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                autoFocus
+              />
             </label>
             <label className="block">
               <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nomor HP (WhatsApp)", "Phone number (WhatsApp)")}</span>
@@ -284,7 +397,12 @@ export default function CustomersPage() {
             </label>
             <label className="block">
               <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Alamat", "Address")}</span>
-              <input className="field" value={draft.address} onChange={(e) => setDraft({ ...draft, address: e.target.value })} />
+              <input
+                className="field"
+                placeholder={t("cth. Jl. Ahmad Yani No. 5", "e.g. 5 Merdeka Street")}
+                value={draft.address}
+                onChange={(e) => setDraft({ ...draft, address: e.target.value })}
+              />
             </label>
             <label className="block">
               <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Tanggal lahir", "Birthday")}</span>
@@ -294,39 +412,61 @@ export default function CustomersPage() {
                 placeholder={t("Belum diisi", "Not set")}
                 since={draft.birthday}
                 until={draft.birthday}
+                max={todayIso()}
                 onChange={(day) => setDraft({ ...draft, birthday: day })}
               />
             </label>
             <label className="block">
               <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Catatan", "Notes")}</span>
-              <input className="field" value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} />
+              <input
+                className="field"
+                placeholder={t("cth. suka kopi susu, gula sedikit", "e.g. prefers less sugar")}
+                value={draft.notes}
+                onChange={(e) => setDraft({ ...draft, notes: e.target.value })}
+              />
             </label>
             {editingId && (
               <div className="hairline-t pt-3">
-                <p className="text-sm font-semibold">
-                  {t("Poin", "Points")}: <span className="tabular-nums">{editing !== "new" ? editing.points_balance : 0}</span>
-                </p>
-                <div className="mt-2 grid grid-cols-[6rem_1fr_auto] gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-semibold">
+                    {t("Sesuaikan poin", "Adjust points")}
+                  </p>
+                  <div className="flex items-center gap-1.5" role="group" aria-label={t("Pilihan cepat poin", "Quick point presets")}>
+                    {["10", "50", "-10"].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setAdjust((a) => ({ ...a, delta: preset }))}
+                        className="chip-btn tabular-nums"
+                      >
+                        {Number(preset) > 0 ? `+${preset}` : `−${Math.abs(Number(preset))}`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="mt-2 grid grid-cols-[5.5rem_1fr_auto] gap-2">
                   <input
-                    className="field"
+                    className="field px-2.5 text-center tabular-nums"
                     inputMode="numeric"
+                    aria-label={t("Jumlah poin", "Point delta")}
                     placeholder="+10 / -5"
                     value={adjust.delta}
                     onChange={(e) => setAdjust({ ...adjust, delta: e.target.value.replace(/[^0-9-]/g, "") })}
                   />
                   <input
                     className="field"
+                    aria-label={t("Alasan penyesuaian", "Adjustment reason")}
                     placeholder={t("Alasan (mis. kompensasi)", "Reason (e.g. compensation)")}
                     value={adjust.notes}
                     onChange={(e) => setAdjust({ ...adjust, notes: e.target.value })}
                   />
                   <button onClick={saveAdjust} disabled={adjustBusy || !Number(adjust.delta)} className="btn-quiet px-3 text-sm">
-                    {t("Sesuaikan", "Adjust")}
+                    {t("Terapkan", "Apply")}
                   </button>
                 </div>
                 <FormHint
                   className="!text-left"
-                  missing={!Number(adjust.delta) ? t("Isi jumlah poin, mis. +10 atau -5", "Enter point amount, e.g. +10 or -5") : null}
+                  missing={!Number(adjust.delta) ? t("Pilih cepat atau isi jumlah poin, mis. +10 atau -5", "Tap a preset or enter points, e.g. +10 or -5") : null}
                 />
                 {history.data && history.data.length > 0 && (
                   <ul className="surface-inset mt-3 max-h-40 space-y-1 overflow-auto rounded-xl px-3 py-2 text-xs">
@@ -336,9 +476,13 @@ export default function CustomersPage() {
                           {pointReasonLabel[m.reason]}
                           {m.notes ? ` — ${m.notes}` : ""} · {dayLabel(new Date(m.created_at), tz, dayStart, new Date(), lang)}
                         </span>
-                        <span className={`shrink-0 tabular-nums ${m.points_delta < 0 ? "" : "font-semibold"}`}>
-                          {m.points_delta > 0 ? "+" : ""}
-                          {m.points_delta}
+                        <span
+                          className={`shrink-0 font-semibold tabular-nums ${
+                            m.points_delta < 0 ? "text-[color:var(--bad)]" : "text-[color:var(--good)]"
+                          }`}
+                        >
+                          {m.points_delta > 0 ? "+" : "−"}
+                          {formatQty(Math.abs(m.points_delta), lang)}
                         </span>
                       </li>
                     ))}
@@ -347,17 +491,6 @@ export default function CustomersPage() {
               </div>
             )}
             {error && <p className="notice notice-bad">{error}</p>}
-            <FormHint missing={!draft.name.trim() ? t("Isi nama pelanggan", "Enter customer name") : null} />
-            <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row">
-              <button onClick={save} disabled={busy || !draft.name.trim()} className="btn-accent flex-1 py-3">
-                {busy ? t("Menyimpan…", "Saving…") : t("Simpan", "Save")}
-              </button>
-              {editing !== "new" && (
-                <button onClick={() => toggleActive(editing)} className="btn-quiet px-4 py-3">
-                  {editing.is_active ? t("Nonaktifkan", "Deactivate") : t("Aktifkan lagi", "Reactivate")}
-                </button>
-              )}
-            </div>
           </div>
         )}
       </Sheet>

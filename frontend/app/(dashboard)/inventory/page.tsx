@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useMinWidth, useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { formatQty, formatRupiah } from "@/lib/format";
 import { useLang, type Lang } from "@/lib/i18n";
@@ -9,7 +10,7 @@ import { EmptyState, ErrorState, Glass, ItemIcon, MoneyInput, RowChevron, Sheet,
 import { HelpTip } from "@/components/HelpTip";
 import { FormHint } from "@/components/FormHint";
 import { menuCategorySuggestionsFor } from "@/lib/pos";
-import { IconBox, IconPlus } from "@/components/icons";
+import { IconBox, IconPlus, IconSearch, IconUpload } from "@/components/icons";
 import { Figure } from "@/components/motion";
 
 type Draft = {
@@ -54,14 +55,44 @@ function riskPill(item: InventoryItem, lang: Lang): { text: string; cls: string 
   if (stock <= 0) return { text: en ? "out of stock" : "habis", cls: "pill-bad" };
   if (item.days_remaining !== null && item.days_remaining <= 1)
     return {
-      text: en ? `~${item.days_remaining} ${item.days_remaining === 1 ? "day" : "days"}` : `±${item.days_remaining} hari`,
+      text: en
+        ? `~${formatQty(item.days_remaining, lang)} ${item.days_remaining === 1 ? "day" : "days"}`
+        : `±${formatQty(item.days_remaining, lang)} hari`,
       cls: "pill-bad",
     };
   if (item.days_remaining !== null && item.days_remaining <= 3)
-    return { text: en ? `~${item.days_remaining} days` : `±${item.days_remaining} hari`, cls: "pill-warn" };
+    return {
+      text: en ? `~${formatQty(item.days_remaining, lang)} days` : `±${formatQty(item.days_remaining, lang)} hari`,
+      cls: "pill-warn",
+    };
   if (item.below_reorder_threshold) return { text: en ? "below minimum" : "di bawah minimum", cls: "pill-warn" };
   if (runsOutBeforeDelivery(item)) return { text: en ? "out before delivery" : "habis sebelum kiriman", cls: "pill-warn" };
   return { text: en ? "in stock" : "aman", cls: "pill-good" };
+}
+
+function stockMeter(item: InventoryItem, includeSafe = false): { pct: number; color: string } | null {
+  if (item.made_to_order) return null;
+  const stock = Number(item.current_stock);
+  const threshold = Number(item.reorder_threshold);
+  if (stock <= 0) return { pct: 4, color: "var(--bad)" };
+  if (isAtRisk(item)) {
+    const urgent = item.days_remaining !== null && item.days_remaining <= 1.5;
+    const color = urgent ? "var(--bad)" : "var(--warn)";
+    if (item.below_reorder_threshold && threshold > 0) {
+      return { pct: Math.max(8, Math.min(100, Math.round((stock / threshold) * 100))), color };
+    }
+    if (item.days_remaining !== null) {
+      return { pct: Math.max(8, Math.min(100, Math.round((item.days_remaining / 7) * 100))), color };
+    }
+    return { pct: 25, color };
+  }
+  if (includeSafe && threshold > 0) {
+    return {
+      pct: Math.max(28, Math.min(100, Math.round((stock / (threshold * 2.5)) * 100))),
+      color: "var(--good)",
+    };
+  }
+  return null;
 }
 
 export default function InventoryPage() {
@@ -71,8 +102,12 @@ export default function InventoryPage() {
   const [editing, setEditing] = useState<InventoryItem | null>(null);
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
+  const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState("");
+  const [scope, setScope] = useState<"all" | "menu" | "ingredient" | "risky">("all");
 
   const { risky, safe } = useMemo(() => {
     const all = items.data ?? [];
@@ -84,8 +119,28 @@ export default function InventoryPage() {
     };
   }, [items.data]);
 
+  const { filteredRisky, filteredSafe } = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const matches = (i: InventoryItem) => {
+      if (scope === "menu" && !(Number(i.sell_price) > 0)) return false;
+      if (scope === "ingredient" && Number(i.sell_price) > 0) return false;
+      if (scope === "risky" && !isAtRisk(i)) return false;
+      if (!q) return true;
+      return (
+        i.name.toLowerCase().includes(q) ||
+        (i.menu_category ?? "").toLowerCase().includes(q) ||
+        i.unit.toLowerCase().includes(q)
+      );
+    };
+    return {
+      filteredRisky: risky.filter(matches),
+      filteredSafe: safe.filter(matches),
+    };
+  }, [risky, safe, query, scope]);
+
   function openAdd() {
     setDraft(EMPTY_DRAFT);
+    setSubmitted(false);
     setError(null);
     setAdding(true);
   }
@@ -101,11 +156,17 @@ export default function InventoryPage() {
       prep_station: item.prep_station ?? null,
       menu_category: item.menu_category ?? "",
     });
+    setSubmitted(false);
     setError(null);
     setEditing(item);
   }
 
   async function save() {
+    if (itemMissing) {
+      setSubmitted(true);
+      if (!draft.name.trim()) nameRef.current?.focus();
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -125,6 +186,7 @@ export default function InventoryPage() {
       } else {
         await mutate("/api/items", body);
       }
+      setSubmitted(false);
       setAdding(false);
       setEditing(null);
       items.reload();
@@ -162,26 +224,33 @@ export default function InventoryPage() {
       : null;
 
   return (
-    <div className="animate-fade-up space-y-8">
+    <div className="animate-fade-up space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
+        <div className="min-w-0">
           <h1 className="page-title">{t("Stok", "Inventory")}</h1>
-          <p className="ink-soft mt-1 flex items-center gap-2 text-sm">
+          <p className="ink-soft mt-1 text-sm leading-relaxed">
             {t(
               "Perkiraan hari tersisa dihitung dari penjualan 14 hari terakhir",
               "Estimated days remaining based on the last 14 days of sales"
             )}
-            <HelpTip title={t("Hari tersisa", "Days remaining")}>
-              {t(
-                "Sistem menghitung rata-rata penjualan harian tiap barang selama 14 hari, lalu memperkirakan kapan stok habis. Barang yang jarang terjual tidak diberi angka.",
-                "The system averages each item's daily sales over 14 days to estimate when stock will run out. Rarely sold items are left blank."
-              )}
-            </HelpTip>
+            <span className="ml-1.5 inline-flex align-middle">
+              <HelpTip title={t("Hari tersisa", "Days remaining")}>
+                {t(
+                  "Sistem menghitung rata-rata penjualan harian tiap barang selama 14 hari, lalu memperkirakan kapan stok habis. Barang yang jarang terjual tidak diberi angka.",
+                  "The system averages each item's daily sales over 14 days to estimate when stock will run out. Rarely sold items are left blank."
+                )}
+              </HelpTip>
+            </span>
           </p>
         </div>
-        <button onClick={openAdd} className="btn-accent px-4 py-2.5 text-sm">
-          <IconPlus className="h-4 w-4" /> {t("Tambah barang", "Add item")}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link href="/settings#impor" className="btn-quiet px-3.5 py-2.5 text-sm">
+            <IconUpload className="h-4 w-4" /> {t("Impor Excel", "Import Excel")}
+          </Link>
+          <button onClick={openAdd} className="btn-accent px-4 py-2.5 text-sm">
+            <IconPlus className="h-4 w-4" /> {t("Tambah barang", "Add item")}
+          </button>
+        </div>
       </header>
 
       {items.loading && !items.data ? (
@@ -201,22 +270,29 @@ export default function InventoryPage() {
         </Glass>
       ) : (
         <>
-          <Glass className="grid divide-y divide-[color:var(--hairline)] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-            <div className="px-5 py-4 md:px-6 md:py-5">
-              <p className="ink-soft text-sm font-medium">{t("Barang tercatat", "Items tracked")}</p>
-              <p className="figure mt-2 text-[1.875rem]">
+          <Glass className="grid grid-cols-2 overflow-hidden sm:grid-cols-3">
+            <div className="border-r border-[color:var(--hairline)] px-4 py-3.5 md:px-6 md:py-5">
+              <p className="ink-soft text-[13px] font-medium sm:text-sm">{t("Barang tercatat", "Items tracked")}</p>
+              <p className="figure mt-1.5 text-[1.625rem] sm:mt-2 sm:text-[1.875rem]">
                 {items.data.length}
-                <span className="ink-soft ml-2 font-sans text-sm font-medium tracking-normal">
+                <span className="ink-soft mt-1 block whitespace-normal font-sans text-xs font-medium tracking-normal sm:ml-2 sm:mt-0 sm:inline sm:text-sm">
                   {t(
-                    `${sellable} dijual · ${items.data.length - sellable} bahan baku`,
-                    `${sellable} for sale · ${items.data.length - sellable} ingredients`
+                    `${sellable} menu · ${items.data.length - sellable} bahan`,
+                    `${sellable} menu · ${items.data.length - sellable} ingredients`
                   )}
                 </span>
               </p>
             </div>
-            <div className="px-5 py-4 md:px-6 md:py-5">
-              <p className="ink-soft text-sm font-medium">{t("Perlu perhatian", "Needs attention")}</p>
-              <p className="figure mt-2 flex items-center gap-2.5 text-[1.875rem]">
+            <button
+              type="button"
+              onClick={() => setScope((s) => (s === "risky" ? "all" : "risky"))}
+              aria-pressed={scope === "risky"}
+              className={`px-4 py-3.5 text-left transition-colors hover:bg-[color:var(--row-hover)] sm:border-r sm:border-[color:var(--hairline)] md:px-6 md:py-5 ${
+                scope === "risky" ? "bg-[color:var(--accent-soft)]" : ""
+              }`}
+            >
+              <p className="ink-soft text-[13px] font-medium sm:text-sm">{t("Perlu perhatian", "Needs attention")}</p>
+              <p className="figure mt-1.5 flex flex-wrap items-center gap-2 text-[1.625rem] sm:mt-2 sm:text-[1.875rem]">
                 {risky.length}
                 {risky.length > 0 ? (
                   <span className="pill-warn font-sans tracking-normal">{t("segera isi ulang", "restock soon")}</span>
@@ -224,83 +300,192 @@ export default function InventoryPage() {
                   <span className="pill-good font-sans tracking-normal">{t("aman semua", "all good")}</span>
                 )}
               </p>
-            </div>
-            <div className="px-5 py-4 md:px-6 md:py-5">
-              <p className="ink-soft text-sm font-medium">{t("Nilai stok (harga modal)", "Stock value (at cost)")}</p>
-              <p className="figure mt-2 text-[1.875rem]">
+            </button>
+            <div className="col-span-2 border-t border-[color:var(--hairline)] px-4 py-3.5 sm:col-span-1 sm:border-t-0 md:px-6 md:py-5">
+              <p className="ink-soft text-[13px] font-medium sm:text-sm">{t("Nilai stok (harga modal)", "Stock value (at cost)")}</p>
+              <p className="figure mt-1.5 text-[1.625rem] sm:mt-2 sm:text-[1.875rem]">
                 <Figure value={stockValue} />
               </p>
             </div>
           </Glass>
 
-          <div
-            className={
-              risky.length > 0
-                ? "grid items-start gap-x-6 gap-y-8 min-[1440px]:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]"
-                : ""
-            }
-          >
-            {risky.length > 0 && (
-              <section className="min-w-0">
-                <div className="mb-3 flex items-baseline gap-2">
-                  <h2 className="section-title">{t("Perlu perhatian", "Needs attention")}</h2>
-                  <span className="pill-warn tabular-nums">{risky.length}</span>
-                </div>
-                <ItemRows items={risky} onEdit={openEdit} />
-              </section>
-            )}
-            <section className="min-w-0">
-              <h2 className="mb-3 section-title">
-                {risky.length > 0 ? t("Aman", "In stock") : t("Semua barang", "All items")}
-              </h2>
-              {safe.length === 0 ? (
-                <p className="ink-faint group-card px-5 py-4 text-sm">
-                  {t("Semua barang sedang butuh perhatian.", "Every item currently needs attention.")}
-                </p>
-              ) : (
-                <ItemRows items={safe} onEdit={openEdit} split={risky.length === 0} />
-              )}
-            </section>
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+            <div className="relative w-full sm:max-w-xs">
+              <IconSearch className="ink-faint pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2" />
+              <input
+                className="control-field cursor-text pl-10"
+                type="search"
+                aria-label={t("Cari barang", "Search items")}
+                placeholder={t("Cari nama barang atau kategori", "Search item or category")}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </div>
+            <div className="chip-row flex items-center gap-1.5 overflow-x-auto py-0.5" role="group" aria-label={t("Filter jenis barang", "Filter item type")}>
+              {(
+                [
+                  { id: "all", label: t("Semua", "All"), count: items.data.length },
+                  { id: "menu", label: t("Menu", "Menu"), count: sellable },
+                  { id: "ingredient", label: t("Bahan baku", "Ingredients"), count: items.data.length - sellable },
+                  { id: "risky", label: t("Perlu perhatian", "Needs attention"), count: risky.length },
+                ] as const
+              ).map((chip) => (
+                <button
+                  key={chip.id}
+                  type="button"
+                  onClick={() => setScope(chip.id)}
+                  aria-pressed={scope === chip.id}
+                  className="choice-chip shrink-0 whitespace-nowrap"
+                >
+                  {chip.label}
+                  <span className="tabular-nums opacity-70">{chip.count}</span>
+                </button>
+              ))}
+            </div>
           </div>
+
+          {filteredRisky.length === 0 && filteredSafe.length === 0 ? (
+            <Glass>
+              <EmptyState
+                icon={<IconSearch className="h-5 w-5" />}
+                title={t("Tidak ada barang yang cocok", "No matching items")}
+                action={
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuery("");
+                      setScope("all");
+                    }}
+                    className="btn-quiet px-4 py-2 text-sm"
+                  >
+                    {t("Reset filter", "Reset filters")}
+                  </button>
+                }
+              >
+                {t("Coba kata kunci lain atau ubah filter di atas.", "Try a different keyword or switch the filter above.")}
+              </EmptyState>
+            </Glass>
+          ) : (
+            <div className="space-y-7">
+              {filteredRisky.length > 0 && (
+                <section className="min-w-0">
+                  <div className="mb-3 flex items-center gap-2">
+                    <h2 className="section-title">{t("Perlu perhatian", "Needs attention")}</h2>
+                    <span className="pill-warn tabular-nums">{filteredRisky.length}</span>
+                  </div>
+                  <ItemRows items={filteredRisky} onEdit={openEdit} splitMin={2} showMeter />
+                </section>
+              )}
+              {filteredSafe.length > 0 && (
+                <section className="min-w-0">
+                  <div className="mb-3 flex items-center gap-2">
+                    <h2 className="section-title">
+                      {filteredRisky.length > 0 ? t("Aman", "In stock") : t("Semua barang", "All items")}
+                    </h2>
+                    <span className="pill-quiet tabular-nums">{filteredSafe.length}</span>
+                  </div>
+                  <ItemRows items={filteredSafe} onEdit={openEdit} splitMin={6} showMeter />
+                </section>
+              )}
+            </div>
+          )}
         </>
       )}
 
       <Sheet
         open={sheetOpen}
         onClose={() => {
+          setSubmitted(false);
           setAdding(false);
           setEditing(null);
         }}
         title={editing ? t(`Ubah ${editing.name}`, `Edit ${editing.name}`) : t("Barang baru", "New item")}
+        footer={
+          <div>
+            {editing && Number(draft.sell_price) > 0 && (
+              <p className="ink-faint mb-2 text-center text-xs">
+                {t(
+                  "Setelah disimpan, perubahan langsung tampil di kasir dan menu QR.",
+                  "Once saved, changes appear on your POS and QR menu right away."
+                )}
+              </p>
+            )}
+            <button
+              onClick={save}
+              disabled={busy}
+              data-incomplete={itemMissing ? "true" : undefined}
+              className="btn-accent w-full py-3.5"
+            >
+              {busy ? t("Menyimpan…", "Saving…") : t("Simpan", "Save")}
+            </button>
+            <FormHint
+              missing={itemMissing}
+              className={submitted && itemMissing ? "!text-[color:var(--bad)] font-medium" : ""}
+            />
+          </div>
+        }
       >
         <div className="space-y-3">
           <Field label={t("Nama barang", "Item name")}>
             <input
+              ref={nameRef}
               className="field"
               value={draft.name}
               onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-              placeholder={t("cth. Biji Arabica", "e.g. Arabica Beans")} aria-required="true"
+              placeholder={t("cth. Biji Arabica", "e.g. Arabica Beans")}
+              aria-invalid={submitted && !draft.name.trim() ? true : undefined}
+              required
               autoFocus={!editing}
             />
           </Field>
           <div className="grid grid-cols-2 gap-3">
-            <Field label={t("Jumlah stok", "Current stock")}>
-              <input
-                className="field tabular-nums"
-                type="number"
-                min="0"
-                step="any"
-                placeholder="0"
-                value={draft.current_stock}
-                onChange={(e) => setDraft({ ...draft, current_stock: e.target.value })}
-              />
-            </Field>
+            <div className="block">
+              <label htmlFor="item-stock" className="ink-soft mb-1.5 block text-[13px] font-medium">
+                {t("Jumlah stok", "Current stock")}
+              </label>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  aria-label={t("Kurangi 1 stok", "Decrease stock by 1")}
+                  onClick={() => {
+                    const next = Math.max(0, (Number(draft.current_stock) || 0) - 1);
+                    setDraft({ ...draft, current_stock: String(Math.round(next * 1000) / 1000) });
+                  }}
+                  className="btn-quiet h-[46px] w-11 shrink-0 !rounded-2xl !px-0 text-base font-semibold"
+                >
+                  −
+                </button>
+                <input
+                  id="item-stock"
+                  className="field min-w-0 px-2 text-center tabular-nums"
+                  type="number"
+                  min="0"
+                  step="any"
+                  placeholder="0"
+                  aria-invalid={submitted && Number(draft.current_stock) < 0 ? true : undefined}
+                  value={draft.current_stock}
+                  onChange={(e) => setDraft({ ...draft, current_stock: e.target.value })}
+                />
+                <button
+                  type="button"
+                  aria-label={t("Tambah 1 stok", "Increase stock by 1")}
+                  onClick={() => {
+                    const next = (Number(draft.current_stock) || 0) + 1;
+                    setDraft({ ...draft, current_stock: String(Math.round(next * 1000) / 1000) });
+                  }}
+                  className="btn-quiet h-[46px] w-11 shrink-0 !rounded-2xl !px-0 text-base font-semibold"
+                >
+                  +
+                </button>
+              </div>
+            </div>
             <Field label={t("Satuan", "Unit")}>
               <input
                 className="field"
                 value={draft.unit}
                 onChange={(e) => setDraft({ ...draft, unit: e.target.value })}
-                placeholder="kg / pcs / liter" aria-required="true"
+                placeholder="kg / pcs / liter"
+                required
               />
             </Field>
             <Field label={t("Harga modal (Rp)", "Cost price (Rp)")}>
@@ -326,6 +511,7 @@ export default function InventoryPage() {
               min="0"
               step="any"
               placeholder="0"
+              aria-invalid={submitted && Number(draft.reorder_threshold) < 0 ? true : undefined}
               value={draft.reorder_threshold}
               onChange={(e) => setDraft({ ...draft, reorder_threshold: e.target.value })}
             />
@@ -345,7 +531,7 @@ export default function InventoryPage() {
                     type="button"
                     onClick={() => setDraft({ ...draft, prep_station: st })}
                     aria-pressed={draft.prep_station === st}
-                    className="segmented-item min-h-[2.5rem] whitespace-nowrap px-2 text-[13px]"
+                    className="segmented-item whitespace-nowrap px-2 text-[13px]"
                   >
                     {prepStationLabel(st, lang)}
                   </button>
@@ -376,7 +562,7 @@ export default function InventoryPage() {
                     type="button"
                     onClick={() => setDraft({ ...draft, menu_category: draft.menu_category === c ? "" : c })}
                     aria-pressed={draft.menu_category.trim().toLocaleLowerCase(locale) === c.toLocaleLowerCase(locale)}
-                    className="choice-chip min-h-[2.5rem]"
+                    className="choice-chip"
                   >
                     {c}
                   </button>
@@ -402,68 +588,81 @@ export default function InventoryPage() {
               {error}
             </p>
           )}
-          <button
-            onClick={save}
-            disabled={busy || !!itemMissing}
-            className="btn-accent w-full py-3.5"
-          >
-            {busy ? t("Menyimpan…", "Saving…") : t("Simpan", "Save")}
-          </button>
-          <FormHint missing={itemMissing} />
         </div>
       </Sheet>
     </div>
   );
 }
 
-/** `split` lays a long list out as two cards side by side on a wide screen,
- * so a row is never a name on the far left and a number a metre away. */
+/** Lays a list out as two balanced cards side by side on wide screens so a
+ * row is never a name on the far left and a number a metre away. */
 function ItemRows({
   items,
   onEdit,
-  split = false,
+  splitMin = 0,
+  showMeter = false,
+  stretch = false,
 }: {
   items: InventoryItem[];
   onEdit: (i: InventoryItem) => void;
-  split?: boolean;
+  splitMin?: number;
+  showMeter?: boolean;
+  stretch?: boolean;
 }) {
   const { lang, t } = useLang();
-  const wide = useMinWidth(1440);
-  if (split && wide && items.length > 7) {
+  const wide = useMinWidth(1280);
+  if (splitMin > 0 && wide && items.length >= splitMin) {
     const half = Math.ceil(items.length / 2);
+    const singleRow = items.length === 2;
     return (
-      <div className="grid grid-cols-2 items-start gap-6">
-        <ItemRows items={items.slice(0, half)} onEdit={onEdit} />
-        <ItemRows items={items.slice(half)} onEdit={onEdit} />
+      <div className={`grid grid-cols-2 gap-5 [&>.group-card]:!mt-0 ${singleRow ? "items-stretch" : "items-start"}`}>
+        <ItemRows items={items.slice(0, half)} onEdit={onEdit} showMeter={showMeter} stretch={singleRow} />
+        <ItemRows items={items.slice(half)} onEdit={onEdit} showMeter={showMeter} stretch={singleRow} />
       </div>
     );
   }
   return (
-    <ul className="group-card group-body">
+    <ul className={`group-card group-body ${stretch ? "flex h-full flex-col" : ""}`}>
       {items.map((item) => {
         const pill = riskPill(item, lang);
+        const meter = showMeter ? stockMeter(item, true) : null;
         return (
-          <li key={item.id}>
+          <li key={item.id} className={stretch ? "flex flex-1" : undefined}>
             <button
               onClick={() => onEdit(item)}
-              className="list-row list-row-action"
+              className={`list-row list-row-action ${stretch ? "h-full min-w-0 flex-1" : ""}`}
               style={{ ["--row-inset" as string]: "4.25rem" }}
             >
               <ItemIcon name={item.name} />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium">{item.name}</p>
-                <p className="ink-faint truncate text-xs">
-                  {Number(item.sell_price) > 0
-                    ? `${t("menu · jual", "menu · sell")} ${formatRupiah(item.sell_price)}${item.menu_category ? ` · ${item.menu_category}` : ""} · ${item.prep_station ? prepStationLabel(item.prep_station, lang) : t("tujuan belum diatur", "station not set")}`
-                    : t("bahan baku", "ingredient")}
+                <p className="ink-faint truncate text-xs tabular-nums">
+                  {Number(item.sell_price) > 0 ? (
+                    <>
+                      <span className="ink-soft font-medium">{formatRupiah(item.sell_price, lang)}</span>
+                      {item.menu_category ? ` · ${item.menu_category}` : ""}
+                      <span className="hidden sm:inline">
+                        {` · ${item.prep_station ? prepStationLabel(item.prep_station, lang) : t("tujuan belum diatur", "station not set")}`}
+                      </span>
+                    </>
+                  ) : Number(item.cost_price) > 0 ? (
+                    <>
+                      <span className="ink-soft font-medium">
+                        {formatRupiah(item.cost_price, lang)}/{item.unit}
+                      </span>
+                      {` · ${t("bahan baku", "ingredient")}`}
+                    </>
+                  ) : (
+                    t("bahan baku", "ingredient")
+                  )}
                 </p>
                 {/* Its own line, never truncated: on a phone this is the part the
                     owner came to read (which ingredient limits the item, the usage). */}
                 {(item.made_to_order && item.limiting_ingredient) || (!item.made_to_order && item.avg_daily_usage) ? (
-                  <p className="ink-faint text-xs">
+                  <p className="ink-faint text-xs tabular-nums">
                     {item.made_to_order
                       ? t(`terbatas bahan: ${item.limiting_ingredient}`, `limited by: ${item.limiting_ingredient}`)
-                      : `~${formatQty(Number(item.avg_daily_usage).toFixed(1))} ${item.unit}/${t("hari", "day")}`}
+                      : `~${formatQty(Number(item.avg_daily_usage).toFixed(1), lang)} ${item.unit}/${t("hari", "day")}`}
                   </p>
                 ) : null}
               </div>
@@ -475,11 +674,22 @@ function ItemRows({
                   </p>
                 ) : (
                   <p className="mb-0.5 text-sm font-semibold tabular-nums">
-                    {formatQty(item.current_stock)}{" "}
+                    {formatQty(item.current_stock, lang)}{" "}
                     <span className="ink-faint text-xs font-normal">{item.unit}</span>
                   </p>
                 )}
                 <span className={pill.cls}>{pill.text}</span>
+                {meter && (
+                  <span
+                    className="ml-auto mt-1 block h-1 w-16 overflow-hidden rounded-full bg-[color:var(--fill)]"
+                    aria-hidden
+                  >
+                    <span
+                      className="block h-full rounded-full"
+                      style={{ width: `${meter.pct}%`, background: meter.color }}
+                    />
+                  </span>
+                )}
               </div>
               <RowChevron />
             </button>
@@ -526,11 +736,11 @@ function Margin({ cost, sell, unit }: { cost: number; sell: number; unit: string
     );
   const pct = Math.round((gain / sell) * 100);
   return (
-    <p className="ink-soft -mt-1 text-[13px]" role="status">
+    <p className="ink-soft -mt-0.5 flex flex-wrap items-center gap-1.5 text-[13px]" role="status">
       {t("Untung", "Profit")}{" "}
       <span className="font-semibold text-[color:var(--ink)] tabular-nums">{formatRupiah(gain)}</span>{" "}
       {t(`tiap ${unit}`, `per ${unit}`)}
-      <span className="ink-faint">{t(` · ${pct}% dari harga jual`, ` · ${pct}% of sell price`)}</span>
+      <span className="pill-good tabular-nums">{pct}%</span>
     </p>
   );
 }

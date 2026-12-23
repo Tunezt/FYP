@@ -25,9 +25,9 @@ export function OnboardingTour({ enabled }: { enabled: boolean }) {
       progressText: "{{current}} / {{total}}",
       nextBtnText: isEn ? "Next" : "Lanjut",
       prevBtnText: isEn ? "Back" : "Kembali",
-      doneBtnText: isEn ? "Done ✓" : "Selesai ✓",
-      overlayOpacity: 0.55,
-      stagePadding: 8,
+      doneBtnText: isEn ? "Done" : "Selesai",
+      overlayOpacity: 0.48,
+      stagePadding: 10,
       stageRadius: 24,
       onDestroyed: complete,
       steps: isEn
@@ -37,7 +37,7 @@ export function OnboardingTour({ enabled }: { enabled: boolean }) {
               popover: {
                 title: "Today's numbers",
                 description:
-                  "Today's sales straight from the POS till. The chart shows the last 30 days so the trend is visible at a glance.",
+                  "Today's sales straight from the POS till. The sparkline shows the last 14 days so the trend is visible at a glance.",
               },
             },
             {
@@ -71,7 +71,7 @@ export function OnboardingTour({ enabled }: { enabled: boolean }) {
               popover: {
                 title: "Angka hari ini",
                 description:
-                  "Penjualan hari ini, langsung dari layar kasir. Grafiknya menunjukkan 30 hari terakhir — sekali lirik langsung kelihatan tren.",
+                  "Penjualan hari ini, langsung dari layar kasir. Grafiknya menunjukkan 14 hari terakhir — sekali lirik langsung kelihatan tren.",
               },
             },
             {
@@ -95,7 +95,7 @@ export function OnboardingTour({ enabled }: { enabled: boolean }) {
               popover: {
                 title: "Menu lainnya",
                 description:
-                  "Riwayat penjualan, stok, keuangan, dan pengaturan staf/kasir ada di sini. Tapi ingat: sehari-hari cukup dari WhatsApp 😉",
+                  "Riwayat penjualan, stok, keuangan, dan pengaturan staf/kasir ada di sini. Untuk cek harian, cukup tanya lewat WhatsApp.",
               },
             },
           ],

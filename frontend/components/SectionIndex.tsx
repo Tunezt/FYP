@@ -7,44 +7,71 @@ import { useLang } from "@/lib/i18n";
 export type IndexEntry = { id: string; label: string };
 
 /** Which section of a long page is being read, and a way to jump to one.
- * The section in view is the last one whose heading has passed the upper
- * third of the screen; a jump scrolls smoothly and lands focus on the
- * section for keyboard and screen-reader users. */
+ * The section in view is the last one whose heading has passed the reading
+ * line just below the section scroll margin; a jump scrolls smoothly and lands
+ * focus on the section for keyboard and screen-reader users. */
 export function useSectionSpy(entries: IndexEntry[]) {
   const [current, setCurrent] = useState(entries[0]?.id ?? "");
-  // While a jump is scrolling, the observer must not drag the mark back
-  // through every section on the way.
+  // While a jump is scrolling (or sitting still at a bottom anchor the user
+  // explicitly picked), hold the mark steady until the page scrolls elsewhere.
   const jumping = useRef<number | null>(null);
+  const pinned = useRef<{ id: string; y: number } | null>(null);
 
   useEffect(() => {
     let frame = 0;
-    // Once the page can scroll no further, the last section is the one being
-    // read, even if it is too short to reach that line.
     const measure = () => {
       frame = 0;
-      if (jumping.current !== null) return;
-      const line = window.innerHeight * 0.3;
       const scroller = document.scrollingElement ?? document.documentElement;
-      const atEnd = scroller.scrollTop + window.innerHeight >= scroller.scrollHeight - 4;
+      const y = scroller.scrollTop;
+      if (jumping.current !== null) return;
+      if (pinned.current) {
+        if (Math.abs(y - pinned.current.y) <= 10) {
+          setCurrent(pinned.current.id);
+          return;
+        }
+        pinned.current = null;
+      }
+      // Sit just below scroll-margin-top (32px on xl desktop, 76px below xl) so
+      // compact sections like #menu-qr are not overtaken by the next heading.
+      const line = window.innerWidth >= 1280 ? 100 : 140;
       let next = entries[0]?.id ?? "";
       for (const e of entries) {
         const el = document.getElementById(e.id);
         if (el && el.getBoundingClientRect().top <= line) next = e.id;
       }
-      if (atEnd && entries.length > 0) next = entries[entries.length - 1].id;
       setCurrent(next);
     };
-    const schedule = () => {
+    const schedule = (ev?: Event) => {
+      if (ev && ev.target instanceof HTMLElement && ev.target.closest(".shell-scroll, .chip-row")) {
+        return;
+      }
       if (frame === 0) frame = window.requestAnimationFrame(measure);
     };
+    const onHash = () => {
+      const id = decodeURIComponent(window.location.hash.slice(1));
+      if (id && entries.some((e) => e.id === id)) {
+        const scroller = document.scrollingElement ?? document.documentElement;
+        pinned.current = { id, y: scroller.scrollTop };
+        setCurrent(id);
+      }
+    };
+    onHash();
     measure();
+    // Re-measure when a section expands or collapses (e.g. revealing a QR code
+    // or loading staff/printer rows above the current anchor).
+    const flow = document.querySelector(".settings-flow") ?? document.body;
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => schedule()) : null;
+    if (ro && flow) ro.observe(flow);
     // Capture, so a scrolling panel is heard as well as the page itself.
     document.addEventListener("scroll", schedule, { capture: true, passive: true });
     window.addEventListener("resize", schedule);
+    window.addEventListener("hashchange", onHash);
     return () => {
       if (frame !== 0) window.cancelAnimationFrame(frame);
+      ro?.disconnect();
       document.removeEventListener("scroll", schedule, { capture: true });
       window.removeEventListener("resize", schedule);
+      window.removeEventListener("hashchange", onHash);
     };
   }, [entries]);
 
@@ -53,11 +80,15 @@ export function useSectionSpy(entries: IndexEntry[]) {
     if (!el) return;
     setCurrent(id);
     if (jumping.current !== null) window.clearTimeout(jumping.current);
-    jumping.current = window.setTimeout(() => (jumping.current = null), 900);
     const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     el.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "start" });
     el.setAttribute("tabindex", "-1");
     el.focus({ preventScroll: true });
+    jumping.current = window.setTimeout(() => {
+      jumping.current = null;
+      const scroller = document.scrollingElement ?? document.documentElement;
+      pinned.current = { id, y: scroller.scrollTop };
+    }, calm ? 60 : 650);
   }
 
   return { current, go };

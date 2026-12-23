@@ -13,26 +13,21 @@ export function SettingsSubnav() {
   const ref = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    const link = ref.current?.querySelector<HTMLElement>(`[data-id="${current}"]`);
-    const box = link?.closest<HTMLElement>(".shell-scroll");
+    const box = ref.current;
+    const link = box?.querySelector<HTMLElement>(`[data-id="${current}"]`);
     if (!link || !box) return;
     const top = link.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
     if (top < box.scrollTop + 8 || top + link.offsetHeight > box.scrollTop + box.clientHeight - 8) {
-      box.scrollTo({ top: top - box.clientHeight / 2, behavior: "smooth" });
+      box.scrollTo({ top: Math.max(0, top - box.clientHeight / 2), behavior: "smooth" });
     }
   }, [current]);
 
-  useEffect(() => {
-    const nav = ref.current;
-    const box = nav?.closest<HTMLElement>(".shell-scroll");
-    if (!nav || !box) return;
-    const hidden = nav.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom;
-    const room = nav.getBoundingClientRect().top - 56 - box.getBoundingClientRect().top;
-    if (hidden > 0) box.scrollTop += Math.max(0, Math.min(hidden + 8, room));
-  }, []);
-
   return (
-    <nav ref={ref} aria-label={t("Bagian Pengaturan", "Settings sections")} className="subnav hidden xl:block">
+    <nav
+      ref={ref}
+      aria-label={t("Bagian Pengaturan", "Settings sections")}
+      className="subnav shell-scroll hidden min-h-0 flex-1 overflow-y-auto pb-3 xl:block"
+    >
       {groups.map((g) => (
         <div key={g.label} role="group" aria-labelledby={`subnav-${g.label}`}>
           <p id={`subnav-${g.label}`} className="subnav-label">

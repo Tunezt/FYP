@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { daySubLabel, groupByDay, isRecentDayLabel } from "@/lib/dates";
 import { useLang } from "@/lib/i18n";
@@ -8,7 +9,20 @@ import type { AlertRow, Business } from "@/lib/types";
 import { AlertIcon, DayGroup, EmptyState, ErrorState, Glass, SeverityBadge, Skeleton } from "@/components/ui";
 import { HistoryFilters } from "@/components/HistoryFilters";
 import { HelpTip } from "@/components/HelpTip";
-import { IconBell, IconCheck } from "@/components/icons";
+import { IconBell, IconCheck, IconChevronRight } from "@/components/icons";
+
+function alertAction(type: string, isEn: boolean): { href: string; label: string } | null {
+  if (type === "low_stock" || type === "stockout_risk" || type === "supplier_price") {
+    return { href: "/inventory", label: isEn ? "View stock" : "Cek stok" };
+  }
+  if (type === "anomaly" || type === "void_rate") {
+    return { href: "/sales", label: isEn ? "View sales" : "Cek penjualan" };
+  }
+  if (type === "margin_drop") {
+    return { href: "/money", label: isEn ? "View finances" : "Cek keuangan" };
+  }
+  return null;
+}
 
 const ALERT_LABEL_ID: Record<string, string> = {
   anomaly: "anomali penjualan",
@@ -32,12 +46,12 @@ const ALERT_LABEL_EN: Record<string, string> = {
 const SEVERITIES_ID = [
   { value: "high", label: "Penting" },
   { value: "medium", label: "Sedang" },
-  { value: "low", label: "Ringan" },
+  { value: "low", label: "Info" },
 ];
 const SEVERITIES_EN = [
   { value: "high", label: "High" },
   { value: "medium", label: "Medium" },
-  { value: "low", label: "Low" },
+  { value: "low", label: "Info" },
 ];
 
 export default function AlertsPage() {
@@ -59,6 +73,7 @@ export default function AlertsPage() {
   const dayStart = business.data?.day_start_hour ?? 0;
   const mutate = useOwnerMutation();
   const [leaving, setLeaving] = useState<Set<string>>(new Set());
+  const [expandedDone, setExpandedDone] = useState<Set<string>>(new Set());
   const [ackError, setAckError] = useState<string | null>(null);
 
   async function acknowledge(id: string) {
@@ -82,6 +97,12 @@ export default function AlertsPage() {
 
   const open = (alerts.data ?? []).filter((a) => !a.is_acknowledged);
   const done = (alerts.data ?? []).filter((a) => a.is_acknowledged);
+  const hasHigh = open.some((a) => a.severity === "high");
+  const sevCounts = [
+    { key: "high", count: open.filter((a) => a.severity === "high").length, label: t("penting", "high") },
+    { key: "medium", count: open.filter((a) => a.severity === "medium").length, label: t("sedang", "medium") },
+    { key: "low", count: open.filter((a) => a.severity === "low").length, label: t("info", "info") },
+  ].filter((s) => s.count > 0);
   const openGroups = groupByDay(open, (a) => new Date(a.created_at), tz, dayStart, lang);
   const dayOpen = (key: string, label: string) => openDays[key] ?? isRecentDayLabel(label);
   const toggleDay = (key: string, label: string) =>
@@ -161,9 +182,14 @@ export default function AlertsPage() {
         >
           {open.length > 0 && (
             <section className="min-w-0">
-              <div className="mb-3 flex items-baseline gap-2">
+              <div className="mb-3 flex flex-wrap items-center gap-2">
                 <h2 className="section-title">{t("Perlu ditindak", "Needs attention")}</h2>
-                <span className="pill-warn tabular-nums">{open.length}</span>
+                <span className={`tabular-nums ${hasHigh ? "pill-bad" : "pill-warn"}`}>{open.length}</span>
+                {sevCounts.length > 0 && (
+                  <span className="ink-faint text-xs tabular-nums">
+                    {sevCounts.map((s) => `${s.count} ${s.label}`).join(" · ")}
+                  </span>
+                )}
               </div>
               {openGroups.map((group) => (
                 <DayGroup
@@ -175,33 +201,48 @@ export default function AlertsPage() {
                   onToggle={() => toggleDay(group.key, group.label)}
                   count={group.rows.length}
                 >
-                  {group.rows.map((alert) => (
-                    <li
-                      key={alert.id}
-                      className="list-row flex-wrap sm:flex-nowrap"
-                      data-leaving={leaving.has(alert.id) || undefined}
-                      style={{ ["--row-inset" as string]: "4.25rem" }}
-                    >
-                      <AlertIcon type={alert.type} severity={alert.severity} />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium">{alert.message}</p>
-                        <p className="ink-faint mt-0.5 text-xs">
-                          {alertLabels[alert.type] ?? alert.type}
-                        </p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-2 max-sm:w-full max-sm:justify-between max-sm:pl-[3.25rem]">
-                        <SeverityBadge severity={alert.severity} />
-                        <button
-                          onClick={() => acknowledge(alert.id)}
-                          disabled={leaving.has(alert.id)}
-                          className="btn-quiet shrink-0 px-3 py-2 text-xs font-semibold"
-                          title={t("Tandai sudah dibaca", "Mark as resolved")}
-                        >
-                          <IconCheck className="h-4 w-4" /> {t("beres", "done")}
-                        </button>
-                      </div>
-                    </li>
-                  ))}
+                  {group.rows.map((alert) => {
+                    const action = alertAction(alert.type, isEn);
+                    return (
+                      <li
+                        key={alert.id}
+                        className="list-row flex-wrap sm:flex-nowrap"
+                        data-leaving={leaving.has(alert.id) || undefined}
+                        style={{ ["--row-inset" as string]: "4.25rem" }}
+                      >
+                        <AlertIcon type={alert.type} severity={alert.severity} />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-medium leading-snug">{alert.message}</p>
+                          <p className="ink-faint mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                            <span>{alertLabels[alert.type] ?? alert.type}</span>
+                            {action && (
+                              <>
+                                <span aria-hidden>·</span>
+                                <Link
+                                  href={action.href}
+                                  className="inline-flex items-center gap-0.5 font-semibold text-[color:var(--accent)] hover:underline"
+                                >
+                                  {action.label}
+                                  <IconChevronRight className="h-3 w-3" aria-hidden />
+                                </Link>
+                              </>
+                            )}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2 max-sm:w-full max-sm:justify-between max-sm:pl-[3.25rem]">
+                          <SeverityBadge severity={alert.severity} />
+                          <button
+                            onClick={() => acknowledge(alert.id)}
+                            disabled={leaving.has(alert.id)}
+                            className="btn-quiet min-h-[44px] shrink-0 px-3.5 py-2 text-xs font-semibold xl:min-h-[34px] xl:px-3"
+                            title={t("Tandai sudah dibaca", "Mark as resolved")}
+                          >
+                            <IconCheck className="h-4 w-4" /> {t("beres", "done")}
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
                 </DayGroup>
               ))}
             </section>
@@ -209,20 +250,48 @@ export default function AlertsPage() {
 
           {done.length > 0 && (
             <section className="min-w-0">
-              <h2 className="mb-3 section-title">{t("Sudah dibaca", "Acknowledged")}</h2>
+              <div className="mb-3 flex items-center gap-2">
+                <h2 className="section-title">{t("Sudah dibaca", "Acknowledged")}</h2>
+                <span className="pill-quiet tabular-nums">{done.length}</span>
+              </div>
               <ul className="group-card group-body">
-                {done.slice(0, 20).map((alert) => (
-                  <li key={alert.id} className="list-row" style={{ ["--row-inset" as string]: "2.75rem" }}>
-                    <IconCheck className="ink-faint h-4 w-4 shrink-0" />
-                    <p className="ink-soft min-w-0 flex-1 truncate text-sm">{alert.message}</p>
-                    <span className="ink-faint shrink-0 text-xs">
-                      {new Date(alert.created_at).toLocaleDateString(isEn ? "en-GB" : "id-ID", {
-                        day: "numeric",
-                        month: "short",
-                      })}
-                    </span>
-                  </li>
-                ))}
+                {done.slice(0, 20).map((alert) => {
+                  const expanded = expandedDone.has(alert.id);
+                  return (
+                    <li key={alert.id}>
+                      <button
+                        type="button"
+                        aria-expanded={expanded}
+                        onClick={() =>
+                          setExpandedDone((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(alert.id)) next.delete(alert.id);
+                            else next.add(alert.id);
+                            return next;
+                          })
+                        }
+                        className="list-row list-row-action items-start text-left"
+                        style={{ ["--row-inset" as string]: "2.75rem" }}
+                      >
+                        <IconCheck className="ink-faint mt-0.5 h-4 w-4 shrink-0" />
+                        <div className="min-w-0 flex-1">
+                          <p className={`ink-soft text-sm leading-snug ${expanded ? "" : "truncate"}`}>
+                            {alert.message}
+                          </p>
+                          {expanded && (
+                            <p className="ink-faint mt-1 text-xs">{alertLabels[alert.type] ?? alert.type}</p>
+                          )}
+                        </div>
+                        <span className="ink-faint mt-0.5 shrink-0 text-xs tabular-nums">
+                          {new Date(alert.created_at).toLocaleDateString(isEn ? "en-GB" : "id-ID", {
+                            day: "numeric",
+                            month: "short",
+                          })}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           )}
