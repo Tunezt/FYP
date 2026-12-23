@@ -9,11 +9,14 @@ import type { AlertRow, Business } from "@/lib/types";
 import { AlertIcon, DayGroup, EmptyState, ErrorState, Glass, ListSkeleton, SeverityBadge } from "@/components/ui";
 import { HistoryFilters } from "@/components/HistoryFilters";
 import { HelpTip } from "@/components/HelpTip";
-import { IconBell, IconCheck, IconChevronRight } from "@/components/icons";
+import { IconBell, IconCheck, IconChevronRight, IconShield } from "@/components/icons";
 
 function alertAction(type: string, isEn: boolean): { href: string; label: string } | null {
-  if (type === "low_stock" || type === "stockout_risk" || type === "supplier_price") {
+  if (type === "low_stock" || type === "stockout_risk") {
     return { href: "/inventory", label: isEn ? "View stock" : "Cek stok" };
+  }
+  if (type === "supplier_price") {
+    return { href: "/money", label: isEn ? "View costs & receipts" : "Cek nota & biaya" };
   }
   if (type === "anomaly" || type === "void_rate") {
     return { href: "/sales", label: isEn ? "View sales" : "Cek penjualan" };
@@ -22,6 +25,12 @@ function alertAction(type: string, isEn: boolean): { href: string; label: string
     return { href: "/money", label: isEn ? "View finances" : "Cek keuangan" };
   }
   return null;
+}
+
+function formatAlertText(message: string, isEn: boolean): string {
+  const nbsp = message.replace(/Rp\s+/g, "Rp\u00A0");
+  if (isEn) return nbsp;
+  return nbsp.replace(/(\d+)\.(\d{1,2})(?!\d)/g, "$1,$2");
 }
 
 const ALERT_LABEL_ID: Record<string, string> = {
@@ -206,7 +215,7 @@ export default function AlertsPage() {
               <div className="mb-3 flex flex-wrap items-center gap-2">
                 <h2 className="section-title">{t("Perlu ditindak", "Needs attention")}</h2>
                 <span className={`tabular-nums ${hasHigh ? "pill-bad" : "pill-warn"}`}>{open.length}</span>
-                {sevCounts.length > 0 && (
+                {sevCounts.length > 1 && (
                   <span className="ink-faint text-xs tabular-nums">
                     {sevCounts.map((s) => `${s.count} ${s.label}`).join(" · ")}
                   </span>
@@ -233,7 +242,7 @@ export default function AlertsPage() {
                       >
                         <AlertIcon type={alert.type} severity={alert.severity} />
                         <div className="min-w-0 flex-1">
-                          <p className="text-sm font-medium leading-snug">{alert.message}</p>
+                          <p className="text-sm font-medium leading-snug">{formatAlertText(alert.message, isEn)}</p>
                           <p className="ink-faint mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
                             <span>{alertLabels[alert.type] ?? alert.type}</span>
                             {action && (
@@ -241,7 +250,7 @@ export default function AlertsPage() {
                                 <span aria-hidden>·</span>
                                 <Link
                                   href={action.href}
-                                  className="inline-flex items-center gap-0.5 font-semibold text-[color:var(--accent)] hover:underline"
+                                  className="inline-flex min-h-[44px] -my-3 -mx-1.5 items-center gap-0.5 px-1.5 font-semibold text-[color:var(--accent)] hover:underline xl:my-0 xl:mx-0 xl:min-h-0 xl:px-0"
                                 >
                                   {action.label}
                                   <IconChevronRight className="h-3 w-3" aria-hidden />
@@ -291,13 +300,13 @@ export default function AlertsPage() {
                             return next;
                           })
                         }
-                        className="list-row list-row-action items-start text-left"
+                        className="list-row list-row-action min-h-[44px] items-start text-left"
                         style={{ ["--row-inset" as string]: "2.75rem" }}
                       >
                         <IconCheck className="ink-faint mt-0.5 h-4 w-4 shrink-0" />
                         <div className="min-w-0 flex-1">
                           <p className={`ink-soft text-sm leading-snug ${expanded ? "" : "truncate"}`}>
-                            {alert.message}
+                            {formatAlertText(alert.message, isEn)}
                           </p>
                           {expanded && (
                             <p className="ink-faint mt-1 text-xs">{alertLabels[alert.type] ?? alert.type}</p>

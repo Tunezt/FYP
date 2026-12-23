@@ -10,7 +10,125 @@ import { formatQty, formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import { clockTime, minutesSince, taxLineLabel } from "@/lib/pos";
 import { IconRefresh } from "./menuIcons";
-import { MenuBrand, type Ticket } from "./menuTypes";
+import { MenuBrand, type Ticket, type TicketLine } from "./menuTypes";
+
+type DisplayLine = TicketLine & {
+  quantityNum: number;
+  lineTotalNum: number;
+};
+
+type RoundGroup = {
+  round: number;
+  lines: DisplayLine[];
+  allSent: boolean;
+  noneSent: boolean;
+  hasMixed: boolean;
+  itemCount: number;
+};
+
+function mergeIdenticalLines(lines: TicketLine[]): DisplayLine[] {
+  const out: DisplayLine[] = [];
+  const byKey = new Map<string, DisplayLine>();
+  for (const l of lines) {
+    const qty = Number(l.quantity);
+    const total = Number(l.line_total);
+    const key = [
+      l.name,
+      l.modifiers.join("\u001f"),
+      l.notes ?? "",
+      l.unit_price,
+      l.mine ? "1" : "0",
+      l.sent ? "1" : "0",
+    ].join("\u001e");
+    const existing = byKey.get(key);
+    if (existing) {
+      existing.quantityNum += qty;
+      existing.lineTotalNum += total;
+      existing.quantity = String(existing.quantityNum);
+      existing.line_total = String(existing.lineTotalNum);
+    } else {
+      const entry: DisplayLine = { ...l, quantityNum: qty, lineTotalNum: total };
+      byKey.set(key, entry);
+      out.push(entry);
+    }
+  }
+  return out;
+}
+
+function buildRoundGroups(lines: TicketLine[]): { multiRound: boolean; groups: RoundGroup[] } {
+  if (lines.length === 0) return { multiRound: false, groups: [] };
+
+  const explicitRounds = lines.map((l) =>
+    typeof l.round === "number" && l.round > 0 ? l.round : null
+  );
+  const hasExplicitMulti =
+    new Set(explicitRounds.filter((r): r is number => r !== null)).size > 1;
+
+  const sentBatches = lines.map((l) =>
+    typeof l.sent_batch === "number" && l.sent_batch > 0 ? l.sent_batch : null
+  );
+  const distinctBatches = new Set(sentBatches.filter((b): b is number => b !== null));
+  const hasBatchMulti =
+    distinctBatches.size > 1 ||
+    (distinctBatches.size >= 1 && sentBatches.some((b) => b === null));
+
+  const hasMixedSent = lines.some((l) => l.sent) && lines.some((l) => !l.sent);
+
+  let keyed: { round: number; line: TicketLine }[];
+  if (hasExplicitMulti) {
+    keyed = lines.map((line) => ({
+      round: line.round && line.round > 0 ? line.round : 1,
+      line,
+    }));
+  } else if (hasBatchMulti) {
+    const maxBatch = Math.max(...Array.from(distinctBatches));
+    keyed = lines.map((line) => ({
+      round: line.sent_batch && line.sent_batch > 0 ? line.sent_batch : maxBatch + 1,
+      line,
+    }));
+  } else if (hasMixedSent) {
+    keyed = lines.map((line) => ({ round: line.sent ? 1 : 2, line }));
+  } else {
+    const merged = mergeIdenticalLines(lines);
+    const allSent = merged.every((l) => l.sent);
+    const noneSent = merged.every((l) => !l.sent);
+    return {
+      multiRound: false,
+      groups: [
+        {
+          round: 1,
+          lines: merged,
+          allSent,
+          noneSent,
+          hasMixed: !allSent && !noneSent,
+          itemCount: merged.reduce((s, l) => s + l.quantityNum, 0),
+        },
+      ],
+    };
+  }
+
+  const buckets = new Map<number, TicketLine[]>();
+  for (const { round, line } of keyed) {
+    const list = buckets.get(round) ?? [];
+    list.push(line);
+    buckets.set(round, list);
+  }
+  const orderedKeys = Array.from(buckets.keys()).sort((a, b) => a - b);
+  const groups: RoundGroup[] = orderedKeys.map((round) => {
+    const merged = mergeIdenticalLines(buckets.get(round) ?? []);
+    const allSent = merged.every((l) => l.sent);
+    const noneSent = merged.every((l) => !l.sent);
+    return {
+      round,
+      lines: merged,
+      allSent,
+      noneSent,
+      hasMixed: !allSent && !noneSent,
+      itemCount: merged.reduce((s, l) => s + l.quantityNum, 0),
+    };
+  });
+  return { multiRound: groups.length > 1, groups };
+}
 
 // Only what is known (bill-2): the cashier has or has not sent the items, and
 // the bill is or is not paid. No kitchen progress is claimed from a printer.
@@ -211,6 +329,9 @@ export function OrderStatusView({
     ticket !== null &&
     ticket.lines.some((l) => l.sent) &&
     ticket.lines.some((l) => !l.sent);
+  const { multiRound, groups: roundGroups } = ticket
+    ? buildRoundGroups(ticket.lines)
+    : { multiRound: false, groups: [] };
   const displayNo = ticket ? ticket.order_no ?? ticket.code : "";
   const placedTime = ticket?.placed_at ? clockTime(ticket.placed_at, lang) : "";
   const updatedClock = updatedAt
@@ -460,55 +581,103 @@ export function OrderStatusView({
             </span>
           </div>
 
-          <ul>
-            {ticket.lines.map((l, i) => (
-              <li
-                key={i}
-                className={`flex items-start justify-between gap-3 px-5 py-2.5 ${
-                  i > 0 ? "hairline-t" : ""
-                }`}
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-                    <p className="text-[15px] font-semibold leading-snug text-[color:var(--ink)]">
-                      {formatQty(l.quantity, lang)}× {l.name}
-                    </p>
-                    {others && l.mine && (
-                      <span className="pill-quiet">{t("Kamu", "Yours")}</span>
-                    )}
-                  </div>
-                  {l.modifiers.length > 0 && (
-                    <p className="ink-soft mt-0.5 text-[13px] leading-snug">
-                      {l.modifiers.join(", ")}
-                    </p>
-                  )}
-                  {l.notes && (
-                    <p className="ink-soft mt-1 flex items-center gap-1 text-[13px] leading-snug">
-                      <IconNote className="h-3.5 w-3.5 shrink-0 text-[color:var(--ink-faint)]" />
-                      <span className="break-words">{l.notes}</span>
-                    </p>
-                  )}
-                  {dineIn && ticket.status === "open" && hasMixedStatus && (
-                    <div className="mt-1.5">
-                      {l.sent ? (
-                        <span className="pill-quiet gap-1 !font-semibold !text-[color:var(--ink)]">
-                          <IconCheck className="h-3 w-3 shrink-0 text-[color:var(--ink)]" />
-                          {t("Dikirim ke dapur/bar", "Sent to bar/kitchen")}
-                        </span>
+          <div>
+            {roundGroups.map((grp, gi) => {
+              const isAddon = gi > 0;
+              const isLatestAddon = isAddon && gi === roundGroups.length - 1;
+              const roundTitle = isAddon
+                ? t(`Tambahan ${gi}`, `Add-on ${gi}`)
+                : t("Pesanan awal", "First order");
+              return (
+                <div key={grp.round} className={gi > 0 ? "hairline-t" : ""}>
+                  {multiRound && (
+                    <div className="hairline-b flex items-center justify-between gap-2 bg-[color:var(--surface-inset)] px-5 py-1.5">
+                      <span className="text-[11.5px] font-semibold uppercase tracking-[0.08em] text-[color:var(--ink-soft)]">
+                        {roundTitle}
+                      </span>
+                      {dineIn && ticket.status === "open" ? (
+                        grp.allSent ? (
+                          <span className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[color:var(--ink)]">
+                            <IconCheck className="h-3 w-3 shrink-0" />
+                            {t("Dikirim", "Sent")}
+                          </span>
+                        ) : grp.noneSent ? (
+                          hasMixedStatus ? (
+                            <span className="pill-warn">
+                              {t("Menunggu kasir", "Waiting")}
+                            </span>
+                          ) : isLatestAddon ? (
+                            <span className="pill-warn">{t("Baru", "New")}</span>
+                          ) : (
+                            <span className="ink-faint text-[11.5px] font-medium">
+                              {t("Menunggu kasir", "Waiting")}
+                            </span>
+                          )
+                        ) : null
                       ) : (
-                        <span className="pill-warn">
-                          {t("Menunggu kasir", "Waiting for cashier")}
+                        <span className="ink-faint text-[11.5px] tabular-nums">
+                          {formatQty(grp.itemCount, lang)}{" "}
+                          {isEn ? (grp.itemCount === 1 ? "item" : "items") : "item"}
                         </span>
                       )}
                     </div>
                   )}
+                  <ul>
+                    {grp.lines.map((l, i) => (
+                      <li
+                        key={i}
+                        className={`flex items-start justify-between gap-3 px-5 py-2.5 ${
+                          i > 0 ? "hairline-t" : ""
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                            <p className="text-[15px] font-semibold leading-snug text-[color:var(--ink)]">
+                              {formatQty(l.quantityNum, lang)}× {l.name}
+                            </p>
+                            {others && l.mine && (
+                              <span className="pill-quiet">{t("Kamu", "Yours")}</span>
+                            )}
+                          </div>
+                          {l.modifiers.length > 0 && (
+                            <p className="ink-soft mt-0.5 text-[13px] leading-snug">
+                              {l.modifiers.join(", ")}
+                            </p>
+                          )}
+                          {l.notes && (
+                            <p className="ink-soft mt-1 flex items-center gap-1 text-[13px] leading-snug">
+                              <IconNote className="h-3.5 w-3.5 shrink-0 text-[color:var(--ink-faint)]" />
+                              <span className="break-words">{l.notes}</span>
+                            </p>
+                          )}
+                          {dineIn &&
+                            ticket.status === "open" &&
+                            hasMixedStatus &&
+                            (!multiRound || grp.hasMixed) && (
+                              <div className="mt-1.5">
+                                {l.sent ? (
+                                  <span className="pill-quiet gap-1 !font-semibold !text-[color:var(--ink)]">
+                                    <IconCheck className="h-3 w-3 shrink-0 text-[color:var(--ink)]" />
+                                    {t("Dikirim ke dapur/bar", "Sent to bar/kitchen")}
+                                  </span>
+                                ) : (
+                                  <span className="pill-warn">
+                                    {t("Menunggu kasir", "Waiting for cashier")}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                        </div>
+                        <span className="shrink-0 text-[14.5px] font-medium tabular-nums text-[color:var(--ink)]">
+                          {formatRupiah(l.lineTotalNum)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
-                <span className="shrink-0 text-[14.5px] font-medium tabular-nums text-[color:var(--ink)]">
-                  {formatRupiah(l.line_total)}
-                </span>
-              </li>
-            ))}
-          </ul>
+              );
+            })}
+          </div>
 
           {ticket.note && (
             <div className="hairline-t flex items-start gap-2 bg-[color:var(--surface-inset)] px-5 py-2.5 text-[13px] text-[color:var(--ink-soft)]">
@@ -570,7 +739,7 @@ export function OrderStatusView({
           {paid && ticket.receipt_code && (
             <Link
               href={`/struk/${encodeURIComponent(ticket.receipt_code)}`}
-              className="hairline-t flex min-h-[2.75rem] items-center justify-between gap-2 px-5 py-2.5 text-[13.5px] font-medium text-[color:var(--ink)] transition-colors hover:bg-[color:var(--row-hover)] active:bg-[color:var(--row-press)]"
+              className="hairline-t flex min-h-[3rem] items-center justify-between gap-2 px-5 py-2.5 text-[13.5px] font-medium text-[color:var(--ink)] transition-colors hover:bg-[color:var(--row-hover)] active:bg-[color:var(--row-press)]"
             >
               <span className="flex items-center gap-2">
                 <IconReceipt className="h-4 w-4 shrink-0 text-[color:var(--ink-soft)]" />

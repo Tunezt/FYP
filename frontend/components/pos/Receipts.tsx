@@ -108,12 +108,10 @@ const cleanTable = (label: string) => label.trim().replace(/^(meja|table)\s+/i, 
 export function TransactionsView({
   token,
   onReversed,
-  onNewOrder,
   whatsappLive = false,
 }: {
   token: string | null;
   onReversed: () => void;
-  onNewOrder?: () => void;
   whatsappLive?: boolean;
 }) {
   const { lang, isEn, t } = useLang();

@@ -371,3 +371,55 @@ async def test_ticket_carries_shop_tax_label_and_receipt_code(client, session_fa
 
     paid_without_key = (await client.get(f"/menu/{c['token']}/orders/{placed['id']}")).json()
     assert paid_without_key["receipt_code"] is None
+
+
+async def test_second_round_marks_round_numbers_on_ticket_lines(client, shop):
+    """Ordering the same item again in an add-on round marks each line with its
+    round number so guest and staff see what is new instead of bare duplicates."""
+    c = shop
+    placed = (await client.post(f"/menu/{c['token']}/orders", json=_cart(c, kopi=1, teh=1))).json()
+    key = placed["access_key"]
+    assert [(l["name"], l["round"], l["sent"]) for l in placed["lines"]] == [
+        ("Kopi", 1, False),
+        ("Teh", 1, False),
+    ]
+
+    # Guest adds another Kopi before the cashier has even sent round 1.
+    round2 = await client.post(
+        f"/menu/{c['token']}/orders/{placed['id']}/lines",
+        json={"key": key, "lines": [{"item_id": str(c["Kopi"]), "quantity": "1"}]},
+    )
+    assert round2.status_code == 200, round2.text
+    body2 = round2.json()
+    assert [(l["name"], l["round"], l["sent"]) for l in body2["lines"]] == [
+        ("Kopi", 1, False),
+        ("Teh", 1, False),
+        ("Kopi", 2, False),
+    ]
+
+    # Staff queue also carries the round numbers.
+    queue = (await client.get("/pos/tickets", headers=_auth(c["pos"]))).json()
+    q_ticket = next(t for t in queue if t["id"] == placed["id"])
+    assert [l["round"] for l in q_ticket["lines"]] == [1, 1, 2]
+
+    # Cashier sends what is there, then guest adds a 3rd round.
+    open_row = (await client.get(f"/pos/open-orders/{placed['id']}", headers=_auth(c["pos"]))).json()
+    sent = await client.post(
+        f"/pos/open-orders/{placed['id']}/send",
+        headers=_auth(c["pos"]),
+        json={"rev": open_row["rev"]},
+    )
+    assert sent.status_code == 200, sent.text
+
+    round3 = await client.post(
+        f"/menu/{c['token']}/orders/{placed['id']}/lines",
+        json={"key": key, "lines": [{"item_id": str(c["Kopi"]), "quantity": "1"}]},
+    )
+    assert round3.status_code == 200, round3.text
+    body3 = round3.json()
+    assert [(l["name"], l["round"], l["sent"], l["sent_batch"]) for l in body3["lines"]] == [
+        ("Kopi", 1, True, 1),
+        ("Teh", 1, True, 1),
+        ("Kopi", 2, True, 1),
+        ("Kopi", 3, False, None),
+    ]

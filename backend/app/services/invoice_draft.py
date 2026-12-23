@@ -199,7 +199,8 @@ def draft_summary(draft: dict, lang: str = "id", *, include_confirm: bool = True
             m_lines.append(f"*Matched ({len(matched)})*" if en else f"*Cocok dengan stok ({len(matched)})*")
         for m in matched:
             unit = m["unit_read"] or m["item_unit"]
-            arrow = "" if _norm(m["name_read"]) == _norm(m["item_name"]) else f" → {m['item_name']}"
+            # Show the precise catalogue spelling even for a case-only match.
+            arrow = "" if m["name_read"].strip() == m["item_name"].strip() else f" → {m['item_name']}"
             has_money = Decimal(m["line_total"]) > 0
             money_s = _rp(m["line_total"], lang=lang) if has_money else ""
             base = f"✅ {Decimal(m['quantity']):g} {unit} {m['name_read']}{arrow}"

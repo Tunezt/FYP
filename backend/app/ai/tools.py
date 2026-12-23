@@ -428,8 +428,16 @@ async def search_history(session: AsyncSession, business: Business, args: dict) 
             return {"matches": [], "receipt_check_failed": True}
         raise
     if not documents:
+        from app.models import Receipt
+
+        has_receipts = None
+        if session is not None:
+            has_receipts = await session.scalar(
+                select(Receipt.id).where(Receipt.business_id == business.id).limit(1)
+            ) is not None
         return {
             "matches": [],
+            "has_receipts": has_receipts,
             "note": "No matching receipts in history — either it was never bought via a recorded nota, or receipts haven't been photographed yet.",
         }
     return {

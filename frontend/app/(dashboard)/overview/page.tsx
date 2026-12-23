@@ -55,20 +55,36 @@ function stockMeter(item: InventoryItem): { pct: number; color: string } | null 
   if (stock <= 0) return { pct: 4, color: "var(--bad)" };
   const urgent = item.days_remaining !== null && item.days_remaining <= 1.5;
   const color = urgent ? "var(--bad)" : "var(--warn)";
+  // Scale so reorder threshold sits at ~33% of the track (healthy buffer = 3× min or 14 days).
   if (item.below_reorder_threshold && threshold > 0) {
-    return { pct: Math.max(8, Math.min(100, Math.round((stock / threshold) * 100))), color };
+    return { pct: Math.max(8, Math.min(32, Math.round((stock / (threshold * 3)) * 100))), color };
   }
   if (item.days_remaining !== null) {
-    return { pct: Math.max(8, Math.min(100, Math.round((item.days_remaining / 7) * 100))), color };
+    return { pct: Math.max(8, Math.min(48, Math.round((item.days_remaining / 14) * 100))), color };
   }
-  return null;
+  return { pct: 25, color };
 }
 
-function alertHref(type: string): string {
-  if (type === "low_stock" || type === "stockout_risk" || type === "supplier_price") return "/inventory";
-  if (type === "anomaly" || type === "void_rate") return "/sales";
-  if (type === "margin_drop") return "/money";
-  return "/alerts";
+function alertDestination(type: string, isEn: boolean): { href: string; label: string } {
+  if (type === "low_stock" || type === "stockout_risk") {
+    return { href: "/inventory", label: isEn ? "View stock" : "Cek stok" };
+  }
+  if (type === "supplier_price") {
+    return { href: "/money", label: isEn ? "View costs & receipts" : "Cek nota & biaya" };
+  }
+  if (type === "anomaly" || type === "void_rate") {
+    return { href: "/sales", label: isEn ? "View sales" : "Cek penjualan" };
+  }
+  if (type === "margin_drop") {
+    return { href: "/money", label: isEn ? "View finances" : "Cek keuangan" };
+  }
+  return { href: "/alerts", label: isEn ? "Open alert" : "Lihat detail" };
+}
+
+function formatAlertText(message: string, isEn: boolean): string {
+  const nbsp = message.replace(/Rp\s+/g, "Rp\u00A0");
+  if (isEn) return nbsp;
+  return nbsp.replace(/(\d+)\.(\d{1,2})(?!\d)/g, "$1,$2");
 }
 
 function greeting(lang: Lang): string {
@@ -124,6 +140,9 @@ export default function OverviewPage() {
     ? t("Belum ada penjualan hari ini", "No sales yet today")
     : t("Belum ada pembanding", "No comparison yet");
 
+  const hasZeroItems = !items.loading && items.data !== null && items.data.length === 0;
+  const isFirstRun =
+    o !== null && hasZeroItems && o.today_revenue === 0 && o.month_net === 0 && visibleTotal === 0;
   const months = pnl.data ?? [];
 
   const atRisk = (items.data ?? [])
@@ -173,14 +192,21 @@ export default function OverviewPage() {
       style={pane(7)}
     >
       <div className="mb-2 flex items-center justify-between gap-3">
-        <h2 className="section-title">{t("Peringatan", "Alerts")}</h2>
+        <div className="flex items-center gap-2">
+          <h2 className="section-title">{t("Peringatan", "Alerts")}</h2>
+          {unacked.length > 0 && (
+            <span className={`tabular-nums ${alertSeverity === "high" ? "pill-bad" : "pill-warn"}`}>
+              {unacked.length}
+              {(alerts.data?.length ?? 0) >= 100 ? "+" : ""}
+            </span>
+          )}
+        </div>
         {unacked.length > 0 && (
           <Link
             href="/alerts"
-            className="inline-flex min-h-[44px] items-center text-[13px] font-semibold text-[color:var(--accent)] underline decoration-[color:var(--hairline-strong)] underline-offset-[3px] hover:decoration-[color:var(--ink)] xl:min-h-0"
+            className="inline-flex min-h-[44px] items-center gap-0.5 text-[13px] font-semibold text-[color:var(--accent)] underline decoration-[color:var(--hairline-strong)] underline-offset-[3px] hover:decoration-[color:var(--ink)] xl:min-h-0"
           >
-            {t("Lihat semua", "View all")} ({unacked.length}
-            {(alerts.data?.length ?? 0) >= 100 ? "+" : ""})
+            {t("Lihat semua", "View all")}
           </Link>
         )}
       </div>
@@ -197,27 +223,39 @@ export default function OverviewPage() {
         </div>
       ) : (
         <ul className={todayCollapsed ? "" : "xl:grid xl:grid-cols-2 xl:gap-x-8"}>
-          {unacked.slice(0, 4).map((alert) => (
-            <li
-              key={alert.id}
-              className={`hairline-t first:border-t-0 ${todayCollapsed ? "" : "xl:[&:nth-child(2)]:border-t-0"}`}
-            >
-              <Link href={alertHref(alert.type)} className="list-row list-row-action border-b-0">
-                <AlertIcon type={alert.type} severity={alert.severity} />
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium leading-snug">{alert.message}</p>
-                  <p className="ink-faint mt-0.5 text-xs">
-                    {new Date(alert.created_at).toLocaleDateString(isEn ? "en-GB" : "id-ID", {
-                      day: "numeric",
-                      month: "short",
-                    })}
-                  </p>
-                </div>
-                <SeverityBadge severity={alert.severity} />
-                <RowChevron />
-              </Link>
-            </li>
-          ))}
+          {unacked.slice(0, 4).map((alert) => {
+            const dest = alertDestination(alert.type, isEn);
+            return (
+              <li
+                key={alert.id}
+                className={`hairline-t first:border-t-0 ${todayCollapsed ? "" : "xl:[&:nth-child(2)]:border-t-0"}`}
+              >
+                <Link href={dest.href} className="list-row list-row-action items-start border-b-0 sm:items-center">
+                  <AlertIcon type={alert.type} severity={alert.severity} />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium leading-snug">{formatAlertText(alert.message, isEn)}</p>
+                    <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                      <span className="sm:hidden">
+                        <SeverityBadge severity={alert.severity} />
+                      </span>
+                      <span className="font-semibold text-[color:var(--accent)]">{dest.label}</span>
+                      <span className="ink-faint" aria-hidden>·</span>
+                      <span className="ink-faint tabular-nums">
+                        {new Date(alert.created_at).toLocaleDateString(isEn ? "en-GB" : "id-ID", {
+                          day: "numeric",
+                          month: "short",
+                        })}
+                      </span>
+                    </p>
+                  </div>
+                  <span className="hidden shrink-0 sm:inline-flex">
+                    <SeverityBadge severity={alert.severity} />
+                  </span>
+                  <RowChevron className="mt-2.5 sm:mt-0" />
+                </Link>
+              </li>
+            );
+          })}
         </ul>
       )}
     </Glass>
@@ -255,11 +293,11 @@ export default function OverviewPage() {
             className="shrink-0 max-sm:w-full [&>button]:max-sm:px-1.5 [&>button]:max-sm:text-[13px]"
           />
           {trend.data && chartReady && (
-            <p className="ink-soft flex items-center gap-3.5 text-[13px] max-sm:justify-end">
+            <p className="ink-soft flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[13px] max-sm:justify-end">
               {visibleAvg !== null && visibleAvg > 0 && (
                 <span className="inline-flex items-center gap-1.5 tabular-nums">
                   <span className="inline-block w-3.5 border-t border-dashed border-[color:var(--ink-faint)]" aria-hidden />
-                  {t("Rata-rata", "Avg")} {formatCompactRupiah(Math.round(visibleAvg), lang)}
+                  {t("Rata-rata hari penuh", "Full-day avg")} {formatCompactRupiah(Math.round(visibleAvg), lang)}
                 </span>
               )}
               <span className="inline-flex items-center gap-1.5">
@@ -403,7 +441,7 @@ export default function OverviewPage() {
                 footer={
                   <Link
                     href="/inventory"
-                    className="inline-flex min-h-[36px] items-center gap-0.5 text-[13px] font-semibold text-[color:var(--accent)] hover:underline xl:min-h-0"
+                    className="inline-flex min-h-[44px] -my-2 items-center gap-0.5 text-[13px] font-semibold text-[color:var(--accent)] hover:underline xl:my-0 xl:min-h-0"
                   >
                     {t("Lihat detail", "View details")} <IconChevronRight className="h-3.5 w-3.5" />
                   </Link>
@@ -496,12 +534,20 @@ export default function OverviewPage() {
                             </p>
                             {meter && (
                               <span
-                                className="ml-auto mt-1 block h-1 w-14 overflow-hidden rounded-full bg-[color:var(--fill)]"
+                                className="relative ml-auto mt-1 block h-1.5 w-16 overflow-hidden rounded-full bg-[color:var(--fill)]"
+                                title={t(
+                                  `Stok ${formatQty(item.current_stock, lang)} vs batas min. ${formatQty(item.reorder_threshold, lang)} ${item.unit}`,
+                                  `Stock ${formatQty(item.current_stock, lang)} vs min. ${formatQty(item.reorder_threshold, lang)} ${item.unit}`
+                                )}
                                 aria-hidden
                               >
                                 <span
                                   className="block h-full rounded-full"
                                   style={{ width: `${meter.pct}%`, background: meter.color }}
+                                />
+                                <span
+                                  className="absolute inset-y-0 left-[33%] w-px bg-[color:var(--surface)] opacity-80"
+                                  aria-hidden
                                 />
                               </span>
                             )}
@@ -616,7 +662,7 @@ function OperationalSummary({
   if (loading) return <Skeleton className="mt-3 h-5 w-72 rounded-lg" />;
 
   const link =
-    "font-medium text-[color:var(--ink)] underline decoration-[color:var(--hairline-strong)] underline-offset-[3px] transition-colors hover:decoration-[color:var(--ink)]";
+    "inline-flex min-h-[44px] -my-2.5 items-center font-medium text-[color:var(--ink)] underline decoration-[color:var(--hairline-strong)] underline-offset-[3px] transition-colors hover:decoration-[color:var(--ink)] xl:my-0 xl:min-h-0";
 
   if (firstRun) {
     return (
@@ -633,7 +679,7 @@ function OperationalSummary({
   }
 
   return (
-    <p className="ink-soft mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13.5px] sm:mt-3 sm:text-[15px]">
+    <p className="ink-soft mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-0 text-[13.5px] sm:mt-3 sm:text-[15px]">
       <span className="inline-flex items-center gap-1.5 sm:gap-2">
         <span
           className="h-1.5 w-1.5 shrink-0 rounded-full"

@@ -60,6 +60,36 @@ def _stage(order: Order, viewer_ref: str | None) -> str:
     return "waiting" if any(not l.get("sent_batch") for l in theirs) else "sent"
 
 
+def _line_rounds(cart: dict) -> list[int]:
+    """Return the 1-based ordering round for every line in `cart["lines"]`.
+    New orders stamp `round` explicitly; older carts infer it from `sent_batch`
+    or `guest_adds` so second-round items are always distinguished cleanly."""
+    lines = cart.get("lines", [])
+    if not lines:
+        return []
+    rounds = [int(l["round"]) if l.get("round") else 0 for l in lines]
+    if all(r > 0 for r in rounds):
+        return rounds
+    for idx, l in enumerate(lines):
+        if rounds[idx] == 0 and l.get("sent_batch"):
+            rounds[idx] = int(l["sent_batch"])
+    if any(r > 0 for r in rounds) and any(r == 0 for r in rounds):
+        nxt = max(rounds) + 1
+        return [r if r > 0 else nxt for r in rounds]
+    adds = cart.get("guest_adds", [])
+    if adds and all(r == 0 for r in rounds):
+        cursor = len(lines)
+        for add_idx in range(len(adds) - 1, -1, -1):
+            cnt = int(adds[add_idx].get("lines") or 0)
+            if cnt <= 0:
+                continue
+            start = max(0, cursor - cnt)
+            for idx in range(start, cursor):
+                rounds[idx] = add_idx + 2
+            cursor = start
+    return [r if r > 0 else 1 for r in rounds]
+
+
 def ticket_out(order: Order, model=TicketOut, kitchen_state: str | None = None, *, private: bool = True,
                with_key: bool | str = False, viewer_ref: str | None = None, config=None) -> TicketOut:
     """`private=False` is the view for someone holding only the order id
@@ -68,6 +98,7 @@ def ticket_out(order: Order, model=TicketOut, kitchen_state: str | None = None, 
     `viewer_ref` marks which lines are the asking phone's (bill-2)."""
     cart = order.cart or {"lines": []}
     key = with_key if isinstance(with_key, str) else (cart.get("access_key") if with_key else None)
+    rounds = _line_rounds(cart)
     return model(
         access_key=key,
         # svc-5: the cashier changed it; sends and guests adding more do not count
@@ -96,8 +127,10 @@ def ticket_out(order: Order, model=TicketOut, kitchen_state: str | None = None, 
                 modifier_ids=[uuid.UUID(m) for m in l.get("modifier_ids", [])],
                 mine=viewer_ref is not None and l.get("guest_ref") == viewer_ref,
                 sent=bool(l.get("sent_batch")),
+                round=line_round,
+                sent_batch=int(l["sent_batch"]) if l.get("sent_batch") else None,
             )
-            for l in cart["lines"]
+            for l, line_round in zip(cart["lines"], rounds)
         ],
         subtotal=order.subtotal, service_charge=order.service_charge, tax_total=order.tax_total,
         tax_label=config.tax_label if config is not None else "Pajak",

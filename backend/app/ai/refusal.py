@@ -79,6 +79,17 @@ _OFFER = {
     "en": "*What I can answer:*",
 }
 
+_VOID_WORD = re.compile(r"\b(?:void(?:s|ed|ing)?|batal(?:kan)?|pembatalan|dibatalkan)\b", re.I)
+_STAFF_WORD = re.compile(r"\b(?:cashiers?|kasir|staff|staf|juruwang|karyawan|employees?)\b", re.I)
+_VOID_HELP = {
+    "id": "Maaf, aku belum bisa menghitung pembatalan per kasir.\n"
+          "Buka Keuangan › Otorisasi manajer. Di baris *batal*, lihat nama setelah “diminta”.",
+    "en": "Sorry, I can't count voids by cashier.\n"
+          "Open *Finances > Manager overrides*. On each *void*, look for “requested by”.",
+    "ms": "Maaf, saya belum boleh mengira pembatalan mengikut juruwang.\n"
+          "Buka Keuangan › Otorisasi manajer. Pada baris *batal*, lihat nama selepas “diminta”.",
+}
+
 # Marker words that belong to ONE language. Words shared by Indonesian and
 # Malay (berapa, stok, harga, bulan, minggu, hari ini) are deliberately absent:
 # they cannot tell the two apart, and a tie goes to the business's preference.
@@ -141,7 +152,9 @@ def refusal_reply(business: Business, user_message: str, topic: str | None = Non
     what the data does not cover and offers what it does."""
     language = detect_language(user_message, default=getattr(business, "language_preference", "id") or "id")
     topic = (topic or "").strip().rstrip("?.!")
-    if topic and not looks_like_a_figure(topic):
+    if _VOID_WORD.search(user_message) and _STAFF_WORD.search(user_message):
+        intro = _VOID_HELP[language]
+    elif topic and not looks_like_a_figure(topic):
         intro = _INTRO[language].format(topic=topic)
     else:
         intro = _INTRO_NO_TOPIC[language]

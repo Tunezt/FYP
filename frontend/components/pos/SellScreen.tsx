@@ -1647,7 +1647,6 @@ export function SellScreen({
               busyId={busyId}
               actions={actions}
               onRetry={() => void loadActive()}
-              onNewOrder={() => setView("new")}
               printSlot={(o) => (
                 <div className="surface-inset mt-3 rounded-2xl px-3 py-2.5">
                   <p className="text-[13px] font-semibold">{t("Cetakan", "Print jobs")}</p>
@@ -1698,7 +1697,6 @@ export function SellScreen({
             <TransactionsView
               token={token}
               whatsappLive={!!config?.whatsapp_receipts}
-              onNewOrder={() => setView("new")}
               onReversed={() => {
                 loadShift();
                 loadItems();

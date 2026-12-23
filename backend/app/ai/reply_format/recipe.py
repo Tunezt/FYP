@@ -78,15 +78,20 @@ def format_recipe_cost(facts: dict, _user_message: str, lang: str, _tz_name: str
         c_str = fmt_rp(c.get("cost"), lang)
         formatted.append((cname, q_str, c_str))
 
-    q_w = max(len(x[1]) for x in formatted)
+    # Right-align the numbers themselves. A longer unit (ml vs g) should
+    # never move the numeric column or the cost to its right.
+    quantities = [qty.partition(" ") for _, qty, _ in formatted]
+    num_w = max(len(number) for number, _, _ in quantities)
+    unit_w = max(len(unit) for _, _, unit in quantities)
+    q_w = num_w + 1 + unit_w
     c_w = max(len(x[2]) for x in formatted)
     one_line_ok = all(len(nm) + 1 + q_w + 1 + c_w <= MONO_MAX for nm, _, _ in formatted)
     table_w = MONO_MAX if one_line_ok and any(len(nm) + 1 + q_w + 1 + c_w > MONO_WIDTH for nm, _, _ in formatted) else MONO_WIDTH
     lines: list[str] = []
     if one_line_ok:
-        for nm, qs, cs in formatted:
-            name_w = table_w - q_w - c_w - 2
-            lines.append(f"{nm:<{name_w}} {qs:>{q_w}} {cs:>{c_w}}")
+        name_w = table_w - q_w - c_w - 2
+        for (nm, _, cs), (number, _, unit) in zip(formatted, quantities):
+            lines.append(f"{nm:<{name_w}} {number:>{num_w}} {unit:<{unit_w}} {cs:>{c_w}}")
     else:
         for nm, qs, cs in formatted:
             lines.append(nm)

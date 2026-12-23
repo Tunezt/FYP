@@ -117,14 +117,14 @@ def _pick_choices(count: int) -> str:
 
 async def _resolve_business(
     sender: str, text: str | None = None, *, photo_held: bool = False
-) -> tuple[Business | None, str | None, str | None]:
+) -> tuple[Business | None, str | None, tuple[str, str] | None]:
     """(business, header, reply). The cafe whose owner_phone, or one of whose
     extra owner numbers (wa-gw-4), is the sender; header None.
 
     A number on several cafes (wa-gw-5) answers from the one it picked, and the
     header names it on every reply. With no pick yet, or after "ganti toko",
-    `reply` is the numbered list and business is None; a number from that list
-    picks, and `reply` confirms it."""
+    `reply` carries the list or confirmation and its language. A number
+    from that list picks the business."""
     from app.services.owner_numbers import (
         SWITCH_COMMANDS,
         choose_business,
@@ -157,12 +157,12 @@ async def _resolve_business(
                 return None, None, (
                     f"✅ Now using *{picked.name}*.\n"
                     "All questions and photos go to this business.\n\n"
-                    "_Type *switch business* anytime to change._"
+                    "_Type *switch business* anytime to change._", "en"
                 )
             return None, None, (
                 f"Oke, sekarang pakai data *{picked.name}*.\n"
                 "Pertanyaan dan foto nota sekarang masuk ke usaha ini.\n\n"
-                "_Ketik *ganti toko* kapan saja untuk pindah._"
+                "_Ketik *ganti toko* kapan saja untuk pindah._", "id"
             )
         if current is None:
             listing = "\n".join(f"{i}. {b.name}" for i, b in enumerate(found, 1))
@@ -177,24 +177,21 @@ async def _resolve_business(
                         "📷 *Photo saved — pick a business*\n\n"
                         f"{listing}\n\n"
                         f"Reply {choices}, or the business name and I'll read it right away.\n"
-                        "_Type *switch business* anytime to change._"
+                        "_Type *switch business* anytime to change._", "en"
                     )
-                if is_unclear:
-                    head = "⚠️ *Not sure which business you meant*"
-                else:
-                    head = f"*Choose a business*\nThis number is linked to {len(found)} businesses:"
+                head = "Which business did you mean?" if is_unclear else "Which business are you using?"
+                options = "\n".join(f"*{i}*  {b.name}" for i, b in enumerate(found, 1))
                 return None, None, (
-                    f"{head}\n\n"
-                    f"{listing}\n\n"
-                    f"Reply {choices}, or the business name.\n"
-                    "_Type *switch business* anytime to change._"
+                    f"{head}\nReply with the number or name.\n\n"
+                    f"{options}\n\n"
+                    "_To change later, type *switch business*._", "en"
                 )
             if photo_held:
                 return None, None, (
                     "📷 *Fotonya kusimpan — ini untuk usaha yang mana?*\n\n"
                     f"{listing}\n\n"
                     f"Balas {choices}, atau nama usahanya, langsung kubaca.\n"
-                    "_Ketik *ganti toko* kapan saja untuk pindah._"
+                    "_Ketik *ganti toko* kapan saja untuk pindah._", "id"
                 )
             if is_unclear:
                 head = "Belum jelas yang mana — *pilih salah satu:*"
@@ -204,7 +201,7 @@ async def _resolve_business(
                 f"{head}\n\n"
                 f"{listing}\n\n"
                 f"Balas {choices}, atau nama usahanya.\n"
-                "_Ketik *ganti toko* kapan saja untuk pindah._"
+                "_Ketik *ganti toko* kapan saja untuk pindah._", "id"
             )
         return current, f"🏪 {current.name}", None
 
@@ -237,15 +234,12 @@ async def _process_message(message: dict, held_since: float | None = None) -> No
     if pick_reply is not None:
         # wa-gw-5: a number on several cafes picking one; no cafe's data is read.
         phone = normalize_phone(sender)
-        is_en_pick = pick_reply.startswith(("✅ Now using", "*Choose a business*", "⚠️ *Not sure which", "📷 *Photo saved"))
+        pick_text, pick_lang = pick_reply
         if msg_type == "image":
             _held_photos[phone] = (held_since if held_since is not None else time.monotonic(), message)
             if held_since is not None:
                 return  # still no cafe after a reply: the list was just sent, keep waiting quietly
-        if is_en_pick:
-            await send_text(sender, pick_reply, lang="en")
-        else:
-            await send_text(sender, pick_reply)
+        await _send(sender, pick_text, lang=pick_lang)
         logger.info("Asked %s which cafe to use (type=%s)", sender, msg_type)
         if msg_type == "text" and (held := _take_held_photo(phone)) is not None:
             # A real pick reads the photo now; an unclear reply parks it again, same clock.
@@ -306,13 +300,13 @@ async def _process_message(message: dict, held_since: float | None = None) -> No
         logger.exception("Error handling %s message from %s", msg_type, sender)
         try:
             err_msg = (
-                "⚠️ *Couldn't finish that request*\n\n"
-                "Nothing was changed and your data is safe. Please send your message again in a moment.\n"
-                "_If this keeps happening, you can check live numbers on the dashboard._"
+                "*I couldn't confirm the result*\n\n"
+                "For reports, try again shortly or open the dashboard.\n"
+                "Saving a change? *Check the dashboard first* to avoid recording it twice."
                 if en else
-                "⚠️ *Pesan belum berhasil diproses*\n\n"
-                "Tidak ada data yang berubah dan data kamu aman. Coba kirim ulang pesannya sebentar lagi.\n"
-                "_Kalau masih berulang, angka harian tetap bisa dicek langsung di dashboard._"
+                "*Hasilnya belum bisa kupastikan*\n\n"
+                "Untuk laporan, coba lagi sebentar atau buka dasbor.\n"
+                "Tadi mencatat sesuatu? *Cek dasbor dulu* agar tidak tercatat dua kali."
             )
             await _send(sender, err_msg, lang=out_lang)
         except Exception:
@@ -364,8 +358,8 @@ def quota_reply(exc: QuotaExhausted, lang: str = "id") -> str:
         )
     if lang == "en":
         return (
-            "⚠️ *Assistant is busy right now*\n\n"
-            "Too many requests at once — your data is safe. Please resend in about *1 minute*."
+            "I'm busy. Try again in about *1 minute*.\n\n"
+            "For live sales, open *Sales* on the dashboard. The POS still works."
         )
     return (
         "⚠️ *Asisten lagi ramai*\n\n"

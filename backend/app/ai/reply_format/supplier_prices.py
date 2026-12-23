@@ -120,13 +120,15 @@ def format_supplier_prices(facts: dict, _user_message: str, lang: str, tz_name: 
                 meta.append(tag)
             sections.append(f"*{iname}* — {fmt_rp(r.get('last_price'), lang)}{per}\n_" + " · ".join(m for m in meta if m) + "_")
         else:
-            unit = str(rows[0].get("unit") or "").strip()
-            per = f"/{unit}" if unit else ""
             sub_lines = [f"*{iname}*"]
             for r in rows:
+                per = f"/{r['unit']}" if r.get("unit") else ""
+                dt = fmt_date(r.get("last_bought_at"), tz_name, lang)
                 tag = _fmt_change_tag(r.get("change_pct"), lang)
                 suffix = f" ({tag})" if tag else ""
-                sub_lines.append(f"- {fmt_rp(r.get('last_price'), lang)}{per} · {r.get('supplier')}{suffix}")
+                price = f"{fmt_rp(r.get('last_price'), lang)}{per}"
+                sub_lines.append(f"- {price}" + (f" · {dt}" if dt else ""))
+                sub_lines.append(f"  _{r.get('supplier')}{suffix}_")
             sections.append("\n".join(sub_lines))
 
     lead = _t(

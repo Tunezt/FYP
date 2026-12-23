@@ -32,7 +32,7 @@ def format_draft_po(facts: dict, _user_message: str, lang: str, _tz_name: str) -
     subtotal = _dec(facts.get("subtotal")) or Decimal(0)
     lines = list(facts.get("lines") or [])
     unknown = list(facts.get("unknown_items") or [])
-    any_unpriced = any(not l.get("price_known") for l in lines)
+    unpriced = [line["item"] for line in lines if not line.get("price_known")]
 
     qlines = [f"> *PO #{po_num} — {sup}*"]
     for l in lines:
@@ -42,15 +42,23 @@ def format_draft_po(facts: dict, _user_message: str, lang: str, _tz_name: str) -
             per = f"/{unit}" if unit else ""
             qlines.append(f"> - {qty_s} {l['item']} · {fmt_rp(l.get('unit_cost'), lang)}{per}")
         else:
-            missing = _t(lang, "harga belum tercatat", "price not recorded yet", "harga belum direkod")
-            qlines.append(f"> - {qty_s} {l['item']} · _({missing})_")
+            missing = _t(lang, "harga belum ada", "price unknown", "harga belum ada")
+            qlines.append(f"> - {qty_s} {l['item']} · _{missing}_")
 
     sub_lbl = (
         _t(lang, "Perkiraan subtotal", "Estimated subtotal", "Anggaran subtotal")
-        if any_unpriced
+        if unpriced
         else "Subtotal"
     )
-    qlines.append(f"> _{sub_lbl}: {fmt_rp(subtotal, lang)}_")
+    if unpriced and len(unpriced) == len(lines):
+        qlines.append("> " + _t(lang, "*Subtotal belum bisa dihitung.*", "*Subtotal unavailable.*",
+                                  "*Subtotal belum dapat dikira.*"))
+    else:
+        qlines.append(f"> _{sub_lbl}: {fmt_rp(subtotal, lang)}_")
+        if unpriced:
+            names = ", ".join(unpriced)
+            qlines.append("> " + _t(lang, f"*Belum termasuk {names}.*", f"*Excludes {names}.*",
+                                      f"*Tidak termasuk {names}.*"))
     block = "\n".join(qlines)
     if unknown:
         unk_s = ", ".join(str(u) for u in unknown)

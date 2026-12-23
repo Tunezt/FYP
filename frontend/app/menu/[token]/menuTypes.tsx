@@ -62,6 +62,8 @@ export type TicketLine = {
   notes: string | null;
   mine: boolean;
   sent: boolean;
+  round?: number;
+  sent_batch?: number | null;
 };
 
 export type Ticket = {

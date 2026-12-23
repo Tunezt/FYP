@@ -33,6 +33,8 @@ def test_profit_uses_indonesian_hpp_perkiraan_and_malay_labels():
     assert spec_id is not None and composer._lead_contract_ok(spec_id.fallback_lead, spec_id.lead_contract)
     out_id = spec_id.render("")
     assert "HPP (perkiraan)" in out_id and "Est. HPP" not in out_id
+    assert "HPP tidak masuk total pengeluaran" in out_id
+    assert out_id.split("```")[1].splitlines()[-2] == "─" * 30
     _assert_mono_fits(out_id)
 
     spec_ms = build_reply_spec("get_profit", facts, "bulan ini untung?", "ms")
@@ -53,6 +55,7 @@ def test_profit_rejects_hpp_as_expenses_and_double_counted_cogs():
     with patch("app.ai.composer.generate_text", new=AsyncMock(return_value="Total expenses this month were *Rp 8,149,875*.")):
         reply = asyncio.run(composer.compose_reply(_biz("en", "Sunbrew Cafe"), "how much were my total expenses this month?", "get_profit", facts))
     assert "8,149,875" not in reply
+    assert "Expenses exclude estimated COGS" in reply
     assert reply.startswith("Recorded expenses this month were *Rp\u00a03,906,000*.")
     _assert_mono_fits(reply)
 

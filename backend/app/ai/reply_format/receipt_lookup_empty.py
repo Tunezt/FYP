@@ -47,7 +47,7 @@ def format_receipt_lookup_empty(facts: dict, user_message: str, lang: str, _tz_n
     if subject:
         lead = _t(
             lang,
-            f"Belum ada nota pembelian *{subject}* di catatan.",
+            f"Belum ada nota untuk *{subject}*.",
             f"No receipts found for *{subject}* in your history.",
             f"Tiada resit belian *{subject}* dalam rekod.",
         )
@@ -58,10 +58,18 @@ def format_receipt_lookup_empty(facts: dict, user_message: str, lang: str, _tz_n
             "No matching receipts found in your history.",
             "Tiada resit yang sepadan dalam rekod.",
         )
-    foot = _t(
-        lang,
-        "_Nota baru tercatat setelah kamu kirim fotonya ke chat ini._",
-        "_Receipts appear here once you send a photo of them to this chat._",
-        "_Resit direkodkan selepas anda hantar fotonya ke sembang ini._",
-    )
+    if facts.get("has_receipts"):
+        foot = _t(
+            lang,
+            "_Coba cari pakai nama pemasok atau tanggal._",
+            "_Try the supplier name or purchase date._",
+            "_Cuba cari mengikut nama pembekal atau tarikh belian._",
+        )
+    else:
+        foot = _t(
+            lang,
+            "_Kalau ada notanya, kirim fotonya ke chat ini untuk dicek sebelum dicatat._",
+            "_If you have the receipts, send a photo of them to this chat for review before saving._",
+            "_Jika ada resit, hantar fotonya ke sini untuk disemak sebelum direkodkan._",
+        )
     return ReplySpec(fallback_lead=lead, footnote=foot, lock_lead=True)

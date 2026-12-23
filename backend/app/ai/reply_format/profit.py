@@ -153,14 +153,14 @@ def format_profit(facts: dict, user_message: str, lang: str, _tz_name: str) -> R
         (_t(lang, "Bersih", "Net", "Bersih"), fmt_rp(net, lang)),
     ]
     if cogs is not None:
-        rows.append(("", ""))
+        rows.append(None)
         rows.append((_t(lang, "HPP (perkiraan)", "Est. COGS", "Kos (anggaran)"), fmt_rp(cogs, lang)))
 
     foot = _t(
         lang,
-        "_Bersih = omzet dikurangi pengeluaran tercatat. HPP terpisah agar belanja bahan tidak terhitung ganda._",
-        "_Net = revenue minus recorded expenses. COGS is shown separately so ingredient purchases are not double-counted._",
-        "_Bersih = jualan tolak perbelanjaan direkod. Kos bahan diasingkan supaya belian bahan tidak dikira dua kali._",
+        "_Bersih = omzet dikurangi pengeluaran tercatat. HPP tidak masuk total pengeluaran agar belanja bahan tidak dihitung dua kali._",
+        "_Net = revenue minus recorded expenses. Expenses exclude estimated COGS to avoid counting ingredients twice._",
+        "_Bersih = jualan tolak perbelanjaan direkod. Anggaran kos bahan tidak termasuk dalam jumlah perbelanjaan supaya belian bahan tidak dikira dua kali._",
     )
     if no_snap > 0:
         extra = _t(
@@ -174,6 +174,9 @@ def format_profit(facts: dict, user_message: str, lang: str, _tz_name: str) -> R
     allowed = collect_allowed_numbers(facts)
     return ReplySpec(
         fallback_lead=lead,
+        # An expense question has exactly one answer. No model paraphrase
+        # can fold the separate estimate back into that number.
+        lock_lead=asks_exp,
         block=_kv_table(rows),
         footnote=foot,
         allowed_numbers=allowed,

@@ -34,8 +34,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Item, Order
 from app.services.orders import OrderLineSpec, TicketNotOpen
 
-# Keys a cart line keeps across re-pricing: who it is and whether it went out.
-LINE_META = ("uid", "sent_batch", "sent_at", "guest_ref", "guest_name")
+# Keys a cart line keeps across re-pricing: who it is, which round, and whether it went out.
+LINE_META = ("uid", "sent_batch", "sent_at", "guest_ref", "guest_name", "round")
 
 
 class TableBusy(Exception):

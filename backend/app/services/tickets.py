@@ -238,9 +238,13 @@ async def place_ticket(
     if waiting >= MAX_OPEN_TICKETS:
         raise QueueFull()
     cart_lines, bill = await price_cart(session, business_id=business_id, lines=lines, order_type=order_type)
+    cart_lines = [{**l, "round": 1} for l in cart_lines]
     access_key = secrets.token_urlsafe(18)
     mine = guest_ref(access_key)
-    cart_lines = [{**l, "guest_ref": mine, "guest_name": (guest_name or "").strip() or None} for l in cart_lines]
+    cart_lines = [
+        {**l, "guest_ref": mine, "guest_name": (guest_name or "").strip() or None, "round": 1}
+        for l in cart_lines
+    ]
     ticket = Order(
         business_id=business_id,
         staff_id=None,
@@ -352,7 +356,13 @@ async def add_guest_lines(
     key = key or secrets.token_urlsafe(18)
     ref = guest_ref(key)
     name = (guest_name or "").strip() or None
-    metas = existing + [{"uid": l["uid"], "guest_ref": ref, "guest_name": name} for l in new_lines]
+    prev_rounds = [int(l["round"]) for l in existing if l.get("round")]
+    prev_batches = [int(l["sent_batch"]) for l in existing if l.get("sent_batch")]
+    next_round = max(prev_rounds + prev_batches + [1]) + 1
+    metas = existing + [
+        {"uid": l["uid"], "guest_ref": ref, "guest_name": name, "round": next_round}
+        for l in new_lines
+    ]
     priced, bill = await price_cart(session, business_id=business_id, lines=[spec_of(l) for l in existing + new_lines],
                                     order_type=order.order_type, check_stock=False)
     guests = list(cart.get("guests", []))
@@ -453,6 +463,7 @@ async def hold_draft(
     await ensure_table_free(session, business_id, order_type=order_type, table_label=table_label,
                             parent_order_id=parent.id if parent is not None else None)
     cart_lines, bill = await price_cart(session, business_id=business_id, lines=lines, order_type=order_type)
+    cart_lines = [{**l, "round": 1} for l in cart_lines]
     draft = Order(
         parent_order_id=parent.id if parent is not None else None,
         business_id=business_id,
@@ -523,6 +534,11 @@ async def update_open_order(
     fresh_specs: list[OrderLineSpec] = []
     fresh_metas: list[dict] = []
     taken = set(by_uid)
+    fresh_round = (
+        max([int(l.get("round") or l.get("sent_batch") or 1) for l in locked], default=0) + 1
+        if locked
+        else 1
+    )
     for spec, uid in zip(lines, uids):
         if uid in by_uid:
             if not same_line(by_uid[uid], spec):
@@ -532,7 +548,7 @@ async def update_open_order(
             uid = secrets.token_hex(6)
         taken.add(uid)
         fresh_specs.append(spec)
-        fresh_metas.append({"uid": uid})
+        fresh_metas.append({"uid": uid, "round": fresh_round})
     if not locked and not fresh_specs:
         raise EmptyOrder()
     if locked:

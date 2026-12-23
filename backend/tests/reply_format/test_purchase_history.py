@@ -40,4 +40,7 @@ def test_purchase_history_shows_all_13_with_dates_and_collapses_above_15():
     }
     out_18 = build_reply_spec("get_purchase_history", ph_18, "show purchase history", "en").render("")
     assert "Sup 14" in out_18 and "Sup 15" not in out_18 and "+3 more receipts" in out_18
+    assert out_18.count("#") == 15 and "18 Dec · Sup 12\n  #12 · 1 item" in out_18
+    filtered = build_reply_spec("get_purchase_history", {**ph_18, "supplier": "Shop"}, "", "en").render("")
+    assert "#12 · 1 item" in filtered
     _assert_mono_fits(out_18)

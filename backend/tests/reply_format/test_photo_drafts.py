@@ -32,6 +32,8 @@ def test_menu_draft_and_duplicate_warning_survive_to_whatsapp_without_jargon():
     }
     inv_en = _draft_prompt(inv, lang="en")
     assert "read-back" not in inv_en.lower() and "What I read from the receipt" in inv_en
+    inv["matched"][0].update(name_read="susu uht", item_name="Susu UHT")
+    assert "susu uht → Susu UHT" in _draft_prompt(inv, lang="id")
 
     book_en = _confirmation_prompt({"document_type": "stock_ledger", "items": [{"name": "Sugar", "quantity": 3.0, "unit": "kg"}]}, lang="en")
     assert "read-back" not in book_en.lower() and "What I read from the stock book" in book_en and "3.0" not in book_en

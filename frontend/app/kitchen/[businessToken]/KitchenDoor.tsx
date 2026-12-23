@@ -123,7 +123,7 @@ export function KitchenStaffPicker({
             const isOwner = s.role === "owner";
             return (
               <button key={s.id} type="button" onClick={() => onPick(s)} className={styles.staffCard}>
-                <span className={`${styles.staffAvatar} ${isOwner ? styles.staffAvatarOwner : ""}`}>
+                <span className={styles.staffAvatar}>
                   {initials(s.name)}
                 </span>
                 <span className="max-w-full truncate text-[1.1875rem] font-semibold tracking-[-0.015em]">
@@ -181,12 +181,10 @@ export function KitchenPinPad({
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const isOwner = staff.role === "owner";
-
   return (
     <DoorFrame businessName={businessName}>
       <div className="w-full max-w-[23rem] text-center">
-        <span className={`${styles.staffAvatar} ${isOwner ? styles.staffAvatarOwner : ""} mx-auto`}>
+        <span className={`${styles.staffAvatar} mx-auto`}>
           {initials(staff.name)}
         </span>
         <h1 className="display-voice mt-4 text-[1.75rem] font-semibold tracking-[-0.02em]">

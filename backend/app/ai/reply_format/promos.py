@@ -42,10 +42,16 @@ def format_promo_performance(facts: dict, _user_message: str, lang: str, _tz_nam
         f"Promo cost {_en_in(label)}: *{fmt_rp(total_cost, lang)}*.",
         f"Jumlah kos promosi {label}: *{fmt_rp(total_cost, lang)}*.",
     )
+    if len(promos) == 1:
+        active_en = "1 promo active" if active else "1 inactive promo"
+    elif len(active) == len(promos):
+        active_en = f"{len(active)} promos active"
+    else:
+        active_en = f"{len(active)} of {len(promos)} promos active"
     sub = _t(
         lang,
         f"{len(active)} aktif dari {len(promos)} promo",
-        f"{len(active)} active of {len(promos)} promos",
+        active_en,
         f"{len(active)} aktif daripada {len(promos)} promosi",
     )
 

@@ -17,6 +17,8 @@ def test_supplier_prices_grouped_cheapest_first_with_deltas_and_overflow():
     out = build_reply_spec("get_supplier_prices", sp, "harga supplier?", "id").render("")
     assert out.index("Toko Supply (↓ 5,3%)") < out.index("Grosir Barokah (↑ 11,1%)")
     assert "↑ 13,8%" in out and "18 Des" in out
+    assert "36.000/kg · 24 Nov\n  _Toko Supply" in out
+    assert "40.000/kg · 10 Des\n  _Grosir Barokah" in out
 
     one = {"found": True, "prices": [sp["prices"][2]]}
     spec_one = build_reply_spec("get_supplier_prices", one, "harga biji arabica?", "id")

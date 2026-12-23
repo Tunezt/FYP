@@ -95,9 +95,12 @@ class TicketLineOut(BaseModel):
     variant_id: uuid.UUID | None = None
     size: str | None = None
     modifier_ids: list[uuid.UUID] = []
-    # bill-2: whose line it is (the phone asking) and whether the cashier sent it
+    # bill-2: whose line it is (the phone asking), whether the cashier sent it,
+    # and which ordering round added it (1 = initial order, 2+ = add-on rounds).
     mine: bool = False
     sent: bool = False
+    round: int = 1
+    sent_batch: int | None = None
 
 
 class TicketOut(BaseModel):

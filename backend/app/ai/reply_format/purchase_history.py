@@ -63,7 +63,7 @@ def format_purchase_history(facts: dict, _user_message: str, lang: str, tz_name:
         lead = _t(
             lang,
             f"Total belanja {label}: *{fmt_rp(total, lang)}*.",
-            f"Total purchases {_en_in(label)}: *{fmt_rp(total, lang)}*.",
+            f"*{fmt_rp(total, lang)}* in purchases",
             f"Jumlah belian {label}: *{fmt_rp(total, lang)}*.",
         )
     sub = _t(
@@ -72,6 +72,10 @@ def format_purchase_history(facts: dict, _user_message: str, lang: str, tz_name:
         f"{n} {'receipt' if n == 1 else 'receipts'}",
         f"{n} resit belian",
     )
+    # Leave two lines for the summary above a long receipt list.
+    compact = lang == "en" and not supplier
+    if compact:
+        sub += f" · {label.removeprefix('the ')}"
 
     shown = receipts[:MAX_SHOWN_RECEIPTS]
     mlines: list[str] = []
@@ -81,16 +85,20 @@ def format_purchase_history(facts: dict, _user_message: str, lang: str, tz_name:
         lc = int(r.get("lines") or 0)
         lword = ("item" if lc == 1 else "items") if lang == "en" else "item"
         tot = fmt_rp(r.get("total"), lang)
+        number = f"#{r['number']} · " if lang == "en" and r.get("number") is not None else ""
+        detail = f"{number}{lc} {lword}"
         if supplier:
-            mlines.append(_kv_line(f"{dt} · {lc} {lword}", tot, MONO_WIDTH))
+            if len(f"{dt} · {detail} {tot}") <= MONO_WIDTH:
+                mlines.append(_kv_line(f"{dt} · {detail}", tot, MONO_WIDTH))
+            else:
+                mlines.extend([dt, _kv_line(f"  {detail}", tot, MONO_WIDTH)])
         else:
             head_ln = f"{dt} · {sup}"
             if len(head_ln) <= MONO_MAX:
                 mlines.append(head_ln)
-                mlines.append(_kv_line(f"  {lc} {lword}", tot, MONO_WIDTH))
             else:
-                mlines.append(sup)
-                mlines.append(_kv_line(f"  {dt} · {lc} {lword}", tot, MONO_WIDTH))
+                mlines.extend([dt, sup])
+            mlines.append(_kv_line(f"  {detail}", tot, MONO_WIDTH))
 
     title = (
         _t(lang, f"*{len(shown)} terbaru*", f"*Latest {len(shown)}*", f"*{len(shown)} terkini*")
@@ -117,6 +125,7 @@ def format_purchase_history(facts: dict, _user_message: str, lang: str, tz_name:
     hint = "Lead with total_received in *bold*. Do not list receipts."
     return ReplySpec(
         fallback_lead=lead,
+        lock_lead=compact,
         subline=sub,
         block=block,
         footnote=foot,

@@ -42,3 +42,8 @@ def test_recipe_cost_scales_units_localizes_and_checks_contract():
 
     spec_ms = build_reply_spec("get_recipe_cost", facts, "kos kopi susu?", "ms")
     assert spec_ms is not None and "Margin kasar" in spec_ms.render("")
+
+    facts["components"][1]["component"] = "Fresh UHT Milk"
+    rows = build_reply_spec("get_recipe_cost", facts, "cost?", "en").render("").split("```")[1].splitlines()
+    assert rows[0].index("18 g") + 2 == rows[1].index("120 ml") + 3 == rows[2].index("15 g") + 2
+    assert len(rows[0]) == len(rows[1]) == len(rows[2]) <= MONO_MAX

@@ -13,6 +13,7 @@ import {
   IconCheck,
   IconClock,
   IconCopy,
+  IconPlugOff,
   IconReceipt,
   IconRefresh,
   IconTag,

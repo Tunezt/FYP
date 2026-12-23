@@ -114,11 +114,6 @@
   flex-shrink: 0;
 }
 
-.staffAvatarOwner {
-  background: var(--ink);
-  color: var(--on-accent);
-}
-
 .staffRoleSlot {
   height: 1.5rem;
   display: inline-flex;
@@ -144,7 +139,7 @@
   width: 1.0625rem;
   height: 1.0625rem;
   border-radius: 999px;
-  border: 2px solid var(--hairline-strong);
+  border: 2px solid var(--ink-faint);
   background: transparent;
   transition:
     background-color 130ms ease-out,
@@ -949,7 +944,7 @@
   width: 100%;
   align-items: flex-start;
   gap: 0.6rem;
-  padding: 0.35rem 0.75rem;
+  padding: 0.3rem 0.75rem;
   text-align: left;
 }
 
@@ -961,7 +956,7 @@
   .lineBtn,
   .lineStatic {
     gap: 0.7rem;
-    padding: 0.375rem 0.85rem;
+    padding: 0.32rem 0.85rem;
   }
 }
 
@@ -1070,12 +1065,12 @@
 }
 
 .itemNote {
-  margin-top: 0.25rem;
+  margin-top: 0.2rem;
   display: flex;
   align-items: flex-start;
   gap: 0.375rem;
   border-radius: 0.4375rem;
-  padding: 0.24rem 0.55rem;
+  padding: 0.2rem 0.55rem;
   background: var(--warn-bg);
   color: color-mix(in srgb, var(--warn) 88%, var(--ink));
   border: 1px solid color-mix(in srgb, var(--warn) 32%, transparent);
@@ -1256,6 +1251,7 @@
 .ctaProgress {
   position: relative;
   overflow: hidden;
+  min-height: 2.75rem;
   background: var(--surface-inset);
   color: var(--ink);
   border: 1px solid var(--border);
