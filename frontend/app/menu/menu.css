@@ -927,42 +927,16 @@
   background: none;
 }
 
-/* ── The order's own colours ─────────────────────────────────────────────── */
-
-.gm-stripes {
-  position: absolute;
-  inset: 0;
-  display: flex;
-}
-
-.gm-stripes > * {
-  height: 100%;
-  min-width: 0;
-  flex: 1 1 0;
-}
+/* ── The order has landed ────────────────────────────────────────────────── */
 
 .gm-moment {
   position: fixed;
   z-index: 60;
   inset: 0;
   overflow: hidden;
-  background: #fff;
-  color: #18191d;
-  clip-path: inset(0 0 0 0);
-}
-
-.gm-moment .gm-stripes > * {
-  animation: gm-column 620ms calc(var(--i) * 70ms) var(--gm-ease) backwards;
-}
-
-.gm-moment .gm-stripes img {
-  animation: gm-settle 620ms calc(260ms + var(--i) * 90ms) var(--gm-ease) backwards;
-}
-
-@keyframes gm-column {
-  from {
-    transform: translateY(100%);
-  }
+  background: radial-gradient(150% 105% at 50% 100%, #194240 0%, #143634 24%, #0e2524 50%, #091617 76%, #060a0b 100%);
+  color: #fff;
+  clip-path: inset(0 0 0 0 round 0);
 }
 
 .gm-moment-words {
@@ -971,55 +945,81 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: clamp(40px, 10dvh, 86px) 20px 0;
+  justify-content: center;
+  padding: 0 20px 7dvh;
   text-align: center;
 }
 
-.gm-moment-words > * {
-  animation: gm-word 480ms calc(420ms + var(--i) * 70ms) var(--gm-ease) backwards;
+.gm-moment-title {
+  margin-top: 30px;
+  color: #c9d8d6;
+  font-size: 17px;
+  font-weight: 520;
+  line-height: 22px;
+  animation: gm-word 620ms 640ms var(--gm-ease) backwards;
+}
+
+.gm-moment-number {
+  margin-top: 10px;
+  max-width: 100%;
+  font-size: clamp(112px, 37vw, 156px);
+  font-weight: 640;
+  line-height: 1;
+  letter-spacing: -0.045em;
+  --rise: 44px;
+  animation: gm-word 1100ms 780ms var(--gm-ease) backwards;
+}
+
+.gm-moment-number[data-long="true"] {
+  font-size: clamp(56px, 18vw, 76px);
+}
+
+.gm-moment-place {
+  margin-top: 14px;
+  color: #c9d8d6;
+  font-size: 19px;
+  font-weight: 560;
+  line-height: 24px;
+  animation: gm-word 620ms 1240ms var(--gm-ease) backwards;
 }
 
 @keyframes gm-word {
   from {
     opacity: 0;
-    transform: translateY(16px);
+    transform: translateY(var(--rise, 12px));
   }
 }
 
-.gm-moment-check {
-  display: flex;
-  height: 64px;
-  width: 64px;
-  align-items: center;
-  justify-content: center;
-  border-radius: 999px;
-  background: #fff;
-  color: var(--accent);
+/* One stroke: round the ring, then on into the tick. */
+.gm-draw > * {
+  stroke-dasharray: 1 2;
+  animation: gm-draw 760ms 120ms cubic-bezier(0.6, 0, 0.3, 1) backwards;
 }
 
-.gm-draw path {
-  stroke-dasharray: 1;
-  animation: gm-draw 380ms 680ms ease-out backwards;
+.gm-draw > path {
+  animation-duration: 420ms;
+  animation-delay: 740ms;
+  animation-timing-function: var(--gm-ease);
 }
 
 @keyframes gm-draw {
   from {
-    stroke-dashoffset: 1;
+    stroke-dashoffset: 1.1;
   }
 }
 
-/* Folds up into the band of colour on top of the order's page. */
+/* The screen lifts away and the order's page is there. */
 .gm-moment[data-folding="true"] {
-  clip-path: inset(0 0 calc(100% - 190px) 0);
-  opacity: 0;
-  transition:
-    clip-path 460ms cubic-bezier(0.5, 0, 0.1, 1),
-    opacity 200ms 420ms ease-out;
+  clip-path: inset(0 0 100% 0 round 0 0 36px 36px);
+  transition: clip-path 720ms cubic-bezier(0.7, 0, 0.16, 1);
 }
 
 .gm-moment[data-folding="true"] .gm-moment-words {
   opacity: 0;
-  transition: opacity 160ms ease-out;
+  transform: translateY(-56px);
+  transition:
+    opacity 300ms ease-out,
+    transform 720ms cubic-bezier(0.7, 0, 0.16, 1);
 }
 
 /* ── Order status, receipt ───────────────────────────────────────────────── */
@@ -1032,25 +1032,20 @@
   background: #fff;
 }
 
-.gm-band {
-  position: relative;
-  height: 188px;
-  overflow: hidden;
-}
-
 .gm-sheet {
-  position: relative;
-  margin-top: -20px;
-  border-radius: 24px 24px 0 0;
-  background: #fff;
-  padding: 14px 20px 0;
+  padding: 20px 20px 0;
 }
 
 .gm-big {
-  font-size: 58px;
-  font-weight: 720;
-  line-height: 58px;
-  letter-spacing: -0.03em;
+  margin-left: -0.04em;
+  font-size: clamp(96px, 29vw, 116px);
+  font-weight: 680;
+  line-height: 1;
+  letter-spacing: -0.045em;
+}
+
+.gm-big[data-long="true"] {
+  font-size: clamp(48px, 15vw, 62px);
 }
 
 .gm-bars {

@@ -10,7 +10,6 @@ import { orderHeading, paymentLabel, serviceDateLabel, taxLineLabel } from "@/li
 import { orderTypeLabel, type OrderType } from "@/lib/types";
 import type { Receipt } from "@/components/pos/Receipts";
 import { Wordmark } from "@/components/Wordmark";
-import { BAND_STAGE, DishStripes } from "@/app/menu/[token]/OrderMoment";
 import {
   IconAlert,
   IconCheck,
@@ -163,7 +162,6 @@ export default function ReceiptPage() {
       <main className="struk-main gm-root" role="status">
         <span className="sr-only">{t("Membuka struk…", "Opening receipt…")}</span>
         <div className="struk-paper" aria-hidden>
-          <div className="gm-bone h-[188px] !rounded-none" />
           <div className="gm-sheet struk-sheet">
             <div className="gm-bone mt-2 h-8 w-40" />
             <div className="gm-bone mt-3 h-4 w-56 !rounded-full" />
@@ -261,12 +259,8 @@ export default function ReceiptPage() {
         className="struk-paper"
         aria-label={t(`Struk ${r.business_name}`, `${r.business_name} receipt`)}
       >
-        <div className="gm-band struk-band" aria-hidden>
-          <DishStripes names={positiveLines.map((l) => l.name)} stage={BAND_STAGE} size={188} dim={isReversed} />
-        </div>
-
         <div className="gm-sheet struk-sheet">
-          <header>
+          <header className="struk-shop">
             {r.business_logo ? (
               <h1>
                 <Wordmark className="w-[172px]" title={r.business_name} />
@@ -282,7 +276,7 @@ export default function ReceiptPage() {
             {contact && <p className="text-[13.5px] font-medium leading-[18px] text-[#555860]">{contact}</p>}
           </header>
 
-          <div className="mt-3.5 border-t border-[#e6e7eb] pt-3">
+          <div className="struk-id mt-3.5 border-t border-[#e6e7eb] pt-3">
             <div className="flex min-h-[34px] items-center justify-between gap-3">
               <p className="text-[14px] font-[520] text-[#555860]">
                 {whenDate} · {whenTime}
@@ -315,7 +309,7 @@ export default function ReceiptPage() {
           </div>
 
           <ul
-            className="mt-3.5 space-y-3.5 border-t border-[#e6e7eb] py-3.5"
+            className="struk-lines mt-3.5 space-y-3.5 border-t border-[#e6e7eb] py-3.5"
             aria-label={t("Daftar pesanan", "Order items")}
           >
             {positiveLines.map((l, i) => {

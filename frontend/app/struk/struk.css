@@ -17,10 +17,6 @@
   background: #fff;
 }
 
-.struk-band img {
-  animation: gm-settle 520ms calc(60ms + var(--i, 0) * 70ms) var(--gm-ease) backwards;
-}
-
 .struk-sheet {
   flex: 1;
   padding-top: 20px;
@@ -31,6 +27,48 @@
 @keyframes struk-rise {
   from {
     transform: translateY(28px);
+  }
+}
+
+/* On screen the top reads like a good shop's receipt: its name, the number,
+   then when and paid. Print keeps the compact order it has always had. */
+@media screen {
+  .struk-sheet {
+    padding-top: 40px;
+  }
+
+  .struk-shop {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+  }
+
+  .struk-shop > h1 {
+    margin-bottom: 8px;
+  }
+
+  .struk-id {
+    display: flex;
+    flex-direction: column;
+    margin-top: 28px;
+    padding-top: 28px;
+    text-align: center;
+  }
+
+  .struk-id > div {
+    order: 1;
+    margin-top: 28px;
+  }
+
+  .struk-id > div + p {
+    font-size: clamp(44px, 14.5vw, 60px);
+    letter-spacing: -0.04em;
+  }
+
+  .struk-lines {
+    margin-top: 12px;
+    padding-block: 18px;
   }
 }
 
@@ -156,7 +194,6 @@
     animation: none !important;
   }
 
-  .struk-band,
   .struk-no-print {
     display: none !important;
   }

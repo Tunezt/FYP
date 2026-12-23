@@ -26,6 +26,11 @@ const PHOTOS = {
   roti: { h: 0.9073, base: 0.9254, cx: 0.3803, ar: 2.8206, wide: 1.243 },
   susu: { h: 0.8927, base: 0.9105, cx: 0.3806, ar: 1.4531, wide: 0.6504 },
   teh: { h: 0.8844, base: 0.9021, cx: 0.38, ar: 1.9551, wide: 0.8842 },
+  // Raw ingredients, reached only through rawPhoto below.
+  "biji-kopi": { h: 0.8331, base: 0.8939, cx: 0.3426, ar: 1.5757, wide: 1.1273 },
+  "bubuk-matcha": { h: 0.8276, base: 0.8966, cx: 0.3421, ar: 1.5831, wide: 1.1458 },
+  "teh-hitam": { h: 0.888, base: 0.8944, cx: 0.3279, ar: 1.5808, wide: 1.0883 },
+  cup: { h: 0.8854, base: 0.9172, cx: 0.3523, ar: 1.2723, wide: 0.6817 },
   // Stock items: one small size each, they only ever appear as thumbnails.
   "susu-kotak": { h: 0.9202, base: 0.9202, cx: 0.4107, ar: 0.773, wide: 0.43, stock: true },
   gula: { h: 0.92, base: 0.92, cx: 0.4103, ar: 1.8, wide: 1.0033, stock: true },
@@ -60,6 +65,10 @@ const HUES = {
 
 const PHOTO_HUE: Record<DishPhotoId, DishHue> = {
   ...HUES,
+  "biji-kopi": HUES.arabica,
+  "bubuk-matcha": HUES.matcha,
+  "teh-hitam": HUES.teh,
+  cup: HUES.susu,
   "susu-kotak": HUES.roti,
   gula: HUES.pisang,
   telur: HUES.matcha,
@@ -87,6 +96,17 @@ function rawGlyph(n: string): DishGlyph | null {
   if (/\b\d+ ?oz\b|(cup|gelas) (plastik|kertas|paper)|(paper|plastic|cold|hot) cups?\b|\b(sedotan|straws?|tutup|lids?)\b/.test(n))
     return "cup";
   return null;
+}
+
+/** The photo of a raw ingredient, only where it shows that very thing: coffee
+ *  beans, matcha powder, loose black tea, clear cups. A drink that merely
+ *  mentions one of them keeps its drawing. */
+function rawPhoto(n: string, raw: DishGlyph): DishPhotoId | null {
+  if (raw === "beans") return /kopi|coffee|espresso|arabi[ck]a|robusta/.test(n) && !/hijau|green|mentah/.test(n) ? "biji-kopi" : null;
+  if (raw === "powder") return /matcha/.test(n) && !/latte|cokl?at|cokelat|choc/.test(n) ? "bubuk-matcha" : null;
+  if (COLD.test(n) || HOT.test(n) || /latte|susu|milk|lemon|leci|lychee|tarik/.test(n)) return null;
+  if (raw === "leaf") return /hijau|green|melati|jasmine|celup|\bbags?\b/.test(n) ? null : "teh-hitam";
+  return /\b(cups?|gelas)\b/.test(n) && !COOKED.test(n) && !/kertas|paper|sedotan|straw|tutup|\blids?\b/.test(n) ? "cup" : null;
 }
 
 function photoFor(n: string): DishPhotoId | null {
@@ -151,7 +171,7 @@ export function dishLook(name: string): DishLook {
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
   const raw = rawGlyph(n);
-  const photo = raw ? null : photoFor(n);
+  const photo = raw ? rawPhoto(n, raw) : photoFor(n);
   const glyph = raw ?? glyphFor(n);
   let hue: DishHue;
   if (photo) hue = PHOTO_HUE[photo];

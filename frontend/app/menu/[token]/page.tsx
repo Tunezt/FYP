@@ -320,7 +320,6 @@ export default function MenuPage() {
             : tk.table_label
               ? tableName(tk.table_label, isEn)
               : "",
-        names: cart.map((l) => l.item.name),
       });
       setPlaced(saved);
       setTab(null);

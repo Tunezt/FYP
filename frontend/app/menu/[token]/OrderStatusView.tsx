@@ -3,13 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { IconCheck, IconChevronRight, IconNote, IconReceipt } from "@/components/icons";
+import { DishPhoto } from "@/components/DishPhoto";
 import { MoonSpinner } from "@/components/motion";
 import { api, ApiError } from "@/lib/api";
 import { formatQty, formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import { clockTime, minutesSince, taxLineLabel } from "@/lib/pos";
 import { IconRefresh } from "./menuIcons";
-import { BAND_STAGE, DishStripes } from "./OrderMoment";
 import { tableName, type Ticket, type TicketLine } from "./menuTypes";
 
 type DisplayLine = TicketLine & {
@@ -376,19 +376,12 @@ export function OrderStatusView({
 
   return (
     <main className={`gm-paper ${hasBottomBar ? "pb-32" : "pb-10"}`}>
-      <div className="gm-band bg-[#e9ebef]">
-        {ticket ? (
-          <DishStripes names={ticket.lines.map((l) => l.name)} stage={BAND_STAGE} size={188} dim={cancelled} />
-        ) : (
-          <div className="gm-bone h-full !rounded-none" />
-        )}
-      </div>
-
       <div className="gm-sheet">
         {!ticket ? (
           <section aria-busy="true" aria-label={headline}>
             <div className="gm-bone mt-2 h-4 w-28 !rounded-full" />
-            <div className="gm-bone mt-3 h-12 w-32" />
+            <div className="gm-bone mt-4 h-20 w-48" />
+            <div className="gm-bone mt-4 h-5 w-24 !rounded-full" />
             <p className="mt-6 flex items-center gap-2 text-[15px] font-medium text-[#555860]">
               <MoonSpinner className="h-5 w-5" /> {headline}
             </p>
@@ -428,17 +421,17 @@ export function OrderStatusView({
                 </button>
               )}
             </div>
-            <div className="flex items-end justify-between gap-4">
-              {/* A cancelled number is never struck through: the guest may still have to read it out. */}
-              <p className={`gm-big ${cancelled ? "text-[#555860]" : ""}`}>{displayNo}</p>
-              <p className="min-w-0 break-words pb-[7px] text-right text-[17px] font-[650] leading-[21px] tracking-[-0.01em]">
-                {placeTag}
-                {ticket.guest_name ? ` · ${ticket.guest_name}` : ""}
-              </p>
-            </div>
+            {/* A cancelled number is never struck through: the guest may still have to read it out. */}
+            <p className={`gm-big mt-1 ${cancelled ? "text-[#555860]" : ""}`} data-long={displayNo.length > 4}>
+              {displayNo}
+            </p>
+            <p className="mt-2 break-words text-[19px] font-[620] leading-[24px] tracking-[-0.015em]">
+              {placeTag}
+              {ticket.guest_name ? ` · ${ticket.guest_name}` : ""}
+            </p>
 
             <div aria-live="polite">
-              <div key={headline} className="gm-swap mt-5">
+              <div key={headline} className="gm-swap mt-7">
                 <h1
                   className={`text-[21px] font-bold leading-[26px] tracking-[-0.02em] ${
                     cancelled ? "text-[color:var(--bad)]" : ""
@@ -540,21 +533,25 @@ export function OrderStatusView({
                       )}
                     </div>
                   )}
-                  <ul className="space-y-3.5 py-3.5">
+                  <ul className="space-y-4 py-4">
                     {grp.lines.map((l, i) => (
-                      <li key={i} className="grid grid-cols-[26px_1fr_auto] gap-x-1.5">
-                        <span className="text-[16px] font-bold leading-[20px] text-[color:var(--accent)]">
-                          {formatQty(l.quantityNum, lang)}×
-                        </span>
-                        <div className="min-w-0 text-[13.5px] font-medium leading-[18px] text-[#555860]">
-                          <p className="text-[16px] font-semibold leading-[20px] tracking-[-0.01em] text-[color:var(--ink)]">
-                            {l.name}
-                            {others && l.mine && (
-                              <span className="ml-1.5 text-[13px] font-[620] text-[color:var(--accent)]">
-                                {t("Kamu", "Yours")}
-                              </span>
-                            )}
-                          </p>
+                      <li key={i} className="flex gap-3">
+                        <DishPhoto name={l.name} size={56} dim={cancelled} className="h-14 w-14 rounded-[15px]" />
+                        <div className="min-w-0 flex-1 self-center text-[13.5px] font-medium leading-[18px] text-[#555860]">
+                          <div className="flex justify-between gap-2 text-[16px] font-semibold leading-[20px] tracking-[-0.01em] text-[color:var(--ink)]">
+                            <p className="min-w-0">
+                              <span className="font-bold text-[color:var(--accent)]">
+                                {formatQty(l.quantityNum, lang)}×
+                              </span>{" "}
+                              {l.name}
+                              {others && l.mine && (
+                                <span className="ml-1.5 text-[13px] font-[620] text-[color:var(--accent)]">
+                                  {t("Kamu", "Yours")}
+                                </span>
+                              )}
+                            </p>
+                            <span className="shrink-0">{formatRupiah(l.lineTotalNum)}</span>
+                          </div>
                           {l.modifiers.length > 0 && <p>{l.modifiers.join(", ")}</p>}
                           {l.notes && (
                             <p className="break-words">
@@ -567,9 +564,6 @@ export function OrderStatusView({
                             </p>
                           )}
                         </div>
-                        <span className="text-[16px] font-semibold leading-[20px] tracking-[-0.01em]">
-                          {formatRupiah(l.lineTotalNum)}
-                        </span>
                       </li>
                     ))}
                   </ul>

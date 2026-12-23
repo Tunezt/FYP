@@ -207,27 +207,10 @@ export function MenuCartSheet({
       >
         {empty ? (
           <div className="flex flex-1 flex-col items-center justify-center px-5 pb-16 text-center">
-            <div className="flex gap-2" aria-hidden>
-              {(
-                [
-                  ["#FFC5CF", "#DF5369"],
-                  ["#C9EDA5", "#68AE48"],
-                  ["#FFF09A", "#F0B61B"],
-                ] as const
-              ).map(([up, down]) => (
-                <span
-                  key={up}
-                  className="relative h-24 w-[72px] overflow-hidden rounded-2xl"
-                  style={{ background: `linear-gradient(${up} 70%, ${down} 70%)` }}
-                >
-                  <span className="absolute inset-x-[18px] top-[80px] h-1.5 rounded-full bg-[#1c0d08]/15" />
-                </span>
-              ))}
-            </div>
-            <p className="mt-6 text-[20px] font-bold tracking-[-0.02em]">
+            <p className="text-[24px] font-bold leading-[30px] tracking-[-0.025em]">
               {t("Pesananmu masih kosong", "Your order is empty")}
             </p>
-            <p className="mt-1 max-w-[17rem] text-[15px] font-medium leading-[21px] text-[#555860]">
+            <p className="mt-2 max-w-[17rem] text-[15px] font-medium leading-[21px] text-[#555860]">
               {t(
                 "Kembali ke menu untuk memilih makanan atau minuman.",
                 "Go back to the menu to pick food or drinks."

@@ -59,15 +59,16 @@ export const IconErase = (p: IconProps) => (
 /** The tick that draws itself when an order lands. */
 export const IconTickDraw = ({ className }: IconProps) => (
   <svg
-    viewBox="0 0 24 24"
+    viewBox="0 0 68 68"
     fill="none"
     stroke="currentColor"
-    strokeWidth="2.800"
+    strokeWidth="1.750"
     strokeLinecap="round"
     strokeLinejoin="round"
     className={`gm-draw ${className ?? ""}`}
     aria-hidden
   >
-    <path pathLength={1} d="M5 12.500l4.800 4.800L19.500 7" />
+    <circle pathLength={1} cx="34" cy="34" r="32" transform="rotate(-90 34 34)" />
+    <path pathLength={1} d="M21.500 35l8.700 8.700L47 25.500" />
   </svg>
 );
