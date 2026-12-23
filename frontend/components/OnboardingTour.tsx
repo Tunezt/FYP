@@ -63,6 +63,17 @@ function find(target: string): HTMLElement | null {
   );
 }
 
+/** Runs `then` once the first marked element is drawn, so the light has
+ * something to fall on. Gives up waiting after eight seconds and runs anyway. */
+function whenDrawn(then: () => void): () => void {
+  const from = performance.now();
+  let timer = window.setTimeout(function look() {
+    if (find("today") || performance.now() - from > 8000) then();
+    else timer = window.setTimeout(look, 120);
+  }, 600);
+  return () => window.clearTimeout(timer);
+}
+
 /** First-run spotlight tour. Opens once, when
  * businesses.onboarding_completed_at is null; marks completion server-side when
  * the owner finishes or dismisses it, so it never nags twice. Adding #tur to
@@ -84,19 +95,19 @@ export function OnboardingTour({ enabled }: { enabled: boolean }) {
     started.current = true;
     first.current = true;
     // Let the data render first so the highlighted elements have real content.
-    const timer = window.setTimeout(() => setStep(0), 600);
-    return () => window.clearTimeout(timer);
+    return whenDrawn(() => setStep(0));
   }, [enabled]);
 
   useEffect(() => {
-    let timer = 0;
+    let cancel = () => {};
     const read = () => {
-      if (window.location.hash === "#tur") timer = window.setTimeout(() => setStep(0), 600);
+      cancel();
+      if (window.location.hash === "#tur") cancel = whenDrawn(() => setStep(0));
     };
     read();
     window.addEventListener("hashchange", read);
     return () => {
-      window.clearTimeout(timer);
+      cancel();
       window.removeEventListener("hashchange", read);
     };
   }, []);
@@ -141,7 +152,13 @@ export function OnboardingTour({ enabled }: { enabled: boolean }) {
     go.current?.focus({ preventScroll: true });
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, { passive: true });
+    // Figures that land late move the panes: the light moves with them.
+    const page = document.querySelector(".owner-main");
+    const grown = new ResizeObserver(place);
+    if (page) grown.observe(page);
+    if (el) grown.observe(el);
     return () => {
+      grown.disconnect();
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place);
     };

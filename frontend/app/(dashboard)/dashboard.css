@@ -21,6 +21,65 @@
   margin: auto;
 }
 
+/* What stands straight on the sky, with no pane behind it, reads against clouds
+   and stars: its text is stronger and its pills and controls carry a little
+   glass of their own. Inside a pane the ordinary tokens return. */
+.owner-main {
+  --ink-soft: #263836;
+  --ink-faint: #263836;
+  --quiet-bg: #ffffff70;
+  --fill: #ffffff80;
+  --good-bg: #e4f3f1d9;
+  --warn-bg: #fdf3e3e6;
+  --bad-bg: #fdebe8e6;
+  --bad: #a52f25;
+}
+
+.owner-main :is(.glass-card, .plate, .tile-link, .group-card) {
+  --ink-soft: #3d514f;
+  --ink-faint: #435755;
+  --quiet-bg: var(--soft);
+  --fill: #193f3d14;
+  --good-bg: #1942401a;
+  --warn-bg: #b776211c;
+  --bad-bg: #b1382d1c;
+  --bad: #b1382d;
+}
+
+:root[data-theme="dark"] .owner-main {
+  --ink-soft: #ececec;
+  --ink-faint: #e4e4e4;
+  --quiet-bg: #0b0b0b8f;
+  --chip: #0b0b0b8f;
+  --track: #0b0b0b8f;
+  --thumb: #ffffff30;
+  --fill: #0b0b0ba6;
+  --good-bg: #101d1be0;
+  --warn-bg: #231a0ce0;
+  --bad-bg: #271413e0;
+  --bad: #f0918c;
+  text-shadow: 0 0 3px #000c, 0 0 14px #000d;
+}
+
+:root[data-theme="dark"] .owner-main :is(.glass-card, .plate, .tile-link, .group-card) {
+  --ink-soft: #d1d1d1;
+  --ink-faint: #c2c2c2;
+  --quiet-bg: var(--soft);
+  --chip: #ffffff22;
+  --track: var(--soft);
+  --thumb: #ffffff22;
+  --fill: #ffffff1a;
+  --good-bg: #3b6d6640;
+  --warn-bg: #e6b5661f;
+  --bad-bg: #e0605c26;
+  --bad: #f0918c;
+  text-shadow: none;
+}
+
+:root[data-theme="dark"] .owner-main .btn-accent {
+  text-shadow: none;
+}
+
 /* ── Side: sign, menu, account ─────────────────────────────────────────── */
 .rail {
   position: fixed;
@@ -349,6 +408,12 @@
   box-shadow: 0 6px 20px #0002;
   opacity: 0;
   transition: transform 160ms var(--ease-out), opacity 130ms;
+}
+
+/* Black on black needs an edge. */
+:root[data-theme="dark"] :is(.rail-hint, .owner-main .chart-note),
+:root[data-theme="dark"] .help-note {
+  box-shadow: 0 0 0 1px #ffffff26, 0 6px 20px #0006;
 }
 
 /* The sections of Pengaturan, nested under their link. */
@@ -737,6 +802,7 @@
 .ov-average {
   display: inline-flex;
   align-items: center;
+  translate: 0 -2px;
   gap: 7px;
   margin-left: auto;
   font-size: 12.5px;
@@ -848,10 +914,6 @@
   transition: translate 240ms var(--ease-out);
 }
 
-.ov-product:last-of-type {
-  margin-bottom: 12px;
-}
-
 :root[data-theme="dark"] .ov-product {
   font-weight: 525;
 }
@@ -891,6 +953,10 @@
   width: 14px;
   height: 14px;
   flex: none;
+}
+
+.ov-product:has(+ .ov-all) {
+  margin-bottom: 14px;
 }
 
 .ov-all {

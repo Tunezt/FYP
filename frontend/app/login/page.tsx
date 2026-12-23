@@ -103,7 +103,7 @@ export default function LoginPage() {
         </div>
         {/* One centred composition: the sign hangs in the middle of the pane
             and the line of copy sits under it on the same axis. */}
-        <section className="rail-pane hidden min-h-[30rem] flex-col items-center px-9 pb-10 pt-9 text-center lg:flex">
+        <section className="rail-pane !rounded-3xl hidden min-h-[30rem] flex-col items-center px-9 pb-10 pt-9 text-center lg:flex">
           <div className="flex w-full flex-1 items-center justify-center">
             <BrandMark size="lg" lit showWordmark={!isEn} name={isEn ? "Cafe Hub" : "Poernama"} className="travel-sign !w-[17rem] translate-x-[3px]" />
           </div>

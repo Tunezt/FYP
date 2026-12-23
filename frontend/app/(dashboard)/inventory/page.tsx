@@ -311,7 +311,7 @@ export default function InventoryPage() {
               type="button"
               onClick={() => setScope((s) => (s === "risky" ? "all" : "risky"))}
               aria-pressed={scope === "risky"}
-              className={`px-4 py-3.5 text-left transition-colors hover:bg-[color:var(--row-hover)] sm:border-r sm:border-[color:var(--hairline)] md:px-6 md:py-5 ${
+              className={`flex flex-col items-start px-4 py-3.5 text-left transition-colors hover:bg-[color:var(--row-hover)] sm:border-r sm:border-[color:var(--hairline)] md:px-6 md:py-5 ${
                 scope === "risky" ? "bg-[color:var(--accent-soft)]" : ""
               }`}
             >
@@ -362,7 +362,7 @@ export default function InventoryPage() {
                   className="choice-chip shrink-0 whitespace-nowrap"
                 >
                   {chip.label}
-                  <span className="tabular-nums opacity-70">{chip.count}</span>
+                  <span className="chip-count tabular-nums">{chip.count}</span>
                 </button>
               ))}
             </div>

@@ -320,7 +320,7 @@ export default function MoneyPage() {
                 className="choice-chip"
               >
                 {t("Semua", "All")}
-                <span className="tabular-nums opacity-70">{shiftRows.length}</span>
+                <span className="chip-count tabular-nums">{shiftRows.length}</span>
               </button>
               <button
                 type="button"
@@ -329,7 +329,7 @@ export default function MoneyPage() {
                 className="choice-chip"
               >
                 {t("Ada selisih", "Variances")}
-                <span className="tabular-nums opacity-70">{varianceShifts.length}</span>
+                <span className="chip-count tabular-nums">{varianceShifts.length}</span>
               </button>
             </div>
           )}

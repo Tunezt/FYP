@@ -371,7 +371,7 @@ export default function PromosPage() {
                 className="choice-chip shrink-0 whitespace-nowrap"
               >
                 {chip.label}
-                <span className="tabular-nums opacity-70">{chip.count}</span>
+                <span className="chip-count tabular-nums">{chip.count}</span>
               </button>
             ))}
           </div>

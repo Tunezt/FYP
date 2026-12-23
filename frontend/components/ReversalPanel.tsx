@@ -167,7 +167,7 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
               className="choice-chip"
             >
               {t("Bisa dibalik", "Reversible")}
-              <span className="tabular-nums opacity-70">{reversibleRows.length}</span>
+              <span className="chip-count tabular-nums">{reversibleRows.length}</span>
             </button>
             <button
               type="button"
@@ -179,7 +179,7 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
               className="choice-chip"
             >
               {t("Semua", "All")}
-              <span className="tabular-nums opacity-70">{allRows.length}</span>
+              <span className="chip-count tabular-nums">{allRows.length}</span>
             </button>
           </div>
         )}

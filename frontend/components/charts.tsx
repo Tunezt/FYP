@@ -179,7 +179,8 @@ export function TrendChart({
       onBlur={() => setActive(null)}
       onPointerMove={(e) => setActive(nearest(e.clientX))}
       onPointerDown={(e) => setActive(nearest(e.clientX))}
-      onPointerLeave={() => setActive(null)}
+      // A finger lifts to look: its note stays until a touch elsewhere (blur) or a scroll.
+      onPointerLeave={(e) => e.pointerType !== "touch" && setActive(null)}
       onPointerCancel={() => setActive(null)}
     >
       {geo && (
@@ -329,7 +330,7 @@ export function PnlBars({ months, axis = true }: { months: PnlMonth[]; axis?: bo
         const px = e.clientX - ref.current.getBoundingClientRect().left - geo.left;
         setActive(clamp(Math.floor(px / geo.band), 0, n - 1));
       }}
-      onPointerLeave={() => setActive(null)}
+      onPointerLeave={(e) => e.pointerType !== "touch" && setActive(null)}
       onPointerCancel={() => setActive(null)}
     >
       {geo && (
