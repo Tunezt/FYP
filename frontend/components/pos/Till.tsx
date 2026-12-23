@@ -6,6 +6,7 @@ import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
 import { IconPlugOff } from "@/components/icons";
 import { MoonSpinner } from "@/components/motion";
 import { BrandMark } from "@/components/ui";
+import { Arriving } from "@/components/pos/parts";
 import { SellScreen } from "@/components/pos/SellScreen";
 import { PosDoorFrame, PosPinPad, PosStaffPicker } from "@/components/pos/PosStaffDoor";
 import type { PosBusiness, StaffLite } from "@/components/pos/StaffDoor";
@@ -137,23 +138,25 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
 
   if (screen.kind === "pin") {
     return (
-      <PosPinPad
-        business={screen.business}
-        staff={screen.staff}
-        pin={screen.pin}
-        shake={screen.shake}
-        error={screen.error}
-        notice={screen.notice}
-        retryAt={screen.retryAt}
-        onBack={() => setScreen({ kind: "pick-staff", business: screen.business })}
-        onDigit={(d) => {
-          if (screen.pin.length >= 4 || (screen.retryAt && screen.retryAt > Date.now())) return;
-          const pin = screen.pin + d;
-          if (pin.length === 4) void tryPin(screen.staff, screen.business, pin);
-          setScreen({ ...screen, pin, error: undefined, notice: undefined, retryAt: undefined });
-        }}
-        onDelete={() => setScreen({ ...screen, pin: screen.pin.slice(0, -1), error: undefined })}
-      />
+      <Arriving wait={false}>
+        <PosPinPad
+          business={screen.business}
+          staff={screen.staff}
+          pin={screen.pin}
+          shake={screen.shake}
+          error={screen.error}
+          notice={screen.notice}
+          retryAt={screen.retryAt}
+          onBack={() => setScreen({ kind: "pick-staff", business: screen.business })}
+          onDigit={(d) => {
+            if (screen.pin.length >= 4 || (screen.retryAt && screen.retryAt > Date.now())) return;
+            const pin = screen.pin + d;
+            if (pin.length === 4) void tryPin(screen.staff, screen.business, pin);
+            setScreen({ ...screen, pin, error: undefined, notice: undefined, retryAt: undefined });
+          }}
+          onDelete={() => setScreen({ ...screen, pin: screen.pin.slice(0, -1), error: undefined })}
+        />
+      </Arriving>
     );
   }
 
