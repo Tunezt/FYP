@@ -11,7 +11,7 @@ import { useLang } from "@/lib/i18n";
 import { taxLineLabel } from "@/lib/pos";
 import { GuestSheet } from "./GuestSheet";
 import { IconMinus, IconTrash } from "./menuIcons";
-import { linePrice, tableName, type CartLine, type OrderType, type Quote } from "./menuTypes";
+import { linePrice, signedRupiah, tableName, type CartLine, type OrderType, type Quote } from "./menuTypes";
 import { TablePad } from "./TablePad";
 
 export function MenuCartSheet({
@@ -118,7 +118,7 @@ export function MenuCartSheet({
       {/* Pinned with the total: the tax is read before the order is sent. */}
       {priced && hasExtras && (
         <dl
-          className="space-y-px pt-1 text-[15px] font-medium leading-[19px] transition-opacity duration-200"
+          className="space-y-px pb-1 text-[15px] font-medium leading-[19px] transition-opacity duration-200"
           style={{ opacity: quote ? 1 : 0.55 }}
         >
           {row("Subtotal", formatRupiah(priced.subtotal))}
@@ -128,7 +128,7 @@ export function MenuCartSheet({
               taxLineLabel(priced.tax_label, priced.tax_rate, priced.tax_inclusive, lang),
               formatRupiah(priced.tax_total)
             )}
-          {Number(priced.rounding) !== 0 && row(t("Pembulatan", "Rounding"), formatRupiah(priced.rounding))}
+          {Number(priced.rounding) !== 0 && row(t("Pembulatan", "Rounding"), signedRupiah(priced.rounding))}
         </dl>
       )}
       <div className="flex items-baseline justify-between gap-3">
@@ -141,18 +141,6 @@ export function MenuCartSheet({
           <Figure value={Number(quote?.total ?? estimate)} quick />
         </span>
       </div>
-
-      <p className="mt-1 text-[13.5px] font-medium leading-[18px] text-[#555860]">
-        {adding || orderType === "dine_in"
-          ? t(
-              "Belum dibayar. Kasir mengonfirmasi pesananmu lalu mengirimnya ke dapur/bar, dan notanya diantar ke meja. Bayar di kasir sebelum pulang.",
-              "Not paid yet. Staff confirm your order, send it to the bar/kitchen and bring a bill to the table. Pay at the counter before leaving."
-            )
-          : t(
-              "Belum dibayar. Setelah kirim, sebutkan nomor pesanan di kasir dan bayar di sana. Pesanan dibuat setelah dibayar.",
-              "Not paid yet. After sending, give your order number at the counter and pay there. It is made once paid."
-            )}
-      </p>
 
       {submitError ? (
         <p role="alert" className="gm-notice mt-2.5" data-tone="bad">
@@ -190,7 +178,7 @@ export function MenuCartSheet({
       </button>
       <FormHint
         missing={needsTable ? t("Isi nomor meja dulu ya", "Please enter your table number") : null}
-        className={tableInvalid ? "!font-semibold !text-[color:var(--bad)]" : "font-medium"}
+        className={`-mb-px ${tableInvalid ? "!font-semibold !text-[color:var(--bad)]" : "font-medium"}`}
       />
     </>
   );
@@ -204,6 +192,7 @@ export function MenuCartSheet({
         title={t("Pesanan kamu", "Your order")}
         closeLabel={t("Kembali ke menu", "Back to menu")}
         footer={footer}
+        raised={!empty}
       >
         {empty ? (
           <div className="flex flex-1 flex-col items-center justify-center px-5 pb-16 text-center">
@@ -230,7 +219,7 @@ export function MenuCartSheet({
                       type="button"
                       onClick={() => onEditLine(l)}
                       aria-label={`${editLabel}: ${displayName(l.item, l.variant)}, ${formatRupiah(unit * l.qty)}`}
-                      className="grid min-h-[95px] w-full grid-cols-[72px_1fr] items-start gap-x-[14px] py-2 text-left"
+                      className="grid min-h-[92px] w-full grid-cols-[72px_1fr] items-start gap-x-[14px] py-[7px] text-left"
                     >
                       <DishPhoto name={l.item.name} size={78} className="h-[78px] w-[72px] rounded-[14px]" />
                       <span className="block min-w-0 pt-px">
@@ -250,13 +239,18 @@ export function MenuCartSheet({
                             </span>
                           )}
                           <span className="block">
-                            {l.qty > 1 ? `${formatRupiah(unit)} · ` : ""}
+                            {l.qty > 1 && (
+                              <span className={isQuickAdd(l.item) && !l.notes ? "mb-[3px] block" : ""}>
+                                {formatRupiah(unit)}
+                                {isQuickAdd(l.item) && !l.notes ? "" : " · "}
+                              </span>
+                            )}
                             <span className="font-[680] text-[color:var(--accent)]">{editLabel}</span>
                           </span>
                         </span>
                       </span>
                     </button>
-                    <div className="absolute bottom-2 right-0">
+                    <div className="absolute bottom-[7px] right-0">
                       <div className="gm-step">
                         <button
                           type="button"
@@ -375,7 +369,19 @@ export function MenuCartSheet({
                 />
               </label>
 
-              <div className="h-3.5" />
+              <p className="mt-3 text-[13.5px] font-medium leading-[18px] text-[#555860]">
+                {adding || orderType === "dine_in"
+                  ? t(
+                      "Belum dibayar. Kasir mengonfirmasi pesananmu lalu mengirimnya ke dapur/bar, dan notanya diantar ke meja. Bayar di kasir sebelum pulang.",
+                      "Not paid yet. Staff confirm your order, send it to the bar/kitchen and bring a bill to the table. Pay at the counter before leaving."
+                    )
+                  : t(
+                      "Belum dibayar. Setelah kirim, sebutkan nomor pesanan di kasir dan bayar di sana. Pesanan dibuat setelah dibayar.",
+                      "Not paid yet. After sending, give your order number at the counter and pay there. It is made once paid."
+                    )}
+              </p>
+
+              <div className="h-4" />
             </div>
           </>
         )}

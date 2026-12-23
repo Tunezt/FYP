@@ -91,6 +91,17 @@
   color: var(--ink);
 }
 
+/* Inside the bar that took over from the picture: level with its words. */
+.gm-round {
+  transition:
+    transform 160ms var(--gm-ease),
+    translate 200ms var(--gm-ease);
+}
+
+.gm-round[data-docked="true"] {
+  translate: 0 -6px;
+}
+
 .gm-link {
   display: inline-flex;
   min-height: 44px;
@@ -108,7 +119,7 @@
   flex-shrink: 0;
   align-items: center;
   border-radius: 999px;
-  background: #efefef;
+  background: #eef0f3;
   color: #181818;
 }
 
@@ -492,9 +503,10 @@
   pointer-events: auto;
 }
 
+/* Solid from 8px above the button, so no half words sit beside its corners. */
 .gm-dock-white {
-  padding-top: 26px;
-  background: linear-gradient(to top, #fff 66%, rgba(255, 255, 255, 0));
+  padding-top: 40px;
+  background: linear-gradient(rgb(255 255 255 / 0), #fff 32px);
 }
 
 .gm-bar {
@@ -612,6 +624,51 @@
   gap: 12px;
   padding: 14px 16px 9px 20px;
   touch-action: none;
+  transition: box-shadow 180ms ease-out;
+}
+
+.gm-head[data-scrolled="true"] {
+  position: relative;
+  z-index: 1;
+  box-shadow: 0 1px 0 #e1e3e8;
+}
+
+/* Takes over once a dish's picture has scrolled away. */
+.gm-overbar {
+  position: absolute;
+  z-index: 9;
+  top: 0;
+  right: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  background: #fff;
+  padding: 0 76px 0 20px;
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  box-shadow: 0 1px 0 #e1e3e8;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease-out;
+}
+
+.gm-overbar[data-on="true"] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.gm-overbar > span {
+  opacity: 0;
+  transform: translateY(6px);
+  transition:
+    opacity 160ms ease-out,
+    transform 160ms ease-out;
+}
+
+.gm-overbar > span[data-on="true"] {
+  opacity: 1;
+  transform: none;
 }
 
 .gm-head h2 {
@@ -631,6 +688,12 @@
   overscroll-behavior: contain;
 }
 
+/* The page runs on under the rounded shoulders of a raised foot. */
+.gm-scroll[data-under="true"] {
+  padding-bottom: 24px;
+  scroll-padding-bottom: 42px;
+}
+
 .gm-foot {
   position: relative;
   flex-shrink: 0;
@@ -638,16 +701,20 @@
   background: #fff;
 }
 
-/* What scrolls fades out just above the pinned part: there is more below. */
-.gm-foot::before {
-  content: "";
-  position: absolute;
-  right: 0;
-  bottom: 100%;
-  left: 0;
-  height: 14px;
-  background: linear-gradient(rgb(255 255 255 / 0), #fff);
-  pointer-events: none;
+/* The total and what to do with it: a layer of its own, in front of the page. */
+.gm-foot[data-raised="true"] {
+  z-index: 2;
+  margin-top: -24px;
+  border-radius: 24px 24px 0 0;
+  padding-top: 16px;
+  box-shadow:
+    0 -8px 28px rgba(6, 34, 32, 0.1),
+    0 -1px 3px rgba(6, 34, 32, 0.05);
+}
+
+.gm-foot .gm-sum {
+  font-size: 26px;
+  line-height: 32px;
 }
 
 /* ── One dish ────────────────────────────────────────────────────────────── */
@@ -701,6 +768,16 @@
   transition:
     box-shadow 180ms ease-out,
     transform 160ms var(--gm-ease);
+}
+
+@media (max-width: 379px) {
+  .gm-option {
+    padding-right: 34px;
+  }
+
+  .gm-option > span:last-child {
+    right: 10px !important;
+  }
 }
 
 .gm-option[data-priced="true"] {
@@ -827,6 +904,11 @@
   font-weight: 500;
 }
 
+/* Same baseline as the name field beside it: a button centres 1px higher. */
+button.gm-field {
+  padding-top: 2px;
+}
+
 .gm-root .gm-field:focus,
 .gm-root .gm-note:focus {
   outline: none;
@@ -888,14 +970,14 @@
 
 .gm-plate {
   display: flex;
-  height: clamp(96px, 17.5dvh, 148px);
-  width: 200px;
+  height: 96px;
+  width: 144px;
   align-items: center;
   justify-content: center;
-  border-radius: 28px;
+  border-radius: 24px;
   background: #f5f6f8;
-  font-size: clamp(56px, 10dvh, 84px);
-  font-weight: 720;
+  font-size: 56px;
+  font-weight: 700;
   letter-spacing: -0.03em;
 }
 
@@ -950,8 +1032,19 @@
   text-align: center;
 }
 
+.gm-moment-brand {
+  position: absolute;
+  top: calc(56px + env(safe-area-inset-top));
+  right: 32px;
+  left: 32px;
+  display: flex;
+  justify-content: center;
+  animation: gm-word 700ms 60ms var(--gm-ease) backwards;
+  --rise: 0px;
+}
+
 .gm-moment-title {
-  margin-top: 30px;
+  margin-top: 24px;
   color: #c9d8d6;
   font-size: 17px;
   font-weight: 520;
@@ -960,22 +1053,26 @@
 }
 
 .gm-moment-number {
-  margin-top: 10px;
+  margin-top: 8px;
   max-width: 100%;
-  font-size: clamp(112px, 37vw, 156px);
-  font-weight: 640;
-  line-height: 1;
-  letter-spacing: -0.045em;
-  --rise: 44px;
+  /* As much room after the last digit as the tightening took from it. */
+  padding-right: 0.03em;
+  font-size: 72px;
+  font-weight: 600;
+  line-height: 80px;
+  letter-spacing: -0.03em;
+  --rise: 28px;
   animation: gm-word 1100ms 780ms var(--gm-ease) backwards;
 }
 
 .gm-moment-number[data-long="true"] {
-  font-size: clamp(56px, 18vw, 76px);
+  font-size: 48px;
+  line-height: 56px;
 }
 
 .gm-moment-place {
-  margin-top: 14px;
+  margin-top: 12px;
+  max-width: 20em;
   color: #c9d8d6;
   font-size: 19px;
   font-weight: 560;
@@ -1033,19 +1130,20 @@
 }
 
 .gm-sheet {
-  padding: 20px 20px 0;
+  padding: 12px 20px 0;
 }
 
 .gm-big {
   margin-left: -0.04em;
-  font-size: clamp(96px, 29vw, 116px);
+  font-size: 56px;
   font-weight: 680;
-  line-height: 1;
-  letter-spacing: -0.045em;
+  line-height: 60px;
+  letter-spacing: -0.035em;
 }
 
 .gm-big[data-long="true"] {
-  font-size: clamp(48px, 15vw, 62px);
+  font-size: 40px;
+  line-height: 46px;
 }
 
 .gm-bars {

@@ -10,7 +10,7 @@ import { formatQty, formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import { clockTime, minutesSince, taxLineLabel } from "@/lib/pos";
 import { IconRefresh } from "./menuIcons";
-import { tableName, type Ticket, type TicketLine } from "./menuTypes";
+import { MenuBrand, signedRupiah, tableName, TroublePage, type Ticket, type TicketLine } from "./menuTypes";
 
 type DisplayLine = TicketLine & {
   quantityNum: number;
@@ -144,11 +144,13 @@ const KITCHEN_WATCH_MINUTES = 180;
 export function OrderStatusView({
   token,
   placed,
+  brand,
   onAgain,
   onAdd,
 }: {
   token: string;
   placed: { id: string; key: string | null };
+  brand: string | null;
   onAgain: () => void;
   onAdd: (table: string | null, orderNo?: string | null) => void;
 }) {
@@ -214,26 +216,18 @@ export function OrderStatusView({
 
   if (gone) {
     return (
-      <main className="mx-auto flex min-h-[100dvh] max-w-md items-center justify-center px-6 py-10">
-        <div className="w-full max-w-sm">
-          <h1 className="text-[27px] font-[720] leading-8 tracking-[-0.03em]">
-            {t("Pesanan tidak ditemukan", "Order not found")}
-          </h1>
-          <p className="mt-2 text-[15px] font-medium leading-[21px] text-[#555860]">
-            {t(
-              "Tanyakan ke kasir, atau buat pesanan baru dari menu.",
-              "Ask at the counter, or place a new order from the menu."
-            )}
-          </p>
-          <button
-            type="button"
-            onClick={onAgain}
-            className="gm-cta gm-press mt-6"
-          >
-            {t("Kembali ke menu", "Back to menu")}
-          </button>
-        </div>
-      </main>
+      <TroublePage
+        brand={brand ?? "Poernama"}
+        title={t("Pesanan tidak ditemukan", "Order not found")}
+        text={t(
+          "Tanyakan ke kasir, atau buat pesanan baru dari menu.",
+          "Ask at the counter, or place a new order from the menu."
+        )}
+      >
+        <button type="button" onClick={onAgain} className="gm-cta gm-press mt-6">
+          {t("Kembali ke menu", "Back to menu")}
+        </button>
+      </TroublePage>
     );
   }
 
@@ -377,10 +371,43 @@ export function OrderStatusView({
   return (
     <main className={`gm-paper ${hasBottomBar ? "pb-32" : "pb-10"}`}>
       <div className="gm-sheet">
+        <div className="flex min-h-[44px] items-center justify-between gap-3">
+          <div className="min-w-0">
+            {brand ? (
+              <MenuBrand name={brand} compact />
+            ) : (
+              <span className="gm-bone block h-6 w-[117px] !rounded-full" />
+            )}
+          </div>
+          {live && (
+            <button
+              type="button"
+              onClick={() => void load(true)}
+              disabled={refreshing}
+              aria-label={t("Perbarui status pesanan", "Refresh order status")}
+              className="gm-press -mr-2 inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full px-2 text-[13px] font-[540] text-[#555860]"
+            >
+              <span
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                  error ? "bg-[color:var(--warn)]" : "gm-live bg-[color:var(--good)]"
+                }`}
+                aria-hidden
+              />
+              {refreshing
+                ? t("Memperbarui…", "Refreshing…")
+                : error
+                  ? updatedClock
+                    ? t(`Terakhir ${updatedClock}`, `Last ${updatedClock}`)
+                    : t("Coba perbarui", "Retry")
+                  : t("Diperbarui otomatis", "Updates live")}
+              <IconRefresh className={`h-3.5 w-3.5 shrink-0 ${refreshing ? "gm-spin" : ""}`} />
+            </button>
+          )}
+        </div>
         {!ticket ? (
           <section aria-busy="true" aria-label={headline}>
-            <div className="gm-bone mt-2 h-4 w-28 !rounded-full" />
-            <div className="gm-bone mt-4 h-20 w-48" />
+            <div className="gm-bone mt-6 h-4 w-28 !rounded-full" />
+            <div className="gm-bone mt-3 h-11 w-28 !rounded-xl" />
             <div className="gm-bone mt-4 h-5 w-24 !rounded-full" />
             <p className="mt-6 flex items-center gap-2 text-[15px] font-medium text-[#555860]">
               <MoonSpinner className="h-5 w-5" /> {headline}
@@ -391,47 +418,21 @@ export function OrderStatusView({
           </section>
         ) : (
           <>
-            <div className="flex min-h-[30px] items-center justify-between gap-3">
-              <p className="text-[14px] font-[520] text-[#555860]">
-                {t("Nomor pesanan", "Order number")}
-                {placedTime ? ` · ${placedTime}` : ""}
-              </p>
-              {live && (
-                <button
-                  type="button"
-                  onClick={() => void load(true)}
-                  disabled={refreshing}
-                  aria-label={t("Perbarui status pesanan", "Refresh order status")}
-                  className="gm-press -my-2 -mr-2 inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full px-2 text-[13px] font-[540] text-[#555860]"
-                >
-                  <span
-                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                      error ? "bg-[color:var(--warn)]" : "gm-live bg-[color:var(--good)]"
-                    }`}
-                    aria-hidden
-                  />
-                  {refreshing
-                    ? t("Memperbarui…", "Refreshing…")
-                    : error
-                      ? updatedClock
-                        ? t(`Terakhir ${updatedClock}`, `Last ${updatedClock}`)
-                        : t("Coba perbarui", "Retry")
-                      : t("Diperbarui otomatis", "Updates live")}
-                  <IconRefresh className={`h-3.5 w-3.5 shrink-0 ${refreshing ? "gm-spin" : ""}`} />
-                </button>
-              )}
-            </div>
+            <p className="mt-6 text-[14px] font-[520] leading-[18px] text-[#555860]">
+              {t("Nomor pesanan", "Order number")}
+              {placedTime ? ` · ${placedTime}` : ""}
+            </p>
             {/* A cancelled number is never struck through: the guest may still have to read it out. */}
             <p className={`gm-big mt-1 ${cancelled ? "text-[#555860]" : ""}`} data-long={displayNo.length > 4}>
               {displayNo}
             </p>
-            <p className="mt-2 break-words text-[19px] font-[620] leading-[24px] tracking-[-0.015em]">
+            <p className="mt-1.5 break-words text-[19px] font-[620] leading-[24px] tracking-[-0.015em]">
               {placeTag}
               {ticket.guest_name ? ` · ${ticket.guest_name}` : ""}
             </p>
 
             <div aria-live="polite">
-              <div key={headline} className="gm-swap mt-7">
+              <div key={headline} className="gm-swap mt-6">
                 <h1
                   className={`text-[21px] font-bold leading-[26px] tracking-[-0.02em] ${
                     cancelled ? "text-[color:var(--bad)]" : ""
@@ -517,8 +518,8 @@ export function OrderStatusView({
                       <h2 className="font-[680]">{roundTitle}</h2>
                       {dineIn && ticket.status === "open" && (grp.allSent || grp.noneSent) ? (
                         grp.allSent ? (
-                          <span className="inline-flex items-center gap-1 font-[620] text-[color:var(--good)]">
-                            <IconCheck className="h-3.5 w-3.5 shrink-0" />
+                          <span className="font-[620] text-[color:var(--good)]">
+                            <IconCheck className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />
                             {t("Dikirim", "Sent")}
                           </span>
                         ) : (
@@ -532,6 +533,17 @@ export function OrderStatusView({
                         </span>
                       )}
                     </div>
+                  )}
+                  {/* One status for the whole order is said once, not on every dish. */}
+                  {!multiRound && dineIn && ticket.status === "open" && !grp.hasMixed && (
+                    <p
+                      className={`pt-3.5 text-right text-[14px] font-[620] leading-[18px] ${
+                        grp.allSent ? "text-[color:var(--good)]" : "text-[color:var(--warn)]"
+                      }`}
+                    >
+                      {grp.allSent && <IconCheck className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />}
+                      {grp.allSent ? sentWord : waiting}
+                    </p>
                   )}
                   <ul className="space-y-4 py-4">
                     {grp.lines.map((l, i) => (
@@ -558,7 +570,7 @@ export function OrderStatusView({
                               {t("Catatan", "Note")}: {l.notes}
                             </p>
                           )}
-                          {dineIn && ticket.status === "open" && (!multiRound || grp.hasMixed) && (
+                          {dineIn && ticket.status === "open" && grp.hasMixed && (
                             <p className={l.sent ? "" : "font-[620] text-[color:var(--warn)]"}>
                               {l.sent ? sentWord : waiting}
                             </p>
@@ -590,7 +602,7 @@ export function OrderStatusView({
                         : t("Pajak", "Tax"),
                       formatRupiah(ticket.tax_total)
                     )}
-                  {Number(ticket.rounding) !== 0 && row(t("Pembulatan", "Rounding"), formatRupiah(ticket.rounding))}
+                  {Number(ticket.rounding) !== 0 && row(t("Pembulatan", "Rounding"), signedRupiah(ticket.rounding))}
                 </dl>
               )}
               <div className="flex items-baseline justify-between gap-3">

@@ -6,6 +6,7 @@ import {
   type Selection,
   type Variant,
 } from "@/lib/choices";
+import { formatRupiah } from "@/lib/format";
 
 export type MenuItem = {
   id: string;
@@ -124,15 +125,54 @@ export const lineSelection = (l: CartLine): Selection => {
 export const tableName = (label: string, en: boolean) =>
   /^\d+$/.test(label) ? `${en ? "Table" : "Meja"} ${label}` : label;
 
-/** The sign, in ink on whatever colour is behind it. */
-export function MenuBrand({ name, compact = false }: { name: string; compact?: boolean }) {
+/** The tax, service and rounding rows carry their sign the way the receipt does. */
+export const signedRupiah = (amount: number | string) => {
+  const n = Number(amount);
+  return `${n < 0 ? "− " : "+ "}${formatRupiah(Math.abs(n))}`;
+};
+
+/** The sign, in ink on whatever colour is behind it (or in the colour given). */
+export function MenuBrand({
+  name,
+  compact = false,
+  logoWidth = compact ? "!w-[117px]" : "!w-[156px]",
+  className = "text-[#18191d]",
+}: {
+  name: string;
+  compact?: boolean;
+  /** Only for the drawn logo; a written name takes the room it needs. */
+  logoWidth?: string;
+  className?: string;
+}) {
   const isPoernama = name.trim().toLowerCase() === "poernama";
   const cls = isPoernama
-    ? compact
-      ? "!w-[117px]"
-      : "!w-[156px]"
+    ? logoWidth
     : compact
       ? "max-w-full !text-[19px]"
       : "max-w-full !text-[25px]";
-  return <BrandMark name={name} size={compact ? "sm" : "md"} className={`text-[#18191d] ${cls}`} />;
+  return <BrandMark name={name} size={compact ? "sm" : "md"} className={`${cls} ${className}`} />;
+}
+
+/** A page that could not open still says whose page it is. */
+export function TroublePage({
+  brand,
+  title,
+  text,
+  children,
+}: {
+  brand: string;
+  title: string;
+  text: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <main className="mx-auto flex min-h-[100dvh] max-w-md items-center justify-center px-6 pb-[14dvh] pt-10">
+      <div className="w-full max-w-sm">
+        <MenuBrand name={brand} logoWidth="!w-[132px]" />
+        <h1 className="mt-7 text-[24px] font-[720] leading-[30px] tracking-[-0.025em]">{title}</h1>
+        <p className="mt-2 text-[15px] font-medium leading-[21px] text-[#555860]">{text}</p>
+        {children}
+      </div>
+    </main>
+  );
 }

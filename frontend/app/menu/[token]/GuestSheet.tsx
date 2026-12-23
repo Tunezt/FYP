@@ -5,11 +5,15 @@ import { Portal } from "@/components/ui";
 import { IconClose } from "@/components/icons";
 import { useLang } from "@/lib/i18n";
 
+/** Height of the bar that takes over once the picture has scrolled away. */
+const BAR = 60;
+
 /** A page that comes up from the bottom of the phone (a centred panel on wider
  *  screens): one dish, the bag, the table number.
  *  - Portaled to body so transformed ancestors never trap it
  *  - Pulled down by its header or its picture, it closes
  *  - Exit animation, body scroll lock, focus put back where it was
+ *  - `raised` lifts the footer onto its own layer; the page slides under it
  *  - `hero` replaces the plain header with a picture; `title` then only names
  *    the dialog, and the page writes its own heading. */
 export function GuestSheet({
@@ -18,6 +22,7 @@ export function GuestSheet({
   title,
   hero,
   footer,
+  raised = false,
   busy = false,
   closeLabel,
   zIndexClass = "z-50",
@@ -29,6 +34,7 @@ export function GuestSheet({
   title: string;
   hero?: React.ReactNode;
   footer?: React.ReactNode;
+  raised?: boolean;
   busy?: boolean;
   closeLabel?: string;
   zIndexClass?: string;
@@ -45,10 +51,22 @@ export function GuestSheet({
   busyRef.current = busy;
 
   const [present, setPresent] = useState(open);
-  const kept = useRef({ title, hero, footer, children, closeLabel, bodyClassName });
+  const kept = useRef({ title, hero, footer, raised, children, closeLabel, bodyClassName });
   if (open) {
-    kept.current = { title, hero, footer, children, closeLabel, bodyClassName };
+    kept.current = { title, hero, footer, raised, children, closeLabel, bodyClassName };
   }
+
+  // Under a plain head: anything scrolled. Under a picture: the picture is gone.
+  const heroRef = useRef<HTMLDivElement>(null);
+  const [scrolled, setScrolled] = useState(false);
+  // The bar says the name only once the big one has gone under it.
+  const [named, setNamed] = useState(false);
+  const readScroll = () => {
+    const top = scrollRef.current?.scrollTop ?? 0;
+    const past = top - (heroRef.current ? heroRef.current.offsetHeight - BAR : 0);
+    setScrolled(past > 0);
+    setNamed(past > 44);
+  };
 
   useEffect(() => {
     if (open) {
@@ -102,6 +120,7 @@ export function GuestSheet({
 
   useEffect(() => {
     if (!open) return;
+    readScroll();
     if (panelRef.current) {
       panelRef.current.style.transition = "";
       panelRef.current.style.transform = "";
@@ -141,6 +160,7 @@ export function GuestSheet({
       disabled={busy}
       onClick={onClose}
       aria-label={snap.closeLabel ?? t("Tutup", "Close")}
+      data-docked={snap.hero && scrolled ? "true" : undefined}
       className={`gm-round gm-press ${snap.hero ? "absolute right-[18px] top-[14px] z-10" : ""}`}
     >
       <IconClose className="h-6 w-6" />
@@ -169,23 +189,28 @@ export function GuestSheet({
               <h2 id={titleId} className="sr-only">
                 {snap.title}
               </h2>
+              <div className="gm-overbar" data-on={scrolled} style={{ height: BAR }} aria-hidden>
+                <span className="truncate" data-on={named}>
+                  {snap.title}
+                </span>
+              </div>
               {close}
             </>
           ) : (
-            <div className="gm-head" {...grab}>
+            <div className="gm-head" data-scrolled={scrolled} {...grab}>
               <h2 id={titleId}>{snap.title}</h2>
               {close}
             </div>
           )}
-          <div ref={scrollRef} className={`gm-scroll ${snap.bodyClassName}`}>
+          <div ref={scrollRef} onScroll={readScroll} className={`gm-scroll ${snap.bodyClassName}`} data-under={snap.raised}>
             {snap.hero && (
-              <div className="gm-hero" {...grab}>
+              <div ref={heroRef} className="gm-hero" {...grab}>
                 {snap.hero}
               </div>
             )}
             {snap.children}
           </div>
-          {snap.footer && <div className="gm-foot">{snap.footer}</div>}
+          {snap.footer && <div className="gm-foot" data-raised={snap.raised}>{snap.footer}</div>}
         </div>
       </div>
     </Portal>

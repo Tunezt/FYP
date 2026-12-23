@@ -93,7 +93,7 @@ export function TablePad({
           </div>
         ) : (
           <>
-            <div className="flex flex-1 items-center justify-center py-4">
+            <div className="flex flex-1 items-end justify-center pb-8 pt-4">
               <p className="gm-plate" aria-live="polite">
                 {draft ? (
                   <span key={draft} className="gm-tick">

@@ -141,7 +141,8 @@ export default function ReceiptPage() {
     return (
       <main className="struk-main gm-root flex items-center justify-center px-6 py-10">
         <div className="w-full max-w-sm">
-          <h1 className="text-[27px] font-[720] leading-8 tracking-[-0.03em]">
+          <Wordmark className="w-[132px]" />
+          <h1 className="mt-7 text-[24px] font-[720] leading-[30px] tracking-[-0.025em]">
             {t("Struk tidak bisa dibuka", "Receipt unavailable")}
           </h1>
           <p className="mt-2 text-[15px] font-medium leading-[21px] text-[#555860]">{error}</p>
@@ -163,9 +164,10 @@ export default function ReceiptPage() {
         <span className="sr-only">{t("Membuka struk…", "Opening receipt…")}</span>
         <div className="struk-paper" aria-hidden>
           <div className="gm-sheet struk-sheet">
-            <div className="gm-bone mt-2 h-8 w-40" />
-            <div className="gm-bone mt-3 h-4 w-56 !rounded-full" />
-            <div className="gm-bone mt-7 h-11 w-44" />
+            <div className="gm-bone mx-auto h-9 w-[172px]" />
+            <div className="gm-bone mx-auto mt-3 h-4 w-60 !rounded-full" />
+            <div className="gm-bone mx-auto mt-16 h-8 w-32" />
+            <div className="gm-bone mx-auto mt-3 h-4 w-48 !rounded-full" />
             <div className="gm-bone mt-8 h-5 !rounded-full" />
             <div className="gm-bone mt-4 h-5 !rounded-full" />
             <div className="gm-bone mt-4 h-5 w-2/3 !rounded-full" />
@@ -189,6 +191,12 @@ export default function ReceiptPage() {
     hour12: false,
   });
   const head = orderHeading(r, activeLang);
+  // The paper shouts the table for the kitchen; on a phone it is just a line.
+  const tableOnly = (r.table_label ?? "").trim().replace(/^(meja|table)\s*/i, "");
+  const calmHead =
+    r.order_type === "dine_in" && tableOnly
+      ? `${en ? "Table" : "Meja"} ${tableOnly}`
+      : `${en ? "Order" : "Pesanan"} ${r.order_no}`;
   const contact = [r.business_phone, r.business_instagram ? `IG ${r.business_instagram}` : null].filter(Boolean).join(" · ");
 
   const positiveLines = r.lines.filter((l) => Number(l.quantity) > 0);
@@ -296,11 +304,13 @@ export default function ReceiptPage() {
               )}
             </div>
             <p
+              data-long={calmHead.length > 14}
               className={`mt-0.5 break-words text-[clamp(36px,11.2vw,46px)] font-[720] leading-[1.06] tracking-[-0.03em] ${
                 isReversed ? "text-[#555860]" : ""
               }`}
             >
-              {head.main}
+              <span className="struk-only-screen">{calmHead}</span>
+              <span className="struk-only-print">{head.main}</span>
             </p>
             <p className="mt-1 text-[16px] font-[620] leading-[21px] tracking-[-0.01em]">
               {head.sub ? `${head.sub} · ` : ""}

@@ -51,19 +51,37 @@
   .struk-id {
     display: flex;
     flex-direction: column;
-    margin-top: 28px;
-    padding-top: 28px;
+    margin-top: 24px;
+    padding-top: 24px;
     text-align: center;
   }
 
   .struk-id > div {
     order: 1;
-    margin-top: 28px;
+    margin-top: 20px;
   }
 
   .struk-id > div + p {
-    font-size: clamp(44px, 14.5vw, 60px);
-    letter-spacing: -0.04em;
+    font-size: 26px;
+    font-weight: 680;
+    line-height: 32px;
+    letter-spacing: -0.025em;
+    text-wrap: balance;
+  }
+
+  .struk-id > div + p[data-long="true"] {
+    font-size: 22px;
+    line-height: 28px;
+  }
+
+  .struk-only-print {
+    display: none;
+  }
+
+  /* One width for every quantity, so the names line up. */
+  .struk-lines > li {
+    grid-template-columns: 36px 1fr auto;
+    column-gap: 4px;
   }
 
   .struk-lines {
@@ -119,8 +137,8 @@
   bottom: 0;
   display: flex;
   gap: 8px;
-  padding: 22px 20px max(16px, env(safe-area-inset-bottom));
-  background: linear-gradient(to top, #fff 74%, rgb(255 255 255 / 0));
+  padding: 40px 20px max(16px, env(safe-area-inset-bottom));
+  background: linear-gradient(rgb(255 255 255 / 0), #fff 32px);
 }
 
 .struk-side {
@@ -194,6 +212,7 @@
     animation: none !important;
   }
 
+  .struk-only-screen,
   .struk-no-print {
     display: none !important;
   }

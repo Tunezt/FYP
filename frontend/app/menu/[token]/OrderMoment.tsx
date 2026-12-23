@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useLang } from "@/lib/i18n";
 import { IconTickDraw } from "./menuIcons";
+import { MenuBrand } from "./menuTypes";
 
 export type Landed = { number: string; place: string };
 
@@ -10,7 +11,15 @@ export type Landed = { number: string; place: string };
  *  the number rises, then it lifts off the order's page underneath. A tap skips
  *  it. With reduced motion it is not shown at all: the page underneath already
  *  says everything. */
-export function OrderMoment({ landed, onDone }: { landed: Landed; onDone: () => void }) {
+export function OrderMoment({
+  landed,
+  brand,
+  onDone,
+}: {
+  landed: Landed;
+  brand: string | null;
+  onDone: () => void;
+}) {
   const { t } = useLang();
   const [leaving, setLeaving] = useState(false);
   const done = useRef(onDone);
@@ -38,7 +47,10 @@ export function OrderMoment({ landed, onDone }: { landed: Landed; onDone: () => 
       onClick={() => setLeaving(true)}
     >
       <div className="gm-moment-words">
-        <IconTickDraw className="h-[68px] w-[68px]" />
+        <div className="gm-moment-brand">
+          {brand && <MenuBrand name={brand} logoWidth="!w-[132px]" className="text-white" />}
+        </div>
+        <IconTickDraw className="h-14 w-14" />
         <p className="gm-moment-title">{t("Pesanan masuk", "Order received")}</p>
         <p className="gm-moment-number" data-long={landed.number.length > 4}>
           {landed.number}

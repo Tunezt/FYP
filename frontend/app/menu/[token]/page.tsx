@@ -15,6 +15,7 @@ import { OrderMoment, type Landed } from "./OrderMoment";
 import { OrderStatusView } from "./OrderStatusView";
 import {
   MenuBrand,
+  TroublePage,
   lineKey,
   linePrice,
   lineSelection,
@@ -78,8 +79,10 @@ export default function MenuPage() {
   const suffix = token.slice(-16);
   const ORDER_KEY = `wp_menu_order:${suffix}`;
   const CART_KEY = `wp_menu_cart:${suffix}`;
+  const NAME_KEY = `wp_menu_name:${suffix}`;
 
   const [menu, setMenu] = useState<Menu | null>(null);
+  const [knownName, setKnownName] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [retryingLoad, setRetryingLoad] = useState(false);
   const [cart, setCart] = useState<CartLine[]>([]);
@@ -129,6 +132,7 @@ export default function MenuPage() {
       const en = normalizeLang(m.language_preference) === "en";
       document.title = en ? `${m.business_name} Menu` : `Menu ${m.business_name}`;
       setMenu(m);
+      store(NAME_KEY, m.business_name);
       setLoadError(null);
       return m;
     } catch (e: unknown) {
@@ -143,11 +147,12 @@ export default function MenuPage() {
     } finally {
       if (manual) setRetryingLoad(false);
     }
-  }, [token, syncLang]);
+  }, [token, syncLang, NAME_KEY]);
   useEffect(() => {
     void loadMenu();
+    setKnownName(recall<string>(NAME_KEY));
     setPlaced(recall<{ id: string; key: string | null }>(ORDER_KEY));
-  }, [loadMenu, ORDER_KEY]);
+  }, [loadMenu, ORDER_KEY, NAME_KEY]);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 60);
@@ -419,7 +424,9 @@ export default function MenuPage() {
     searchRef.current?.blur();
   }
 
-  const moment = landed && <OrderMoment landed={landed} onDone={() => setLanded(null)} />;
+  // Whose page this is, also while the menu is loading or out of reach.
+  const brand = menu?.business_name ?? knownName ?? (loadError ? "Poernama" : null);
+  const moment = landed && <OrderMoment landed={landed} brand={brand} onDone={() => setLanded(null)} />;
 
   if (placed && !adding) {
     return (
@@ -427,6 +434,7 @@ export default function MenuPage() {
         <OrderStatusView
           token={token}
           placed={placed}
+          brand={brand}
           onAgain={orderAgain}
           onAdd={(tableLabel, orderNo) => {
             submitRef.current = null;
@@ -442,29 +450,27 @@ export default function MenuPage() {
 
   if (loadError && !menu) {
     return (
-      <main className="mx-auto flex min-h-[100dvh] max-w-md items-center justify-center px-6 py-10">
-        <div className="w-full max-w-sm">
-          <h1 className="text-[27px] font-[720] leading-8 tracking-[-0.03em]">
-            {t("Menu belum bisa dibuka", "Menu unavailable")}
-          </h1>
-          <p className="mt-2 text-[15px] font-medium leading-[21px] text-[#555860]">{loadError}</p>
-          <button
-            type="button"
-            disabled={retryingLoad}
-            onClick={() => void loadMenu(true)}
-            className="gm-cta gm-press mt-6"
-          >
-            {retryingLoad ? (
-              <>
-                <MoonSpinner className="h-4 w-4" />
-                <span>{t("Memuat…", "Loading…")}</span>
-              </>
-            ) : (
-              <span>{t("Coba lagi", "Try again")}</span>
-            )}
-          </button>
-        </div>
-      </main>
+      <TroublePage
+        brand={brand ?? "Poernama"}
+        title={t("Menu belum bisa dibuka", "Menu unavailable")}
+        text={loadError}
+      >
+        <button
+          type="button"
+          disabled={retryingLoad}
+          onClick={() => void loadMenu(true)}
+          className="gm-cta gm-press mt-6"
+        >
+          {retryingLoad ? (
+            <>
+              <MoonSpinner className="h-4 w-4" />
+              <span>{t("Memuat…", "Loading…")}</span>
+            </>
+          ) : (
+            <span>{t("Coba lagi", "Try again")}</span>
+          )}
+        </button>
+      </TroublePage>
     );
   }
 
@@ -649,7 +655,7 @@ export default function MenuPage() {
             {menu ? <MenuBrand name={menu.business_name} /> : <span className="gm-bone block h-7 w-36 !rounded-full" />}
           </h1>
           {adding ? (
-            <button type="button" onClick={() => setAdding(null)} className="-mt-1 shrink-0 text-right leading-[18px]">
+            <button type="button" onClick={() => setAdding(null)} className="-mt-1 flex min-h-[44px] shrink-0 flex-col justify-center text-right leading-[18px]">
               <span className="block text-[14px] font-medium text-[#555860]">
                 {t("Tambah pesanan", "Add-on round")}
                 {adding.table

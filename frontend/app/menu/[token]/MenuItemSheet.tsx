@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useRef, useState } from "react";
-import { DishPhoto } from "@/components/DishPhoto";
+import { DishPhoto, dishLook } from "@/components/DishPhoto";
 import { IconCheck, IconClose, IconPlus } from "@/components/icons";
 import { Figure, shake } from "@/components/motion";
 import { formatRupiah } from "@/lib/format";
@@ -101,12 +101,23 @@ export function MenuItemSheet({
 
   // The fewer choices there are, the more room the food gets.
   const groups = (sized ? 1 : 0) + product.modifier_groups.length;
-  const heroHeight =
-    groups === 0 ? "clamp(210px, 50dvh, 454px)" : groups === 1 ? "clamp(200px, 40dvh, 344px)" : "clamp(180px, 30dvh, 254px)";
+  const room =
+    groups === 0
+      ? "clamp(210px, 50dvh, 454px)"
+      : groups === 1
+        ? "clamp(200px, 40dvh, 344px)"
+        : "clamp(160px, 52dvh - 173px, 254px)";
+  // A drawing says less than a photo, so it gets less of the page.
+  const heroHeight = dishLook(product.name).photo ? room : `min(200px, ${room})`;
+
+  // Name and price share a line only when both fit whatever is picked, so
+  // choosing a size never moves the choices below it.
+  const widest = `${sized ? "dari " : ""}${formatRupiah(Math.max(each, ...product.variants.map((v) => Number(v.sell_price))))}`;
+  const stacked = product.name.length + widest.length * 0.7 > 23;
 
   const footer = (
     <>
-      <div className="flex items-center justify-between gap-3 border-t border-[#d9dbe0] pb-[18px] pt-[14px]">
+      <div className="flex items-center justify-between gap-3 pb-4">
         <div className="gm-step gm-step-lg" role="group" aria-label={t("Jumlah", "Quantity")}>
           <button
             type="button"
@@ -147,7 +158,7 @@ export function MenuItemSheet({
           <button
             type="button"
             onClick={onRemove}
-            className="gm-press flex min-h-[52px] shrink-0 items-center gap-1.5 rounded-full bg-[#efefef] px-[18px] text-[16px] font-[660] text-[color:var(--bad)]"
+            className="gm-press flex min-h-[52px] shrink-0 items-center gap-1.5 rounded-full bg-[#eef0f3] px-[18px] text-[16px] font-[660] text-[color:var(--bad)]"
           >
             <IconTrash className="h-5 w-5" />
             <span>{t("Hapus", "Remove")}</span>
@@ -181,27 +192,30 @@ export function MenuItemSheet({
       onClose={onClose}
       title={product.name}
       footer={footer}
+      raised
       zIndexClass="z-[55]"
       hero={
         <>
           <DishPhoto key={sessionKey} name={product.name} stage="hero" size={320} eager className="w-full" style={{ height: heroHeight }} />
           <span className="absolute left-[18px] top-[17px] max-w-[60%]">
-            <MenuBrand name={businessName} compact />
+            <MenuBrand name={businessName} compact logoWidth="!w-[117px] max-[379px]:!w-[100px]" />
           </span>
         </>
       }
     >
       <div className="px-5 pb-6 pt-[22px]">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <div className={stacked ? "space-y-1" : "flex items-baseline justify-between gap-4"}>
           <p
-            className={`min-w-0 font-[720] tracking-[-0.03em] ${
-              product.name.length < 14 ? "text-[33px] leading-[36px]" : "text-[27px] leading-[30px]"
+            className={`min-w-0 text-balance font-[720] tracking-[-0.03em] ${
+              product.name.length < 13
+                ? "text-[33px] leading-[36px] max-[379px]:text-[27px] max-[379px]:leading-[32px]"
+                : "text-[27px] leading-[30px]"
             }`}
             aria-hidden
           >
             {product.name}
           </p>
-          <p className="ml-auto text-[21px] font-[650] tracking-[-0.02em]">
+          <p className="shrink-0 text-[21px] font-[650] tracking-[-0.02em] max-[379px]:text-[18px]">
             {from ? `${t("dari", "from")} ` : ""}
             {formatRupiah(each)}
           </p>
