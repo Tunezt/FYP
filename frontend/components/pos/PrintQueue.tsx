@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api, ApiError } from "@/lib/api";
-import { IconDots, Sheet } from "@/components/pos/parts";
+import { IconDots, Sheet, tableName } from "@/components/pos/parts";
 import { getActiveLang, translateApiError, useLang, type Lang } from "@/lib/i18n";
 import { clockTime, printKindLabel } from "@/lib/pos";
 import { PrintDocument, type PrintDoc } from "@/components/pos/PrintDocument";
@@ -314,9 +314,7 @@ export function PrintQueueSheet({
   // One heading per order, in the order the server lists them.
   const groups: { key: string; heading: string; jobs: PrintJob[] }[] = [];
   for (const j of rows ?? []) {
-    const table = j.table_label
-      ? `${/^\d+$/.test(j.table_label.trim()) ? `${t("Meja", "Table")} ${j.table_label.trim()}` : localizeOrderLabel(j.table_label, lang)} · `
-      : "";
+    const table = j.table_label ? `${tableName(j.table_label, lang)} · ` : "";
     const heading = `${table}${localizeOrderLabel(j.order_label, lang)}`;
     const key = `${j.order_id}|${heading}`;
     const group = groups.find((g) => g.key === key);

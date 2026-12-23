@@ -8,7 +8,7 @@ import { orderTypeLabel, type OrderType } from "@/lib/types";
 import { lineSummary, orderHeading, orderLabel, paymentLabel, serviceDateLabel, taxLineLabel, withSize } from "@/lib/pos";
 import { Wordmark } from "@/components/Wordmark";
 import { missingText } from "@/components/FormHint";
-import { Figure, headingText, Hint, Sheet } from "@/components/pos/parts";
+import { Figure, Hint, Sheet, tableName } from "@/components/pos/parts";
 import { ReceiptChoiceSheet } from "@/components/pos/ReceiptChoice";
 import { IconClose, IconPrinter, IconSearch } from "@/components/icons";
 
@@ -103,7 +103,6 @@ type StatusFilter = "all" | "completed" | "reversed";
 
 const REV_REASONS_ID = ["Salah pencet menu", "Salah ukuran", "Tamu batal", "Minuman tumpah"];
 const REV_REASONS_EN = ["Wrong item tapped", "Wrong size", "Customer cancelled", "Spilled item"];
-const cleanTable = (label: string) => label.trim().replace(/^(meja|table)\s+/i, "");
 
 export function TransactionsView({
   token,
@@ -253,7 +252,30 @@ export function TransactionsView({
 
   const positiveLines = open ? open.lines.filter((l) => Number(l.quantity) > 0) : [];
   const compactMode = mode !== null;
-  const title = (r: Receipt) => headingText(orderLabel(r, lang));
+  const title = (r: Receipt) => orderLabel(r, lang);
+
+  // Asked for more than anything else here, so it waits next to the total, not
+  // at the end of a long bill. While reversing a sale it goes back into the list.
+  const receiptButton = open?.status === "completed" && (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          setNotice(null);
+          setAsking(open);
+        }}
+        className={`till-btn w-full ${compactMode && !showReceiptInMode ? "mt-3" : ""}`}
+      >
+        <IconPrinter className="h-5 w-5" />
+        {t("Struk pelanggan: kertas atau QR", "Customer receipt: paper or QR")}
+      </button>
+      {notice && (
+        <p className="till-notice mt-2.5" data-tone="good" role="status">
+          {notice}
+        </p>
+      )}
+    </>
+  );
 
   const detailContent = done ? (
     <div className="till-pad flex h-full flex-col justify-between pb-10 pt-5">
@@ -308,7 +330,7 @@ export function TransactionsView({
             <span className="till-pill">{orderTypeLabel(open.order_type as OrderType, lang)}</span>
             {open.table_label && (
               <span className="till-pill">
-                {t("Meja", "Table")} {cleanTable(open.table_label)}
+                {tableName(open.table_label, lang)}
               </span>
             )}
           </div>
@@ -378,24 +400,7 @@ export function TransactionsView({
           </>
         )}
 
-        {open.status === "completed" && (
-          <button
-            type="button"
-            onClick={() => {
-              setNotice(null);
-              setAsking(open);
-            }}
-            className={`till-btn w-full ${compactMode && !showReceiptInMode ? "mt-3" : ""}`}
-          >
-            <IconPrinter className="h-5 w-5" />
-            {t("Struk pelanggan: kertas atau QR", "Customer receipt: paper or QR")}
-          </button>
-        )}
-        {notice && (
-          <p className="till-notice mt-2.5" data-tone="good" role="status">
-            {notice}
-          </p>
-        )}
+        {mode && receiptButton}
 
         {open.status !== "completed" ? (
           <p className="ink-soft mt-2 text-[16px] font-medium leading-relaxed">
@@ -482,8 +487,9 @@ export function TransactionsView({
           </>
         )}
       </div>
-      <footer className="till-pad flex-none pb-2.5">
+      <footer className={`till-pad flex-none ${mode ? "pb-2.5" : "pb-6"}`}>
         <div className="till-line pt-3.5" />
+        {!mode && receiptButton && <div className="mb-3">{receiptButton}</div>}
         <div className="flex items-baseline justify-between gap-3">
           <span className="text-[17px] font-bold">Total</span>
           <span className={`text-[30px] font-bold leading-[1.2] tabular-nums tracking-[-0.03em] min-[1200px]:text-[32px] ${open.status === "completed" ? "" : "ink-soft line-through decoration-2"}`}>{formatRupiah(open.total)}</span>
@@ -544,7 +550,6 @@ export function TransactionsView({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               maxLength={40}
-              data-line="true"
               className="till-search"
               placeholder={t("Cari nomor pesanan (042) atau nomor struk", "Search order number (042) or receipt number")}
               type="search"
@@ -620,7 +625,7 @@ export function TransactionsView({
                       </span>
                       <span className="ink-soft mt-0.5 block truncate text-[15px] font-medium tabular-nums">
                         {time(row.sold_at)} · {row.line_count} {isEn ? (row.line_count === 1 ? "item" : "items") : "item"}
-                        {row.table_label ? ` · ${t("Meja", "Table")} ${cleanTable(row.table_label)}` : ""}
+                        {row.table_label ? ` · ${tableName(row.table_label, lang)}` : ""}
                         {row.staff_name ? ` · ${row.staff_name}` : ""}
                         {row.customer_name ? ` · ${row.customer_name}` : ""}
                       </span>

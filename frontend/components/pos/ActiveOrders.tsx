@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { IconAlert, IconCheck, IconClock, IconClose } from "@/components/icons";
-import { headingText, Hint, Sheet, SheetBody } from "@/components/pos/parts";
+import { Hint, orderTitle, Sheet, SheetBody } from "@/components/pos/parts";
 import { PosPhoto } from "@/components/pos/PosPhoto";
 import { formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
@@ -220,16 +220,14 @@ export function SyncStatus({ stale, error, onRetry }: { stale: boolean; error: s
 
 /** Where the order stands, in the app's status colours. */
 function OrderState({ o }: { o: ActiveOrder }) {
-  const { lang, isEn, t } = useLang();
-  const fromGuest = o.lines.some((l) => l.from_guest && !l.sent_batch);
+  const { lang, t } = useLang();
   const items = o.lines.filter((l) => !l.sent_batch).reduce((n, l) => n + Number(l.quantity), 0);
   return (
     <>
       {needsSending(o) ? (
         <span className="till-pill" data-tone="warn">
           <IconClock className="h-4 w-4" />
-          {fromGuest ? "QR · " : ""}
-          {t("Perlu dikirim", "To send")} · {items} {isEn ? (items === 1 ? "item" : "items") : "item"}
+          {t("Perlu dikirim", "To send")} · {items}
         </span>
       ) : isTableBill(o) ? (
         <span className="till-pill" data-tone="good">
@@ -254,8 +252,11 @@ function OrderState({ o }: { o: ActiveOrder }) {
   );
 }
 
-const whoOf = (o: ActiveOrder, lang: "id" | "en") =>
-  [sourceLabel(o.source, lang), o.guest_name].filter(Boolean).join(" · ");
+/** Who it came from; a till bill a guest is adding to from the menu says both. */
+const whoOf = (o: ActiveOrder, lang: "id" | "en") => {
+  const guestAdds = o.source !== "menu" && o.lines.some((l) => l.from_guest && !l.sent_batch);
+  return [`${sourceLabel(o.source, lang)}${guestAdds ? " + QR" : ""}`, o.guest_name].filter(Boolean).join(" · ");
+};
 
 function OrderCard({
   order: o,
@@ -269,7 +270,7 @@ function OrderCard({
   const { lang, t } = useLang();
   const waited = minutesSince(o.placed_at);
   const urgent = needsSending(o) && waited >= 10;
-  const head = orderHeading(o, lang);
+  const title = orderTitle(o, lang);
   // The same dish in two sizes is one picture with one count.
   const dishes = Array.from(
     o.lines
@@ -285,7 +286,7 @@ function OrderCard({
     <button type="button" onClick={onOpen} aria-current={active} className="till-card flex min-h-[8.25rem] items-stretch gap-4 px-4 py-3.5 min-[1200px]:gap-5 min-[1200px]:px-5">
       <span className="flex w-[11.5rem] shrink-0 flex-col items-start justify-between gap-1.5 min-[1200px]:w-[14.5rem]">
         <span className="max-w-full">
-          <span className="block truncate text-[23px] font-bold leading-tight tabular-nums tracking-[-0.025em] min-[1200px]:text-[26px]">{headingText(head.main)}</span>
+          <span className={`block font-bold leading-tight tabular-nums tracking-[-0.025em] [overflow-wrap:anywhere] ${title.length > 13 ? "text-[19px] min-[1200px]:text-[21px]" : "text-[23px] min-[1200px]:text-[26px]"}`}>{title}</span>
           <span className="ink-soft mt-0.5 block truncate text-[15px] font-medium tabular-nums">
             {[o.order_type === "dine_in" && o.table_label ? o.order_no : null, o.external_ref, whoOf(o, lang)].filter(Boolean).join(" · ")}
           </span>
@@ -375,7 +376,7 @@ function OrderDetail({
   const reasonRef = useRef<HTMLInputElement>(null);
 
   const head = orderHeading(o, lang);
-  const title = headingText(head.main);
+  const title = orderTitle(o, lang);
   const unsent = o.lines.filter((l) => !l.sent_batch);
   const sent = o.lines.filter((l) => l.sent_batch).sort((a, b) => (a.sent_batch ?? 0) - (b.sent_batch ?? 0));
   const table = isTableBill(o);
@@ -389,7 +390,7 @@ function OrderDetail({
     <div className="flex h-full min-h-0 flex-col">
       <header className="till-pad flex flex-none items-start gap-3 pb-3 pt-4">
         <div className="min-w-0 flex-1">
-          <h2 className="truncate text-[26px] font-bold leading-tight tabular-nums tracking-[-0.025em]">{title}</h2>
+          <h2 className="text-[26px] font-bold leading-tight tabular-nums tracking-[-0.025em] [overflow-wrap:anywhere]">{title}</h2>
           <p className="ink-soft mt-0.5 truncate text-[15px] font-medium tabular-nums">{[head.sub, whoOf(o, lang)].filter(Boolean).join(" · ")}</p>
           <p className={`text-[15px] tabular-nums ${needsSending(o) && waited >= 10 ? "font-semibold" : "ink-soft font-medium"}`}>
             {serviceLabel(o.order_type, lang)} · {t("Dibuka", "Opened").toLowerCase()} {clockTime(o.placed_at, lang)} · {waitLabel(waited, lang)}

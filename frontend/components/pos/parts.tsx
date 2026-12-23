@@ -5,13 +5,29 @@ import { IconCheck, IconClose, IconPlus } from "@/components/icons";
 import { BrandMark, MoneyInput } from "@/components/ui";
 import { FormHint } from "@/components/FormHint";
 import { initials } from "@/lib/format";
-import { useLang } from "@/lib/i18n";
+import { useLang, type Lang } from "@/lib/i18n";
 
 // The pieces every till screen is built from. Their look lives in
 // app/pos/pos.css under the same `till-*` names.
 
 /** "MEJA 12" is how a slip shouts it; a screen says "Meja 12". */
 export const headingText = (main: string) => main.replace(/^(MEJA|TABLE|PESANAN|ORDER)\b/, (w) => w[0] + w.slice(1).toLowerCase());
+
+/** A table by the name the café gave it. "Meja" is only put in front of a bare
+ *  number or code ("Meja 7", "Meja A1"); a table with a name of its own says
+ *  just that ("Teras 12"), so the number is never what gets cut. */
+export function tableName(label: string, lang: Lang): string {
+  const name = label.trim().replace(/^(meja|table)\s*/i, "") || label.trim();
+  if (!/\p{L}{3,}/u.test(name)) return `${lang === "en" ? "Table" : "Meja"} ${name}`;
+  const calm = name.replace(/\p{Lu}{4,}/gu, (w) => w[0] + w.slice(1).toLowerCase());
+  return calm[0].toUpperCase() + calm.slice(1);
+}
+
+/** What an open order is called on screen: its table, or its number. */
+export function orderTitle(o: { order_type: string; table_label: string | null; order_no: string }, lang: Lang): string {
+  if (o.order_type === "dine_in" && o.table_label?.trim()) return tableName(o.table_label, lang);
+  return `${lang === "en" ? "Order" : "Pesanan"} ${o.order_no}`;
+}
 
 export const IconMinus = ({ className }: { className?: string }) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className={className} aria-hidden>

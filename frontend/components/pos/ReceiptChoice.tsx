@@ -97,14 +97,14 @@ export function ReceiptChoiceSheet({
             </div>
           </div>
         ) : (
-          <div className="till-paid till-scroll till-pad max-lg:!overflow-visible flex flex-col pb-10 pt-9">
+          <div className="till-scroll till-pad max-lg:!overflow-visible flex flex-col pb-10 pt-9">
             <div className="flex items-center gap-4">
               <span className="till-paid-disc">
                 <IconCheck className="h-8 w-8" />
               </span>
               <div className="min-w-0">
                 <p className="text-[28px] font-bold leading-tight tracking-[-0.025em]">{justPaid ? t("Pembayaran diterima", "Payment received") : title}</p>
-                <p className="mt-0.5 text-[17px] font-medium tabular-nums">
+                <p className="ink-soft mt-0.5 text-[17px] font-medium tabular-nums">
                   {justPaid ? `${title} · ` : ""}
                   {t("Lunas", "Paid")} {formatRupiah(amount)}
                 </p>
@@ -114,21 +114,21 @@ export function ReceiptChoiceSheet({
               {change > 0 ? (
                 <>
                   <p className="text-[20px] font-semibold tracking-[-0.01em]">{t("Kembalian", "Change")}</p>
-                  <BigFigure className="mt-3 text-[color:var(--ink)]" max={5.25} text={formatRupiah(change)} />
-                  <p className="mt-6 text-[17px] font-medium">{t("Serahkan ke pelanggan, lalu tanyakan struknya.", "Hand it over, then ask about the receipt.")}</p>
+                  <BigFigure className="mt-3" max={5.25} text={formatRupiah(change)} />
+                  <p className="ink-soft mt-6 text-[17px] font-medium">{t("Serahkan ke pelanggan, lalu tanyakan struknya.", "Hand it over, then ask about the receipt.")}</p>
                   {parts.length > 0 && (
-                    <p className="mt-1.5 text-[17px] font-semibold tabular-nums text-[color:var(--ink)]" aria-label={t("Pecahan kembalian", "Suggested change breakdown")}>
+                    <p className="mt-1.5 text-[17px] font-semibold tabular-nums" aria-label={t("Pecahan kembalian", "Suggested change breakdown")}>
                       {parts.map((p) => `${p.count}× ${p.label}`).join("  +  ")}
                     </p>
                   )}
                 </>
               ) : justPaid ? (
                 <>
-                  <p className="text-[clamp(2.25rem,3.6vw,2.875rem)] font-bold leading-[1.1] tracking-[-0.03em] text-[color:var(--ink)]">{t("Tidak ada kembalian", "No change due")}</p>
-                  <p className="mt-3 text-[17px] font-medium tabular-nums">{t(`Tagihan ${formatRupiah(amount)} sudah pas.`, `The ${formatRupiah(amount)} bill is settled.`)}</p>
+                  <p className="text-[clamp(2.25rem,3.6vw,2.875rem)] font-bold leading-[1.1] tracking-[-0.03em]">{t("Tidak ada kembalian", "No change due")}</p>
+                  <p className="ink-soft mt-3 text-[17px] font-medium tabular-nums">{t(`Tagihan ${formatRupiah(amount)} sudah pas.`, `The ${formatRupiah(amount)} bill is settled.`)}</p>
                 </>
               ) : (
-                <BigFigure className="text-[color:var(--ink)]" max={5.25} text={formatRupiah(amount)} />
+                <BigFigure max={5.25} text={formatRupiah(amount)} />
               )}
             </div>
           </div>
@@ -143,7 +143,7 @@ export function ReceiptChoiceSheet({
               {shown
                 ? t("Sudah lunas. Biarkan kode terbuka sampai pelanggan selesai memindai.", "Already paid. Keep the code open until the customer has scanned it.")
                 : justPaid
-                  ? t("Slip dapur dan bar sudah dicetak. Tanyakan ke pelanggan.", "Kitchen and bar tickets are already printing. Ask the customer.")
+                  ? t("Slip dapur dan bar dikirim ke printer. Tanyakan ke pelanggan.", "Kitchen and bar slips sent to the printer. Ask the customer.")
                   : t("Pilih cara memberi struk lagi ke pelanggan.", "Choose how to give the customer their receipt again.")}
             </p>
             {!shown && (

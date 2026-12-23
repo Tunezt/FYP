@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { IconClose, IconLock, IconNote, IconTag } from "@/components/icons";
+import { IconClose, IconLock } from "@/components/icons";
 import { formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import { serviceHint, serviceLabel, taxLineLabel } from "@/lib/pos";
@@ -50,7 +50,84 @@ export type PanelQuote = {
  *  order reopened from "Pesanan aktif" — for dine-in, the table's open bill. */
 export type PanelContext =
   | { kind: "new" }
-  | { kind: "open"; title: string; source: "pos" | "menu"; dirty: boolean };
+  | { kind: "open"; id: string; title: string; order: string | null; source: "pos" | "menu"; dirty: boolean };
+
+/** Keeps the line the cashier just touched in sight. A line that comes in from
+ *  the menu, or is changed in a sheet, is scrolled to at once and lights up for
+ *  a second. One changed with its own stepper waits until the tapping stops, so
+ *  the button never moves away from under the finger. */
+function useLineInView(contextKey: string, lines: PanelLine[]) {
+  const boxRef = useRef<HTMLDivElement>(null);
+  const seen = useRef<{ key: string; sigs: Map<string, string> } | null>(null);
+  const own = useRef<string | null>(null);
+  const hold = useRef<{ uid: string; until: number } | null>(null);
+  const wait = useRef<number | undefined>(undefined);
+  const [flash, setFlash] = useState<{ uid: string; n: number } | null>(null);
+
+  function show(uid: string) {
+    const box = boxRef.current;
+    const row = box?.querySelector<HTMLElement>(`[data-uid="${CSS.escape(uid)}"]`);
+    if (!box || !row || box.clientHeight === 0) return;
+    // Clear of the soft edges of the list, not just inside it.
+    const top = row.offsetTop - 28;
+    const bottom = row.offsetTop + row.offsetHeight + 36;
+    const at = box.scrollTop;
+    const to = top < at || bottom - top > box.clientHeight ? top : bottom > at + box.clientHeight ? bottom - box.clientHeight : at;
+    if (to === at) return;
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    box.scrollTo({ top: to, behavior: still ? "auto" : "smooth" });
+  }
+
+  const sigs = lines.map((l) => [l.uid, JSON.stringify([l.title, l.modifiers, l.notes, l.qty, l.discount])] as [string, string]);
+  const sigKey = JSON.stringify([contextKey, sigs]);
+  useEffect(() => {
+    const before = seen.current;
+    seen.current = { key: contextKey, sigs: new Map(sigs) };
+    const byStepper = own.current;
+    own.current = null;
+    if (!before || before.key !== contextKey) return;
+    const changed = sigs.filter(([uid, sig]) => before.sigs.get(uid) !== sig).map(([uid]) => uid);
+    // More than one at a time is a bill being loaded, not a tap on the menu.
+    if (changed.length !== 1) return;
+    const uid = changed[0];
+    if (!before.sigs.has(uid) && sigs.length <= before.sigs.size) return;
+    window.clearTimeout(wait.current);
+    if (byStepper === uid) {
+      wait.current = window.setTimeout(() => show(uid), 700);
+      return;
+    }
+    hold.current = { uid, until: Date.now() + 3000 };
+    setFlash((f) => ({ uid, n: (f?.n ?? 0) + 1 }));
+    show(uid);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sigKey]);
+  useEffect(() => () => window.clearTimeout(wait.current), []);
+
+  // The total under the list grows a moment later (tax, a message), which
+  // would push the new line out again.
+  useEffect(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    const watch = new ResizeObserver(() => {
+      if (hold.current && Date.now() < hold.current.until) show(hold.current.uid);
+    });
+    watch.observe(box);
+    return () => watch.disconnect();
+  }, []);
+
+  return {
+    boxRef,
+    flash,
+    /** The cashier takes over the list: stop steering it. */
+    letGo: () => {
+      hold.current = null;
+      window.clearTimeout(wait.current);
+    },
+    byStepper: (uid: string) => {
+      own.current = uid;
+    },
+  };
+}
 
 /** The order being built, always in view on a wide till and in the drawer on a
  *  narrow one. A dine-in table's bill is *sent* to the Bar/Dapur as it grows and
@@ -117,6 +194,7 @@ export function OrderPanel({
   // Owner rule: required fields & order type turn red ONLY after a blocked
   // tap on Pay / Send / Hold, never on an untouched empty ticket.
   const [attempted, setAttempted] = useState(false);
+  const { boxRef, flash, letGo, byStepper } = useLineInView(context.kind === "open" ? context.id : "new", lines);
   const tableRef = useRef<HTMLInputElement>(null);
   const ojolRef = useRef<HTMLInputElement>(null);
 
@@ -198,13 +276,8 @@ export function OrderPanel({
     context.kind === "new"
       ? null
       : [
-          bill
-            ? t("Tagihan meja", "Table bill")
-            : context.source === "menu"
-              ? t("Dari QR", "From QR")
-              : t("Disimpan di kasir", "Held at POS"),
+          context.order ?? (context.source === "menu" ? t("Dari QR", "From QR") : t("Disimpan di kasir", "Held at POS")),
           t("belum dibayar", "unpaid"),
-          sentCount ? t(`${sentCount} terkirim`, `${sentCount} sent`) : null,
           context.dirty ? t("ada perubahan", "unsaved changes") : null,
         ]
           .filter(Boolean)
@@ -217,7 +290,7 @@ export function OrderPanel({
       <header className="till-pad flex-none pt-3.5 min-[1200px]:pt-4">
         <div className="flex min-h-[2.75rem] items-center gap-2">
           <div className="flex min-w-0 flex-1 items-baseline gap-3">
-            <h2 className="truncate text-[24px] font-bold leading-tight tracking-[-0.025em] min-[1200px]:text-[26px]">{title}</h2>
+            <h2 className={`font-bold leading-tight tracking-[-0.025em] [overflow-wrap:anywhere] ${title.length > 14 ? "text-[20px]" : "text-[24px] min-[1200px]:text-[26px]"}`}>{title}</h2>
             {context.kind === "new" && totalQty > 0 && (
               <span className="ink-soft shrink-0 text-[15px] font-medium tabular-nums">
                 {isEn ? `${totalQty} ${totalQty === 1 ? "item" : "items"}` : `${totalQty} item`}
@@ -270,20 +343,16 @@ export function OrderPanel({
         )}
         <div className={`flex gap-2.5 ${onOrderType ? "mt-2" : ""}`}>
           {bill && (
-            <label className="relative w-[7.375rem] shrink-0">
-              <span className={`pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[16px] font-semibold ${showTableError ? "text-[color:var(--bad)]" : ""}`}>
-                {t("Meja", "Table")}
-              </span>
-              <input
-                ref={tableRef}
-                value={tableLabel}
-                onChange={(e) => onTableLabel(e.target.value.slice(0, 20))}
-                className="till-field !pl-[3.75rem] !pr-2 !font-semibold"
-                aria-label={t("Nomor meja", "Table number")}
-                aria-required="true"
-                aria-invalid={showTableError || undefined}
-              />
-            </label>
+            <input
+              ref={tableRef}
+              value={tableLabel}
+              onChange={(e) => onTableLabel(e.target.value.slice(0, 20))}
+              className={`till-field shrink-0 !font-semibold ${tableLabel.length > 13 ? "!w-[11.75rem] !text-[14px]" : "!w-[10.5rem]"} ${showTableError ? "placeholder:!text-[color:var(--bad)]" : ""}`}
+              placeholder={t("Nomor meja", "Table number")}
+              aria-label={t("Nomor meja", "Table number")}
+              aria-required="true"
+              aria-invalid={showTableError || undefined}
+            />
           )}
           {ojol && (
             <input
@@ -302,7 +371,7 @@ export function OrderPanel({
             value={guestName}
             onChange={(e) => onGuestName(e.target.value.slice(0, 60))}
             className="till-field min-w-0 flex-1"
-            placeholder={ojol || bill ? t("Nama (opsional)", "Name (optional)") : t("Nama pelanggan (opsional)", "Customer name (optional)")}
+            placeholder={bill && tableLabel.length > 13 ? t("Nama", "Name") : ojol || bill ? t("Nama (opsional)", "Name (optional)") : t("Nama pelanggan (opsional)", "Customer name (optional)")}
             aria-label={t("Nama pelanggan", "Customer name")}
           />
         </div>
@@ -312,7 +381,7 @@ export function OrderPanel({
         <div className="till-line" />
       </div>
 
-      <div className="till-scroll till-pad flex-1">
+      <div ref={boxRef} onPointerDown={letGo} onWheel={letGo} className="till-scroll till-pad relative flex-1">
         {empty ? (
           <div className="flex h-full min-h-[7rem] flex-col items-center justify-center pb-6 text-center">
             <p className="text-[20px] font-bold tracking-[-0.015em]">{t("Belum ada item", "No items yet")}</p>
@@ -324,7 +393,7 @@ export function OrderPanel({
           <>
             {sentLines.length > 0 && (
               <>
-                <p className={`pb-2 pt-3 text-[15px] font-semibold text-[color:var(--good)] ${line}`}>{t("Sudah dikirim", "Sent")}</p>
+                <p className={`pb-2 pt-3 text-[15px] font-semibold text-[color:var(--good)] ${line}`}>{t("Sudah dikirim", "Sent")} · <span className="tabular-nums">{sentCount}</span></p>
                 <ul>
                   {sentLines.map((l) => (
                     <li key={l.uid} className={`flex items-start gap-3 py-3 last:border-b-0 ${line}`}>
@@ -354,89 +423,103 @@ export function OrderPanel({
             )}
             {lines.length > 0 && (
               <>
-                {bill && (
-                  <p className={`pb-2 ${sentLines.length > 0 ? "pt-4" : "pt-2"} text-[15px] font-semibold text-[color:var(--warn)] ${line}`}>{t("Belum dikirim", "Not sent yet")}</p>
+                {sentLines.length > 0 && (
+                  <p className={`pb-2 pt-4 text-[15px] font-semibold text-[color:var(--warn)] ${line}`}>{t("Belum dikirim", "Not sent yet")}</p>
                 )}
                 <ul>
-                  {lines.map((l) => (
-                    <li key={l.uid} className={`till-line-new py-2.5 last:border-b-0 ${line}`}>
-                      <div className="flex items-baseline gap-3">
-                        <button
-                          type="button"
-                          onClick={() => onEdit(l.uid)}
-                          className="-my-2 min-w-0 flex-1 rounded-lg py-2 text-left text-[17px] font-semibold leading-snug"
-                          aria-label={t(`Ubah ${l.title}`, `Edit ${l.title}`)}
-                        >
-                          {l.title}
-                          {l.guest && <>{" "}<span className="pill-quiet align-middle">{l.guest}</span></>}
-                        </button>
-                        <p className="shrink-0 text-right text-[17px] font-semibold leading-snug tabular-nums">{formatRupiah(l.unitPrice * l.qty - l.discount)}</p>
-                      </div>
-                      {/* What was chosen on the left, what can be done on the right.
-                          Long choices take the full width above the buttons. */}
-                      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-                        <div className="ink-soft flex min-w-0 max-w-full flex-wrap gap-x-3 text-[14px] font-medium leading-snug" onClick={() => onEdit(l.uid)}>
-                          {l.modifiers.length > 0 && <span>{l.modifiers.join(", ")}</span>}
-                          {l.notes && <span className="font-semibold text-[color:var(--warn)] [overflow-wrap:anywhere]">“{l.notes}”</span>}
-                          {l.qty > 1 && (
-                            <span className="tabular-nums">
-                              {l.qty} × {formatRupiah(l.unitPrice)}
-                            </span>
-                          )}
-                          {l.discount > 0 && (
-                            <span className="tabular-nums">
-                              {t("Diskon", "Discount")} −{formatRupiah(l.discount)}
-                            </span>
-                          )}
-                          {l.qty >= l.maxQty && (
-                            <span className="font-semibold text-[color:var(--warn)]" title={t("Stok tidak cukup untuk menambah lagi", "Not enough stock to add more")}>
-                              {t("Stok tidak cukup", "No more stock")}
-                            </span>
-                          )}
-                        </div>
-                        <div className="ml-auto flex flex-none items-center gap-2">
+                  {lines.map((l) => {
+                    const plain = l.modifiers.length === 0 && !l.notes;
+                    const counted = (
+                      <>
+                        {l.qty > 1 && (
+                          <span className="tabular-nums">
+                            {l.qty} × {formatRupiah(l.unitPrice)}
+                          </span>
+                        )}
+                        {l.qty >= l.maxQty && (
+                          <span className="font-semibold text-[color:var(--warn)]" title={t("Stok tidak cukup untuk menambah lagi", "Not enough stock to add more")}>
+                            {t("Stok tidak cukup", "No more stock")}
+                          </span>
+                        )}
+                      </>
+                    );
+                    return (
+                      <li key={l.uid} data-uid={l.uid} className={`till-line-new relative isolate pb-1 pt-1.5 last:border-b-0 ${line}`}>
+                        {flash?.uid === l.uid && <span key={flash.n} className="till-line-flash" aria-hidden />}
+                        <div className="flex items-baseline gap-3">
                           <button
                             type="button"
-                            onClick={() => (l.hasOptions ? onEdit(l.uid) : onNote(l.uid))}
-                            data-on={!!l.notes}
-                            title={l.hasOptions ? t("Ubah", "Change") : t("Catatan", "Note")}
-                            className="till-icon"
-                            aria-label={
-                              l.hasOptions
-                                ? t(`Ubah pilihan dan catatan ${l.title}`, `Change options and note for ${l.title}`)
-                                : l.notes
-                                  ? t(`Ubah catatan ${l.title}: ${l.notes}`, `Edit note for ${l.title}: ${l.notes}`)
-                                  : t(`Tambah catatan untuk ${l.title}`, `Add note for ${l.title}`)
-                            }
+                            onClick={() => onEdit(l.uid)}
+                            className="-my-2 min-w-0 flex-1 rounded-lg py-2 text-left text-[17px] font-semibold leading-snug"
+                            aria-label={t(`Ubah ${l.title}`, `Edit ${l.title}`)}
                           >
-                            <IconNote className="h-5 w-5" />
+                            {l.title}
+                            {l.guest && <>{" "}<span className="pill-quiet align-middle">{l.guest}</span></>}
                           </button>
-                          {onDiscount && (
-                            <button
-                              type="button"
-                              onClick={() => onDiscount(l.uid)}
-                              data-on={l.discount > 0}
-                              title={t("Diskon", "Discount")}
-                              className="till-icon"
-                              aria-label={l.discount > 0 ? t(`Ubah diskon ${l.title}`, `Edit discount for ${l.title}`) : t(`Beri diskon untuk ${l.title}`, `Add discount for ${l.title}`)}
-                            >
-                              <IconTag className="h-5 w-5" />
-                            </button>
-                          )}
-                          <Stepper
-                            size="sm"
-                            qty={l.qty}
-                            min={0}
-                            max={l.maxQty}
-                            onChange={(d) => onQty(l.uid, d)}
-                            label={t(`Jumlah ${l.title}`, `Quantity for ${l.title}`)}
-                            less={l.qty === 1 ? t(`Hapus ${l.title}`, `Remove ${l.title}`) : t(`Kurangi ${l.title}`, `Decrease ${l.title}`)}
-                            more={t(`Tambah ${l.title}`, `Increase ${l.title}`)}
-                          />
+                          <p className="shrink-0 text-right text-[17px] font-semibold leading-snug tabular-nums">{formatRupiah(l.unitPrice * l.qty - l.discount)}</p>
                         </div>
-                      </div>
-                    </li>
-                  ))}
+                        {/* What was chosen sits under the name; what can be done, in one row below it.
+                            On a plain item the price per piece comes in beside the stepper, not
+                            above it: tapping + must never move the +. */}
+                        {!plain && (
+                          <div className="ink-soft flex flex-wrap gap-x-3 text-[14px] font-medium leading-snug" onClick={() => onEdit(l.uid)}>
+                            {l.modifiers.length > 0 && <span>{l.modifiers.join(", ")}</span>}
+                            {l.notes && <span className="font-semibold text-[color:var(--warn)] [overflow-wrap:anywhere]">“{l.notes}”</span>}
+                            {counted}
+                          </div>
+                        )}
+                        <div className="flex items-start gap-3">
+                          <div className="min-w-0 flex-1">
+                            {plain && <div className="ink-soft flex min-h-1.5 flex-wrap gap-x-3 text-[14px] font-medium leading-snug">{counted}</div>}
+                            <div className="flex items-center gap-4">
+                              <button
+                                type="button"
+                                onClick={() => (l.hasOptions ? onEdit(l.uid) : onNote(l.uid))}
+                                data-on={!!l.notes}
+                                className="till-line-act"
+                                aria-label={
+                                  l.hasOptions
+                                    ? t(`Ubah pilihan dan catatan ${l.title}`, `Edit options and note for ${l.title}`)
+                                    : l.notes
+                                      ? t(`Catatan ${l.title}: ${l.notes}`, `Note for ${l.title}: ${l.notes}`)
+                                      : t(`Catatan untuk ${l.title}`, `Note for ${l.title}`)
+                                }
+                              >
+                                {l.hasOptions ? t("Ubah", "Edit") : t("Catatan", "Note")}
+                              </button>
+                              {onDiscount && (
+                                <button
+                                  type="button"
+                                  onClick={() => onDiscount(l.uid)}
+                                  data-on={l.discount > 0}
+                                  className="till-line-act tabular-nums"
+                                  aria-label={l.discount > 0 ? t(`Diskon ${l.title}: ${formatRupiah(l.discount)}`, `Discount for ${l.title}: ${formatRupiah(l.discount)}`) : t(`Diskon untuk ${l.title}`, `Discount for ${l.title}`)}
+                                >
+                                  {t("Diskon", "Discount")}
+                                  {l.discount > 0 && ` −${formatRupiah(l.discount)}`}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          <span className={`flex-none ${plain ? "mt-1.5" : ""}`}>
+                            <Stepper
+                              size="sm"
+                              qty={l.qty}
+                              min={0}
+                              max={l.maxQty}
+                              onChange={(d) => {
+                                byStepper(l.uid);
+                                onQty(l.uid, d);
+                              }}
+                              label={t(`Jumlah ${l.title}`, `Quantity for ${l.title}`)}
+                              less={l.qty === 1 ? t(`Hapus ${l.title}`, `Remove ${l.title}`) : t(`Kurangi ${l.title}`, `Decrease ${l.title}`)}
+                              more={t(`Tambah ${l.title}`, `Increase ${l.title}`)}
+                            />
+                          </span>
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ul>
               </>
             )}
@@ -520,7 +603,7 @@ export function OrderPanel({
         </div>
         {/* What is missing sits under the button it blocks; a plain remark spans the panel. */}
         {sendFirst
-          ? !sendMissing && <Hint missing={null}>{t("Slip dan nota meja dicetak. Dibayar saat meja selesai.", "Slips and table bill print now. Pay when the table finishes.")}</Hint>
+          ? !sendMissing && <Hint missing={null}>{t("Dibayar saat meja selesai.", "Pay when the table finishes.")}</Hint>
           : !payMissing && <Hint missing={null}>{bill && sentLines.length > 0 ? t("Ketuk menu di kiri untuk menambah", "Tap the menu on the left to add more") : null}</Hint>}
       </footer>
     </section>

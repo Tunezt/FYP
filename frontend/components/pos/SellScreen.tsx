@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, POS_TOKEN_KEY } from "@/lib/api";
 import { Select } from "@/components/Select";
 import { missingText } from "@/components/FormHint";
-import { BigFigure, Figure, headingText, Hint, IconMinus, MoneyField, Sheet, SheetBody, StepHeader, Stepper, Tick, TillBrand } from "@/components/pos/parts";
+import { BigFigure, Figure, Hint, IconMinus, MoneyField, orderTitle, Sheet, SheetBody, StepHeader, Stepper, Tick, TillBrand } from "@/components/pos/parts";
 import { PosPhoto } from "@/components/pos/PosPhoto";
 import { PosProductPicker } from "@/components/pos/PosProductPicker";
 import { IconAlert, IconArrowDown, IconArrowUp, IconCheck, IconChevronDown, IconClose, IconLock, IconPlus, IconPrinter, IconSearch, IconWallet } from "@/components/icons";
@@ -128,7 +128,7 @@ type Loyalty = { is_active: boolean; rupiah_per_point: string; point_value: stri
  *  edits only the unsent lines; the sent ones are shown, locked (bill-3). */
 type Ctx =
   | { kind: "new" }
-  | { kind: "open"; id: string; rev: number; title: string; source: "pos" | "menu"; baseline: string };
+  | { kind: "open"; id: string; rev: number; title: string; order: string | null; source: "pos" | "menu"; baseline: string };
 
 type View = "new" | "active" | "history";
 
@@ -156,10 +156,6 @@ const sentBody = (lines: ActiveLine[]) =>
   lines
     .filter((l) => l.item_id)
     .map((l) => ({ item_id: l.item_id, variant_id: l.variant_id, modifier_ids: l.modifier_ids, quantity: Number(l.quantity), notes: l.notes }));
-const titleOf = (o: ActiveOrder, lang: Lang) => {
-  const h = orderHeading(o, lang);
-  return h.sub && o.order_type === "dine_in" ? `${headingText(h.main)} · ${h.sub}` : headingText(h.main);
-};
 const fingerprint = (cart: CartLine[], orderType: string, guest: string, table: string) =>
   JSON.stringify([cart.map(lineKey).map((k, i) => `${k}×${cart[i].qty}`).sort(), orderType, guest.trim(), table.trim()]);
 
@@ -505,7 +501,9 @@ export function SellScreen({
       kind: "open",
       id: o.id,
       rev: o.rev,
-      title: titleOf(o, lang),
+      title: orderTitle(o, lang),
+      // A table goes by its name, so its order number is said separately.
+      order: o.order_type === "dine_in" && o.table_label?.trim() ? orderHeading(o, lang).sub : null,
       source: o.source,
       baseline: fingerprint(lines, type, o.guest_name ?? "", o.table_label ?? ""),
     });
@@ -565,8 +563,8 @@ export function SellScreen({
       const n = cart.reduce((s, l) => s + l.qty, 0);
       showToast(
         t(
-          `${headingText(orderHeading(saved, lang).main)} · ${n} item dikirim ke dapur/bar — nota dicetak`,
-          `${headingText(orderHeading(saved, lang).main)} · ${n} ${n === 1 ? "item" : "items"} sent to bar/kitchen — table bill printed`
+          `${orderTitle(saved, lang)} · ${n} item dikirim ke dapur/bar — nota dicetak`,
+          `${orderTitle(saved, lang)} · ${n} ${n === 1 ? "item" : "items"} sent to bar/kitchen — table bill printed`
         )
       );
       resetOrder();
@@ -1008,8 +1006,8 @@ export function SellScreen({
         const sent = await api<ActiveOrder>(`/pos/open-orders/${o.id}/send`, { token, body: { rev: o.rev } });
         showToast(
           t(
-            `${headingText(orderHeading(sent, lang).main)} · dikirim ke dapur/bar — nota dicetak`,
-            `${headingText(orderHeading(sent, lang).main)} · sent to bar/kitchen — table bill printed`
+            `${orderTitle(sent, lang)} · dikirim ke dapur/bar — nota dicetak`,
+            `${orderTitle(sent, lang)} · sent to bar/kitchen — table bill printed`
           )
         );
         if (ctx.kind === "open" && ctx.id === o.id) loadIntoPanel(sent);
@@ -1186,7 +1184,7 @@ export function SellScreen({
   }
 
   // ── Panel props, shared by the side panel and the drawer ────────────────
-  const panelCtx: PanelContext = ctx.kind === "new" ? { kind: "new" } : { kind: "open", title: ctx.title, source: ctx.source, dirty };
+  const panelCtx: PanelContext = ctx.kind === "new" ? { kind: "new" } : { kind: "open", id: ctx.id, title: ctx.title, order: ctx.order, source: ctx.source, dirty };
   const panelLines = cart.map((l) => ({
     uid: l.uid,
     title: displayName(l.item, l.variant),
@@ -1391,7 +1389,7 @@ export function SellScreen({
           <div className="till-tabs" role="tablist">
             {(
               [
-                ["new", ctx.kind === "open" ? panelTitle.split(" · ")[0] : panelTitle, ctx.kind === "open" ? null : t("Baru", "New"), count],
+                ["new", panelTitle, ctx.kind === "open" ? null : t("Baru", "New"), count],
                 ["active", t("Pesanan aktif", "Active orders"), t("Aktif", "Active"), openOrders.length],
                 ["history", t("Riwayat transaksi", "Transactions"), t("Riwayat", "History"), null],
               ] as [View, string, string | null, number | null][]
@@ -1400,7 +1398,8 @@ export function SellScreen({
                 {/* Short names where the bar is narrow, so none is ever cut off. */}
                 <span className={`till-tab-label ${short ? "!max-w-none !whitespace-nowrap max-[1199px]:hidden" : ""}`}>{label}</span>
                 {short && <span className="min-[1200px]:hidden">{short}</span>}
-                {n !== null && n > 0 && <span className="tabular-nums">{n}</span>}
+                {/* A table's own number must not run into the count: "Teras 12 · 1". */}
+                {n !== null && n > 0 && <span className="tabular-nums">{id === "new" && ctx.kind === "open" ? `· ${n}` : n}</span>}
                 {id === "active" && toSend > 0 && (
                   <span className="till-dot ml-1" role="img" aria-label={t(`${toSend} pesanan perlu dikirim ke dapur/bar`, `${toSend} orders waiting to be sent to bar/kitchen`)} />
                 )}
@@ -2246,7 +2245,7 @@ export function SellScreen({
                 <div className="till-pad flex-none pt-5">
                   <h2 className="text-[26px] font-bold leading-tight tracking-[-0.025em]">{t("Tagihan", "Bill")}</h2>
                   <p className="ink-soft mt-1 text-[15px] font-medium leading-snug tabular-nums">
-                    {ctx.kind === "open" ? `${panelTitle} · ` : ""}
+                    {ctx.kind === "open" ? `${[panelTitle, ctx.order].filter(Boolean).join(" · ")} · ` : ""}
                     {totalItemCount} {isEn ? (totalItemCount === 1 ? "item" : "items") : "item"} · {orderType ? `${serviceLabel(orderType, lang)} · ` : ""}
                     {t("belum dibayar", "unpaid")}
                   </p>
@@ -2383,7 +2382,7 @@ export function SellScreen({
                       <p className="mt-1">
                         {openOrders
                           .slice(0, 4)
-                          .map((o) => headingText(orderHeading(o, lang).main))
+                          .map((o) => orderTitle(o, lang))
                           .join(", ")}
                         {openOrders.length > 4 ? `, +${openOrders.length - 4} ${t("lagi", "more")}` : ""}.{" "}
                         {t(

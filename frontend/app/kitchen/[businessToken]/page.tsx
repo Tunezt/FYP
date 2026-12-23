@@ -12,8 +12,9 @@ import { formatQty } from "@/lib/format";
 import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
 import { clockTime, orderHeading, orderLabel, type KitchenBoard, type KitchenLine, type KitchenTicket, type PrepState } from "@/lib/pos";
 import { AllDayRail, allDayKey, byOldest } from "./AllDayRail";
+import { CancelBanners } from "./CancelBanners";
 import { KitchenHistory } from "./KitchenHistory";
-import { IconRefresh, IconStop, IconVolumeOff, IconVolumeOn } from "./KitchenIcons";
+import { IconRefresh, IconVolumeOff, IconVolumeOn } from "./KitchenIcons";
 import { playCancelChime, playNewOrderChime, unlockAudio } from "./sound";
 import { TicketCard } from "./TicketCard";
 import styles from "./kitchen.module.css";
@@ -454,6 +455,23 @@ function Board({
     )
       ? focusItemKey
       : null;
+  // While one dish is picked out, its tickets lead every lane. A ticket keeps
+  // that place once its dish is ticked off, so nothing moves under the hand.
+  const lanesRef = useRef<HTMLDivElement>(null);
+  const picked = useRef<{ key: string | null; ids: Set<string> }>({ key: null, ids: new Set() });
+  if (picked.current.key !== activeFocusKey) picked.current = { key: activeFocusKey, ids: new Set() };
+  if (activeFocusKey) {
+    for (const tk of tickets) {
+      if (tk.state !== "ready" && tk.lines.some((l) => !l.done && allDayKey(l) === activeFocusKey)) picked.current.ids.add(tk.order_id);
+    }
+  }
+  const pickedFirst = (list: KitchenTicket[]) => [
+    ...list.filter((tk) => picked.current.ids.has(tk.order_id)),
+    ...list.filter((tk) => !picked.current.ids.has(tk.order_id)),
+  ];
+  useEffect(() => {
+    lanesRef.current?.querySelectorAll("[data-lane]").forEach((lane) => lane.scrollTo({ top: 0 }));
+  }, [activeFocusKey]);
   const historyCount = board?.history.length ?? 0;
   const isPoernama = !businessName || businessName.trim().toLowerCase() === "poernama";
   const wallClock = mounted ? clockTime(new Date(now).toISOString(), lang) : "";
@@ -686,67 +704,7 @@ function Board({
               </div>
             ) : null}
             {board.cancellations.length > 0 && (
-              <section aria-label={t("Pesanan dibatalkan", "Cancelled orders")} className="mb-3 shrink-0 space-y-2">
-                {board.cancellations.map((tk) => {
-                  const head = orderHeading(tk, lang);
-                  return (
-                    <div key={tk.order_id} role="alert" className={styles.cancelBanner}>
-                      <span className={styles.cancelStopTag}>
-                        <IconStop className="h-6 w-6 shrink-0" />
-                        <span>{t("Hentikan", "Stop")}</span>
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className={styles.cancelItems}>
-                          <span className={`${styles.brandNum} ${styles.cancelTitle}`}>
-                            {head.main}
-                            {head.sub ? ` · ${head.sub}` : ""}{" "}
-                            {tk.status === "refunded" ? t("dikembalikan", "refunded") : t("dibatalkan", "voided")}
-                          </span>{" "}
-                          <span>{lineText(tk.lines)}</span>
-                        </p>
-                        {/* A voided order never stays on the board, so say which cards are NOT affected:
-                            the cook must not throw away another order from the same table. */}
-                        <p className={styles.cancelScope}>
-                          {(() => {
-                            const table = tableOf(tk);
-                            const others = table
-                              ? tickets.filter((o) => o.order_id !== tk.order_id && tableOf(o)?.toLowerCase() === table.toLowerCase())
-                              : [];
-                            const removed = t("Sudah dihapus dari antrean — jangan buat item ini.", "Removed from the queue — do not make these items.");
-                            if (others.length === 0) return removed;
-                            const nos = others.map((o) => o.order_no).join(", ");
-                            return `${removed} ${t(`Pesanan lain Meja ${table} (${nos}) tetap berjalan.`, `Other Table ${table} orders (${nos}) carry on.`)}`;
-                          })()}
-                          {(tk.reversed_by || tk.reversal_reason) ? (
-                            <span className={styles.cancelMeta}>
-                              {[
-                                tk.reversed_by ? `${t("Disetujui", "Approved by")} ${tk.reversed_by}` : null,
-                                tk.reversal_reason ? `${t("Alasan:", "Reason:")} ${tk.reversal_reason}` : null,
-                              ]
-                                .filter(Boolean)
-                                .join(" · ")}
-                            </span>
-                          ) : null}
-                        </p>
-                        {notices[tk.order_id] ? (
-                          <p role="alert" className={styles.cancelNotice}>
-                            <IconAlert className="h-4 w-4 shrink-0" />
-                            <span>{notices[tk.order_id]}</span>
-                          </p>
-                        ) : null}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => move(tk, "done")}
-                        disabled={busy[tk.order_id]}
-                        className={styles.cancelAck}
-                      >
-                        {busy[tk.order_id] ? t("Menyimpan…", "Saving…") : t("Oke, mengerti", "Got it")}
-                      </button>
-                    </div>
-                  );
-                })}
-              </section>
+              <CancelBanners cancellations={board.cancellations} tickets={tickets} notices={notices} busy={busy} onAck={(tk) => void move(tk, "done")} />
             )}
 
             {tickets.length === 0 && board.cancellations.length === 0 ? (
@@ -806,9 +764,9 @@ function Board({
                 </div>
               </div>
             ) : (
-              <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:gap-4">
+              <div ref={lanesRef} className="grid min-h-0 flex-1 grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:gap-4">
                 {columns.map((col) => {
-                  const inCol = byOldest(tickets.filter((tk) => tk.state === col.state));
+                  const inCol = pickedFirst(byOldest(tickets.filter((tk) => tk.state === col.state)));
                   const portions = portionCount(inCol, col.state === "ready");
                   const dotClass =
                     col.state === "new"
@@ -841,7 +799,7 @@ function Board({
                           </p>
                         ) : null}
                       </div>
-                      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-1.5 xl:px-2.5 xl:pb-2">
+                      <div data-lane className="min-h-0 flex-1 overflow-y-auto px-2 pb-1.5 xl:px-2.5 xl:pb-2">
                         {inCol.length === 0 ? (
                           <p className={styles.laneEmpty}>{col.empty}</p>
                         ) : (
@@ -873,12 +831,6 @@ function Board({
       </div>
     </main>
   );
-}
-
-/** Dine-in table label without its "Meja"/"Table" prefix, or null. */
-function tableOf(tk: KitchenTicket): string | null {
-  if (tk.order_type !== "dine_in") return null;
-  return (tk.table_label ?? "").trim().replace(/^(meja|table)\s*/i, "") || null;
 }
 
 function lineText(lines: KitchenLine[]) {

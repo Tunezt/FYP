@@ -653,14 +653,6 @@
   box-shadow: inset 0 0 0 2px var(--accent);
 }
 
-.till-search[data-line="true"] {
-  box-shadow: inset 0 0 0 1px var(--hairline-strong);
-}
-
-.till-search[data-line="true"]:focus {
-  box-shadow: inset 0 0 0 2px var(--accent);
-}
-
 .till-search::-webkit-search-cancel-button {
   -webkit-appearance: none;
   appearance: none;
@@ -866,6 +858,14 @@
   border-radius: 1.125rem;
 }
 
+/* On the shorter tablet the picture gives its room to the choices below it. */
+@media (max-height: 790px) {
+  .till-shot-lg {
+    width: 5.25rem;
+    height: 4.75rem;
+  }
+}
+
 .till-add,
 .till-count {
   display: inline-flex;
@@ -941,9 +941,19 @@
   font-weight: 700;
 }
 
+/* On an order line the pill is lower than a finger needs; the touch reaches
+   past it into the line's own margin. */
 .till-stepper[data-size="sm"] > button {
+  position: relative;
   width: 2.75rem;
-  height: 2.75rem;
+  height: 2.25rem;
+}
+
+.till-stepper[data-size="sm"] > button::after,
+.till-line-act::after {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
 }
 
 .till-stepper[data-size="sm"] > span {
@@ -953,6 +963,51 @@
 
 .till-line-new {
   animation: till-line-in 140ms var(--till-ease);
+}
+
+/* What can be done with a line, in words; teal once it holds something. */
+.till-line-act {
+  position: relative;
+  display: inline-flex;
+  min-height: 2.25rem;
+  flex: none;
+  align-items: center;
+  border-radius: 0.5rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--ink);
+}
+
+.till-line-act::after {
+  inset: -4px -8px;
+}
+
+.till-line-act[data-on="true"] {
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.till-line-act:active {
+  opacity: 0.6;
+}
+
+/* The line that just came in, or just changed. */
+.till-line-flash {
+  position: absolute;
+  inset: 0 -0.625rem;
+  z-index: -1;
+  border-radius: 0.875rem;
+  background: var(--accent-soft);
+  opacity: 0;
+  animation: till-line-flash 1s ease-out;
+}
+
+@keyframes till-line-flash {
+  0%,
+  35% {
+    opacity: 1;
+  }
 }
 
 .till-flash {
@@ -1017,16 +1072,6 @@ button.till-card:active {
 }
 
 /* ── Paid ──────────────────────────────────────────────────────────────── */
-.till-paid {
-  background: var(--good-bg);
-  color: var(--good);
-}
-
-/* The green runs behind the panel too, so the panel floats on it. */
-.till-body:has(> .till-paid) {
-  background: var(--good-bg);
-}
-
 .till-paid-disc {
   display: inline-flex;
   width: 4rem;

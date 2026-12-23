@@ -134,7 +134,7 @@ export function PosProductPicker({
         </>
       }
     >
-      <SheetBody>
+      <SheetBody className="!pb-1.5">
         <div ref={options}>
           {hasSizeChoice(product) && (
             <ChoiceGroup label={t("Ukuran", "Size")} required answered={!!variant} attempted={attempted} hint={null}>
@@ -196,8 +196,8 @@ export function PosProductPicker({
             );
           })}
 
-          <div className={required || product.modifier_groups.length ? "mt-5" : ""}>
-            <label htmlFor={noteId} className="mb-2 flex items-baseline justify-between">
+          <div className={required || product.modifier_groups.length ? "mt-4" : ""}>
+            <label htmlFor={noteId} className="mb-1.5 flex items-baseline justify-between">
               <span className="text-[17px] font-semibold">{t("Catatan bar/dapur", "Bar/kitchen note")}</span>
               <span className="ink-soft text-[15px] font-medium">{t("Opsional", "Optional")}</span>
             </label>
@@ -248,8 +248,8 @@ function ChoiceGroup({
   const missing = required && !answered;
   const invalid = attempted && missing;
   return (
-    <section data-missing={missing || undefined} aria-invalid={invalid || undefined} className="mt-6 first:mt-0">
-      <div className="mb-2 flex items-baseline justify-between gap-3">
+    <section data-missing={missing || undefined} aria-invalid={invalid || undefined} className="mt-4 first:mt-0">
+      <div className="mb-1.5 flex items-baseline justify-between gap-3">
         <h3 className="text-[17px] font-semibold" style={invalid ? { color: "var(--bad)" } : undefined}>
           {label}
         </h3>
