@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { IconBackspace, IconChevronLeft } from "@/components/icons";
+import { IconBackspace } from "@/components/icons";
 import { MoonPhase } from "@/components/motion";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { BrandMark } from "@/components/ui";
@@ -23,7 +23,7 @@ function CounterClock() {
   const clock = now.toLocaleTimeString(isEn ? "en-GB" : "id-ID", { hour: "2-digit", minute: "2-digit", hour12: false });
   const day = now.toLocaleDateString(isEn ? "en-US" : "id-ID", { weekday: "short", day: "numeric", month: "short" });
   return (
-    <div className="flex items-center gap-2 text-sm tabular-nums">
+    <div className="flex items-center gap-2 text-[15px] font-medium tabular-nums">
       <MoonPhase date={now} className="ink-soft h-4 w-4" />
       <span className="font-semibold text-[color:var(--ink)]">{clock}</span>
       <span className="ink-soft">{day}</span>
@@ -40,11 +40,11 @@ export function PosDoorFrame({
 }) {
   return (
     <div className="flex min-h-[100dvh] flex-col">
-      <header className="flex items-center justify-between gap-4 px-6 py-3">
+      <header className="till-pad flex items-center justify-between gap-4 py-3">
         <div className="min-w-0">{left ?? <CounterClock />}</div>
         <div className="flex items-center gap-3">
           {left && <CounterClock />}
-          <ThemeToggle scope="pos" className="h-11 w-11 rounded-xl" />
+          <ThemeToggle scope="pos" className="h-12 w-12" />
         </div>
       </header>
       <main className="flex flex-1 items-center justify-center px-6 pb-8 pt-1">{children}</main>
@@ -70,48 +70,30 @@ export function PosStaffPicker({
   onPick: (s: StaffLite) => void;
 }) {
   const { t } = useLang();
-  const n = business.staff.length;
-  const gridClass =
-    n === 1
-      ? "mx-auto max-w-[14rem] grid-cols-1"
-      : n === 2
-        ? "mx-auto max-w-[29rem] grid-cols-2"
-        : n === 4
-          ? "grid-cols-2 lg:grid-cols-4"
-          : "grid-cols-2 sm:grid-cols-3";
-  const wrapClass = n === 4 ? "max-w-[52rem]" : "max-w-[44rem]";
-
+  // One row up to five people; more wrap, still centred.
   return (
     <PosDoorFrame>
-      <div className={`w-full ${wrapClass} animate-fade-up`}>
+      <div className="till-fade w-full max-w-[60rem]">
         <div className="flex justify-center">
-          <BrandMark name={business.business_name} showWordmark={business.business_name === "Poernama"} size="md" />
+          <BrandMark name={business.business_name} showWordmark={business.business_name === "Poernama"} size="lg" className="!w-auto max-w-[14rem]" />
         </div>
-        <h1 className="mt-7 text-center text-[2rem] font-semibold tracking-[-0.025em]">{title}</h1>
-        <p className="ink-soft mt-1 text-center text-[15px]">
+        <h1 className="mt-10 text-center text-[38px] font-bold leading-tight tracking-[-0.03em]">{title}</h1>
+        <p className="ink-soft mt-1.5 text-center text-[17px] font-medium">
           {t("Ketuk nama Anda untuk membuka layar kasir", "Tap your name to unlock the till")}
         </p>
 
-        <div className={`mt-9 grid gap-4 ${gridClass}`}>
-          {business.staff.map((s) => {
+        <div className="mt-10 flex flex-wrap justify-center gap-5">
+          {business.staff.map((s, i) => {
             const badge = roleLabel(s.role, t);
             return (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => onPick(s)}
-                className="glass-card pos-staff-card flex min-h-[11.5rem] flex-col items-center justify-center gap-3 px-4 py-7 text-center"
-              >
-                <span
-                  className="flex h-16 w-16 items-center justify-center rounded-full text-xl font-semibold tracking-[-0.01em]"
-                  style={{ background: "var(--surface-inset)", color: "var(--ink)", boxShadow: "inset 0 0 0 1px var(--border)" }}
-                >
+              <button key={s.id} type="button" onClick={() => onPick(s)} className="till-card !w-[13.25rem] !rounded-[1.5rem] px-4 pb-7 pt-10 !text-center">
+                <span className="till-face h-[5.25rem] w-[5.25rem] text-[26px]" data-face={i % 4}>
                   {initials(s.name)}
                 </span>
-                <div className="min-w-0">
-                  <span className="block truncate text-[17px] font-semibold leading-snug">{s.name}</span>
-                  <span className={`mt-1.5 ${badge.tone === "good" ? "pill-good" : "pill-quiet"}`}>{badge.text}</span>
-                </div>
+                <span className="mt-5 block truncate text-[22px] font-bold tracking-[-0.02em]">{s.name}</span>
+                <span className="till-pill mt-2.5" data-tone={badge.tone === "good" ? "good" : undefined}>
+                  {badge.text}
+                </span>
               </button>
             );
           })}
@@ -189,34 +171,25 @@ export function PosPinPad({
     <PosDoorFrame
       left={
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={onBack}
-            className="btn-quiet min-h-[2.75rem] gap-1.5 px-3.5 py-2 text-sm"
-          >
-            <IconChevronLeft className="h-4 w-4" />
+          <button type="button" onClick={onBack} className="till-btn !bg-[color:var(--till-raise)]">
             {t("Ganti staf", "Switch staff")}
           </button>
-          <BrandMark name={business.business_name} showWordmark={business.business_name === "Poernama"} size="sm" className="hidden w-[132px] sm:inline-block" />
         </div>
       }
     >
-      <div className="w-full max-w-sm animate-scale-in text-center">
-        <span
-          className="mx-auto flex h-14 w-14 items-center justify-center rounded-full text-lg font-semibold xl:h-16 xl:w-16 xl:text-xl"
-          style={{ background: "var(--surface)", color: "var(--ink)", boxShadow: "inset 0 0 0 1px var(--border)" }}
-        >
+      <div className="till-fade w-full max-w-md text-center">
+        <span className="till-face h-[4.5rem] w-[4.5rem] text-[23px] [@media(max-height:760px)]:h-14 [@media(max-height:760px)]:w-14 [@media(max-height:760px)]:text-[19px]" data-face={Math.max(0, business.staff.findIndex((s) => s.id === staff.id)) % 4}>
           {initials(staff.name)}
         </span>
-        <div className="mt-3 flex items-center justify-center gap-2">
-          <h1 className="text-2xl font-semibold tracking-[-0.02em]">{t(`Halo, ${staff.name}`, `Hi, ${staff.name}`)}</h1>
-          <span className={badge.tone === "good" ? "pill-good" : "pill-quiet"}>{badge.text}</span>
+        <div className="mt-3 flex items-center justify-center gap-2.5">
+          <h1 className="text-[28px] font-bold leading-tight tracking-[-0.025em]">{t(`Halo, ${staff.name}`, `Hi, ${staff.name}`)}</h1>
+          <span className="till-pill" data-tone={badge.tone === "good" ? "good" : undefined}>{badge.text}</span>
         </div>
 
         {/* Fixed-height slot prevents the keypad from shifting on error/cooldown. */}
         <div className="mt-1.5 flex min-h-[2.75rem] items-center justify-center">
           {locked || (notice && !retryAt) ? (
-            <p className="notice notice-bad max-w-xs py-2 text-[13px] leading-snug tabular-nums" role="alert">
+            <p className="till-notice !py-2 leading-snug tabular-nums" data-tone="bad" role="alert">
               {locked ? (
                 <>
                   {t("PIN terkunci. Coba lagi dalam ", "PIN locked. Try again in ")}
@@ -225,16 +198,16 @@ export function PosPinPad({
               ) : notice}
             </p>
           ) : error ? (
-            <p className="text-sm font-semibold text-[color:var(--bad)]" role="status" aria-live="polite">
+            <p className="text-[17px] font-semibold text-[color:var(--bad)]" role="status" aria-live="polite">
               {error}
             </p>
           ) : (
-            <p className="ink-soft text-[15px]">{t("Masukkan PIN 4 angka", "Enter 4-digit PIN")}</p>
+            <p className="ink-soft text-[17px] font-medium">{t("Masukkan PIN 4 angka", "Enter 4-digit PIN")}</p>
           )}
         </div>
 
         <div
-          className={`mt-2 flex justify-center gap-4 ${shake ? "shake" : ""}`}
+          className={`mt-2 flex justify-center gap-5 ${shake ? "shake" : ""}`}
           role="img"
           aria-label={t(`${pin.length} dari 4 angka`, `${pin.length} of 4 digits`)}
         >
@@ -248,20 +221,20 @@ export function PosPinPad({
           ))}
         </div>
 
-        <div className="mx-auto mt-5 grid w-fit grid-cols-3 place-items-center gap-x-5 gap-y-3.5 xl:mt-6">
+        <div className="mx-auto mt-5 grid w-fit grid-cols-3 place-items-center gap-3">
           {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => (
-            <button key={d} type="button" onClick={() => onDigit(d)} disabled={locked} data-muted={locked || undefined} className="pos-pin-key">
+            <button key={d} type="button" onClick={() => onDigit(d)} disabled={locked} className="till-key">
               {d}
             </button>
           ))}
           <button
             type="button"
             onClick={onBack}
-            className="pos-pin-action text-[15px] font-semibold"
+            data-plain="true" className="till-key"
           >
             {t("Batal", "Cancel")}
           </button>
-          <button type="button" onClick={() => onDigit("0")} disabled={locked} data-muted={locked || undefined} className="pos-pin-key">
+          <button type="button" onClick={() => onDigit("0")} disabled={locked} className="till-key">
             0
           </button>
           <button
@@ -269,7 +242,8 @@ export function PosPinPad({
             onClick={onDelete}
             disabled={locked}
             aria-label={t("hapus", "delete")}
-            className="pos-pin-action"
+            data-plain="true"
+            className="till-key"
           >
             <IconBackspace className="h-7 w-7" />
           </button>

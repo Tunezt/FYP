@@ -100,23 +100,20 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
   if (screen.kind === "error") {
     return (
       <PosDoorFrame>
-        <div className="glass-card pos-pane w-full max-w-md px-8 py-9 text-center">
-          <span
-            className="surface-inset mx-auto flex h-14 w-14 items-center justify-center rounded-2xl text-[color:var(--ink-soft)]"
-            style={{ boxShadow: "inset 0 0 0 1px var(--border)" }}
-          >
+        <div className="till-card w-full max-w-md !rounded-[1.75rem] px-8 py-10 !text-center">
+          <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[color:var(--fill)]">
             <IconPlugOff className="h-6 w-6" />
           </span>
-          <h1 className="mt-4 text-xl font-semibold tracking-[-0.015em]">{t("Kasir belum terhubung", "POS not connected")}</h1>
-          <p className="ink-soft mt-2 text-[15px] leading-relaxed">{screen.message}</p>
+          <h1 className="mt-5 text-[26px] font-bold leading-tight tracking-[-0.025em]">{t("Kasir belum terhubung", "POS not connected")}</h1>
+          <p className="ink-soft mt-2 text-[16px] font-medium leading-relaxed">{screen.message}</p>
           {/* kasir-3: a tablet set up for a café that has since been re-paired or
               rebuilt must not be stuck here: it can try again, or be set up anew. */}
           <div className="mt-6 flex flex-col gap-2.5">
-            <button onClick={() => window.location.reload()} className="btn-accent min-h-[3.125rem] w-full">
+            <button type="button" onClick={() => window.location.reload()} className="till-btn till-btn-lg w-full" data-tone="primary">
               {t("Coba lagi", "Try again")}
             </button>
             {onReset && (
-              <button onClick={onReset} className="btn-quiet min-h-[3.125rem] w-full">
+              <button type="button" onClick={onReset} className="till-btn till-btn-lg w-full">
                 {t("Siapkan ulang kasir di perangkat ini", "Re-pair POS on this device")}
               </button>
             )}

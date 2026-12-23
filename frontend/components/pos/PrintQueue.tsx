@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
-import { IconClose, IconPrinter } from "@/components/icons";
+import { Sheet } from "@/components/pos/parts";
 import { getActiveLang, translateApiError, useLang, type Lang } from "@/lib/i18n";
 import { clockTime, printKindLabel } from "@/lib/pos";
 import { PrintDocument, type PrintDoc } from "@/components/pos/PrintDocument";
@@ -180,14 +180,12 @@ export function PrintJobActions({
   onChanged,
   onBrowserPrint,
   onPreview,
-  compact = false,
 }: {
   job: Pick<PrintJob, "id" | "status" | "printer">;
   token: string | null;
   onChanged: () => void;
   onBrowserPrint: (jobId: string) => void;
   onPreview?: (jobId: string) => void; // till-13: see the slip as it prints
-  compact?: boolean;
 }) {
   const { t } = useLang();
   const [busy, setBusy] = useState(false);
@@ -205,11 +203,11 @@ export function PrintJobActions({
       setBusy(false);
     }
   }
-  const btn = `btn-quiet ${compact ? "px-2.5 py-1.5 text-xs" : "px-3 py-2 text-sm"}`;
+  const btn = "till-btn flex-auto !px-3 !text-[14px]";
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
+    <div className="mt-2.5 flex flex-wrap items-center gap-2">
       {onPreview && (
-        <button onClick={() => onPreview(job.id)} disabled={busy} className={btn}>
+        <button type="button" onClick={() => onPreview(job.id)} disabled={busy} className={btn}>
           {t("Lihat slip", "View slip")}
         </button>
       )}
@@ -252,7 +250,7 @@ export function PrintJobActions({
           {t("Tidak perlu dicetak", "Skip printing")}
         </button>
       )}
-      {error && <span className="text-xs text-[color:var(--bad)]">{error}</span>}
+      {error && <span className="w-full text-[14px] font-semibold text-[color:var(--bad)]">{error}</span>}
     </div>
   );
 }
@@ -280,71 +278,65 @@ export function PrintQueueSheet({
   const rows = tab === "open" ? queue.open : recent;
 
   return (
-    <div className="sheet-scrim z-[56]" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label={t("Antrean cetak", "Print queue")} className="sheet-panel sm:max-w-xl" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-start justify-between gap-3 px-5 pb-2 pt-4">
-          <div>
-            <h2 className="text-[19px] font-semibold tracking-[-0.015em]">{t("Antrean cetak", "Print queue")}</h2>
-            <p className="ink-soft text-[13px]">
-              {t(
-                'Struk dan slip bar ke printer depan, slip dapur ke printer dapur. "Tercetak" hanya kalau printer melapor atau kamu konfirmasi.',
-                'Receipts and bar slips go to the front printer; kitchen slips go to the kitchen printer. "Printed" only appears when confirmed.'
-              )}
-            </p>
-          </div>
-          <button onClick={onClose} aria-label={t("Tutup", "Close")} className="icon-btn ink-soft -mr-2 h-10 w-10 shrink-0 rounded-full">
-            <IconClose className="h-5 w-5" />
+    <Sheet
+      z={56}
+      title={t("Antrean cetak", "Print queue")}
+      sub={t(
+        'Struk dan slip bar ke printer depan, slip dapur ke printer dapur. "Tercetak" hanya kalau printer melapor atau kamu konfirmasi.',
+        'Receipts and bar slips go to the front printer; kitchen slips go to the kitchen printer. "Printed" only appears when confirmed.'
+      )}
+      onClose={onClose}
+    >
+      <div className="flex-none px-6 sm:px-8">
+        <div className="grid grid-cols-2 gap-2.5" role="tablist">
+          <button type="button" role="tab" aria-selected={tab === "open"} onClick={() => setTab("open")} className="till-btn">
+            {t("Perlu perhatian", "Needs attention")} <span className="tabular-nums">{queue.open?.length ?? 0}</span>
+          </button>
+          <button type="button" role="tab" aria-selected={tab === "recent"} onClick={() => setTab("recent")} className="till-btn">
+            {t("12 jam terakhir", "Last 12 hours")}
           </button>
         </div>
-        <div className="px-5">
-          <div className="segmented flex w-full" role="tablist">
-            <button role="tab" aria-selected={tab === "open"} onClick={() => setTab("open")} className="segmented-item min-h-[2.5rem] flex-1">
-              {t("Perlu perhatian", "Needs attention")} <span className="tabular-nums">{queue.open?.length ?? 0}</span>
-            </button>
-            <button role="tab" aria-selected={tab === "recent"} onClick={() => setTab("recent")} className="segmented-item min-h-[2.5rem] flex-1">
-              {t("12 jam terakhir", "Last 12 hours")}
-            </button>
-          </div>
-          {queue.error && (
-            <p className="notice notice-warn mt-2 text-sm">
-              {queue.error} — {t("status di bawah mungkin tidak terbaru.", "status below may be outdated.")}
-            </p>
-          )}
-          <PrinterDevices devices={queue.devices} />
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5 pt-3">
+        {queue.error && (
+          <p className="till-notice mt-3" data-tone="warn">
+            {queue.error} — {t("status di bawah mungkin tidak terbaru.", "status below may be outdated.")}
+          </p>
+        )}
+        <PrinterDevices devices={queue.devices} />
+        <div className="till-line mt-4" />
+      </div>
+      <div className="till-scroll flex-1 px-6 pb-6 sm:px-8">
           {rows === null ? (
-            <p className="ink-soft py-8 text-center text-sm">{t("Memuat…", "Loading…")}</p>
+            <p className="ink-soft py-16 text-center text-[16px] font-medium">{t("Memuat…", "Loading…")}</p>
           ) : rows.length === 0 ? (
-            <p className="ink-soft py-8 text-center text-sm">
+            <p className="ink-soft mx-auto max-w-[22rem] py-16 text-center text-[16px] font-medium leading-relaxed">
               {tab === "open"
                 ? t("Tidak ada yang menunggu. Semua slip sudah tercetak atau ditarik.", "Nothing waiting. Every slip is printed or withdrawn.")
                 : t("Belum ada cetakan.", "No print jobs yet.")}
             </p>
           ) : (
-            <ul className="hairline-t">
+            <ul>
               {rows.map((j) => {
                 const st = printStatusMeta(j.status, lang);
                 return (
-                <li key={j.id} className="hairline-b py-3">
+                <li key={j.id} className="border-b border-[color:var(--border)] py-4">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="text-[15px] font-semibold">
+                      <p className="text-[18px] font-bold leading-snug tracking-[-0.01em]">
                         {j.table_label ? `${localizeOrderLabel(j.table_label, lang)} · ` : ""}
                         {localizeOrderLabel(j.order_label, lang)}
                       </p>
-                      <p className="ink-soft text-[13px]">
+                      <p className="ink-soft text-[14.5px] font-medium">
                         {printKindLabel(j.kind, lang)}
                         {j.copy_kind === "reprint" ? t(" · cetak ulang", " · reprint") : ""} · {printerLabel(j.printer, lang)} · {clockTime(j.created_at, lang)}
                         {j.attempts > 1 ? t(` · percobaan ke-${j.attempts}`, ` · attempt #${j.attempts}`) : ""}
                       </p>
                       {j.error && (
-                        <p className="text-[13px]" style={{ color: j.status === "pending" ? "var(--ink-soft)" : "var(--bad)" }}>
+                        <p className="text-[14.5px] font-semibold" style={{ color: j.status === "pending" ? "var(--ink-soft)" : "var(--bad)" }}>
                           {translateApiError(j.error, lang)}
                         </p>
                       )}
                       {j.status === "held" && (
-                        <p className="text-[13px]" style={{ color: "var(--warn)" }}>
+                        <p className="text-[14.5px] font-semibold" style={{ color: "var(--warn)" }}>
                           {t(
                             "Menunggu lebih dari 15 menit. Printer tidak mencetaknya sendiri supaya pesanan lama tidak keluar seperti pesanan baru.",
                             "Waited over 15 minutes. Held so an old order does not suddenly print like a new one."
@@ -352,15 +344,15 @@ export function PrintQueueSheet({
                         </p>
                       )}
                       {j.status === "delivered" && (
-                        <p className="ink-soft text-[13px]">
+                        <p className="ink-soft text-[14.5px] font-medium">
                           {t("Printer menerima slip ini, tapi tidak bisa memastikan kertasnya keluar.", "Printer accepted this slip, but could not confirm paper output.")}
                         </p>
                       )}
                       {j.released && j.status !== "printed" && (
-                        <p className="ink-soft text-[13px]">{t("Akan dicetak dengan tanda TERLAMBAT.", "Will print marked LATE.")}</p>
+                        <p className="ink-soft text-[14.5px] font-medium">{t("Akan dicetak dengan tanda TERLAMBAT.", "Will print marked LATE.")}</p>
                       )}
                       {j.status === "uncertain" && !j.error && (
-                        <p className="text-[13px]" style={{ color: "var(--warn)" }}>
+                        <p className="text-[14.5px] font-semibold" style={{ color: "var(--warn)" }}>
                           {t(
                             "Printer mengambil slip ini tapi tidak melapor. Cek kertasnya dulu sebelum mencetak ulang.",
                             "Printer picked up this slip without confirming. Check the paper before reprinting."
@@ -373,17 +365,14 @@ export function PrintQueueSheet({
                       {j.status === "printed" && j.confirmed_by_person ? t(" (dikonfirmasi)", " (confirmed)") : ""}
                     </span>
                   </div>
-                  <div className="mt-2">
-                    <PrintJobActions job={j} token={token} onChanged={() => void queue.load()} onBrowserPrint={onBrowserPrint} onPreview={onPreview} compact />
-                  </div>
+                  <PrintJobActions job={j} token={token} onChanged={() => void queue.load()} onBrowserPrint={onBrowserPrint} onPreview={onPreview} />
                 </li>
                 );
               })}
             </ul>
           )}
-        </div>
       </div>
-    </div>
+    </Sheet>
   );
 }
 
@@ -394,17 +383,17 @@ function PrinterDevices({ devices }: { devices: PrintDevice[] }) {
   if (devices.length === 0) return null;
   const states = isEn ? DEVICE_STATE_EN : DEVICE_STATE;
   return (
-    <ul className="mt-2 space-y-1">
+    <ul className="mt-3 space-y-1.5">
       {devices.map((d) => {
         const st = states[d.state];
         const color = d.silent ? "var(--warn)" : { good: "var(--good)", warn: "var(--warn)", bad: "var(--bad)", quiet: "var(--ink-soft)" }[st.tone];
         return (
-          <li key={`${d.printer}:${d.device}`} className="flex flex-wrap items-baseline justify-between gap-x-3 text-[13px]">
+          <li key={`${d.printer}:${d.device}`} className="flex flex-wrap items-baseline justify-between gap-x-3 text-[14.5px] font-medium">
             <span>
               <span className="font-semibold">{printerLabel(d.printer, lang)}</span>
               <span className="ink-faint"> · {d.device}</span>
             </span>
-            <span style={{ color }}>
+            <span className="font-semibold" style={{ color }}>
               {d.silent ? t(`Tidak melapor sejak ${clockTime(d.last_seen_at, lang)}`, `Silent since ${clockTime(d.last_seen_at, lang)}`) : st.text}
               {!d.silent && d.detail && st.tone !== "good" && st.text !== d.detail ? ` — ${d.detail}` : ""}
             </span>
@@ -482,77 +471,74 @@ export function BrowserPrintSheet({
   const orderSub = meta?.order_label ? localizeOrderLabel(meta.order_label, lang) : null;
 
   return (
-    <div className="sheet-scrim z-[65] items-center p-4 print:bg-transparent print:p-0 print:backdrop-blur-none" onClick={() => !asked && onDone()}>
-      <style>{`@media print { body * { visibility: hidden; } #browser-slip, #browser-slip * { visibility: visible; } #browser-slip { position: absolute; left: 0; top: 0; width: 80mm; } .slip-print-panel, .slip-print-tray { max-height: none !important; overflow: visible !important; } }`}</style>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="browser-print-title"
-        className="slip-print-panel sheet-panel w-full sm:max-w-md print:shadow-none"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="px-5 pb-3.5 pt-4 print:hidden">
-          <p id="browser-print-title" className="flex items-center gap-2 text-[17px] font-semibold tracking-[-0.015em]">
-            <IconPrinter className="h-5 w-5 shrink-0" />
-            <span>
-              {previewOnly ? previewTitle : t("Cetak manual lewat browser", "Manual browser print")}
-              {previewOnly && orderSub ? <span className="ink-soft font-normal"> · {orderSub}</span> : null}
-            </span>
-          </p>
-          <p className="ink-soft mt-0.5 text-[13px]">
-            {previewOnly
+    <Sheet
+      z={65}
+      className="slip-print-panel"
+      onClose={() => !asked && onDone()}
+      title={previewOnly ? previewTitle : t("Cetak manual lewat browser", "Manual browser print")}
+      sub={
+        <>
+          {previewOnly && orderSub ? `${orderSub} · ` : ""}
+          {previewOnly
+            ? t(
+                `Seperti yang keluar di ${meta?.printer === "kitchen" ? "printer dapur" : "printer depan"}, kertas 80 mm.`,
+                `As printed on the ${meta?.printer === "kitchen" ? "kitchen printer" : "front printer"}, 80 mm paper.`
+              )
+            : meta?.printer === "kitchen"
               ? t(
-                  `Seperti yang keluar di ${meta?.printer === "kitchen" ? "printer dapur" : "printer depan"}, kertas 80 mm.`,
-                  `As printed on the ${meta?.printer === "kitchen" ? "kitchen printer" : "front printer"}, 80 mm paper.`
+                  "Slip dapur. Dicetak di printer yang tersambung ke tablet ini (biasanya printer depan) — antar kertasnya ke dapur.",
+                  "Kitchen slip. Prints on this tablet's printer (usually front) — carry the paper to the kitchen."
                 )
-              : meta?.printer === "kitchen"
-                ? t(
-                    "Slip dapur. Dicetak di printer yang tersambung ke tablet ini (biasanya printer depan) — antar kertasnya ke dapur.",
-                    "Kitchen slip. Prints on this tablet's printer (usually front) — carry the paper to the kitchen."
-                  )
-                : t(
-                    "Cadangan kalau printer belum tersambung otomatis. Pilih printer depan di dialog cetak.",
-                    "Fallback when automatic printing is offline. Choose the front printer in the print dialog."
-                  )}
-          </p>
-        </div>
-        {error && <p className="notice notice-bad mx-5 mb-3 print:hidden">{error}</p>}
-        {doc && (
-          <div className="slip-print-tray hairline-t hairline-b min-h-0 flex-1 overflow-y-auto bg-[color:var(--surface-inset)] px-4 py-5 print:border-0 print:bg-white print:p-0">
-            <div className="mx-auto w-fit shadow-[0_6px_22px_-8px_rgba(36,36,38,0.22)] print:m-0 print:shadow-none">
-              <PrintDocument doc={doc} id="browser-slip" />
-            </div>
-          </div>
-        )}
-        <div className="px-5 pb-4 pt-3.5 print:hidden">
+              : t(
+                  "Cadangan kalau printer belum tersambung otomatis. Pilih printer depan di dialog cetak.",
+                  "Fallback when automatic printing is offline. Choose the front printer in the print dialog."
+                )}
+        </>
+      }
+      footer={
+        <div className="pb-7">
           {previewOnly ? (
-            <button type="button" onClick={onDone} className="btn-quiet min-h-12 w-full py-3">
+            <button type="button" onClick={onDone} className="till-btn till-btn-lg w-full">
               {t("Tutup", "Close")}
             </button>
           ) : !asked ? (
-            <div className="flex gap-2">
-              <button type="button" onClick={onDone} className="btn-quiet min-h-12 px-4 py-3" disabled={busy}>
+            <div className="flex gap-3">
+              <button type="button" onClick={onDone} className="till-btn till-btn-lg min-w-[7.5rem]" disabled={busy}>
                 {t("Tutup", "Close")}
               </button>
-              <button type="button" onClick={() => void openDialog()} disabled={!doc || busy} className="btn-accent min-h-12 flex-1 py-3">
+              <button type="button" onClick={() => void openDialog()} disabled={!doc || busy} className="till-btn till-btn-lg flex-1" data-tone="primary">
                 {t("Buka dialog cetak", "Open print dialog")}
               </button>
             </div>
           ) : (
             <>
-              <p className="text-[15px] font-semibold">{t("Apakah kertasnya keluar dengan benar?", "Did the paper print properly?")}</p>
-              <div className="mt-2 flex gap-2">
-                <button type="button" onClick={() => answer(false)} disabled={busy} className="btn-quiet min-h-12 flex-1 py-3">
+              <p className="text-[18px] font-bold">{t("Apakah kertasnya keluar dengan benar?", "Did the paper print properly?")}</p>
+              <div className="mt-3 flex gap-3">
+                <button type="button" onClick={() => answer(false)} disabled={busy} className="till-btn till-btn-lg flex-1">
                   {t("Tidak keluar", "Did not print")}
                 </button>
-                <button type="button" onClick={() => answer(true)} disabled={busy} className="btn-accent min-h-12 flex-1 py-3">
+                <button type="button" onClick={() => answer(true)} disabled={busy} className="till-btn till-btn-lg flex-1" data-tone="primary">
                   {t("Ya, sudah tercetak", "Yes, printed")}
                 </button>
               </div>
             </>
           )}
         </div>
+      }
+    >
+      <style>{`@media print { body * { visibility: hidden; } #browser-slip, #browser-slip * { visibility: visible; } #browser-slip { position: absolute; left: 0; top: 0; width: 80mm; } .slip-print-panel, .slip-print-tray { max-height: none !important; overflow: visible !important; } }`}</style>
+      {error && (
+        <p className="till-notice mx-6 mb-3 sm:mx-8 print:hidden" data-tone="bad" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="slip-print-tray till-scroll flex-1 bg-[color:var(--canvas)] px-4 py-5 print:bg-white print:p-0">
+        {doc && (
+          <div className="mx-auto w-fit print:m-0">
+            <PrintDocument doc={doc} id="browser-slip" />
+          </div>
+        )}
       </div>
-    </div>
+    </Sheet>
   );
 }

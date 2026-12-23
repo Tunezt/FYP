@@ -1,17 +1,20 @@
 "use client";
 
-import { useEffect } from "react";
+import { useLayoutEffect } from "react";
 
 /** The kitchen screen hangs above a hot line under bright light — the same
  * forced light, high-contrast variant the POS uses. */
 export default function KitchenLayout({ children }: { children: React.ReactNode }) {
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const root = document.documentElement;
     // Remember the owner's theme so leaving the kiosk route does not wipe it.
-    const previous = document.documentElement.getAttribute("data-theme");
-    document.documentElement.setAttribute("data-theme", "pos-light");
+    const previous = root.getAttribute("data-theme");
+    root.setAttribute("data-theme", "pos-light");
+    root.setAttribute("data-surface", "kitchen");
     return () => {
-      if (previous) document.documentElement.setAttribute("data-theme", previous);
-      else document.documentElement.removeAttribute("data-theme");
+      root.removeAttribute("data-surface");
+      if (previous) root.setAttribute("data-theme", previous);
+      else root.removeAttribute("data-theme");
     };
   }, []);
 

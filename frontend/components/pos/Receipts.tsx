@@ -7,10 +7,10 @@ import { useLang } from "@/lib/i18n";
 import { orderTypeLabel, type OrderType } from "@/lib/types";
 import { lineSummary, orderHeading, orderLabel, paymentLabel, serviceDateLabel, taxLineLabel, withSize } from "@/lib/pos";
 import { Wordmark } from "@/components/Wordmark";
-import { FormHint, missingText } from "@/components/FormHint";
+import { missingText } from "@/components/FormHint";
+import { Figure, headingText, Hint, Sheet } from "@/components/pos/parts";
 import { ReceiptChoiceSheet } from "@/components/pos/ReceiptChoice";
-import { IconChevronLeft, IconChevronRight, IconClose, IconPrinter, IconSearch } from "@/components/icons";
-import { SlideIndicator } from "@/components/motion";
+import { IconClose, IconPrinter, IconReceipt, IconSearch } from "@/components/icons";
 
 export type Receipt = {
   order_id: string;
@@ -109,10 +109,14 @@ export function TransactionsView({
   token,
   onReversed,
   whatsappLive = false,
+  businessName,
+  staffName,
 }: {
   token: string | null;
   onReversed: () => void;
   whatsappLive?: boolean;
+  businessName?: string;
+  staffName?: string;
 }) {
   const { lang, isEn, t } = useLang();
   const [asking, setAsking] = useState<Receipt | null>(null);
@@ -249,25 +253,24 @@ export function TransactionsView({
 
   const positiveLines = open ? open.lines.filter((l) => Number(l.quantity) > 0) : [];
   const compactMode = mode !== null;
+  const title = (r: Receipt) => headingText(orderLabel(r, lang));
 
   const detailContent = done ? (
-    <div className="flex h-full flex-col justify-between p-5">
-      <div>
-        <div className="rounded-2xl px-4 py-4" style={{ background: "var(--good-bg)", color: "var(--good)" }}>
-          <p className="text-lg font-semibold">
-            {done.result.status === "voided" ? t("Transaksi dibatalkan", "Transaction voided") : t("Uang dikembalikan", "Payment refunded")}
-          </p>
-          <p className="mt-1 text-sm text-[color:var(--ink)]">
-            {orderLabel(done.receipt, lang)} · {formatRupiah(done.receipt.total)}
-            {done.result.reversing_lines.some((l) => l.stock_after !== null)
-              ? t(" · stok sudah dikembalikan", " · stock returned")
-              : t(" · stok tidak dikembalikan", " · stock not returned")}
-          </p>
-        </div>
+    <div className="till-pad flex h-full flex-col justify-between pb-10 pt-5">
+      <div className="till-notice !px-5 !py-5" data-tone="good" role="status">
+        <p className="text-[22px] font-bold tracking-[-0.02em]">
+          {done.result.status === "voided" ? t("Transaksi dibatalkan", "Transaction voided") : t("Uang dikembalikan", "Payment refunded")}
+        </p>
+        <p className="mt-1 text-[16px] font-medium">
+          {title(done.receipt)} · {formatRupiah(done.receipt.total)}
+          {done.result.reversing_lines.some((l) => l.stock_after !== null)
+            ? t(" · stok sudah dikembalikan", " · stock returned")
+            : t(" · stok tidak dikembalikan", " · stock not returned")}
+        </p>
       </div>
-      <div className="mt-4 flex gap-2.5">
-        <button type="button" onClick={() => setPrinting(done.receipt)} className="btn-quiet min-h-[3rem] flex-1">
-          <IconPrinter className="h-[18px] w-[18px]" /> {t("Cetak struk", "Print receipt")}
+      <div className="flex gap-2.5">
+        <button type="button" onClick={() => setPrinting(done.receipt)} className="till-btn till-btn-lg flex-1">
+          <IconPrinter className="h-5 w-5" /> {t("Cetak struk", "Print receipt")}
         </button>
         <button
           type="button"
@@ -275,415 +278,308 @@ export function TransactionsView({
             setDone(null);
             setRevision((n) => n + 1);
           }}
-          className="btn-accent min-h-[3rem] flex-1"
+          className="till-btn till-btn-lg flex-1"
+          data-tone="primary"
         >
           {t("Selesai", "Done")}
         </button>
       </div>
     </div>
   ) : loadingDetail ? (
-    <div className="space-y-3 p-5" aria-busy>
-      <div className="skeleton h-8 w-44" />
-      <div className="skeleton h-4 w-60" />
-      <div className="skeleton mt-4 h-36 w-full" />
+    <div className="till-pad space-y-3 pt-5" aria-busy>
+      <div className="till-skeleton h-8 w-44" />
+      <div className="till-skeleton h-4 w-60" />
+      <div className="till-skeleton mt-4 h-36 w-full" />
     </div>
   ) : open ? (
     <div className="flex h-full min-h-0 flex-col">
-      <header className={`hairline-b px-5 ${compactMode ? "pb-2.5 pt-3" : "pb-3 pt-3.5"}`}>
-        <div className="flex items-start gap-2.5">
-          <button
-            type="button"
-            onClick={() => setOpen(null)}
-            aria-label={t("Kembali ke daftar transaksi", "Back to transactions")}
-            className="icon-btn ink-soft -ml-2 -mt-0.5 h-11 w-11 shrink-0 rounded-full"
-          >
-            <IconChevronLeft className="h-5 w-5" />
-          </button>
-          <div className="min-w-0 flex-1">
-            <h2 className="truncate text-[21px] font-semibold leading-tight tracking-[-0.02em]">{orderLabel(open, lang)}</h2>
-            <p className="ink-soft mt-0.5 truncate text-[12.5px] tabular-nums">
-              {time(open.sold_at)} · Ref {open.number}
-            </p>
+      <header className="till-pad flex flex-none items-start gap-3 pb-2 pt-4">
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate text-[26px] font-bold leading-tight tracking-[-0.025em]">{title(open)}</h2>
+          <p className="ink-soft mt-0.5 text-[15px] font-medium leading-snug tabular-nums">
+            {[time(open.sold_at), open.staff_name, open.customer_name ? `${t("untuk", "for")} ${open.customer_name}` : null, `Ref ${open.number}`].filter(Boolean).join(" · ")}
+          </p>
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
+            {open.status === "completed" ? (
+              <span className="till-pill" data-tone="good">{t("Lunas", "Paid")}</span>
+            ) : (
+              <span className="till-pill" data-tone="bad">{open.status === "voided" ? t("Dibatalkan", "Voided") : t("Dikembalikan", "Refunded")}</span>
+            )}
+            <span className="till-pill">{orderTypeLabel(open.order_type as OrderType, lang)}</span>
+            {open.table_label && (
+              <span className="till-pill">
+                {t("Meja", "Table")} {cleanTable(open.table_label)}
+              </span>
+            )}
           </div>
-          <p className="shrink-0 text-[22px] font-semibold leading-tight tabular-nums tracking-[-0.02em]">{formatRupiah(open.total)}</p>
         </div>
-        <div className={`flex flex-wrap gap-1.5 ${compactMode ? "mt-1.5" : "mt-2"}`}>
-          {open.status === "completed" ? (
-            <span className="pill-good">{t("Lunas", "Paid")}</span>
-          ) : (
-            <span className="pill-bad">{open.status === "voided" ? t("Dibatalkan", "Voided") : t("Dikembalikan", "Refunded")}</span>
-          )}
-          <span className="pill-quiet">{orderTypeLabel(open.order_type as OrderType, lang)}</span>
-          {open.table_label && <span className="pill-quiet">{t("Meja", "Table")} {cleanTable(open.table_label)}</span>}
-          {open.staff_name && <span className="pill-quiet">{open.staff_name}</span>}
-          {open.customer_name && <span className="pill-quiet">{open.customer_name}</span>}
-        </div>
+        <button type="button" onClick={() => setOpen(null)} aria-label={t("Kembali ke daftar transaksi", "Back to transactions")} className="till-round">
+          <IconClose className="h-5 w-5" />
+        </button>
       </header>
 
-      <div className={`min-h-0 flex-1 overflow-y-auto px-5 ${compactMode ? "py-2.5" : "py-3"}`}>
+      <div className="till-scroll till-pad flex-1 pb-4">
         {error && (
-          <p role="alert" className="notice notice-bad mb-3 text-sm">
+          <p role="alert" className="till-notice mb-3" data-tone="bad">
             {error}
           </p>
         )}
-        {/* While reversing a sale, collapse the receipt into a compact strip so
-            reason, PIN, and the confirm CTA fit above the fold at 1024x768. */}
+        {/* While reversing a sale the receipt folds to one line, so the reason,
+            the PIN and the button fit without scrolling. */}
         {compactMode && !showReceiptInMode ? (
-          <div className="surface-inset flex items-center justify-between gap-2.5 rounded-2xl px-3.5 py-2">
-            <div className="min-w-0">
-              <p className="truncate text-[13.5px] font-semibold">
-                {lineSummary(
-                  positiveLines.map((l) => ({ name: l.name, size: l.size ?? null, quantity: l.quantity })),
-                  2,
-                  lang
-                )}
-              </p>
-              <p className="ink-soft truncate text-[12px] tabular-nums">
-                {open.payments
-                  .filter((p) => Number(p.amount) > 0)
-                  .map((p) => `${paymentLabel(p, lang)} ${formatRupiah(p.amount)}`)
-                  .join(" + ")}
-              </p>
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              {(positiveLines.length > 2 || Number(open.subtotal) !== Number(open.total)) && (
-                <button
-                  type="button"
-                  onClick={() => setShowReceiptInMode(true)}
-                  className="btn-quiet min-h-[2.75rem] px-3 py-1.5 text-[12.5px]"
-                >
-                  {t("Rincian", "Items")}
-                </button>
+          <div className="flex items-center justify-between gap-3 border-b border-[color:var(--border)] py-2">
+            <p className="min-w-0 truncate text-[17px] font-semibold">
+              {lineSummary(
+                positiveLines.map((l) => ({ name: l.name, size: l.size ?? null, quantity: l.quantity })),
+                2,
+                lang
               )}
-              {open.status === "completed" && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNotice(null);
-                    setAsking(open);
-                  }}
-                  className="btn-quiet min-h-[2.75rem] gap-1.5 px-3 py-1.5 text-[12.5px]"
-                >
-                  <IconPrinter className="h-4 w-4" />
-                  {t("Struk", "Receipt")}
-                </button>
-              )}
-            </div>
+            </p>
+            <button type="button" onClick={() => setShowReceiptInMode(true)} className="till-text -mr-3">
+              {t("Rincian", "Items")}
+            </button>
           </div>
         ) : (
           <>
-            {/* Toast-Now check ledger */}
-            <div className="surface-inset rounded-2xl px-3.5 py-2.5">
-              <ul className="space-y-2 text-sm">
-                {positiveLines.map((l, i) => (
-                  <li key={i} className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="font-medium leading-snug">
-                        <span className="font-semibold tabular-nums">{formatQty(l.quantity)}×</span> {withSize(l.name, l.size)}
+            <ul>
+              {positiveLines.map((l, i) => (
+                <li key={i} className="flex items-start gap-3 border-b border-[color:var(--border)] py-3 text-[17px] font-semibold leading-snug">
+                  <span className="w-7 shrink-0 tabular-nums">{formatQty(l.quantity)}×</span>
+                  <div className="min-w-0 flex-1">
+                    <p>{withSize(l.name, l.size)}</p>
+                    {(l.modifiers.length > 0 || l.notes) && (
+                      <p className="ink-soft text-[14px] font-medium">
+                        {l.modifiers.map((m) => m.name).join(", ")}
+                        {l.notes && <span className="font-semibold text-[color:var(--warn)]">{l.modifiers.length > 0 ? " · " : ""}“{l.notes}”</span>}
                       </p>
-                      {l.modifiers.length > 0 && (
-                        <p className="ink-soft text-[12px]">{l.modifiers.map((m) => m.name).join(", ")}</p>
-                      )}
-                      {l.notes && (
-                        <p className="text-[12px]" style={{ color: "var(--warn)" }}>
-                          “{l.notes}”
-                        </p>
-                      )}
-                    </div>
-                    <span className="shrink-0 font-semibold tabular-nums">{formatRupiah(l.line_total)}</span>
-                  </li>
+                    )}
+                  </div>
+                  <span className="shrink-0 tabular-nums">{formatRupiah(l.line_total)}</span>
+                </li>
+              ))}
+            </ul>
+            <dl className="space-y-0.5 py-3">
+              {Number(open.subtotal) !== Number(open.total) && <Figure label="Subtotal" value={formatRupiah(open.subtotal)} />}
+              {Number(open.discount_total) > 0 && <Figure label={t("Diskon", "Discount")} value={`−${formatRupiah(open.discount_total)}`} tone="good" />}
+              {Number(open.promo_total) > 0 && <Figure label="Promo" value={`−${formatRupiah(open.promo_total)}`} tone="good" />}
+              {Number(open.voucher_total) > 0 && <Figure label={`Voucher ${open.voucher_code ?? ""}`} value={`−${formatRupiah(open.voucher_total)}`} tone="good" />}
+              {Number(open.tax_total) > 0 && <Figure label={taxLineLabel(open.tax_label, open.tax_rate, open.tax_inclusive, lang)} value={formatRupiah(open.tax_total)} />}
+              {open.payments
+                .filter((p) => Number(p.amount) > 0)
+                .map((p, i) => (
+                  <Figure key={i} label={paymentLabel(p, lang)} value={formatRupiah(p.amount)} />
                 ))}
-              </ul>
-              <dl className="hairline-t mt-2 space-y-1 pt-2 text-[12.5px] tabular-nums">
-                {Number(open.subtotal) !== Number(open.total) && (
-                  <div className="flex justify-between">
-                    <dt className="ink-soft">Subtotal</dt>
-                    <dd className="ink-soft font-medium">{formatRupiah(open.subtotal)}</dd>
-                  </div>
-                )}
-                {Number(open.discount_total) > 0 && (
-                  <div className="flex justify-between">
-                    <dt className="ink-soft">{t("Diskon", "Discount")}</dt>
-                    <dd className="font-semibold text-[color:var(--good)]">−{formatRupiah(open.discount_total)}</dd>
-                  </div>
-                )}
-                {Number(open.promo_total) > 0 && (
-                  <div className="flex justify-between">
-                    <dt className="ink-soft">Promo</dt>
-                    <dd className="font-semibold text-[color:var(--good)]">−{formatRupiah(open.promo_total)}</dd>
-                  </div>
-                )}
-                {Number(open.tax_total) > 0 && (
-                  <div className="flex justify-between">
-                    <dt className="ink-soft">{taxLineLabel(open.tax_label, open.tax_rate, open.tax_inclusive, lang)}</dt>
-                    <dd className="ink-soft font-medium">{formatRupiah(open.tax_total)}</dd>
-                  </div>
-                )}
-                {open.payments
-                  .filter((p) => Number(p.amount) > 0)
-                  .map((p, i) => (
-                    <div key={i} className="flex justify-between">
-                      <dt className="ink-soft">{paymentLabel(p, lang)}</dt>
-                      <dd className="font-semibold">{formatRupiah(p.amount)}</dd>
-                    </div>
-                  ))}
-              </dl>
-              {compactMode && (
-                <button
-                  type="button"
-                  onClick={() => setShowReceiptInMode(false)}
-                  className="ink-soft mt-1.5 inline-flex min-h-[2.75rem] items-center text-[12.5px] font-semibold underline underline-offset-2"
-                >
-                  {t("Ringkas rincian", "Collapse items")}
-                </button>
-              )}
-            </div>
-
-            {open.status === "completed" && !compactMode && (
-              <button
-                type="button"
-                onClick={() => {
-                  setNotice(null);
-                  setAsking(open);
-                }}
-                className="btn-quiet mt-2.5 min-h-[2.75rem] w-full text-sm font-semibold"
-              >
-                <IconPrinter className="h-4 w-4" />
-                {t("Struk pelanggan — kertas atau QR", "Customer receipt — paper or QR")}
+            </dl>
+            {compactMode && (
+              <button type="button" onClick={() => setShowReceiptInMode(false)} className="till-text -ml-3 mb-2">
+                {t("Ringkas rincian", "Collapse items")}
               </button>
             )}
           </>
         )}
-        {notice && <p className="notice notice-good mt-2.5 text-sm">{notice}</p>}
+
+        {open.status === "completed" && (
+          <button
+            type="button"
+            onClick={() => {
+              setNotice(null);
+              setAsking(open);
+            }}
+            className={`till-btn w-full ${compactMode && !showReceiptInMode ? "mt-3" : ""}`}
+          >
+            <IconPrinter className="h-5 w-5" />
+            {t("Struk pelanggan: kertas atau QR", "Customer receipt: paper or QR")}
+          </button>
+        )}
+        {notice && (
+          <p className="till-notice mt-2.5" data-tone="good" role="status">
+            {notice}
+          </p>
+        )}
 
         {open.status !== "completed" ? (
-          <p className="surface-inset ink-soft mt-4 rounded-2xl px-4 py-5 text-center text-sm">
+          <p className="ink-soft mt-2 text-[16px] font-medium leading-relaxed">
             {isEn
               ? `This transaction has already been ${open.status === "voided" ? "voided" : "refunded"} and cannot be reversed again.`
               : `Transaksi ini ${open.status === "voided" ? "sudah dibatalkan" : "sudah dikembalikan"} — tidak bisa dibalik lagi.`}
           </p>
         ) : (
-          <div className={compactMode ? "mt-2.5" : "mt-3"}>
-            <p className="ink-soft mb-1.5 text-[12.5px] font-semibold">
-              {t("Perlu membalik transaksi? (perlu PIN pemilik/manajer)", "Need to reverse this sale? (owner/manager PIN required)")}
-            </p>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                aria-pressed={mode === "void"}
-                onClick={() => selectMode("void")}
-                disabled={busy}
-                className="choice-card flex min-h-[3.25rem] flex-col items-start justify-center gap-0.5 rounded-2xl px-3 py-1.5 text-left"
-              >
-                <span className="text-[14.5px] font-semibold">{t("Batalkan", "Void")}</span>
-                <span className="ink-soft text-[12px] font-normal leading-snug">
-                  {t("Salah pencet, belum diambil", "Wrong entry, not handed out")}
-                </span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={mode === "refund"}
-                onClick={() => selectMode("refund")}
-                disabled={busy}
-                className="choice-card flex min-h-[3.25rem] flex-col items-start justify-center gap-0.5 rounded-2xl px-3 py-1.5 text-left"
-              >
-                <span className="text-[14.5px] font-semibold">{t("Kembalikan", "Refund")}</span>
-                <span className="ink-soft text-[12px] font-normal leading-snug">
-                  {t("Uang kembali ke pembeli", "Money returned to buyer")}
-                </span>
-              </button>
+          <>
+            <div className="mt-2.5 grid grid-cols-2 gap-2.5" role="group" aria-label={t("Perlu membalik transaksi? (perlu PIN pemilik/manajer)", "Need to reverse this sale? (owner/manager PIN required)")}>
+              {(
+                [
+                  ["void", t("Batalkan", "Void"), t("Salah pencet, belum diambil", "Wrong entry, not handed out")],
+                  ["refund", t("Kembalikan", "Refund"), t("Uang kembali ke pembeli", "Money returned to buyer")],
+                ] as ["void" | "refund", string, string][]
+              ).map(([id, text, sub]) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={mode === id}
+                  onClick={() => selectMode(id)}
+                  disabled={busy}
+                  className="till-btn !min-h-[4.5rem] !flex-col !items-start !justify-center !gap-0.5 !px-4 !text-left"
+                >
+                  <span className="text-[17px]">{text}</span>
+                  <span className={`text-[14px] font-medium leading-snug ${mode === id ? "opacity-80" : "ink-soft"}`}>{sub}</span>
+                </button>
+              ))}
             </div>
+            {!mode && <p className="ink-soft mt-2.5 text-[14px] font-medium">{t("Perlu PIN pemilik atau manajer.", "Needs an owner or manager PIN.")}</p>}
 
             {mode && (
-              <div className="mt-2.5 space-y-2">
+              <div className="mt-4 space-y-4">
                 {mode === "refund" && (
-                  <label className="surface-inset flex min-h-[3rem] cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2 text-sm">
+                  <label className="flex min-h-[3rem] cursor-pointer items-center justify-between gap-3">
                     <span>
-                      <span className="font-semibold">{t("Barang kembali ke stok", "Return items to stock")}</span>
-                      <span className="ink-soft mt-0.5 block text-[12px] leading-snug">
+                      <span className="block text-[16px] font-semibold">{t("Barang kembali ke stok", "Return items to stock")}</span>
+                      <span className="ink-soft block text-[14px] font-medium leading-snug">
                         {t("Matikan jika terpakai, tumpah, atau dibuang", "Turn off if consumed, spilled, or discarded")}
                       </span>
                     </span>
-                    <input type="checkbox" checked={restock} onChange={(e) => setRestock(e.target.checked)} className="h-5 w-5" />
+                    <input type="checkbox" checked={restock} onChange={(e) => setRestock(e.target.checked)} />
                   </label>
                 )}
-                <div>
-                  <span className="ink-soft text-[12px] font-semibold">{t("Pilih alasan", "Quick reason")}</span>
-                  <div className="mt-1 grid grid-cols-2 gap-1.5">
-                    {revReasons.map((r) => (
-                      <button
-                        key={r}
-                        type="button"
-                        aria-pressed={note === r}
-                        onClick={() => setNote(r)}
-                        className="choice-chip min-h-[2.75rem] justify-center px-2.5 text-center text-[12.5px]"
-                      >
-                        {r}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="grid grid-cols-[minmax(0,1fr)_10rem] items-end gap-2">
+                <div className="grid grid-cols-2 gap-2.5">
                   <label className="block min-w-0">
-                    <span className="ink-soft block text-[12px] font-semibold">{t("Alasan", "Reason")}</span>
+                    <span className="mb-2 block text-[15px] font-semibold">{t("Alasan", "Reason")}</span>
                     <input
                       ref={noteRef}
                       value={note}
                       onChange={(e) => setNote(e.target.value.slice(0, 200))}
-                      className="field mt-1 h-11 w-full rounded-xl text-sm"
-                      placeholder={t("cth. salah pencet menu", "e.g. wrong item tapped")}
+                      className="till-field"
+                      placeholder={t("cth. salah pencet", "e.g. wrong item")}
                       aria-label={t("Alasan", "Reason")}
                       aria-required="true"
                       aria-invalid={(attempted && !note.trim()) || undefined}
-                      data-invalid={(attempted && !note.trim()) || undefined}
                     />
                   </label>
                   <label className="block min-w-0">
-                    <span className="ink-soft block truncate text-[12px] font-semibold">{t("PIN pemilik / manajer", "Owner / manager PIN")}</span>
+                    <span className="mb-2 block truncate text-[15px] font-semibold">{t("PIN pemilik / manajer", "Owner / manager PIN")}</span>
                     <input
                       ref={pinRef}
                       type="password"
                       inputMode="numeric"
+                      autoComplete="off"
                       value={pin}
                       onChange={(e) => setPin(e.target.value.replace(/[^0-9]/g, "").slice(0, 6))}
-                      className="field mt-1 h-11 w-full rounded-xl text-center text-base font-semibold tabular-nums tracking-[0.28em] placeholder:text-sm placeholder:font-normal placeholder:tracking-normal"
+                      className="till-field !font-bold tracking-[0.28em] placeholder:!font-medium placeholder:tracking-normal"
                       placeholder={t("Masukkan PIN", "Enter PIN")}
                       aria-required="true"
                       aria-invalid={(attempted && pin.length < 4) || undefined}
-                      data-invalid={(attempted && pin.length < 4) || undefined}
                     />
                   </label>
                 </div>
+                <div className="!mt-2.5 grid grid-cols-2 gap-2" role="group" aria-label={t("Pilih alasan", "Quick reason")}>
+                  {revReasons.map((r) => (
+                    <button key={r} type="button" aria-pressed={note === r} onClick={() => setNote(r)} className="till-btn !px-2 !text-[14px]">
+                      {r}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
-          </div>
+          </>
         )}
       </div>
-      {open.status === "completed" && mode && (
-        <footer className="hairline-t px-5 pb-3 pt-2.5">
-          <button
-            type="button"
-            onClick={submit}
-            disabled={busy}
-            aria-disabled={(pin.length < 4 || !note.trim()) || undefined}
-            className="pos-btn-danger-solid min-h-[3.125rem] w-full"
-          >
-            {busy
-              ? t("Memproses…", "Processing…")
-              : mode === "void"
-                ? `${t("Batalkan", "Void")} ${orderLabel(open, lang)}`
-                : `${t("Kembalikan", "Refund")} ${formatRupiah(open.total)}`}
-          </button>
-          <FormHint
-            missing={missingText(
-              t("Isi", "Enter"),
-              [!note.trim() && t("alasan", "reason"), pin.length < 4 && t("PIN pemilik atau manajer", "owner or manager PIN")],
-              lang
-            )}
-            className={attempted ? "!font-semibold !text-[color:var(--bad)]" : ""}
-          />
-        </footer>
-      )}
+      <footer className="till-pad flex-none pb-2.5">
+        <div className="till-line pt-2.5" />
+        <div className="flex items-baseline justify-between gap-3">
+          <span className="text-[17px] font-bold">Total</span>
+          <span className={`text-[36px] font-bold leading-[1.15] tabular-nums tracking-[-0.035em] min-[1200px]:text-[42px] ${open.status === "completed" ? "" : "ink-soft line-through decoration-2"}`}>{formatRupiah(open.total)}</span>
+        </div>
+        {open.status === "completed" && mode && (
+          <>
+            <button type="button" onClick={submit} disabled={busy} aria-disabled={pin.length < 4 || !note.trim() || undefined} className="till-btn till-btn-lg mt-2.5 w-full" data-tone="danger">
+              {busy ? t("Memproses…", "Processing…") : mode === "void" ? `${t("Batalkan", "Void")} ${title(open)}` : `${t("Kembalikan", "Refund")} ${formatRupiah(open.total)}`}
+            </button>
+            <Hint
+              missing={missingText(
+                t("Isi", "Enter"),
+                [!note.trim() && t("alasan", "reason"), pin.length < 4 && t("PIN pemilik atau manajer", "owner or manager PIN")],
+                lang
+              )}
+              blocked={attempted}
+            />
+          </>
+        )}
+      </footer>
     </div>
   ) : (
-    <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-      <p className="text-[15.5px] font-semibold">{t("Pilih transaksi", "Select a transaction")}</p>
-      <p className="ink-soft mt-1 max-w-[16rem] text-sm">
-        {t("Lihat rincian struk, cetak ulang, atau lakukan batal/refund dengan PIN manajer.", "Inspect the receipt, reprint, or void/refund with a manager PIN.")}
+    <div className="till-pad pt-5">
+      <p className="text-[24px] font-bold leading-tight tracking-[-0.025em]">{t("Salah pencet setelah dibayar?", "Rang it up wrong?")}</p>
+      <p className="ink-soft mt-2.5 text-[16px] font-medium leading-relaxed">
+        {t(
+          "Buka transaksinya, lalu batalkan atau kembalikan. Perlu PIN pemilik atau manajer. Struk bisa dicetak ulang dari sini juga. Pesanan yang belum dibayar ada di Pesanan aktif.",
+          "Open the sale, then void or refund it. Needs an owner or manager PIN. Receipts can be reprinted here too. Unpaid orders stay in Active orders."
+        )}
       </p>
     </div>
   );
 
   return (
-    <div className="grid min-h-0 gap-4 lg:grid-cols-[minmax(0,1fr)_420px] xl:grid-cols-[minmax(0,1fr)_450px]">
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center justify-between gap-3 lg:flex-nowrap">
-          <div className="min-w-0">
-            <h1 className="text-[22px] font-semibold leading-tight tracking-[-0.02em]">{t("Riwayat transaksi hari ini", "Today's transactions")}</h1>
-            <p className="ink-soft mt-0.5 text-[13.5px]">
-              {t(
-                "Buka transaksi untuk cetak ulang, batal, atau refund. Pesanan belum dibayar ada di Pesanan aktif.",
-                "Open a sale to reprint, void, or refund. Unpaid orders stay in Active orders."
-              )}
-            </p>
-          </div>
-          {page && page.total > page.rows.length ? (
-            <p className="ink-soft shrink-0 text-right text-[13px] font-medium">
-              {t(`${page.rows.length} terbaru dari ${page.total}`, `Latest ${page.rows.length} of ${page.total}`)}
-            </p>
-          ) : rows && rows.length > 0 && (
-            <div className="flex shrink-0 items-center gap-2 rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] px-3.5 py-2 text-right">
-              <div>
-                <p className="ink-soft whitespace-nowrap text-[12px] font-medium leading-tight">
-                  {query.trim()
-                    ? t(`${completedRows.length} lunas di hasil`, `${completedRows.length} paid matches`)
-                    : t(`${completedRows.length} lunas hari ini`, `${completedRows.length} paid today`)}
+    <main className="till-body">
+      <div className="till-scroll till-pad pb-6">
+        <div className="sticky top-0 z-10 bg-[color:var(--canvas)] pb-3 pt-4">
+          <div className="flex items-end justify-between gap-3">
+            <h1 className="text-[26px] font-bold leading-tight tracking-[-0.025em]">{t("Riwayat transaksi hari ini", "Today's transactions")}</h1>
+            {page && page.total > page.rows.length ? (
+              <p className="ink-soft shrink-0 pb-0.5 text-[15px] font-medium tabular-nums">
+                {t(`${page.rows.length} terbaru dari ${page.total}`, `Latest ${page.rows.length} of ${page.total}`)}
+              </p>
+            ) : (
+              rows &&
+              rows.length > 0 && (
+                <p className="ink-soft shrink-0 pb-0.5 text-right text-[15px] font-medium tabular-nums">
+                  {query.trim() ? t(`${completedRows.length} lunas di hasil`, `${completedRows.length} paid matches`) : t(`${completedRows.length} lunas hari ini`, `${completedRows.length} paid today`)}
+                  <span className="ml-2 font-bold text-[color:var(--ink)]">{formatRupiah(completedSum)}</span>
                 </p>
-                <p className="whitespace-nowrap text-[16px] font-semibold leading-tight tabular-nums">{formatRupiah(completedSum)}</p>
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div className="mt-3 flex flex-wrap items-center gap-2.5">
-          <label className="relative block min-w-[13rem] flex-1">
+              )
+            )}
+          </div>
+          <label className="relative mt-3 block">
             <span className="sr-only">{t("Cari transaksi", "Search transactions")}</span>
-            <IconSearch className="ink-soft pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2" />
+            <IconSearch className="pointer-events-none absolute left-4 top-1/2 h-[22px] w-[22px] -translate-y-1/2" />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               maxLength={40}
-              className={`field pos-search h-11 w-full rounded-xl pl-10 ${query ? "pr-11" : "pr-3"} text-sm`}
-              placeholder={t("Pesanan (042) atau struk", "Order (042) or receipt")}
+              data-line="true"
+              className="till-search"
+              placeholder={t("Cari nomor pesanan (042) atau nomor struk", "Search order number (042) or receipt number")}
               type="search"
             />
             {query && (
-              <button
-                type="button"
-                onClick={() => setQuery("")}
-                aria-label={t("Hapus pencarian", "Clear search")}
-                className="icon-btn absolute right-0 top-1/2 h-11 w-11 -translate-y-1/2 rounded-xl"
-              >
-                <IconClose className="h-4 w-4" />
+              <button type="button" onClick={() => setQuery("")} aria-label={t("Hapus pencarian", "Clear search")} className="absolute right-0 top-0 flex h-full w-[3.25rem] items-center justify-center">
+                <IconClose className="h-5 w-5" />
               </button>
             )}
           </label>
-          <div className="segmented has-slide" role="tablist" aria-label={t("Saring status", "Filter status")}>
-            <SlideIndicator className="segmented-thumb" watch={`${statusFilter}-${completedRows.length}-${reversedRows.length}-${isEn}`} />
-            {statusFilters.map((f) => {
-              const active = statusFilter === f.id;
-              return (
-                <button
-                  key={f.id}
-                  role="tab"
-                  aria-selected={active}
-                  data-slide-active={active || undefined}
-                  onClick={() => setStatusFilter(f.id)}
-                  className="segmented-item flex min-h-[2.75rem] items-center gap-1.5 whitespace-nowrap px-3 text-[13px]"
-                >
-                  {f.label}
-                  <span className={`tabular-nums ${active ? "font-semibold" : "ink-soft"}`}>{f.count}</span>
-                </button>
-              );
-            })}
+          <div className="mt-2.5 flex flex-wrap gap-2" role="tablist" aria-label={t("Saring status", "Filter status")}>
+            {statusFilters.map((f) => (
+              <button key={f.id} type="button" role="tab" aria-selected={statusFilter === f.id} onClick={() => setStatusFilter(f.id)} className="till-btn !min-h-[2.75rem] !px-4">
+                {f.label}
+                <span className="tabular-nums">{f.count}</span>
+              </button>
+            ))}
           </div>
         </div>
 
         {error && !open && (
-          <p role="alert" className="notice notice-bad mt-3 text-sm">
+          <p role="alert" className="till-notice mb-3" data-tone="bad">
             {error}
           </p>
         )}
 
         {rows === null ? (
-          <ul className="mt-3.5 space-y-2" aria-busy>
-            {Array.from({ length: 4 }).map((_, i) => (
-              <li key={i} className="glass-card pos-pane skeleton h-[4.5rem]" />
+          <ul className="space-y-2.5" aria-busy>
+            {Array.from({ length: 5 }).map((_, i) => (
+              <li key={i} className="till-skeleton h-[5.5rem] !rounded-[1.25rem]" />
             ))}
           </ul>
         ) : shownRows.length === 0 ? (
-          <div className="glass-card pos-pane mt-3.5 px-6 py-14 text-center">
-            <p className="text-[16px] font-semibold">
+          <div className="px-6 py-20 text-center">
+            <p className="text-[20px] font-bold tracking-[-0.015em]">
               {query
                 ? t("Nomor struk itu tidak ada hari ini.", "No matching receipt found today.")
                 : statusFilter !== "all"
@@ -697,47 +593,46 @@ export function TransactionsView({
                   setQuery("");
                   setStatusFilter("all");
                 }}
-                className="btn-quiet mt-3 min-h-[2.75rem] px-4 py-2 text-sm"
+                className="till-btn mt-5"
               >
                 {t("Tampilkan semua", "Show all")}
               </button>
             )}
           </div>
         ) : (
-          <ul className="glass-card pos-pane mt-3.5 overflow-hidden p-0">
-            {shownRows.map((row, i) => {
-              const selected = open?.order_id === row.id;
+          <ul className="space-y-2.5">
+            {shownRows.map((row) => {
               const isReversed = row.status !== "completed";
               return (
-                <li key={row.id} className={i > 0 ? "hairline-t" : ""}>
+                <li key={row.id}>
                   <button
                     type="button"
-                    aria-current={selected || undefined}
+                    aria-current={open?.order_id === row.id || undefined}
                     onClick={() => void openOrder(row)}
-                    className="surface-inset pos-tx-row flex min-h-[4.75rem] w-full items-center justify-between gap-3 px-4 py-3 text-left sm:px-5"
+                    className="till-card flex min-h-[5.5rem] items-center gap-4 py-3 pl-4 pr-5"
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className={`text-[15.5px] font-semibold tracking-tight ${isReversed ? "ink-soft line-through" : ""}`}>
+                    {/* The list from the server has no dish names, so no photo here. */}
+                    <span className={`till-shot till-shot-sm flex items-center justify-center !h-14 !w-14 ${isReversed ? "ink-soft" : ""}`} aria-hidden>
+                      <IconReceipt className="m-auto !h-6 !w-6" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-baseline gap-2.5">
+                        <span className={`text-[19px] font-bold leading-snug tracking-[-0.015em] ${isReversed ? "ink-soft" : ""}`}>
                           {row.order_no ? `${t("Pesanan", "Order")} ${row.order_no}` : `#${row.number}`}
-                        </p>
-                        {row.order_no && <span className="ink-soft text-[12.5px] tabular-nums">#{row.number}</span>}
-                        {isReversed ? (
-                          <span className="pill-bad">{row.status === "voided" ? t("Dibatalkan", "Voided") : t("Refund", "Refunded")}</span>
-                        ) : row.table_label ? (
-                          <span className="pill-quiet">{t("Meja", "Table")} {cleanTable(row.table_label)}</span>
-                        ) : null}
-                      </div>
-                      <p className="ink-soft mt-0.5 text-[12.5px] tabular-nums">
+                        </span>
+                        {row.order_no && <span className="ink-soft truncate text-[14px] font-medium tabular-nums">#{row.number}</span>}
+                      </span>
+                      <span className="ink-soft mt-0.5 block truncate text-[15px] font-medium tabular-nums">
                         {time(row.sold_at)} · {row.line_count} {isEn ? (row.line_count === 1 ? "item" : "items") : "item"}
+                        {row.table_label ? ` · ${t("Meja", "Table")} ${cleanTable(row.table_label)}` : ""}
                         {row.staff_name ? ` · ${row.staff_name}` : ""}
                         {row.customer_name ? ` · ${row.customer_name}` : ""}
-                      </p>
-                    </div>
-                    <p className={`shrink-0 text-[16px] font-semibold tabular-nums ${isReversed ? "ink-soft line-through" : ""}`}>
-                      {formatRupiah(row.total)}
-                    </p>
-                    <IconChevronRight className={`h-4 w-4 shrink-0 ${selected ? "text-[color:var(--ink)]" : "ink-soft"}`} />
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-right">
+                      <span className={`block text-[21px] font-bold leading-tight tabular-nums tracking-[-0.025em] ${isReversed ? "ink-soft line-through decoration-2" : ""}`}>{formatRupiah(row.total)}</span>
+                      {isReversed && <span className="mt-0.5 block text-[14px] font-semibold text-[color:var(--bad)]">{row.status === "voided" ? t("Dibatalkan", "Voided") : t("Dikembalikan", "Refunded")}</span>}
+                    </span>
                   </button>
                 </li>
               );
@@ -747,14 +642,16 @@ export function TransactionsView({
       </div>
 
       {isWide ? (
-        <aside className="hidden lg:block">
-          <div className="glass-card pos-pane sticky top-[4.25rem] flex h-[calc(100dvh-5rem)] flex-col overflow-hidden p-0 xl:top-[4.5rem] xl:h-[calc(100dvh-5.25rem)]">
-            {detailContent}
-          </div>
-        </aside>
-      ) : (open || done) ? (
-        <div className="sheet-scrim lg:hidden" onClick={() => { setOpen(null); setDone(null); }}>
-          <div role="dialog" aria-modal="true" aria-label={t("Rincian transaksi", "Transaction details")} className="sheet-panel h-[86dvh] sm:max-w-lg" onClick={(e) => e.stopPropagation()}>
+        <aside className="till-side max-lg:hidden">{detailContent}</aside>
+      ) : open || done ? (
+        <div
+          className="till-scrim lg:hidden"
+          onClick={() => {
+            setOpen(null);
+            setDone(null);
+          }}
+        >
+          <div role="dialog" aria-modal="true" aria-label={t("Rincian transaksi", "Transaction details")} className="till-drawer" onClick={(e) => e.stopPropagation()}>
             {detailContent}
           </div>
         </div>
@@ -765,21 +662,22 @@ export function TransactionsView({
         <ReceiptChoiceSheet
           orderId={asking.order_id}
           token={token}
-          title={orderLabel(asking, lang)}
+          title={title(asking)}
           amount={asking.total}
           change={0}
+          justPaid={false}
           whatsappLive={whatsappLive}
+          businessName={businessName}
+          staffName={staffName}
           onDone={(message) => {
             setAsking(null);
             setNotice(message);
           }}
         />
       )}
-    </div>
+    </main>
   );
 }
-
-
 
 export function ReceiptSheet({ receipt, onClose }: { receipt: Receipt; onClose: () => void }) {
   const { lang, isEn, t } = useLang();
@@ -807,29 +705,28 @@ export function ReceiptSheet({ receipt, onClose }: { receipt: Receipt; onClose: 
     rounding !== 0;
 
   return (
-    <div className="sheet-scrim z-[60] items-center p-4 print:bg-transparent print:p-0 print:backdrop-blur-none" onClick={onClose}>
-      <style>{`@media print { body * { visibility: hidden; } #receipt, #receipt * { visibility: visible; } #receipt { position: absolute; left: 0; top: 0; width: 80mm; max-width: none; box-shadow: none; border-radius: 0; margin: 0; } .receipt-print-panel, .receipt-print-tray { max-height: none !important; overflow: visible !important; } }`}</style>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="receipt-sheet-title"
-        onClick={(e) => e.stopPropagation()}
-        className="receipt-print-panel sheet-panel w-full sm:max-w-md print:shadow-none"
-      >
-        <div className="px-5 pb-3 pt-3.5 print:hidden">
-          <p id="receipt-sheet-title" className="flex items-center gap-2 text-[17px] font-semibold tracking-[-0.015em]">
-            <IconPrinter className="h-5 w-5 shrink-0" />
-            <span>{t("Struk pelanggan", "Customer receipt")}</span>
-          </p>
-          <p className="ink-soft mt-0.5 text-[13px]">
-            {orderLabel(receipt, lang)} · {t("pratinjau kertas 80 mm.", "80 mm paper preview.")}
-          </p>
+    <Sheet
+      z={60}
+      className="receipt-print-panel slip-print-panel"
+      title={t("Struk pelanggan", "Customer receipt")}
+      sub={`${orderLabel(receipt, lang)} · ${t("pratinjau kertas 80 mm.", "80 mm paper preview.")}`}
+      onClose={onClose}
+      footer={
+        <div className="flex gap-3 pb-7">
+          <button type="button" onClick={onClose} className="till-btn till-btn-lg min-w-[7.5rem]">
+            {t("Tutup", "Close")}
+          </button>
+          <button type="button" onClick={() => window.print()} className="till-btn till-btn-lg flex-1" data-tone="primary">
+            {t("Cetak", "Print")}
+          </button>
         </div>
-
-        <div className="receipt-print-tray hairline-t hairline-b min-h-0 flex-1 overflow-y-auto bg-[color:var(--surface-inset)] px-4 py-3.5 print:border-0 print:bg-white print:p-0">
+      }
+    >
+      <style>{`@media print { body * { visibility: hidden; } #receipt, #receipt * { visibility: visible; } #receipt { position: absolute; left: 0; top: 0; width: 80mm; max-width: none; box-shadow: none; border-radius: 0; margin: 0; } .receipt-print-panel, .receipt-print-tray { max-height: none !important; overflow: visible !important; } }`}</style>
+        <div className="receipt-print-tray till-scroll flex-1 bg-[color:var(--canvas)] px-4 py-5 print:bg-white print:p-0">
           <div
             id="receipt"
-            className="mx-auto w-[302px] max-w-full bg-white px-4 py-3.5 font-mono text-[12px] leading-[1.34] text-black shadow-[0_6px_22px_-8px_rgba(36,36,38,0.22)]"
+            className="mx-auto w-[302px] max-w-full bg-white px-4 py-3.5 font-mono text-[12px] leading-[1.34] text-black"
           >
             {/* till-12: laid out like the paper — logo, details, number between double rules */}
             {receipt.business_logo ? (
@@ -965,17 +862,7 @@ export function ReceiptSheet({ receipt, onClose }: { receipt: Receipt; onClose: 
             </p>
           </div>
         </div>
-
-        <div className="flex gap-2 px-5 pb-3.5 pt-3 print:hidden">
-          <button type="button" onClick={onClose} className="btn-quiet min-h-12 flex-1 py-3">
-            {t("Tutup", "Close")}
-          </button>
-          <button type="button" onClick={() => window.print()} className="btn-accent min-h-12 flex-1 py-3">
-            {t("Cetak", "Print")}
-          </button>
-        </div>
-      </div>
-    </div>
+    </Sheet>
   );
 }
 

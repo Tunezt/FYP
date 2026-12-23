@@ -1,504 +1,1032 @@
-/* Scoped strictly to the cashier POS surface (/pos/* and /kasir/*).
-   Loaded only by frontend/app/pos/layout.tsx so shared globals.css stays
-   untouched and other units (menu, kitchen, dashboard, struk) cannot collide.
+/* The till (/pos/* and /kasir/*). Loaded only by app/pos/layout.tsx.
 
-   Preserves Poernama's "Porcelain & ink" palette and Outfit + Inter tokens;
-   sharpens counter contrast, touch ergonomics, tactile feedback, and Rupiah
-   banknote cues for arm's-length tablet use under daylight or evening shifts. */
+   Colours come from the `pos-light` block (and its dark twin) in globals.css.
+   This file owns the till's shapes: every piece is a `till-*` class, opaque,
+   and says everything about itself, so a restyle of the owner's dashboard
+   cannot reach the counter. Controls are 48-64px because they are hit in a
+   hurry; a press answers in under a tenth of a second and nothing the cashier
+   waits for is animated. */
 
 :root[data-surface="pos"] {
-  --ink-soft: #5a5b59;
-  --ink-faint: #60615f;
-
-  /* Darkened slightly from globals.css so small labels and pills stay >= 4.5:1
-     AA even over tinted surfaces, double-tinted banners, and the grey tab track. */
-  --good: #1e633d;
-  --good-bg: rgba(30, 99, 61, 0.11);
-  --warn: #744605;
-  --warn-bg: rgba(186, 120, 24, 0.13);
-  --bad: #a63229;
-  --bad-bg: rgba(166, 50, 41, 0.09);
-
-  --pos-tile-bg: var(--surface);
-  --pos-tile-border: #d4d5cf;
-  --pos-tile-border-hover: #b8b9b2;
-  --pos-tile-lip: rgba(36, 36, 38, 0.08);
-  --pos-key-bg: var(--surface);
-  --pos-key-border: #cfcfc9;
-  --pos-key-lip: rgba(36, 36, 38, 0.14);
-  --pos-key-active: #e8e8e3;
-
-  /* Subtle, desaturated real Indonesian Rupiah banknote cues (owner preference,
-     builder-app.md): instant peripheral recognition without breaking porcelain. */
-  --idr-100k-bg: rgba(176, 56, 47, 0.1);
-  --idr-100k-fg: #8c2720;
-  --idr-100k-bd: rgba(176, 56, 47, 0.34);
-
-  --idr-50k-bg: rgba(38, 102, 168, 0.1);
-  --idr-50k-fg: #1d4e82;
-  --idr-50k-bd: rgba(38, 102, 168, 0.34);
-
-  --idr-20k-bg: rgba(44, 122, 79, 0.1);
-  --idr-20k-fg: #1f5c3a;
-  --idr-20k-bd: rgba(44, 122, 79, 0.34);
-
-  --idr-10k-bg: rgba(114, 72, 148, 0.1);
-  --idr-10k-fg: #543370;
-  --idr-10k-bd: rgba(114, 72, 148, 0.34);
-
-  --idr-5k-bg: rgba(148, 96, 44, 0.11);
-  --idr-5k-fg: #6b4219;
-  --idr-5k-bd: rgba(148, 96, 44, 0.34);
-
-  --idr-2k-bg: rgba(100, 104, 108, 0.11);
-  --idr-2k-fg: #44474a;
-  --idr-2k-bd: rgba(100, 104, 108, 0.32);
-
-  --idr-1k-bg: rgba(146, 134, 58, 0.12);
-  --idr-1k-fg: #5c531b;
-  --idr-1k-bd: rgba(146, 134, 58, 0.34);
+  --till-head: 4.375rem;
+  --till-panel: 23.25rem;
+  --till-gap: 1.25rem;
+  --till-raise: #ffffff;
+  --till-off: #e6e8ec;
+  --till-off-ink: #5d6067; /* 5.1:1 on --till-off */
+  --till-press: rgba(24, 25, 29, 0.1);
+  --till-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --face-1-bg: #cfe4df;
+  --face-1-ink: #194240;
+  --face-2-bg: #ffc6cf;
+  --face-2-ink: #7a1f33;
+  --face-3-bg: #ffcf9e;
+  --face-3-ink: #6f3c06;
+  --face-4-bg: #ddc3f2;
+  --face-4-ink: #4c2a6b;
 }
 
 :root[data-surface="pos"][data-theme="dark"] {
-  --ink-soft: #b8b9b3;
-  --ink-faint: #a1a29c;
-  --good: #7fd0a0;
-  --good-bg: rgba(127, 208, 160, 0.14);
-  --warn: #ebb870;
-  --warn-bg: rgba(235, 184, 112, 0.14);
-  --bad: #f29486;
-  --bad-bg: rgba(242, 148, 134, 0.13);
-
-  --pos-tile-bg: #262629;
-  --pos-tile-border: #3d3d42;
-  --pos-tile-border-hover: #56565d;
-  --pos-tile-lip: rgba(0, 0, 0, 0.45);
-  --pos-key-bg: #2b2b2f;
-  --pos-key-border: #48484f;
-  --pos-key-lip: rgba(0, 0, 0, 0.55);
-  --pos-key-active: #3a3a40;
-
-  --idr-100k-bg: rgba(240, 140, 126, 0.14);
-  --idr-100k-fg: #f6b0a6;
-  --idr-100k-bd: rgba(240, 140, 126, 0.38);
-
-  --idr-50k-bg: rgba(120, 178, 240, 0.14);
-  --idr-50k-fg: #a9d1fa;
-  --idr-50k-bd: rgba(120, 178, 240, 0.38);
-
-  --idr-20k-bg: rgba(114, 195, 147, 0.14);
-  --idr-20k-fg: #9bdab5;
-  --idr-20k-bd: rgba(114, 195, 147, 0.38);
-
-  --idr-10k-bg: rgba(190, 152, 224, 0.14);
-  --idr-10k-fg: #d5b9ef;
-  --idr-10k-bd: rgba(190, 152, 224, 0.38);
-
-  --idr-5k-bg: rgba(227, 172, 98, 0.14);
-  --idr-5k-fg: #ecc38a;
-  --idr-5k-bd: rgba(227, 172, 98, 0.38);
-
-  --idr-2k-bg: rgba(180, 182, 186, 0.14);
-  --idr-2k-fg: #d0d2d6;
-  --idr-2k-bd: rgba(180, 182, 186, 0.34);
-
-  --idr-1k-bg: rgba(214, 200, 118, 0.14);
-  --idr-1k-fg: #e2d896;
-  --idr-1k-bd: rgba(214, 200, 118, 0.36);
+  --till-raise: #29292b;
+  --till-off: #232325;
+  --till-off-ink: #a3a3a8;
+  --till-press: rgba(255, 255, 255, 0.14);
+  --face-1-bg: #24433f;
+  --face-1-ink: #c6e3dd;
+  --face-2-bg: #56262f;
+  --face-2-ink: #ffc9d2;
+  --face-3-bg: #523414;
+  --face-3-ink: #ffd6ab;
+  --face-4-bg: #402c52;
+  --face-4-ink: #e4d0f5;
 }
 
-/* Owner rule: every required field in the till stays neutral until a blocked
-   submit tap sets aria-invalid="true" and data-invalid="true". */
-:root[data-surface="pos"] .field[aria-required="true"]:placeholder-shown:not([aria-invalid="true"]):not([data-invalid="true"]):not(:hover):not(:focus):not(:focus-visible) {
-  border-color: var(--border);
-}
-
-:root[data-surface="pos"] .field[aria-required="true"]:placeholder-shown:not([aria-invalid="true"]):not([data-invalid="true"])::placeholder {
-  color: var(--ink-faint);
-  opacity: 1;
-}
-
-:root[data-surface="pos"] .field[aria-invalid="true"],
-:root[data-surface="pos"] .field[data-invalid="true"],
-:root[data-surface="pos"] .field[aria-invalid="true"]:hover,
-:root[data-surface="pos"] .field[aria-invalid="true"]:focus,
-:root[data-surface="pos"] .field[aria-invalid="true"]:focus-visible,
-:root[data-surface="pos"] .field[data-invalid="true"]:hover,
-:root[data-surface="pos"] .field[data-invalid="true"]:focus,
-:root[data-surface="pos"] .field[data-invalid="true"]:focus-visible {
-  border-color: var(--bad);
-  box-shadow: 0 0 0 3px var(--bad-bg);
-}
-
-:root[data-surface="pos"] .field[data-invalid="true"]::placeholder,
-:root[data-surface="pos"] .field[aria-invalid="true"]::placeholder {
-  color: var(--bad);
-  opacity: 1;
-}
-
-/* Clearly inactive primary and danger buttons (pale flat fill, muted text) for
-   both native :disabled and aria-disabled="true" so blocked actions never read
-   as active mid-grey or salmon pink. */
-:root[data-surface="pos"] .btn-accent:disabled,
-:root[data-surface="pos"] .btn-accent[aria-disabled="true"],
-:root[data-surface="pos"] .btn-accent[aria-disabled="true"]:hover,
-:root[data-surface="pos"] .btn-accent[aria-disabled="true"]:active {
-  background: #ecece8;
-  color: #666763;
-  box-shadow: inset 0 0 0 1px #dcdcd7;
-  opacity: 1;
-  cursor: not-allowed;
-  transform: none;
-}
-
-:root[data-surface="pos"][data-theme="dark"] .btn-accent:disabled,
-:root[data-surface="pos"][data-theme="dark"] .btn-accent[aria-disabled="true"],
-:root[data-surface="pos"][data-theme="dark"] .btn-accent[aria-disabled="true"]:hover,
-:root[data-surface="pos"][data-theme="dark"] .btn-accent[aria-disabled="true"]:active {
-  background: #2f2f33;
-  color: #93949a;
-  box-shadow: inset 0 0 0 1px #3e3e44;
-  opacity: 1;
-  cursor: not-allowed;
-  transform: none;
-}
-
-/* Keep status pills at least 12px for arm's-length readability. */
-:root[data-surface="pos"] .pill-good,
-:root[data-surface="pos"] .pill-warn,
-:root[data-surface="pos"] .pill-bad,
-:root[data-surface="pos"] .pill-quiet {
-  font-size: 0.75rem;
-  line-height: 1.125rem;
-  padding: 0.1875rem 0.5625rem;
-}
-
-/* Crisp structural panes on the till (single hairline elevation, 16px-20px). */
-.pos-pane.glass-card {
-  border-radius: 1.25rem;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  box-shadow: 0 1px 2px rgba(24, 24, 26, 0.04);
-}
-
-/* Product grid tile: keeps .glass-card class for capture/hook compatibility,
-   replaces wide bubbly shadow with crisp 16px hairline + subtle tactile lip. */
-.pos-tile.glass-card {
-  overflow: hidden;
-  border-radius: 1rem;
-  background: var(--pos-tile-bg);
-  border: 1px solid var(--pos-tile-border);
-  box-shadow: 0 2px 0 0 var(--pos-tile-lip);
-  transition: transform 80ms cubic-bezier(0.22, 1, 0.36, 1), border-color 120ms ease-out,
-    background-color 120ms ease-out, box-shadow 80ms ease-out;
-}
-
-.pos-tile.glass-card:hover:not(:disabled) {
-  border-color: var(--pos-tile-border-hover);
-}
-
-.pos-tile.glass-card:active:not(:disabled) {
-  transform: translateY(1.5px) scale(0.99);
-  box-shadow: 0 0 0 0 transparent;
-}
-
-.pos-tile.glass-card[data-selected="true"] {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 5%, var(--pos-tile-bg));
-  box-shadow: inset 0 0 0 0.75px var(--accent), 0 2px 0 0 var(--pos-tile-lip);
-}
-
-.pos-tile.glass-card[data-soldout="true"] {
-  background: var(--surface-inset);
-  border: 1px dashed var(--hairline-strong);
-  box-shadow: none;
-  opacity: 0.78;
-}
-
-/* Tactile circular PIN keypad button — true 88px circle at both 1024x768 and
-   1280x800 for fast arm's-length entry; only shrinks on very short viewports. */
-.pos-pin-key {
-  width: 5.5rem;
-  height: 5.5rem;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--pos-key-bg);
-  color: var(--ink);
-  border: 1px solid var(--pos-key-border);
-  box-shadow: 0 2px 0 0 var(--pos-key-lip);
-  font-size: 2rem;
-  font-weight: 500;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  transition: transform 75ms cubic-bezier(0.22, 1, 0.36, 1), background-color 90ms ease-out,
-    border-color 100ms ease-out, box-shadow 75ms ease-out, opacity 150ms ease-out;
-}
-
-.pos-pin-action {
-  width: 5.5rem;
-  height: 5.5rem;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--ink-soft);
-  transition: background-color 120ms ease-out, color 120ms ease-out;
-}
-
-.pos-pin-action:hover {
-  background: var(--row-hover);
-  color: var(--ink);
-}
-
-.pos-pin-action:active {
-  background: var(--row-press);
-}
-
-/* Touch browsers retain :hover after release. Only the press itself
-   should reveal which digit the cashier touched. */
-.pos-pin-key:active {
-  transform: translateY(1.5px) scale(0.96);
-  background: var(--pos-key-active);
-  box-shadow: 0 0 0 0 transparent;
-}
-
-.pos-pin-key[data-muted="true"] {
-  opacity: 0.48;
-  box-shadow: none;
-}
-
-@media (max-height: 670px) {
-  .pos-pin-key,
-  .pos-pin-action {
-    width: 4.5rem;
-    height: 4.5rem;
-  }
-
-  .pos-pin-key {
-    font-size: 1.65rem;
+@media (min-width: 1200px) {
+  :root[data-surface="pos"] {
+    --till-panel: 28.5625rem;
+    --till-gap: 1.75rem;
   }
 }
 
-:root[data-surface="pos"] .pin-dot {
-  width: 1rem;
-  height: 1rem;
+@media (min-width: 1500px) {
+  :root[data-surface="pos"] {
+    --till-panel: 31.25rem;
+  }
 }
 
-/* Staff picker card — crisp 16px hairline card with tactile press. */
-.pos-staff-card.glass-card {
-  border-radius: 1.125rem;
-  background: var(--pos-tile-bg);
-  border: 1px solid var(--pos-tile-border);
-  box-shadow: 0 2px 0 0 var(--pos-tile-lip);
-  transition: transform 90ms cubic-bezier(0.22, 1, 0.36, 1), border-color 120ms ease-out,
-    box-shadow 90ms ease-out;
-}
-
-.pos-staff-card.glass-card:hover {
-  border-color: var(--accent);
-}
-
-.pos-staff-card.glass-card:active {
-  transform: translateY(1.5px) scale(0.985);
-  box-shadow: 0 0 0 0 transparent;
-}
-
-/* Wrong-PIN red dot feedback */
-.pin-dot[data-error="true"] {
-  border-color: var(--bad);
-  background: var(--bad);
-  transform: scale(1.06);
-}
-
-/* Solid active choice card (used for order type so active selection reads from
-   across the counter in 0.1s). */
-.pos-type-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 3rem;
-  border-radius: 0.875rem;
-  padding: 0.4rem 0.5rem;
-  font-size: 0.875rem;
-  font-weight: 600;
-  line-height: 1.15;
-  text-align: center;
-  background: var(--surface);
+:root[data-surface="pos"] body {
+  background: var(--canvas);
   color: var(--ink);
-  border: 1px solid var(--pos-tile-border);
-  transition: background-color 120ms ease-out, color 120ms ease-out, border-color 120ms ease-out,
-    transform 80ms cubic-bezier(0.22, 1, 0.36, 1);
+  font-family: var(--font-figtree, Figtree), system-ui, sans-serif;
 }
 
-.pos-type-btn:hover {
-  background: var(--surface-inset);
-  border-color: var(--hairline-strong);
-}
-
-.pos-type-btn:active {
-  transform: scale(0.98);
-}
-
-.pos-type-btn[aria-pressed="true"] {
-  background: var(--accent-fill);
-  color: var(--on-accent);
-  border-color: var(--accent-fill);
-}
-
-.pos-type-btn[data-invalid="true"] {
-  border-color: var(--bad);
-  background: var(--bad-bg);
-}
-
-/* Flat divider rows inside TransactionsView (keeps .surface-inset class for
-   capture harness compatibility while eliminating nested card-in-card look). */
-.pos-tx-row.surface-inset {
-  border-radius: 0;
-  background: transparent;
-  transition: background-color 120ms ease-out;
-}
-
-.pos-tx-row.surface-inset:hover {
-  background: var(--row-hover);
-}
-
-.pos-tx-row.surface-inset:active {
-  background: var(--row-press);
-}
-
-.pos-tx-row.surface-inset[aria-current="true"] {
-  background: var(--accent-soft);
-}
-
-/* Active order list row highlight (no thick border-left per craft floor). */
-.pos-active-row[aria-current="true"] {
-  background: var(--accent-soft);
-}
-
-/* Quick-cash banknote pill (keeps .choice-chip for capture compatibility). */
-.pos-cash-chip.choice-chip {
-  justify-content: center;
-  min-height: 3.125rem;
-  border-radius: 0.875rem;
-  padding: 0.5rem 0.75rem;
-  font-size: 0.9375rem;
-  font-weight: 600;
-  background: var(--chip-bg, var(--surface));
-  color: var(--chip-fg, var(--ink));
-  box-shadow: inset 0 0 0 1px var(--chip-bd, var(--pos-tile-border));
-  transition: transform 80ms cubic-bezier(0.22, 1, 0.36, 1), background-color 120ms ease-out,
-    color 120ms ease-out, box-shadow 120ms ease-out;
-}
-
-.pos-cash-chip.choice-chip:active {
-  transform: scale(0.975);
-}
-
-.pos-cash-chip.choice-chip[aria-pressed="true"] {
-  background: var(--accent-fill);
-  color: var(--on-accent);
-  box-shadow: inset 0 0 0 1.5px var(--accent-fill);
-}
-
-/* Ensure the inner scroll-fade mask does not fade clipped sticky headers/footers
-   and give sheets crisp solid elevation on the counter. */
-:root[data-surface="pos"] .sheet-panel {
-  border-radius: 1.5rem;
-  border: 1px solid var(--border);
-  box-shadow: 0 24px 48px -16px rgba(20, 20, 22, 0.28);
-}
-
-/* Disable pointer hover light overlay on flat POS tiles (touch device, crisp). */
-.pos-tile.glass-card::before,
-.pos-tile.glass-card::after,
-.pos-pane.glass-card::before,
-.pos-pane.glass-card::after,
-.pos-staff-card.glass-card::before,
-.pos-staff-card.glass-card::after {
+:root[data-surface="pos"] body::before,
+:root[data-surface="pos"] body::after {
   display: none;
 }
 
-/* Avoid clipping box-shadow edges on horizontal category chip strips. */
-:root[data-surface="pos"] .chip-row {
-  padding-top: 0.25rem;
-  padding-bottom: 0.375rem;
+/* ── Frame ─────────────────────────────────────────────────────────────── */
+.till {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--canvas);
+  color: var(--ink);
 }
 
-/* Keep native search clear button hidden where POS renders its own 44px button. */
-.pos-search::-webkit-search-cancel-button {
+.till-full {
+  position: fixed;
+  inset: 0;
+  height: auto;
+}
+
+.till-headbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  min-height: var(--till-head);
+  gap: 0 0.5rem;
+  padding: 0 var(--till-gap);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.till-body {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (min-width: 1024px) {
+  .till-headbar {
+    flex-wrap: nowrap;
+  }
+
+  .till-body {
+    grid-template-columns: minmax(0, 1fr) var(--till-panel);
+  }
+}
+
+.till-side {
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+  flex-direction: column;
+  background: var(--surface);
+}
+
+.till-pad {
+  padding-left: var(--till-gap);
+  padding-right: var(--till-gap);
+}
+
+/* Scrolls without the dashboard's edge fade: the rows meet a line instead. */
+.till-scroll {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.till-line {
+  border-top: 1px solid var(--border);
+}
+
+/* ── Header ────────────────────────────────────────────────────────────── */
+.till-tabs {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.125rem;
+}
+
+.till-tab,
+.till-tool {
+  display: inline-flex;
+  min-width: 0;
+  min-height: 3rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 0.875rem;
+  padding: 0 0.875rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.15;
+  white-space: nowrap;
+  color: var(--ink);
+  background: transparent;
+  transition: background-color 90ms ease-out, color 90ms ease-out, transform 90ms var(--till-ease);
+}
+
+.till-tab:active,
+.till-tool:active {
+  background: var(--till-press);
+}
+
+.till-tab[aria-selected="true"] {
+  background: var(--ink);
+  color: var(--surface);
+}
+
+.till-tool {
+  min-width: 3rem;
+  padding: 0 0.625rem;
+}
+
+@media (min-width: 1200px) {
+  .till-tab {
+    padding: 0 1.25rem;
+  }
+
+  .till-tool {
+    padding: 0 0.75rem;
+  }
+}
+
+@media (hover: hover) {
+  .till-tab:hover:not([aria-selected="true"]),
+  .till-tool:hover {
+    background: var(--row-hover);
+  }
+}
+
+.till-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  flex: none;
+  border-radius: 999px;
+  background: #e69a1f;
+}
+
+.till-avatar {
+  display: inline-flex;
+  width: 2rem;
+  height: 2rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--ink);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+/* ── Buttons ───────────────────────────────────────────────────────────── */
+.till-btn {
+  display: inline-flex;
+  min-height: 3rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 0.875rem;
+  padding: 0.5rem 1rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+  color: var(--ink);
+  background: var(--fill);
+  transition: background-color 90ms ease-out, color 90ms ease-out, transform 90ms var(--till-ease);
+}
+
+.till-btn-lg {
+  min-height: 4rem;
+  border-radius: 1.125rem;
+  padding: 0.5rem 1.25rem;
+  font-size: 1.0625rem;
+  font-weight: 700;
+}
+
+.till-btn:active:not(:disabled) {
+  transform: scale(0.97);
+  background: color-mix(in srgb, var(--fill) 86%, var(--ink));
+}
+
+.till-btn:disabled {
+  cursor: not-allowed;
+  color: var(--till-off-ink);
+}
+
+.till-btn[data-tone="primary"] {
+  background: var(--accent-fill);
+  color: var(--on-accent);
+}
+
+.till-btn[data-tone="primary"]:active:not(:disabled) {
+  background: var(--accent-fill-hover);
+}
+
+.till-btn[data-tone="danger"] {
+  background: #b3261e;
+  color: #ffffff;
+}
+
+.till-btn[data-tone="danger"]:active:not(:disabled) {
+  background: #8f1c16;
+}
+
+.till-btn[data-tone="bad"] {
+  color: var(--bad);
+}
+
+/* Not ready yet: flat grey, but still tappable so it can say what is missing. */
+.till-btn[data-tone="primary"]:disabled,
+.till-btn[data-tone="primary"][aria-disabled="true"],
+.till-btn[data-tone="primary"][aria-disabled="true"]:active,
+.till-btn[data-tone="danger"]:disabled,
+.till-btn[data-tone="danger"][aria-disabled="true"],
+.till-btn[data-tone="danger"][aria-disabled="true"]:active {
+  background: var(--till-off);
+  color: var(--till-off-ink);
+}
+
+/* One of several: grey, black when it is the answer. */
+.till-btn[aria-pressed="true"],
+.till-btn[aria-selected="true"],
+.till-btn[aria-pressed="true"]:active:not(:disabled) {
+  background: var(--ink);
+  color: var(--surface);
+}
+
+.till-btn[data-invalid="true"]:not([aria-pressed="true"]) {
+  box-shadow: inset 0 0 0 2px var(--bad);
+}
+
+@media (hover: hover) {
+  .till-btn:hover:not(:disabled):not([aria-pressed="true"]):not([aria-selected="true"]):not([data-tone="primary"]):not([data-tone="danger"]) {
+    background: color-mix(in srgb, var(--fill) 94%, var(--ink));
+  }
+
+  .till-btn[data-tone="primary"]:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--accent-fill-hover);
+  }
+}
+
+.till-round {
+  display: inline-flex;
+  width: 3.25rem;
+  height: 3.25rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--ink);
+  transition: background-color 90ms ease-out, transform 90ms var(--till-ease);
+}
+
+.till-round:active {
+  transform: scale(0.94);
+  background: color-mix(in srgb, var(--fill) 86%, var(--ink));
+}
+
+/* Plain words that can be tapped (Kosongkan, Tutup, Hapus). */
+.till-text {
+  display: inline-flex;
+  min-height: 2.75rem;
+  flex: none;
+  align-items: center;
+  border-radius: 0.75rem;
+  padding: 0 0.75rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--ink);
+  transition: background-color 90ms ease-out;
+}
+
+.till-text:active {
+  background: var(--till-press);
+}
+
+/* An outlined answer (cara bayar, ukuran, jenis kas): the tick says chosen. */
+.till-opt {
+  display: flex;
+  min-height: 3.875rem;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  border-radius: 0.875rem;
+  padding: 0.5rem 0.875rem;
+  text-align: left;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+  transition: background-color 90ms ease-out, box-shadow 90ms ease-out, transform 90ms var(--till-ease);
+}
+
+.till-opt:active:not(:disabled) {
+  transform: scale(0.98);
+  background: var(--fill);
+}
+
+.till-opt[aria-pressed="true"],
+.till-opt[aria-checked="true"] {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.till-opt:disabled {
+  cursor: not-allowed;
+  color: var(--till-off-ink);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.till-opt[data-invalid="true"]:not([aria-checked="true"]) {
+  box-shadow: inset 0 0 0 2px var(--bad);
+}
+
+.till-tick {
+  display: inline-flex;
+  width: 1.5rem;
+  height: 1.5rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--accent-fill);
+  color: #ffffff;
+}
+
+/* ── Fields ────────────────────────────────────────────────────────────── */
+:root[data-surface="pos"] .till-field,
+:root[data-surface="pos"] .field {
+  width: 100%;
+  min-height: 3.125rem;
+  border: 0;
+  border-radius: 0.875rem;
+  padding: 0.5rem 0.875rem;
+  font-size: 1rem;
+  font-weight: 500;
+  color: var(--ink);
+  background: var(--field-bg);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+  outline: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  user-select: text;
+  transition: box-shadow 90ms ease-out;
+}
+
+:root[data-surface="pos"] .till-field::placeholder {
+  color: var(--ink-soft);
+  font-weight: 500;
+  opacity: 1;
+}
+
+:root[data-surface="pos"] .till-field:focus,
+:root[data-surface="pos"] .till-field:focus-visible,
+:root[data-surface="pos"] .field:focus-visible,
+:root[data-surface="pos"] .field.control-field-open {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+/* Required fields stay neutral until a blocked tap marks them. */
+:root[data-surface="pos"] .till-field[aria-invalid="true"],
+:root[data-surface="pos"] .till-field[aria-invalid="true"]:focus {
+  box-shadow: inset 0 0 0 2px var(--bad);
+}
+
+:root[data-surface="pos"] .till-field-lg {
+  min-height: 5rem;
+  padding: 0.5rem 0.875rem;
+  font-size: 1.875rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+:root[data-surface="pos"] .till-field-lg::placeholder {
+  font-size: 1.375rem;
+  letter-spacing: 0;
+}
+
+:root[data-surface="pos"] .till-money > .till-field {
+  padding-left: 2.6rem;
+}
+
+:root[data-surface="pos"] .till-money > .till-field-lg {
+  padding-left: 3.6rem;
+}
+
+.till-money {
+  position: relative;
+  display: block;
+}
+
+.till-money > span {
+  position: absolute;
+  left: 0.875rem;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.till-money[data-empty="true"] > span {
+  color: var(--ink-soft);
+}
+
+.till-money > .till-field-lg ~ span {
+  font-size: 1.875rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.till-search {
+  width: 100%;
+  height: 3.25rem;
+  border-radius: 0.875rem;
+  padding: 0 3.25rem;
+  font-size: 1.0625rem;
+  font-weight: 500;
+  color: var(--ink);
+  background: var(--surface);
+  outline: none;
+  user-select: text;
+}
+
+.till-search::placeholder {
+  color: var(--ink-soft);
+  opacity: 1;
+}
+
+.till-search:focus {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.till-search[data-line="true"] {
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+}
+
+.till-search[data-line="true"]:focus {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.till-search::-webkit-search-cancel-button {
   -webkit-appearance: none;
   appearance: none;
 }
 
-/* Strong danger primary CTA for confirmed void/refund money actions. */
-.pos-btn-danger-solid {
+:root[data-surface="pos"] input[type="checkbox"] {
+  width: 1.625rem;
+  height: 1.625rem;
+  border-radius: 0.5rem;
+  border: 1.5px solid var(--hairline-strong);
+  background: var(--field-bg);
+  box-shadow: none;
+}
+
+:root[data-surface="pos"] input[type="checkbox"]:checked {
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
+  color: #ffffff;
+}
+
+/* ── Status words ──────────────────────────────────────────────────────── */
+:root[data-surface="pos"] .till-pill,
+:root[data-surface="pos"] :is(.pill-good, .pill-warn, .pill-bad, .pill-quiet) {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
+  gap: 0.375rem;
+  border: 0;
   border-radius: 999px;
-  padding: 0.875rem 1.25rem;
-  font-size: 1rem;
+  padding: 0.3125rem 0.75rem;
+  font-size: 0.8125rem;
   font-weight: 600;
-  background: var(--bad);
-  color: #fcfcfa;
-  transition: filter 130ms ease-out, transform 100ms cubic-bezier(0.22, 1, 0.36, 1), opacity 130ms ease-out;
+  line-height: 1.125rem;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: nowrap;
+  color: var(--ink);
+  background: var(--fill);
+  box-shadow: none;
 }
 
-:root[data-surface="pos"][data-theme="dark"] .pos-btn-danger-solid {
-  color: #1c100f;
+:root[data-surface="pos"] :is(.pill-good, .till-pill[data-tone="good"]) {
+  color: var(--good);
+  background: var(--good-bg);
 }
 
-.pos-btn-danger-solid:hover:not(:disabled) {
-  filter: brightness(0.94);
+:root[data-surface="pos"] :is(.pill-warn, .till-pill[data-tone="warn"]) {
+  color: var(--warn);
+  background: var(--warn-bg);
 }
 
-.pos-btn-danger-solid:active:not(:disabled) {
-  transform: scale(0.985);
+:root[data-surface="pos"] :is(.pill-bad, .till-pill[data-tone="bad"]) {
+  color: var(--bad);
+  background: var(--bad-bg);
 }
 
-.pos-btn-danger-solid:disabled,
-.pos-btn-danger-solid[aria-disabled="true"],
-.pos-btn-danger-solid[aria-disabled="true"]:hover,
-.pos-btn-danger-solid[aria-disabled="true"]:active {
-  background: #ecece8;
-  color: #666763;
-  box-shadow: inset 0 0 0 1px #dcdcd7;
-  filter: none;
-  opacity: 1;
+.till-notice {
+  border-radius: 1rem;
+  padding: 0.75rem 1rem;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--ink);
+  background: var(--fill);
+}
+
+.till-notice[data-tone="good"] {
+  color: var(--good);
+  background: var(--good-bg);
+}
+
+.till-notice[data-tone="warn"] {
+  color: var(--warn);
+  background: var(--warn-bg);
+}
+
+.till-notice[data-tone="bad"] {
+  color: var(--bad);
+  background: var(--bad-bg);
+}
+
+/* ── Menu ──────────────────────────────────────────────────────────────── */
+.till-cats {
+  display: flex;
+  gap: 0.25rem;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--border);
+  scrollbar-width: none;
+}
+
+.till-cats::-webkit-scrollbar {
+  display: none;
+}
+
+.till-cat {
+  position: relative;
+  min-height: 3.25rem;
+  flex: none;
+  padding: 0 1rem;
+  font-size: 1.0625rem;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--ink-soft);
+}
+
+.till-cat:first-child {
+  margin-left: -0.625rem;
+}
+
+.till-cat:active {
+  color: var(--ink);
+}
+
+.till-cat[aria-pressed="true"] {
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.till-cat[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0.625rem 0;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--ink);
+}
+
+.till-menu {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  column-gap: 1.5rem;
+}
+
+@media (min-width: 640px) {
+  .till-menu {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1200px) {
+  .till-menu {
+    column-gap: 2rem;
+  }
+}
+
+@media (min-width: 1700px) {
+  .till-menu {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.till-prod {
+  display: flex;
+  min-height: 7rem;
+  min-width: 0;
+  align-items: center;
+  gap: 0.875rem;
+  border-bottom: 1px solid var(--border);
+  padding: 0.75rem 0.375rem 0.75rem 0;
+  text-align: left;
+  color: var(--ink);
+  transition: background-color 80ms ease-out;
+}
+
+.till-prod:active:not(:disabled) {
+  background: var(--till-press);
+}
+
+.till-prod:disabled {
   cursor: not-allowed;
-  transform: none;
+  color: var(--ink-soft);
 }
 
-:root[data-surface="pos"][data-theme="dark"] .pos-btn-danger-solid:disabled,
-:root[data-surface="pos"][data-theme="dark"] .pos-btn-danger-solid[aria-disabled="true"],
-:root[data-surface="pos"][data-theme="dark"] .pos-btn-danger-solid[aria-disabled="true"]:hover,
-:root[data-surface="pos"][data-theme="dark"] .pos-btn-danger-solid[aria-disabled="true"]:active {
-  background: #2f2f33;
-  color: #93949a;
-  box-shadow: inset 0 0 0 1px #3e3e44;
-  filter: none;
-  opacity: 1;
+.till-shot {
+  position: relative;
+  display: block;
+  width: 5.0625rem;
+  height: 4.75rem;
+  flex: none;
+  overflow: hidden;
+  border-radius: 0.875rem;
+  background: var(--fill);
+}
+
+.till-shot-sm {
+  width: 4.5rem;
+  height: 4.25rem;
+}
+
+.till-shot-lg {
+  width: 6.25rem;
+  height: 5.875rem;
+  border-radius: 1.125rem;
+}
+
+.till-add,
+.till-count {
+  display: inline-flex;
+  width: 2.75rem;
+  height: 2.75rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--till-raise);
+  color: var(--accent);
+  transition: transform 90ms var(--till-ease);
+}
+
+.till-count {
+  background: var(--ink);
+  color: var(--surface);
+  font-size: 1.0625rem;
+  font-weight: 700;
+  animation: till-pop 160ms var(--till-ease);
+}
+
+.till-prod:active:not(:disabled) :is(.till-add, .till-count) {
+  transform: scale(0.88);
+}
+
+@media (hover: hover) {
+  .till-prod:hover:not(:disabled) .till-add {
+    background: var(--accent-fill);
+    color: #ffffff;
+  }
+}
+
+.till-skeleton {
+  border-radius: 0.875rem;
+  background: var(--fill);
+  animation: till-breathe 1.2s ease-in-out infinite alternate;
+}
+
+/* ── Order lines ───────────────────────────────────────────────────────── */
+.till-stepper {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  border-radius: 999px;
+  background: var(--fill);
+}
+
+.till-stepper > button {
+  display: inline-flex;
+  width: 3rem;
+  height: 3rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  color: var(--ink);
+  transition: background-color 90ms ease-out;
+}
+
+.till-stepper > button:active:not(:disabled) {
+  background: var(--till-press);
+}
+
+.till-stepper > button:disabled {
   cursor: not-allowed;
-  transform: none;
+  opacity: 0.32;
 }
 
-/* Shift-result variance pill sits inside a tinted header; give it an opaque
-   porcelain seat so double-tinted rgba backgrounds never drop contrast. */
-:root[data-surface="pos"] .pos-result-pill {
+.till-stepper > span {
+  min-width: 2.25rem;
+  text-align: center;
+  font-size: 1.1875rem;
+  font-weight: 700;
+}
+
+.till-line-new {
+  animation: till-line-in 140ms var(--till-ease);
+}
+
+.till-flash {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  border-radius: 1rem;
+  padding: 0.5rem 0.5rem 0.5rem 0.875rem;
+  color: var(--good);
+  background: var(--good-bg);
+  animation: till-line-in 160ms var(--till-ease);
+}
+
+/* ── Cards (pesanan aktif, riwayat, siapa yang jaga) ───────────────────── */
+.till-card {
+  width: 100%;
+  border-radius: 1.25rem;
   background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--ink);
+  text-align: left;
+  transition: box-shadow 90ms ease-out, transform 90ms var(--till-ease), background-color 90ms ease-out;
+}
+
+button.till-card:active {
+  transform: scale(0.99);
+  background: var(--fill);
+}
+
+.till-card[aria-current="true"] {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+/* ── Side sheet ────────────────────────────────────────────────────────── */
+.till-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  justify-content: flex-end;
+  background: var(--scrim);
+  animation: till-fade 120ms ease-out;
+}
+
+/* Not positioned: a printed slip inside it is placed against the page. */
+.till-drawer {
+  display: flex;
+  width: min(32.5rem, 100%);
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 1.75rem 0 0 1.75rem;
+  background: var(--surface);
+  color: var(--ink);
+  animation: till-slide 180ms var(--till-ease);
+}
+
+@media (max-width: 639px) {
+  .till-drawer {
+    border-radius: 0;
+  }
+}
+
+/* ── Paid ──────────────────────────────────────────────────────────────── */
+.till-paid {
+  background: var(--good-bg);
+  color: var(--good);
+}
+
+.till-paid-disc {
+  display: inline-flex;
+  width: 4rem;
+  height: 4rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--accent-fill);
+  color: #ffffff;
+  animation: till-pop 200ms var(--till-ease);
+}
+
+.till-figure {
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ── Door ──────────────────────────────────────────────────────────────── */
+.till-face {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  font-weight: 700;
+  color: var(--face-1-ink);
+  background: var(--face-1-bg);
+}
+
+.till-face[data-face="1"] {
+  color: var(--face-2-ink);
+  background: var(--face-2-bg);
+}
+
+.till-face[data-face="2"] {
+  color: var(--face-3-ink);
+  background: var(--face-3-bg);
+}
+
+.till-face[data-face="3"] {
+  color: var(--face-4-ink);
+  background: var(--face-4-bg);
+}
+
+.till-key {
+  display: inline-flex;
+  width: clamp(4.25rem, 12.5dvh, 6.25rem);
+  height: clamp(4.25rem, 12.5dvh, 6.25rem);
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  font-size: 2rem;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--ink);
+  background: var(--till-raise);
+  transition: transform 80ms var(--till-ease), background-color 80ms ease-out;
+}
+
+.till-key[data-plain="true"] {
+  font-size: 1rem;
+  background: transparent;
+}
+
+/* Touch browsers keep :hover after release, so only the press shows. */
+.till-key:active:not(:disabled) {
+  transform: scale(0.94);
+  background: color-mix(in srgb, var(--fill) 84%, var(--ink));
+}
+
+.till-key:disabled {
+  opacity: 0.45;
+}
+
+:root[data-surface="pos"] .pin-dot {
+  width: 1.25rem;
+  height: 1.25rem;
+  border: 1.5px solid var(--hairline-strong);
+  background: transparent;
+  box-shadow: none;
+}
+
+:root[data-surface="pos"] .pin-dot[data-filled="true"] {
+  border-color: var(--ink);
+  background: var(--ink);
+}
+
+:root[data-surface="pos"] .pin-dot[data-error="true"] {
+  border-color: var(--bad);
+  background: var(--bad);
+}
+
+/* ── Shared pieces the till borrows ────────────────────────────────────── */
+:root[data-surface="pos"] .icon-btn {
+  border-radius: 0.875rem;
+  color: var(--ink);
+  background: transparent;
+  box-shadow: none;
+}
+
+:root[data-surface="pos"] .icon-btn:active {
+  background: var(--till-press);
+}
+
+:root[data-surface="pos"] .popover-panel {
+  border: 0;
+  border-radius: 1rem;
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+:root[data-surface="pos"] :is(button, input, [tabindex]):focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+:root[data-surface="pos"] :is(.till-field, .till-search):focus-visible {
+  outline: none;
+}
+
+/* ── Motion ────────────────────────────────────────────────────────────── */
+.till-fade {
+  animation: till-fade 120ms ease-out;
+}
+
+@keyframes till-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes till-slide {
+  from {
+    transform: translateX(3.5rem);
+    opacity: 0;
+  }
+}
+
+@keyframes till-pop {
+  from {
+    transform: scale(0.7);
+  }
+}
+
+@keyframes till-line-in {
+  from {
+    transform: translateY(-6px);
+    opacity: 0;
+  }
+}
+
+@keyframes till-breathe {
+  to {
+    opacity: 0.45;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pos-tile.glass-card,
-  .pos-pin-key,
-  .pos-staff-card.glass-card,
-  .pos-type-btn,
-  .pos-cash-chip.choice-chip,
-  .pos-btn-danger-solid {
-    transition: none;
+  [class^="till-"],
+  [class*=" till-"] {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+@media print {
+  .till-drawer.slip-print-panel {
+    height: auto !important;
+    background: none;
+    animation: none;
   }
 }

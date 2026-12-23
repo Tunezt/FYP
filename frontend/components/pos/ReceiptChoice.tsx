@@ -5,22 +5,12 @@ import QRCode from "qrcode";
 import { api, ApiError } from "@/lib/api";
 import { formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
-import { IconChat, IconCheck, IconChevronLeft, IconClose, IconPrinter } from "@/components/icons";
+import { IconChat, IconCheck, IconPrinter } from "@/components/icons";
+import { Hint, IconQr, StepHeader } from "@/components/pos/parts";
 import { changeBreakdown } from "@/components/pos/posMoney";
 
 type Choice = "paper" | "qr" | "whatsapp" | "none";
 type ChoiceOut = { choice: Choice; receipt_code: string | null; web_path: string | null; whatsapp_link: string | null };
-
-function IconQr({ className = "h-5 w-5" }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
-      <rect x="4" y="4" width="6.5" height="6.5" rx="1.2" />
-      <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.2" />
-      <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.2" />
-      <path d="M14 14h2v2h-2zM18 14h2M14 18h2M18 18h2v2h-2z" />
-    </svg>
-  );
-}
 
 /** After payment the cashier asks the customer how they want the receipt
  *  (till-5b, decision 4): on paper, as a QR to scan, by WhatsApp, or not at
@@ -32,7 +22,10 @@ export function ReceiptChoiceSheet({
   title,
   amount,
   change,
+  justPaid = true,
   whatsappLive,
+  businessName,
+  staffName,
   onDone,
 }: {
   orderId: string;
@@ -40,7 +33,11 @@ export function ReceiptChoiceSheet({
   title: string;
   amount: string;
   change: number;
+  /** False when an earlier sale's receipt is asked for again from the history. */
+  justPaid?: boolean;
   whatsappLive: boolean;
+  businessName?: string;
+  staffName?: string;
   onDone: (message: string | null) => void;
 }) {
   const { lang, t } = useLang();
@@ -74,150 +71,142 @@ export function ReceiptChoiceSheet({
   }, [shown, onDone]);
 
   return (
-    <div className="sheet-scrim z-[75] items-center p-4" role="dialog" aria-modal="true" aria-labelledby="receipt-choice-title">
-      <div className="glass-card pos-pane w-full max-w-[33rem] overflow-hidden">
-        {/* High-contrast settlement band — readable from arm's length while counting change. */}
-        <div
-          className="px-6 py-5"
-          style={{ background: "var(--good-bg)", borderBottom: "1px solid var(--hairline)" }}
-        >
-          <div className="flex items-start gap-3.5">
-            <span className="paid-check mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white" style={{ background: "var(--good)" }}>
-              <IconCheck className="h-6 w-6" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="text-[13px] font-semibold" style={{ color: "var(--good)" }}>
-                {title} · {t("Lunas", "Paid")} {formatRupiah(amount)}
-              </p>
-              {change > 0 ? (
-                <>
-                  <p className="mt-0.5 text-[32px] font-semibold leading-tight tabular-nums tracking-[-0.025em] text-[color:var(--ink)]">
-                    {t("Kembalian", "Change")} {formatRupiah(change)}
-                  </p>
-                  {parts.length > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-1.5" aria-label={t("Pecahan kembalian", "Suggested change breakdown")}>
-                      {parts.map((p, i) => (
-                        <span
-                          key={i}
-                          className="inline-flex items-center rounded-md px-2 py-0.5 text-[12px] font-semibold tabular-nums"
-                          style={{
-                            background: p.token ? `var(--idr-${p.token}-bg)` : "var(--surface)",
-                            color: p.token ? `var(--idr-${p.token}-fg)` : "var(--ink)",
-                            boxShadow: `inset 0 0 0 1px ${p.token ? `var(--idr-${p.token}-bd)` : "var(--border)"}`,
-                          }}
-                        >
-                          {p.count}× {p.label}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </>
-              ) : (
-                <p className="mt-0.5 text-[24px] font-semibold leading-tight tracking-[-0.02em] text-[color:var(--ink)]">
-                  {t("Pembayaran diterima", "Payment received")}
-                </p>
-              )}
-            </div>
-          </div>
-        </div>
-
-        <div className="px-6 pb-6 pt-5">
-          {shown ? (
-            <div className="text-center">
-              <p id="receipt-choice-title" className="text-[18px] font-semibold tracking-[-0.015em]">
+    <div className="till till-full till-fade z-[75]" role="dialog" aria-modal="true" aria-labelledby="receipt-choice-title">
+      <StepHeader businessName={businessName} staffName={staffName} title={shown ? (shown.kind === "qr" ? t("Struk QR", "QR receipt") : t("Struk WhatsApp", "WhatsApp receipt")) : justPaid ? t("Lunas", "Paid") : t("Struk", "Receipt")} />
+      <div className="till-body max-lg:block max-lg:overflow-y-auto">
+        {shown ? (
+          <div className="till-scroll flex flex-col items-center px-6 py-6">
+            <div className="my-auto text-center">
+              <div className="mx-auto w-fit rounded-[1.75rem] bg-white p-7">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={shown.image} alt={t("Kode QR struk", "Receipt QR code")} className="h-[min(24rem,44dvh)] w-[min(24rem,44dvh)]" />
+              </div>
+              <p className="mt-7 text-[28px] font-bold leading-tight tracking-[-0.025em]">
                 {shown.kind === "qr"
                   ? t("Minta pelanggan memindai kode ini", "Ask the customer to scan this code")
                   : t("Pindai, lalu tekan kirim di WhatsApp", "Scan, then press send in WhatsApp")}
               </p>
-              <p className="ink-soft mt-1 text-sm">
+              <p className="ink-soft mt-2 text-[17px] font-medium">
                 {shown.kind === "qr"
-                  ? t(
-                      "Struknya terbuka di HP pelanggan — tanpa aplikasi, tanpa nomor HP.",
-                      "Opens the receipt on the customer's phone — no app or phone number needed."
-                    )
+                  ? t("Struknya terbuka di HP pelanggan, tanpa aplikasi, tanpa nomor HP.", "Opens the receipt on the customer's phone, no app or phone number needed.")
                   : t(
                       "WhatsApp terbuka dengan pesan STRUK sudah terisi; struk dibalas otomatis.",
                       "WhatsApp opens with the receipt message pre-filled and replies automatically."
                     )}
               </p>
-              <div className="mx-auto mt-4 inline-block rounded-2xl border border-[color:var(--border)] bg-white p-3">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={shown.image} alt={t("Kode QR struk", "Receipt QR code")} className="h-56 w-56" />
+            </div>
+          </div>
+        ) : (
+          <div className="till-paid till-scroll till-pad flex flex-col pb-10 pt-9">
+            <div className="flex items-center gap-4">
+              <span className="till-paid-disc">
+                <IconCheck className="h-8 w-8" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[28px] font-bold leading-tight tracking-[-0.025em]">{justPaid ? t("Pembayaran diterima", "Payment received") : title}</p>
+                <p className="text-[19px] font-semibold tabular-nums">
+                  {justPaid ? `${title} · ` : ""}
+                  {t("Lunas", "Paid")} {formatRupiah(amount)}
+                </p>
               </div>
-              <div className="mt-5 flex gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setShown(null)}
-                  className="btn-quiet min-h-[3.25rem] gap-1.5 px-4 text-sm"
-                >
-                  <IconChevronLeft className="h-4 w-4" />
+            </div>
+            <div className="my-auto py-8" role="status">
+              {change > 0 ? (
+                <>
+                  <p className="text-[28px] font-bold tracking-[-0.02em]">{t("Kembalian", "Change")}</p>
+                  <p className="till-figure mt-4 text-[clamp(3.5rem,8.6vw,6.875rem)] text-[color:var(--ink)]">{formatRupiah(change)}</p>
+                  <p className="mt-6 text-[20px] font-semibold">{t("Serahkan ke pelanggan, lalu tanyakan struknya.", "Hand it over, then ask about the receipt.")}</p>
+                  {parts.length > 0 && (
+                    <p className="mt-1.5 text-[20px] font-semibold tabular-nums text-[color:var(--ink)]" aria-label={t("Pecahan kembalian", "Suggested change breakdown")}>
+                      {parts.map((p) => `${p.count}× ${p.label}`).join("  +  ")}
+                    </p>
+                  )}
+                </>
+              ) : justPaid ? (
+                <>
+                  <p className="text-[clamp(2.75rem,5.6vw,4.5rem)] font-bold leading-[1.05] tracking-[-0.04em] text-[color:var(--ink)]">{t("Tidak ada kembalian", "No change due")}</p>
+                  <p className="mt-4 text-[20px] font-semibold tabular-nums">{t(`Tagihan ${formatRupiah(amount)} sudah pas.`, `The ${formatRupiah(amount)} bill is settled.`)}</p>
+                </>
+              ) : (
+                <p className="till-figure text-[clamp(3.5rem,8.6vw,6.875rem)] text-[color:var(--ink)]">{formatRupiah(amount)}</p>
+              )}
+            </div>
+          </div>
+        )}
+
+        <aside className="till-side">
+          <div className="till-scroll till-pad flex-1 pb-4 pt-7">
+            <h2 id="receipt-choice-title" className="text-[26px] font-bold leading-tight tracking-[-0.025em]">
+              {shown ? (shown.kind === "qr" ? t("Struk QR", "QR receipt") : t("Struk WhatsApp", "WhatsApp receipt")) : t("Struknya mau bagaimana?", "How would they like the receipt?")}
+            </h2>
+            <p className="ink-soft mt-2 text-[16px] font-medium leading-relaxed">
+              {shown
+                ? t("Sudah lunas. Biarkan kode terbuka sampai pelanggan selesai memindai.", "Already paid. Keep the code open until the customer has scanned it.")
+                : justPaid
+                  ? t("Slip dapur dan bar sudah dicetak. Tanyakan ke pelanggan.", "Kitchen and bar tickets are already printing. Ask the customer.")
+                  : t("Pilih cara memberi struk lagi ke pelanggan.", "Choose how to give the customer their receipt again.")}
+            </p>
+            {!shown && (
+              <div className="mt-6 space-y-3.5">
+                <ChoiceButton
+                  label={t("Kertas", "Paper")}
+                  sub={t("dicetak sekarang", "print now")}
+                  busy={busy === "paper"}
+                  disabled={busy !== null}
+                  onClick={() => void choose("paper")}
+                  icon={<IconPrinter className="h-7 w-7" />}
+                />
+                <ChoiceButton
+                  label="QR"
+                  sub={t("pelanggan memindai", "customer scans")}
+                  busy={busy === "qr"}
+                  disabled={busy !== null}
+                  onClick={() => void choose("qr")}
+                  icon={<IconQr className="h-8 w-8" />}
+                />
+                <ChoiceButton
+                  label="WhatsApp"
+                  sub={whatsappLive ? t("dikirim ke WA pelanggan", "send to customer WA") : t("belum aktif", "not enabled")}
+                  busy={busy === "whatsapp"}
+                  disabled={busy !== null || !whatsappLive}
+                  off={!whatsappLive}
+                  onClick={() => void choose("whatsapp")}
+                  icon={<IconChat className="h-7 w-7" />}
+                />
+              </div>
+            )}
+            {error && (
+              <p role="alert" className="till-notice mt-4" data-tone="bad">
+                {error}
+              </p>
+            )}
+          </div>
+          <div className="till-pad flex-none pb-2.5">
+            {shown ? (
+              <>
+                <button type="button" onClick={() => setShown(null)} className="till-btn till-btn-lg mb-2.5 w-full">
                   {t("Pilih cara lain", "Other option")}
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
-                    onDone(
-                      shown.kind === "qr"
-                        ? t("Struk QR ditampilkan", "QR receipt shown")
-                        : t("Struk WhatsApp ditampilkan", "WhatsApp receipt shown")
-                    )
-                  }
-                  className="btn-accent min-h-[3.25rem] flex-1 text-base"
+                  onClick={() => onDone(shown.kind === "qr" ? t("Struk QR ditampilkan", "QR receipt shown") : t("Struk WhatsApp ditampilkan", "WhatsApp receipt shown"))}
+                  className="till-btn till-btn-lg w-full"
+                  data-tone="primary"
                 >
                   {t("Selesai", "Done")}
                 </button>
-              </div>
-            </div>
-          ) : (
-            <>
-              <h2 id="receipt-choice-title" className="text-[18px] font-semibold tracking-[-0.015em]">
-                {t("Struknya mau bagaimana?", "How would they like the receipt?")}
-              </h2>
-              <p className="ink-soft mt-0.5 text-sm">
-                {t("Slip dapur dan bar sudah dicetak. Tanyakan ke pelanggan.", "Kitchen and bar tickets are already printing. Ask the customer.")}
-              </p>
-              <div className="mt-4 grid grid-cols-2 gap-2.5">
-                <ChoiceButton
-                  label={t("Kertas", "Paper")}
-                  sub={t("Dicetak sekarang", "Print now")}
-                  busy={busy === "paper"}
-                  disabled={busy !== null}
-                  onClick={() => void choose("paper")}
-                  icon={<IconPrinter className="h-5 w-5" />}
-                />
-                <ChoiceButton
-                  label="QR"
-                  sub={t("Pelanggan memindai", "Customer scans")}
-                  busy={busy === "qr"}
-                  disabled={busy !== null}
-                  onClick={() => void choose("qr")}
-                  icon={<IconQr className="h-5 w-5" />}
-                />
-                <ChoiceButton
-                  label="WhatsApp"
-                  sub={whatsappLive ? t("Dikirim ke WA pelanggan", "Send to customer WA") : t("Belum aktif", "Not enabled")}
-                  busy={busy === "whatsapp"}
-                  disabled={busy !== null || !whatsappLive}
-                  onClick={() => void choose("whatsapp")}
-                  icon={<IconChat className="h-5 w-5" />}
-                />
-                <ChoiceButton
-                  label={t("Tidak perlu", "No receipt")}
-                  sub={t("Lanjut pesanan baru", "Skip receipt")}
-                  busy={busy === "none"}
-                  disabled={busy !== null}
-                  onClick={() => void choose("none")}
-                  icon={<IconClose className="h-5 w-5" />}
-                />
-              </div>
-              {error && (
-                <p role="alert" className="notice notice-bad mt-3">
-                  {error}
-                </p>
-              )}
-            </>
-          )}
-        </div>
+                <Hint missing={null}>{justPaid ? t("Langsung ke pesanan berikutnya", "Straight to the next order") : null}</Hint>
+              </>
+            ) : (
+              <>
+                <button type="button" onClick={() => void choose("none")} disabled={busy !== null} className="till-btn till-btn-lg w-full" data-tone="primary">
+                  {busy === "none" ? t("Menyimpan…", "Saving…") : t("Tidak perlu", "No receipt")}
+                </button>
+                <Hint missing={null}>{justPaid ? t("Tanpa struk, langsung ke pesanan berikutnya", "Skip the receipt, straight to the next order") : t("Kembali ke riwayat", "Back to transactions")}</Hint>
+              </>
+            )}
+          </div>
+        </aside>
       </div>
     </div>
   );
@@ -228,6 +217,7 @@ function ChoiceButton({
   sub,
   busy,
   disabled,
+  off = false,
   onClick,
   icon,
 }: {
@@ -235,6 +225,8 @@ function ChoiceButton({
   sub: string;
   busy: boolean;
   disabled: boolean;
+  /** This café has not switched it on: outlined, so it does not look tappable. */
+  off?: boolean;
   onClick: () => void;
   icon: React.ReactNode;
 }) {
@@ -244,18 +236,13 @@ function ChoiceButton({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="choice-card flex min-h-[5.5rem] items-center gap-3.5 rounded-2xl px-4 py-3 text-left disabled:cursor-not-allowed disabled:opacity-45"
+      className={`till-btn !min-h-[6.875rem] w-full !justify-between !rounded-[1.25rem] !px-6 !text-left ${off ? "!bg-transparent shadow-[inset_0_0_0_1px_var(--border)]" : ""}`}
     >
-      <span
-        className="surface-inset flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[color:var(--ink)]"
-        style={{ boxShadow: "inset 0 0 0 1px var(--border)" }}
-      >
-        {icon}
+      <span>
+        <span className="block text-[23px] font-bold leading-tight tracking-[-0.02em]">{busy ? t("Menyimpan…", "Saving…") : label}</span>
+        <span className="ink-soft mt-1 block text-[16px] font-medium">{sub}</span>
       </span>
-      <span className="min-w-0">
-        <span className="block truncate text-[16.5px] font-semibold leading-snug">{busy ? t("Menyimpan…", "Saving…") : label}</span>
-        <span className="ink-soft block truncate text-[12.5px] font-normal">{sub}</span>
-      </span>
+      {!off && icon}
     </button>
   );
 }
