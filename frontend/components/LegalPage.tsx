@@ -15,11 +15,13 @@ export const UPDATED = "6 November 2026";
 // is spelled as the document spells it and rendered in the server HTML.
 export const OPERATOR_LEGAL_NAME = "FIRAZ WIANDA FARIC OSCAR";
 
-/** The quiet "who runs this" line under the public pages. */
-export function OperatorLine({ className = "" }: { className?: string }) {
+/** The quiet "who runs this" line under the public pages. When it does not fit
+ *  on one line the name moves down whole. */
+export function OperatorLine({ className = "", en = false }: { className?: string; en?: boolean }) {
   return (
     <p className={`ink-soft text-center text-[13px] leading-relaxed [text-wrap:balance] ${className}`}>
-      Poernama dikelola oleh <span className="tracking-wide">{OPERATOR_LEGAL_NAME}</span>
+      <span className="inline-block">{en ? "Poernama is run by" : "Poernama dikelola oleh"}</span>{" "}
+      <span className="inline-block whitespace-nowrap tracking-wide">{OPERATOR_LEGAL_NAME}</span>
     </p>
   );
 }

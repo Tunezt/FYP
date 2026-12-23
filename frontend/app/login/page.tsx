@@ -271,10 +271,10 @@ export default function LoginPage() {
           )}
 
           <p className="ink-faint mt-6 text-center text-[13px] leading-relaxed [text-wrap:balance]">
-            {t(
-              "Belum punya akun? Hubungi Poernama untuk didaftarkan.",
-              "Need an account? Contact your administrator to get registered."
-            )}
+            <span className="inline-block">{t("Belum punya akun?", "Need an account?")}</span>{" "}
+            <span className="inline-block">
+              {t("Hubungi Poernama untuk didaftarkan.", "Contact your administrator to get registered.")}
+            </span>
           </p>
           <nav
             aria-label={t("Informasi legal", "Legal links")}
@@ -288,7 +288,7 @@ export default function LoginPage() {
               {t("Penghapusan data", "Data deletion")}
             </Link>
           </nav>
-          <OperatorLine className="mt-2" />
+          <OperatorLine className="mt-2" en={isEn} />
         </div>
       </div>
     </main>

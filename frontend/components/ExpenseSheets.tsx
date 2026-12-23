@@ -5,6 +5,7 @@ import { ApiError } from "@/lib/api";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { formatRupiah } from "@/lib/format";
 import { translateApiError, useLang, type Lang } from "@/lib/i18n";
+import { useSaveErrorText } from "@/components/SaveError";
 import { readPhoto, todayIso, type Photo } from "@/lib/photo";
 import type { InventoryItem } from "@/lib/types";
 import { MoneyInput, Sheet } from "@/components/ui";
@@ -110,6 +111,7 @@ export function AddExpenseSheet({
   const { lang, t } = useLang();
   const categories = expenseCategoriesFor(lang);
   const mutate = useOwnerMutation();
+  const errorText = useSaveErrorText();
   const [amount, setAmount] = useState("");
   const [category, setCategory] = useState("");
   const [day, setDay] = useState(todayIso());
@@ -158,7 +160,7 @@ export function AddExpenseSheet({
       onSaved(t(`Pengeluaran ${formatRupiah(value, lang)} dicatat`, `Expense of ${formatRupiah(value, lang)} recorded`));
       onClose();
     } catch (e) {
-      setError(errText(e, t("Gagal menyimpan — coba lagi.", "Failed to save — please try again."), lang));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -319,6 +321,7 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
   const { lang, t } = useLang();
   const input = useRef<HTMLInputElement>(null);
   const mutate = useOwnerMutation();
+  const errorText = useSaveErrorText();
   const [photo, setPhoto] = useState<Photo | null>(null);
   const [phase, setPhase] = useState<"idle" | "reading" | "check" | "failed">("idle");
   const [scan, setScan] = useState<ScanOut | null>(null);
@@ -343,7 +346,7 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
       setTotal(whole(out.draft.total_amount));
       setPhase("check");
     } catch (e) {
-      setError(errText(e, t("Foto belum bisa dibaca — coba lagi.", "Could not read photo — please try again."), lang));
+      setError(errorText(e, t("Foto belum bisa dibaca. Coba lagi.", "Could not read photo. Try again.")));
       setPhase("failed");
     }
   }
@@ -412,7 +415,7 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
       setPhase("idle");
       setScan(null);
     } catch (e) {
-      setError(errText(e, t("Gagal menyimpan — coba lagi.", "Failed to save — please try again."), lang));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }

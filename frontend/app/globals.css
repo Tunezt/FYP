@@ -1903,7 +1903,7 @@ table {
 
   /* Data table header. */
   .table-head {
-    @apply text-[11.5px] font-medium;
+    @apply text-xs font-medium;
     color: var(--ink-faint);
   }
 
@@ -2078,6 +2078,24 @@ table {
   .pair-in > *:nth-child(n + 3) {
     animation-delay: 60ms;
   }
+}
+
+/* The cross that empties a search box, in our grey instead of the browser's
+   blue. Owner screens only: the till, kitchen and menu draw their own. */
+:root:not([data-surface], [data-theme="pos-light"]) input[type="search"]::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-left: 8px;
+  background: var(--placeholder);
+  -webkit-mask: var(--cross) center / 14px no-repeat;
+  mask: var(--cross) center / 14px no-repeat;
+  cursor: pointer;
+}
+
+:root:not([data-surface], [data-theme="pos-light"]) input[type="search"] {
+  --cross: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='M3 3l8 8M11 3l-8 8'/%3E%3C/svg%3E");
 }
 
 /* The "?" beside a label, and the dark note it opens. */
@@ -2544,7 +2562,7 @@ table {
 
 .settings-flow h2.section-title .help-mark {
   margin-left: 4px;
-  vertical-align: -5px;
+  vertical-align: -1px;
 }
 
 .settings-flow :is(.text-xs, .text-\[11px\]) {

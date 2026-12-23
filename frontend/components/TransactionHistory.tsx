@@ -114,7 +114,9 @@ function TransactionRow({ order, tz }: { order: OrderRow; tz?: string }) {
                       </div>
                       <span
                         className={`shrink-0 text-xs tabular-nums ${
-                          neg ? "font-medium text-[color:var(--bad)]" : "ink-soft"
+                          neg
+                            ? `font-medium ${order.status === "refunded" ? "text-[color:var(--warn)]" : "text-[color:var(--bad)]"}`
+                            : "ink-soft"
                         }`}
                       >
                         {neg ? `− ${formatRupiah(Math.abs(Number(line.line_total)), lang)}` : formatRupiah(line.line_total, lang)}

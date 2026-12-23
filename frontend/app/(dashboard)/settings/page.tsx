@@ -5,10 +5,10 @@ import { useState } from "react";
 import QRCode from "qrcode";
 import { Select } from "@/components/Select";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
-import { ApiError } from "@/lib/api";
 import { normalizeLang, translateApiError, useLang, type Lang } from "@/lib/i18n";
 import { ORDER_TYPE_LABEL, orderTypeLabel, type Business, type LoyaltySettings, type OrderType, type PricingSettings, type StaffMember } from "@/lib/types";
-import { CopyField, MoneyInput, Plate, Sheet, Skeleton } from "@/components/ui";
+import { CopyField, ErrorState, MoneyInput, Plate, Sheet, Skeleton } from "@/components/ui";
+import { SaveError, usePressSave, useSaveErrorText } from "@/components/SaveError";
 import { SectionIndex, useHashLanding } from "@/components/SectionIndex";
 import { settingsIndexFor } from "@/lib/settings-sections";
 import { HelpTip } from "@/components/HelpTip";
@@ -120,6 +120,8 @@ export default function SettingsPage() {
   const pricing = useOwnerData<PricingSettings>("/api/pricing-settings");
   const loyalty = useOwnerData<LoyaltySettings>("/api/loyalty-settings");
   const mutate = useOwnerMutation();
+  const errorText = useSaveErrorText();
+  const now = usePressSave(); // buttons that save the moment they are pressed
 
   const [profileDraft, setProfileDraft] = useState<{
     name: string;
@@ -128,7 +130,6 @@ export default function SettingsPage() {
     day_start_hour: number;
     require_shift: boolean;
   } | null>(null);
-  const [savingProfile, setSavingProfile] = useState(false);
   const [staffSheet, setStaffSheet] = useState(false);
   const [staffDraft, setStaffDraft] = useState<{ name: string; pin: string; role: "staff" | "manager" }>({
     name: "",
@@ -139,19 +140,16 @@ export default function SettingsPage() {
   const [staffBusy, setStaffBusy] = useState(false);
   const [staffError, setStaffError] = useState<string | null>(null);
   const [pairing, setPairing] = useState<string | null>(null);
-  const [pairingBusy, setPairingBusy] = useState(false);
-  const [lockBusy, setLockBusy] = useState(false);
-  const [lockError, setLockError] = useState<string | null>(null);
   // M15-T8: lockout recovery - cut a lost tablet off, reset a forgotten PIN.
   const [confirmRepair, setConfirmRepair] = useState(false);
   const [pinFor, setPinFor] = useState<StaffMember | null>(null);
   const [pinDraft, setPinDraft] = useState("");
   const [pinSubmitted, setPinSubmitted] = useState(false);
   const [pinBusy, setPinBusy] = useState(false);
+  const [pinError, setPinError] = useState<string | null>(null);
   // The QR e-menu (M11-T1): one link for every table, rendered as a QR to print.
   const [menuLink, setMenuLink] = useState<string | null>(null);
   const [menuQr, setMenuQr] = useState<string | null>(null);
-  const [menuBusy, setMenuBusy] = useState(false);
   const [importBusy, setImportBusy] = useState(false);
   const [importResult, setImportResult] = useState<{ ok: boolean; message: string } | null>(null);
   // Pricing (M7-T4): the form edits percentages and whole rupiah; the API speaks fractions.
@@ -250,8 +248,8 @@ export default function SettingsPage() {
       );
       setLoyaltyDraft(null);
       loyalty.reload();
-    } catch {
-      setLoyaltyError(t("Gagal menyimpan — coba lagi.", "Could not save — please try again."));
+    } catch (e) {
+      setLoyaltyError(errorText(e));
     } finally {
       setLoyaltyBusy(false);
     }
@@ -291,24 +289,20 @@ export default function SettingsPage() {
       );
       setPricingDraft(null);
       pricing.reload();
-    } catch {
-      setPricingError(t("Gagal menyimpan — coba lagi.", "Could not save — please try again."));
+    } catch (e) {
+      setPricingError(errorText(e));
     } finally {
       setPricingBusy(false);
     }
   }
 
-  async function saveProfile() {
-    setSavingProfile(true);
-    try {
+  const saveProfile = () =>
+    now.press("profile", async () => {
       await mutate("/api/business", draft, "PATCH");
       setLang(normalizeLang(draft.language_preference));
       setProfileDraft(null);
       business.reload();
-    } finally {
-      setSavingProfile(false);
-    }
-  }
+    });
 
   async function createStaff() {
     if (!staffDraft.name.trim() || staffDraft.pin.length !== 4) {
@@ -324,60 +318,76 @@ export default function SettingsPage() {
       setStaffDraft({ name: "", pin: "", role: "staff" });
       staff.reload();
     } catch (e) {
-      setStaffError(e instanceof Error ? e.message : t("Gagal menambah staf — coba lagi ya.", "Could not add staff — please try again."));
+      setStaffError(errorText(e));
     } finally {
       setStaffBusy(false);
     }
   }
 
-  async function generateMenuLink() {
-    setMenuBusy(true);
-    try {
-      const res = await mutate<{ menu_path: string }>("/auth/menu-link");
-      const url = `${window.location.origin}${res.menu_path}`;
-      setMenuLink(url);
-      setMenuQr(await QRCode.toDataURL(url, { width: 640, margin: 1, errorCorrectionLevel: "M" }));
-    } finally {
-      setMenuBusy(false);
-    }
-  }
+  const linkFailed = t("Gagal membuat tautan. Coba lagi.", "Could not create the link. Try again.");
+
+  const generateMenuLink = () =>
+    now.press(
+      "menu",
+      async () => {
+        const res = await mutate<{ menu_path: string }>("/auth/menu-link");
+        const url = `${window.location.origin}${res.menu_path}`;
+        setMenuLink(url);
+        setMenuQr(await QRCode.toDataURL(url, { width: 640, margin: 1, errorCorrectionLevel: "M" }));
+      },
+      linkFailed
+    );
 
   /** kasir-1: the till on one tablet only. Saved at once, like a light switch;
    *  demo mode changes nothing, so the box simply does not move there. */
-  async function setTillLock(on: boolean) {
-    setLockBusy(true);
-    setLockError(null);
-    try {
+  const setTillLock = (on: boolean) =>
+    now.press("lock", async () => {
       await mutate("/api/business", { till_device_lock: on }, "PATCH");
       business.reload();
-    } catch (e) {
-      setLockError(e instanceof ApiError ? e.detail : t("Tidak tersimpan — periksa koneksi lalu coba lagi.", "Not saved — check your connection and try again."));
-    } finally {
-      setLockBusy(false);
-    }
-  }
+    });
 
-  async function generatePairing() {
-    setPairingBusy(true);
-    try {
-      const res = await mutate<{ pos_path: string }>("/auth/pos-pairing");
-      setPairing(`${window.location.origin}${res.pos_path}`);
-    } finally {
-      setPairingBusy(false);
-    }
-  }
+  const generatePairing = () =>
+    now.press(
+      "pairing",
+      async () => {
+        const res = await mutate<{ pos_path: string }>("/auth/pos-pairing");
+        setPairing(`${window.location.origin}${res.pos_path}`);
+      },
+      linkFailed
+    );
 
   /** M15-T8: the tablet is gone. Retires every old link and every open till
    *  session, then hands back the link for the replacement device. */
-  async function repairDevices() {
-    setPairingBusy(true);
-    try {
-      const res = await mutate<{ pos_path: string }>("/auth/pos-pairing/reset");
-      setPairing(`${window.location.origin}${res.pos_path}`);
-      setConfirmRepair(false);
-    } finally {
-      setPairingBusy(false);
-    }
+  const repairDevices = () =>
+    now.press(
+      "repair",
+      async () => {
+        const res = await mutate<{ pos_path: string }>("/auth/pos-pairing/reset");
+        setPairing(`${window.location.origin}${res.pos_path}`);
+        setConfirmRepair(false);
+      },
+      t("Gagal memutuskan perangkat. Coba lagi.", "Could not disconnect the devices. Try again.")
+    );
+
+  const linkBusy = now.busy === "pairing" || now.busy === "repair";
+
+  const setRole = (m: StaffMember) =>
+    now.press(m.id, async () => {
+      await mutate(`/auth/staff/${m.id}`, { role: m.role === "manager" ? "staff" : "manager" }, "PATCH");
+      staff.reload();
+    });
+
+  const deactivate = (m: StaffMember) =>
+    now.press(m.id, async () => {
+      await mutate(`/auth/staff/${m.id}/deactivate`);
+      staff.reload();
+    });
+
+  function openPin(m: StaffMember) {
+    setPinDraft("");
+    setPinSubmitted(false);
+    setPinError(null);
+    setPinFor(m);
   }
 
   async function resetPin() {
@@ -387,11 +397,14 @@ export default function SettingsPage() {
       return;
     }
     setPinBusy(true);
+    setPinError(null);
     try {
       await mutate(`/auth/staff/${pinFor.id}/pin`, { pin: pinDraft });
       setPinSubmitted(false);
       setPinFor(null);
       setPinDraft("");
+    } catch (e) {
+      setPinError(errorText(e));
     } finally {
       setPinBusy(false);
     }
@@ -413,6 +426,10 @@ export default function SettingsPage() {
         <h2 className="mb-2 section-title">{t("Profil usaha", "Business profile")}</h2>
         {business.loading && !business.data ? (
           <Skeleton className="h-40" />
+        ) : business.error && !business.data ? (
+          <Plate>
+            <ErrorState onRetry={business.reload} />
+          </Plate>
         ) : (
           <Plate className="space-y-4 px-5 py-5 sm:px-6">
             <div className="grid gap-3 sm:grid-cols-2">
@@ -510,8 +527,9 @@ export default function SettingsPage() {
             </div>
             {profileDraft && (
               <div>
-                <button onClick={saveProfile} disabled={savingProfile || !!profileMissing} className="btn-accent px-5 py-2.5 text-sm">
-                  {savingProfile ? t("Menyimpan…", "Saving…") : t("Simpan perubahan", "Save changes")}
+                <SaveError text={now.errorOf("profile")} className="mb-3" />
+                <button onClick={saveProfile} disabled={now.busy === "profile" || !!profileMissing} className="btn-accent px-5 py-2.5 text-sm">
+                  {now.busy === "profile" ? t("Menyimpan…", "Saving…") : t("Simpan perubahan", "Save changes")}
                 </button>
                 <FormHint className="!text-left" missing={profileMissing} />
               </div>
@@ -527,6 +545,7 @@ export default function SettingsPage() {
           business={b}
           ownerName={(staff.data ?? []).find((s) => s.role === "owner")?.name}
           loading={business.loading}
+          failed={!!business.error && !b}
           onSaved={business.reload}
         />
       </div>
@@ -555,6 +574,10 @@ export default function SettingsPage() {
         </div>
         {pricing.loading && !pricing.data ? (
           <Skeleton className="h-56" />
+        ) : pricing.error && !pricing.data ? (
+          <Plate>
+            <ErrorState onRetry={pricing.reload} />
+          </Plate>
         ) : (
           <Plate className="space-y-4 px-5 py-5 sm:px-6">
             {(() => {
@@ -796,9 +819,9 @@ export default function SettingsPage() {
                 </span>
               </span>
             </label>
-            {pricingError && <p className="notice notice-bad">{pricingError}</p>}
             {pricingDraft && (
               <div>
+                <SaveError text={pricingError} className="mb-3" />
                 <button onClick={savePricing} disabled={pricingBusy || !!pricingMissing} className="btn-accent px-5 py-2.5 text-sm">
                   {pricingBusy ? t("Menyimpan…", "Saving…") : t("Simpan perubahan", "Save changes")}
                 </button>
@@ -830,6 +853,10 @@ export default function SettingsPage() {
         </div>
         {loyalty.loading && !loyalty.data ? (
           <Skeleton className="h-40" />
+        ) : loyalty.error && !loyalty.data ? (
+          <Plate>
+            <ErrorState onRetry={loyalty.reload} />
+          </Plate>
         ) : (
           <Plate className="space-y-4 px-5 py-5 sm:px-6">
             <label className="flex min-h-[44px] cursor-pointer items-start gap-3">
@@ -898,9 +925,9 @@ export default function SettingsPage() {
                 </div>
               );
             })()}
-            {loyaltyError && <p className="notice notice-bad">{loyaltyError}</p>}
             {loyaltyDraft && (
               <div>
+                <SaveError text={loyaltyError} className="mb-3" />
                 <button onClick={saveLoyalty} disabled={loyaltyBusy || !!loyaltyMissing} className="btn-accent px-5 py-2.5 text-sm">
                   {loyaltyBusy ? t("Menyimpan…", "Saving…") : t("Simpan perubahan", "Save changes")}
                 </button>
@@ -943,6 +970,10 @@ export default function SettingsPage() {
         </div>
         {staff.loading && !staff.data ? (
           <Skeleton className="h-24" />
+        ) : staff.error && !staff.data ? (
+          <Plate>
+            <ErrorState onRetry={staff.reload} />
+          </Plate>
         ) : (
           <ul className="group-card group-body">
             {(staff.data ?? []).map((member) => (
@@ -978,11 +1009,7 @@ export default function SettingsPage() {
                 </div>
                 {member.role === "owner" && (
                   <button
-                    onClick={() => {
-                      setPinDraft("");
-                      setPinSubmitted(false);
-                      setPinFor(member);
-                    }}
+                    onClick={() => openPin(member)}
                     className="chip-btn shrink-0"
                   >
                     {t("ganti PIN", "change PIN")}
@@ -991,39 +1018,28 @@ export default function SettingsPage() {
                 {member.role !== "owner" && member.is_active && (
                   <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5 max-sm:w-full max-sm:justify-start">
                     <button
-                      onClick={async () => {
-                        await mutate(
-                          `/auth/staff/${member.id}`,
-                          { role: member.role === "manager" ? "staff" : "manager" },
-                          "PATCH",
-                        );
-                        staff.reload();
-                      }}
+                      onClick={() => setRole(member)}
+                      disabled={now.busy === member.id}
                       className="chip-btn"
                     >
                       {member.role === "manager" ? t("cabut manajer", "remove manager") : t("jadikan manajer", "make manager")}
                     </button>
                     <button
-                      onClick={() => {
-                        setPinDraft("");
-                        setPinSubmitted(false);
-                        setPinFor(member);
-                      }}
+                      onClick={() => openPin(member)}
                       className="chip-btn"
                     >
                       {t("ganti PIN", "change PIN")}
                     </button>
                     <button
-                      onClick={async () => {
-                        await mutate(`/auth/staff/${member.id}/deactivate`);
-                        staff.reload();
-                      }}
+                      onClick={() => deactivate(member)}
+                      disabled={now.busy === member.id}
                       className="chip-btn hover:!text-[color:var(--bad)]"
                     >
                       {t("nonaktifkan", "deactivate")}
                     </button>
                   </div>
                 )}
+                <SaveError text={now.errorOf(member.id)} row />
               </li>
             ))}
           </ul>
@@ -1094,9 +1110,12 @@ export default function SettingsPage() {
               {pairing ? (
                 <CopyField value={pairing} />
               ) : (
-                <button onClick={generatePairing} disabled={pairingBusy} className="btn-accent min-h-[44px] w-full px-4 py-2.5 text-sm xl:min-h-0">
-                  {pairingBusy ? t("Membuat…", "Creating…") : t("Buat tautan kasir", "Generate POS link")}
-                </button>
+                <div>
+                  <SaveError text={now.errorOf("pairing")} className="mb-3" />
+                  <button onClick={generatePairing} disabled={linkBusy} className="btn-accent min-h-[44px] w-full px-4 py-2.5 text-sm xl:min-h-0">
+                    {linkBusy ? t("Membuat…", "Creating…") : t("Buat tautan kasir", "Generate POS link")}
+                  </button>
+                </div>
               )}
             </div>
           </div>
@@ -1109,7 +1128,7 @@ export default function SettingsPage() {
                   type="checkbox"
                   className="mt-0.5"
                   checked={!!b.till_device_lock}
-                  disabled={lockBusy}
+                  disabled={now.busy === "lock"}
                   onChange={(e) => void setTillLock(e.target.checked)}
                 />
                 <span className="min-w-0">
@@ -1139,7 +1158,7 @@ export default function SettingsPage() {
                   )}
                 </span>
               </label>
-              {lockError && <p className="mt-2 text-xs text-[color:var(--bad)]" role="alert">{lockError}</p>}
+              <SaveError text={now.errorOf("lock")} className="mt-3" />
             </div>
           )}
 
@@ -1154,15 +1173,21 @@ export default function SettingsPage() {
                     "All old POS links stop working and any active till sessions — including working tablets — are signed out immediately. Use this if a tablet is lost or stolen, then open the new link on the replacement device. Past transactions are unaffected."
                   )}
                 </p>
+                <SaveError text={now.errorOf("repair")} className="!my-3" />
                 <div className="flex flex-wrap gap-2">
                   <button
                     onClick={repairDevices}
-                    disabled={pairingBusy}
+                    disabled={linkBusy}
                     className="btn-danger min-h-[44px] px-4 py-2 text-sm xl:min-h-0"
                   >
-                    {pairingBusy ? t("Memutuskan…", "Disconnecting…") : t("Ya, putuskan semua", "Yes, disconnect all")}
+                    {linkBusy ? t("Memutuskan…", "Disconnecting…") : t("Ya, putuskan semua", "Yes, disconnect all")}
                   </button>
-                  <button onClick={() => setConfirmRepair(false)} className="btn-quiet min-h-[44px] px-4 py-2 text-sm xl:min-h-0">
+                  <button
+                    onClick={() => {
+                      now.clear();
+                      setConfirmRepair(false);
+                    }}
+                    className="btn-quiet min-h-[44px] px-4 py-2 text-sm xl:min-h-0">
                     {t("Batal", "Cancel")}
                   </button>
                 </div>
@@ -1186,7 +1211,7 @@ export default function SettingsPage() {
 
       {/* till-5a: the café's details printed under its name on every receipt */}
       <div id="struk">
-        <ReceiptDetails business={b} loading={business.loading} onSaved={business.reload} />
+        <ReceiptDetails business={b} loading={business.loading} failed={!!business.error && !b} onSaved={business.reload} />
       </div>
 
       {/* QR e-menu (M11-T1) */}
@@ -1247,9 +1272,12 @@ export default function SettingsPage() {
               )}
             </div>
           ) : (
-            <button onClick={generateMenuLink} disabled={menuBusy} className="btn-accent min-h-[44px] px-5 py-2.5 text-sm xl:min-h-0">
-              {menuBusy ? t("Membuat…", "Creating…") : t("Buat tautan menu QR", "Generate QR menu link")}
-            </button>
+            <div>
+              <SaveError text={now.errorOf("menu")} className="mb-3" />
+              <button onClick={generateMenuLink} disabled={now.busy === "menu"} className="btn-accent min-h-[44px] px-5 py-2.5 text-sm xl:min-h-0">
+                {now.busy === "menu" ? t("Membuat…", "Creating…") : t("Buat tautan menu QR", "Generate QR menu link")}
+              </button>
+            </div>
           )}
         </Plate>
       </section>
@@ -1376,6 +1404,7 @@ export default function SettingsPage() {
         footer={
           pinFor ? (
             <div>
+              <SaveError text={pinError} className="mb-3" />
               <button
                 onClick={resetPin}
                 disabled={pinBusy}
@@ -1513,11 +1542,13 @@ function AssistantNumbers({
   business,
   ownerName,
   loading,
+  failed,
   onSaved,
 }: {
   business: Business | null;
   ownerName?: string;
   loading: boolean;
+  failed: boolean;
   onSaved: () => void;
 }) {
   const { t } = useLang();
@@ -1525,8 +1556,7 @@ function AssistantNumbers({
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [submitted, setSubmitted] = useState(false);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, press, errorOf } = usePressSave();
   const numbers = business?.extra_owner_numbers ?? [];
   const addMissing = !name.trim() || !phone.trim();
 
@@ -1535,33 +1565,24 @@ function AssistantNumbers({
       setSubmitted(true);
       return;
     }
-    setBusy("add");
-    setError(null);
-    try {
+    await press("add", async () => {
       await mutate("/api/business/owner-numbers", { name: name.trim(), phone: phone.trim() });
       setName("");
       setPhone("");
       setSubmitted(false);
       onSaved();
-    } catch (e) {
-      setError(e instanceof ApiError ? e.detail : t("Gagal menambah nomor — coba lagi ya.", "Could not add number — please try again."));
-    } finally {
-      setBusy(null);
-    }
+    });
   }
 
-  async function remove(number: string) {
-    setBusy(number);
-    setError(null);
-    try {
-      await mutate(`/api/business/owner-numbers/${number}`, undefined, "DELETE");
-      onSaved();
-    } catch (e) {
-      setError(e instanceof ApiError ? e.detail : t("Gagal menghapus nomor — coba lagi ya.", "Could not remove number — please try again."));
-    } finally {
-      setBusy(null);
-    }
-  }
+  const remove = (number: string) =>
+    press(
+      number,
+      async () => {
+        await mutate(`/api/business/owner-numbers/${number}`, undefined, "DELETE");
+        onSaved();
+      },
+      t("Gagal menghapus nomor. Coba lagi.", "Could not remove the number. Try again.")
+    );
 
   return (
     <section>
@@ -1576,6 +1597,10 @@ function AssistantNumbers({
       </h2>
       {loading && !business ? (
         <Skeleton className="h-32" />
+      ) : failed ? (
+        <Plate>
+          <ErrorState onRetry={onSaved} />
+        </Plate>
       ) : (
         <div className="group-card">
           <ul className="group-body !border-t-0">
@@ -1593,7 +1618,7 @@ function AssistantNumbers({
               </span>
             </li>
             {numbers.map((n) => (
-              <li key={n.phone} className="list-row">
+              <li key={n.phone} className="list-row flex-wrap">
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-semibold">{n.name}</p>
                   <p className="ink-faint text-xs tabular-nums">+{n.phone}</p>
@@ -1606,6 +1631,7 @@ function AssistantNumbers({
                 >
                   {busy === n.phone ? t("menghapus…", "removing…") : t("hapus", "remove")}
                 </button>
+                <SaveError text={errorOf(n.phone)} row />
               </li>
             ))}
           </ul>
@@ -1664,7 +1690,7 @@ function AssistantNumbers({
               </button>
             </div>
           </form>
-          {error && <p className="mt-3 text-xs text-[color:var(--bad)]" role="alert">{error}</p>}
+          <SaveError text={errorOf("add")} className="mt-3" />
         </div>
       )}
     </section>
@@ -1696,13 +1722,23 @@ function detailProblem(key: string, raw: string, lang: Lang): string | null {
 /** Address, phone and Instagram under the café's name on every receipt
  *  (till-5a). A new café starts with all three empty, the example is a grey
  *  placeholder, and an empty one is left off the receipt. */
-function ReceiptDetails({ business, loading, onSaved }: { business: Business | null; loading: boolean; onSaved: () => void }) {
+function ReceiptDetails({
+  business,
+  loading,
+  failed,
+  onSaved,
+}: {
+  business: Business | null;
+  loading: boolean;
+  failed: boolean;
+  onSaved: () => void;
+}) {
   const { lang, isEn, t } = useLang();
   const detailFields = isEn ? DETAIL_FIELDS_EN : DETAIL_FIELDS_ID;
   const mutate = useOwnerMutation();
   const [draft, setDraft] = useState<Record<string, string> | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy: saving, press, errorOf } = usePressSave();
+  const busy = saving !== null;
   // Owner rule (2 Dec): a field turns red only after a Save tap that was blocked, never while typing.
   const [tried, setTried] = useState(false);
   const current: Record<string, string> = draft ?? {
@@ -1724,9 +1760,7 @@ function ReceiptDetails({ business, loading, onSaved }: { business: Business | n
       setTried(true);
       return;
     }
-    setBusy(true);
-    setError(null);
-    try {
+    await press("details", async () => {
       await mutate("/api/business", {
         address: current.address.trim(),
         contact_phone: current.contact_phone.trim(),
@@ -1736,12 +1770,15 @@ function ReceiptDetails({ business, loading, onSaved }: { business: Business | n
       setDraft(null);
       setTried(false);
       onSaved();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : t("Gagal menyimpan — coba lagi.", "Could not save — please try again."));
-    } finally {
-      setBusy(false);
-    }
+    });
   }
+
+  /** The two boxes save at once, like a light switch. */
+  const flip = (id: "logo" | "mode", change: Record<string, unknown>) =>
+    press(id, async () => {
+      await mutate("/api/business", change, "PATCH");
+      onSaved();
+    });
 
   const askMode = (business?.receipt_mode ?? "always") === "ask";
   const fieldByKey = (key: "address" | "contact_phone" | "instagram" | "receipt_footer") =>
@@ -1790,6 +1827,10 @@ function ReceiptDetails({ business, loading, onSaved }: { business: Business | n
       </div>
       {loading ? (
         <Skeleton className="h-40" />
+      ) : failed ? (
+        <Plate>
+          <ErrorState onRetry={onSaved} />
+        </Plate>
       ) : (
         <Plate className="space-y-4 px-5 py-5 sm:px-6">
           {missing.length > 0 && (
@@ -1809,18 +1850,7 @@ function ReceiptDetails({ business, loading, onSaved }: { business: Business | n
                     className="mt-1"
                     checked={!!business?.receipt_logo}
                     disabled={busy}
-                    onChange={async (e) => {
-                      setBusy(true);
-                      setError(null);
-                      try {
-                        await mutate("/api/business", { receipt_logo: e.target.checked }, "PATCH");
-                        onSaved();
-                      } catch (err) {
-                        setError(err instanceof Error ? err.message : t("Gagal menyimpan — coba lagi.", "Could not save — please try again."));
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
+                    onChange={(e) => void flip("logo", { receipt_logo: e.target.checked })}
                   />
                   <span className="min-w-0 flex-1">
                     <span className="block text-sm font-medium">{t("Cetak logo di atas struk", "Print logo at top of receipt")}</span>
@@ -1833,13 +1863,14 @@ function ReceiptDetails({ business, loading, onSaved }: { business: Business | n
                   </span>
                 </label>
               )}
+              <SaveError text={errorOf("logo")} />
               {renderField("address")}
               <div className="grid gap-3 sm:grid-cols-2">
                 {renderField("contact_phone")}
                 {renderField("instagram")}
               </div>
               {renderField("receipt_footer")}
-              {error && <p className="notice notice-bad">{error}</p>}
+              <SaveError text={errorOf("details")} />
               {draft && (
                 <button onClick={save} disabled={busy} data-incomplete={hasProblem ? "true" : undefined} className="btn-accent px-5 py-2.5 text-sm">
                   {busy ? t("Menyimpan…", "Saving…") : t("Simpan data struk", "Save receipt details")}
@@ -1883,18 +1914,7 @@ function ReceiptDetails({ business, loading, onSaved }: { business: Business | n
               className="mt-1"
               checked={askMode}
               disabled={busy}
-              onChange={async (e) => {
-                setBusy(true);
-                setError(null);
-                try {
-                  await mutate("/api/business", { receipt_mode: e.target.checked ? "ask" : "always" }, "PATCH");
-                  onSaved();
-                } catch (err) {
-                  setError(err instanceof Error ? err.message : t("Gagal menyimpan — coba lagi.", "Could not save — please try again."));
-                } finally {
-                  setBusy(false);
-                }
-              }}
+              onChange={(e) => void flip("mode", { receipt_mode: e.target.checked ? "ask" : "always" })}
             />
             <span>
               <span className="block text-sm font-medium">
@@ -1908,6 +1928,7 @@ function ReceiptDetails({ business, loading, onSaved }: { business: Business | n
               </span>
             </span>
           </label>
+          <SaveError text={errorOf("mode")} className="!mt-3" />
         </Plate>
       )}
     </section>

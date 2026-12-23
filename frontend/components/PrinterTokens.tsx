@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { isDemo } from "@/lib/demo";
-import { translateApiError, useLang } from "@/lib/i18n";
+import { useLang } from "@/lib/i18n";
+import { SaveError, useSaveErrorText } from "@/components/SaveError";
 import { CopyField, Plate } from "@/components/ui";
 import { HelpTip } from "@/components/HelpTip";
 
@@ -60,7 +61,7 @@ const DEVICE_TEXT_EN: Record<string, string> = {
 };
 
 export function PrinterTokens() {
-  const { lang, isEn, t } = useLang();
+  const { isEn, t } = useLang();
   const printers: { id: PrinterToken["printer"]; name: string; what: string }[] = isEn
     ? [
         { id: "front", name: "Front printer", what: "customer receipts and bar tickets, on separate slips" },
@@ -87,11 +88,7 @@ export function PrinterTokens() {
         if (seen && seen.test_state && seen.test_state !== "waiting") break;
       }
     } catch (e) {
-      setError(
-        e instanceof Error
-          ? translateApiError(e.message, lang)
-          : t("Tes cetak belum bisa dijalankan — coba lagi.", "Could not start test print — please try again.")
-      );
+      setError({ at: printer, text: errorText(e, t("Tes cetak belum bisa dijalankan. Coba lagi.", "Could not start test print. Try again.")) });
     } finally {
       setTesting(null);
       devices.reload();
@@ -99,45 +96,43 @@ export function PrinterTokens() {
   }
 
   async function assign(itemId: string, station: "bar" | "kitchen" | "none") {
+    setError(null);
     try {
       await mutate(`/api/items/${itemId}`, { prep_station: station }, "PATCH");
       routing.reload();
     } catch (e) {
-      setError(
-        e instanceof Error
-          ? translateApiError(e.message, lang)
-          : t("Belum tersimpan — coba lagi.", "Could not save — please try again.")
-      );
+      setError({ at: itemId, text: errorText(e) });
     }
   }
   const [tokens, setTokens] = useState<Partial<Record<PrinterToken["printer"], PrinterToken>>>({});
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // `at` is the printer or the product whose button was pressed.
+  const [error, setError] = useState<{ at: string; text: string } | null>(null);
+  const errorText = useSaveErrorText();
+  const errorOf = (at: string) => (error?.at === at ? error.text : null);
 
   async function issue(printer: PrinterToken["printer"]) {
     setError(null);
     if (isDemo()) {
-      setError(
-        t(
+      setError({
+        at: printer,
+        text: t(
           "Ini mode demo — token printer hanya bisa dibuat setelah masuk dengan nomor HP dan PIN pemilik.",
           "Demo mode — printer tokens can only be created after signing in with the owner phone and PIN."
-        )
-      );
+        ),
+      });
       return;
     }
     setBusy(printer);
     try {
       const tok = await mutate<PrinterToken>(`/api/printers/${printer}/token`, {});
       if (!tok?.token) {
-        throw new Error(t("Token belum diterima dari server — coba lagi.", "Token not received from server — please try again."));
+        setError({ at: printer, text: t("Token belum diterima dari server — coba lagi.", "Token not received from server — please try again.") });
+        return;
       }
       setTokens((prev) => ({ ...prev, [printer]: tok }));
     } catch (e) {
-      setError(
-        e instanceof Error
-          ? translateApiError(e.message, lang)
-          : t("Token belum bisa dibuat — coba lagi ya.", "Could not create token — please try again.")
-      );
+      setError({ at: printer, text: errorText(e, t("Token belum bisa dibuat. Coba lagi.", "Could not create token. Try again.")) });
     } finally {
       setBusy(null);
     }
@@ -177,6 +172,7 @@ export function PrinterTokens() {
                 </button>
               </div>
             </div>
+            <SaveError text={errorOf(p.id)} row className="!mt-3" />
             <BridgeSeen devices={(devices.data ?? []).filter((d) => d.printer === p.id)} loaded={devices.data !== null} />
             <TestResult devices={(devices.data ?? []).filter((d) => d.printer === p.id)} />
             {tokens[p.id] && (
@@ -192,11 +188,10 @@ export function PrinterTokens() {
             )}
           </div>
         ))}
-        {error && <p className="notice notice-bad">{error}</p>}
         <button onClick={devices.reload} className="btn-quiet px-3 py-1.5 text-xs">
           {t("Periksa status bridge lagi", "Refresh bridge status")}
         </button>
-        <Routing routing={routing.data} onAssign={assign} />
+        <Routing routing={routing.data} onAssign={assign} errorOf={errorOf} />
       </Plate>
     </section>
   );
@@ -240,7 +235,15 @@ function TestResult({ devices }: { devices: PrintDevice[] }) {
   );
 }
 
-function Routing({ routing, onAssign }: { routing: Routing | null; onAssign: (id: string, station: "bar" | "kitchen" | "none") => void }) {
+function Routing({
+  routing,
+  onAssign,
+  errorOf,
+}: {
+  routing: Routing | null;
+  onAssign: (id: string, station: "bar" | "kitchen" | "none") => void;
+  errorOf: (id: string) => string | null;
+}) {
   const { t } = useLang();
   if (!routing) return null;
   return (
@@ -278,6 +281,7 @@ function Routing({ routing, onAssign }: { routing: Routing | null; onAssign: (id
                     </button>
                   ))}
                 </span>
+                <SaveError text={errorOf(item.id)} row className="mb-2 mt-1" />
               </li>
             ))}
           </ul>

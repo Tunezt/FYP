@@ -18,11 +18,11 @@ import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { FormHint, missingText } from "@/components/FormHint";
 import { formatQty, formatRupiah } from "@/lib/format";
 import { dayLabel, timeLabel } from "@/lib/dates";
-import { translateApiError, useLang } from "@/lib/i18n";
+import { useLang } from "@/lib/i18n";
 import type { OrderRow, OrdersPage, Receipt, ReversalResult } from "@/lib/types";
 import { EmptyState, Glass, Skeleton } from "@/components/ui";
 import { IconChevronDown, IconReceipt, IconSearch } from "@/components/icons";
-import { ApiError } from "@/lib/api";
+import { SaveError, useSaveErrorText } from "@/components/SaveError";
 
 const STATUS_LABEL_ID: Record<string, string> = {
   completed: "",
@@ -37,6 +37,7 @@ const STATUS_LABEL_EN: Record<string, string> = {
 
 export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number }) {
   const { lang, isEn, t } = useLang();
+  const errorText = useSaveErrorText();
   const statusMap = isEn ? STATUS_LABEL_EN : STATUS_LABEL_ID;
   const [query, setQuery] = useState("");
   const [debounced, setDebounced] = useState("");
@@ -106,11 +107,7 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
       reset();
       orders.reload();
     } catch (e) {
-      setError(
-        e instanceof ApiError
-          ? translateApiError(e.detail, lang)
-          : t("Gagal memproses — coba lagi.", "Failed to process — please try again.")
-      );
+      setError(errorText(e, t("Gagal memproses. Coba lagi.", "Could not process. Try again.")));
     } finally {
       setBusy(false);
     }
@@ -358,6 +355,7 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
                                       />
                                     </label>
                                   </div>
+                                  <SaveError text={error} />
                                   <button
                                     onClick={submit}
                                     disabled={busy}
@@ -383,7 +381,6 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
                           )}
                         </>
                       )}
-                      {error && <p className="notice notice-bad mt-3">{error}</p>}
                     </div>
                   )}
                 </li>

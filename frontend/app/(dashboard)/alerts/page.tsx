@@ -4,11 +4,13 @@ import { useState } from "react";
 import Link from "next/link";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { daySubLabel, groupByDay } from "@/lib/dates";
+import { formatAlertText } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import type { AlertRow, Business } from "@/lib/types";
 import { AlertIcon, DayGroup, DayList, EmptyState, ErrorState, Glass, ListSkeleton, PaneHead, SeverityBadge } from "@/components/ui";
 import { HistoryFilters } from "@/components/HistoryFilters";
 import { HelpTip } from "@/components/HelpTip";
+import { SaveError } from "@/components/SaveError";
 import { PageTitle } from "@/components/motion";
 import { IconBell, IconCheck, IconChevronRight, IconShield } from "@/components/icons";
 
@@ -26,12 +28,6 @@ function alertAction(type: string, isEn: boolean): { href: string; label: string
     return { href: "/money", label: isEn ? "View finances" : "Cek keuangan" };
   }
   return null;
-}
-
-function formatAlertText(message: string, isEn: boolean): string {
-  const nbsp = message.replace(/Rp\s+/g, "Rp\u00A0");
-  if (isEn) return nbsp;
-  return nbsp.replace(/(\d+)\.(\d{1,2})(?!\d)/g, "$1,$2");
 }
 
 const ALERT_LABEL_ID: Record<string, string> = {
@@ -84,7 +80,7 @@ export default function AlertsPage() {
   const mutate = useOwnerMutation();
   const [leaving, setLeaving] = useState<Set<string>>(new Set());
   const [expandedDone, setExpandedDone] = useState<Set<string>>(new Set());
-  const [ackError, setAckError] = useState<string | null>(null);
+  const [ackError, setAckError] = useState<{ id: string; text: string } | null>(null);
 
   async function acknowledge(id: string) {
     setAckError(null);
@@ -99,9 +95,10 @@ export default function AlertsPage() {
         next.delete(id);
         return next;
       });
-      setAckError(
-        t("Peringatan itu belum tertandai. Coba tekan beres lagi.", "Could not mark alert as done. Please try again.")
-      );
+      setAckError({
+        id,
+        text: t("Peringatan itu belum tertandai. Coba tekan beres lagi.", "Could not mark alert as done. Please try again."),
+      });
     }
   }
 
@@ -156,11 +153,6 @@ export default function AlertsPage() {
         }}
       />
 
-      {ackError && (
-        <p className="notice notice-bad" role="alert">
-          {ackError}
-        </p>
-      )}
 
       {alerts.loading && !alerts.data ? (
         <ListSkeleton rows={4} withHeader />
@@ -238,7 +230,7 @@ export default function AlertsPage() {
                     return (
                       <li
                         key={alert.id}
-                        className="list-row flex-wrap max-sm:gap-y-1 sm:flex-nowrap"
+                        className="list-row flex-wrap max-sm:gap-y-1"
                         data-leaving={leaving.has(alert.id) || undefined}
                         style={{ ["--row-inset" as string]: "4.25rem" }}
                       >
@@ -272,6 +264,11 @@ export default function AlertsPage() {
                             <IconCheck className="h-4 w-4" /> {t("beres", "done")}
                           </button>
                         </div>
+                        <SaveError
+                          text={ackError?.id === alert.id ? ackError.text : null}
+                          row
+                          className="max-sm:mt-2"
+                        />
                       </li>
                     );
                   })}

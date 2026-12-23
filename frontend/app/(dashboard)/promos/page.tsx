@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { Select } from "@/components/Select";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
@@ -11,6 +11,7 @@ import { EmptyState, ErrorState, Glass, MoneyInput, PaneHead, Plate, Sheet, Skel
 import { HelpTip } from "@/components/HelpTip";
 import { PageTitle } from "@/components/motion";
 import { FormHint } from "@/components/FormHint";
+import { SaveError, usePressSave, useSaveErrorText } from "@/components/SaveError";
 import { IconCheck, IconCopy, IconPlus, IconSearch, IconSpark, IconTicket } from "@/components/icons";
 
 function formatShortDate(iso: string, lang: Lang): string {
@@ -96,6 +97,8 @@ export default function PromosPage() {
   const { lang, isEn, t } = useLang();
   const days = isEn ? DAYS_EN : DAYS_ID;
   const kindLabel = isEn ? KIND_LABEL_EN : KIND_LABEL;
+  const errorText = useSaveErrorText();
+  const sw = usePressSave();
   const promos = useOwnerData<PromoRow[]>("/api/promos?include_inactive=true");
   const [promoFilter, setPromoFilter] = useState<"all" | "active" | "inactive">("all");
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
@@ -145,20 +148,17 @@ export default function PromosPage() {
       setVdraft(EMPTY_VOUCHER);
       vouchers.reload();
     } catch (e: unknown) {
-      setVerror(
-        e instanceof Error && "detail" in e
-          ? String((e as { detail: string }).detail)
-          : t("Gagal menyimpan — coba lagi.", "Could not save — please try again.")
-      );
+      setVerror(errorText(e));
     } finally {
       setVbusy(false);
     }
   }
 
-  async function toggleVoucher(v: VoucherRow) {
-    await mutate(`/api/vouchers/${v.id}`, { is_active: !v.is_active }, "PATCH");
-    vouchers.reload();
-  }
+  const toggleVoucher = (v: VoucherRow) =>
+    sw.press(v.id, async () => {
+      await mutate(`/api/vouchers/${v.id}`, { is_active: !v.is_active }, "PATCH");
+      vouchers.reload();
+    });
 
   const items = useOwnerData<InventoryItem[]>("/api/items");
   const mutate = useOwnerMutation();
@@ -256,20 +256,17 @@ export default function PromosPage() {
       setEditing(null);
       promos.reload();
     } catch (e: unknown) {
-      setError(
-        e instanceof Error && "detail" in e
-          ? String((e as { detail: string }).detail)
-          : t("Gagal menyimpan — coba lagi.", "Could not save — please try again.")
-      );
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
   }
 
-  async function toggle(p: PromoRow) {
-    await mutate(`/api/promos/${p.id}`, { is_active: !p.is_active }, "PATCH");
-    promos.reload();
-  }
+  const toggle = (p: PromoRow) =>
+    sw.press(p.id, async () => {
+      await mutate(`/api/promos/${p.id}`, { is_active: !p.is_active }, "PATCH");
+      promos.reload();
+    });
 
   function copyCode(code: string) {
     void navigator.clipboard?.writeText(code).catch(() => {});
@@ -404,12 +401,14 @@ export default function PromosPage() {
                         <button onClick={() => open(p)} className="chip-btn">{t("Ubah", "Edit")}</button>
                         <button
                           onClick={() => toggle(p)}
+                          disabled={sw.busy === p.id}
                           className={`chip-btn ${p.is_active ? "hover:!text-[color:var(--bad)]" : ""}`}
                         >
                           {p.is_active ? t("Matikan", "Turn off") : t("Nyalakan", "Turn on")}
                         </button>
                       </div>
                     </div>
+                    <SaveError text={sw.errorOf(p.id)} className="mb-1.5 mt-3" />
                     <p className="ink-soft mt-1.5 text-[13px] leading-snug">
                       {kindLabel[p.kind]}
                       {p.kind === "percent_off" ? ` · ${Math.round(Number(p.value) * 10000) / 100}%` : ""}
@@ -556,7 +555,7 @@ export default function PromosPage() {
               const dead = !v.is_active || spent || expired;
               const copied = copiedCode === v.code;
               return (
-                <li key={v.id} className="list-row items-start">
+                <li key={v.id} className="list-row flex-wrap items-start">
                   <div className={`min-w-0 flex-1 ${dead ? "ink-faint" : ""}`}>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className={`whitespace-nowrap text-[14px] font-semibold tracking-[0.04em] ${spent ? "line-through" : ""}`}>
@@ -573,7 +572,7 @@ export default function PromosPage() {
                         </button>
                       )}
                       {spent && <span className="pill-quiet">{t("habis", "used")}</span>}
-                      {!spent && expired && <span className="pill-warn">{t("kedaluwarsa", "expired")}</span>}
+                      {!spent && expired && <span className="pill-quiet">{t("kedaluwarsa", "expired")}</span>}
                       {!spent && !expired && !v.is_active && <span className="pill-quiet">{t("mati", "off")}</span>}
                     </div>
                     <p className="mt-0.5 text-[13px] tabular-nums">
@@ -600,10 +599,12 @@ export default function PromosPage() {
                   </div>
                   <button
                     onClick={() => toggleVoucher(v)}
+                    disabled={sw.busy === v.id}
                     className={`chip-btn mt-0.5 shrink-0 ${v.is_active ? "hover:!text-[color:var(--bad)]" : ""}`}
                   >
                     {v.is_active ? t("Matikan", "Turn off") : t("Nyalakan", "Turn on")}
                   </button>
+                  <SaveError text={sw.errorOf(v.id)} row />
                 </li>
               );
             })}
@@ -627,7 +628,8 @@ export default function PromosPage() {
                   const dead = !v.is_active || spent || expired;
                   const copied = copiedCode === v.code;
                   return (
-                    <tr key={v.id} className={`hairline-t transition-colors hover:bg-[color:var(--row-hover)] ${dead ? "ink-faint" : ""}`}>
+                    <Fragment key={v.id}>
+                    <tr className={`hairline-t transition-colors hover:bg-[color:var(--row-hover)] ${dead ? "ink-faint" : ""}`}>
                       <td className="whitespace-nowrap py-3 pr-4">
                         <div className="flex items-center gap-2">
                           <span className={`text-[14px] font-semibold tracking-[0.04em] ${spent ? "line-through" : ""}`}>{v.code}</span>
@@ -643,7 +645,7 @@ export default function PromosPage() {
                             </button>
                           )}
                           {spent && <span className="pill-quiet">{t("habis", "used")}</span>}
-                          {!spent && expired && <span className="pill-warn">{t("kedaluwarsa", "expired")}</span>}
+                          {!spent && expired && <span className="pill-quiet">{t("kedaluwarsa", "expired")}</span>}
                           {!spent && !expired && !v.is_active && <span className="pill-quiet">{t("mati", "off")}</span>}
                         </div>
                       </td>
@@ -673,12 +675,21 @@ export default function PromosPage() {
                       <td className="py-3 pl-4 text-right">
                         <button
                           onClick={() => toggleVoucher(v)}
+                          disabled={sw.busy === v.id}
                           className={`chip-btn ${dead ? "opacity-80" : ""} ${v.is_active ? "hover:!text-[color:var(--bad)]" : ""}`}
                         >
                           {v.is_active ? t("Matikan", "Turn off") : t("Nyalakan", "Turn on")}
                         </button>
                       </td>
                     </tr>
+                    {sw.errorOf(v.id) && (
+                      <tr>
+                        <td colSpan={6} className="pb-3">
+                          <SaveError text={sw.errorOf(v.id)} row />
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
                   );
                 })}
               </tbody>

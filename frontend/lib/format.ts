@@ -39,6 +39,19 @@ export function formatCompactRupiah(amount: number, lang: Lang = getActiveLang()
   return `${sign}${fmt.format(abs)}`;
 }
 
+/** An alert as the server stored it, with its numbers written the way the owner
+ *  reads them. Older stock alerts carry the raw usage ("@ 2.571/hari"), which
+ *  reads as two thousand; rupiah such as "Rp 145.000" is left alone. */
+export function formatAlertText(message: string, isEn: boolean): string {
+  const text = message
+    .replace(/Rp\s+/g, "Rp\u00A0")
+    .replace(/\((\d+(?:\.\d+)?) ([^()@]*)@ (\d+\.\d+)(?=\/(hari|day))/g, (_, stock: string, unit: string, usage: string) => {
+      const n = Number(usage);
+      return `(${Number(stock)} ${unit}@ ${n < 1 ? Number(n.toPrecision(2)) : Number(n.toFixed(1))}`;
+    });
+  return isEn ? text : text.replace(/(\d+)\.(\d{1,2})(?!\d)/g, "$1,$2");
+}
+
 export function initials(name: string): string {
   return name
     .split(/\s+/)

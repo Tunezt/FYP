@@ -8,6 +8,7 @@ import { useLang, type Lang } from "@/lib/i18n";
 import { PREP_STATION_LABEL, prepStationLabel, runsOutBeforeDelivery, type InventoryItem, type PrepStation } from "@/lib/types";
 import { EmptyState, ErrorState, Glass, ItemIcon, ListSkeleton, MoneyInput, PaneHead, RowChevron, Sheet, Skeleton } from "@/components/ui";
 import { HelpTip } from "@/components/HelpTip";
+import { useSaveErrorText } from "@/components/SaveError";
 import { FormHint } from "@/components/FormHint";
 import { menuCategorySuggestionsFor } from "@/lib/pos";
 import { IconBox, IconPlus, IconSearch, IconUpload } from "@/components/icons";
@@ -76,7 +77,7 @@ function stockMeter(item: InventoryItem): { pct: number; color: string } | null 
   const threshold = Number(item.reorder_threshold);
   if (stock <= 0) return { pct: 4, color: "var(--bad)" };
   if (isAtRisk(item)) {
-    const urgent = item.days_remaining !== null && item.days_remaining <= 1.5;
+    const urgent = item.days_remaining !== null && item.days_remaining <= 1; // where the label turns red too
     const color = urgent ? "var(--bad)" : "var(--warn)";
     if (item.below_reorder_threshold && threshold > 0) {
       return { pct: Math.max(8, Math.min(100, Math.round((stock / threshold) * 100))), color };
@@ -93,6 +94,7 @@ export default function InventoryPage() {
   const { lang, isEn, t } = useLang();
   const items = useOwnerData<InventoryItem[]>("/api/items");
   const mutate = useOwnerMutation();
+  const errorText = useSaveErrorText();
   const [editing, setEditing] = useState<InventoryItem | null>(null);
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
@@ -185,7 +187,7 @@ export default function InventoryPage() {
       setEditing(null);
       items.reload();
     } catch (e) {
-      setError(e instanceof Error ? e.message : t("Gagal menyimpan — coba lagi ya.", "Could not save — please try again."));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -651,8 +653,8 @@ function ItemRows({
             >
               <ItemIcon name={item.name} />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium">{item.name}</p>
-                <p className="ink-faint truncate text-xs tabular-nums">
+                <p className="text-sm font-medium leading-snug [overflow-wrap:anywhere]">{item.name}</p>
+                <p className="ink-faint text-xs tabular-nums">
                   {Number(item.sell_price) > 0 ? (
                     <>
                       <span className="ink-soft font-medium">{formatRupiah(item.sell_price, lang)}</span>

@@ -3,7 +3,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useOwnerData } from "@/lib/hooks";
-import { formatCompactRupiah, formatQty } from "@/lib/format";
+import { formatAlertText, formatCompactRupiah, formatQty } from "@/lib/format";
 import { useLang, type Lang } from "@/lib/i18n";
 import { runsOutBeforeDelivery, type AlertRow, type InventoryItem, type Overview, type PnlMonth, type StaffMember, type TrendPoint } from "@/lib/types";
 import { AlertIcon, EmptyState, ErrorState, Glass, ItemIcon, RowChevron, Segmented, Skeleton } from "@/components/ui";
@@ -60,12 +60,6 @@ function alertDestination(type: string, isEn: boolean): { href: string; label: s
     return { href: "/money", label: isEn ? "View finances" : "Cek keuangan" };
   }
   return { href: "/alerts", label: isEn ? "Open alert" : "Lihat detail" };
-}
-
-function formatAlertText(message: string, isEn: boolean): string {
-  const nbsp = message.replace(/Rp\s+/g, "Rp\u00A0");
-  if (isEn) return nbsp;
-  return nbsp.replace(/(\d+)\.(\d{1,2})(?!\d)/g, "$1,$2");
 }
 
 function greeting(lang: Lang): string {

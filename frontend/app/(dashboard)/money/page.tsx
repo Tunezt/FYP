@@ -39,6 +39,8 @@ const CASH_KIND_LABEL_EN: Record<CashMovementRow["kind"], string> = {
 };
 
 const APPROVAL_LABEL: Record<string, string> = { discount: "diskon", void: "batal", refund: "refund" };
+// The same colours as the sales history: void red, refund amber, discount grey.
+const APPROVAL_PILL: Record<string, string> = { discount: "pill-quiet", void: "pill-bad", refund: "pill-warn" };
 const APPROVAL_LABEL_EN: Record<string, string> = { discount: "discount", void: "void", refund: "refund" };
 const ROLE_LABEL: Record<string, string> = { owner: "pemilik", manager: "manajer", staff: "staf" };
 const ROLE_LABEL_EN: Record<string, string> = { owner: "owner", manager: "manager", staff: "staff" };
@@ -438,7 +440,7 @@ export default function MoneyPage() {
                     )}
                   </dl>
                   {/* The till's own words and cash moves, as plain lines under the sum. */}
-                  <div className="mt-auto space-y-1 pt-3 text-[13px]">
+                  <div className="mt-auto space-y-1 pt-3 text-[13px] empty:hidden">
                     {shift.notes && <p className="ink-soft italic">“{shift.notes}”</p>}
                     {movements.map((m) => (
                       <div key={m.id} className="flex justify-between gap-3">
@@ -452,10 +454,8 @@ export default function MoneyPage() {
                         </span>
                       </div>
                     ))}
-                    {!hasFooter && (
-                      <p className="ink-faint text-xs">
-                        {open ? t("Shift masih berjalan", "Shift still open") : t("Tanpa catatan kasir", "No cashier note")}
-                      </p>
+                    {!hasFooter && !open && (
+                      <p className="ink-faint text-xs">{t("Tanpa catatan kasir", "No cashier note")}</p>
                     )}
                   </div>
                 </article>
@@ -519,7 +519,7 @@ export default function MoneyPage() {
               {visibleApprovals.map((a) => (
                 <li key={a.id} className="list-row" style={{ ["--row-inset" as string]: "5.75rem" }}>
                   <span
-                    className={`w-16 shrink-0 justify-center ${a.action === "discount" ? "pill-warn" : "pill-bad"}`}
+                    className={`w-16 shrink-0 justify-center ${APPROVAL_PILL[a.action] ?? "pill-quiet"}`}
                   >
                     {approvalLabel[a.action] ?? a.action}
                   </span>
@@ -528,11 +528,15 @@ export default function MoneyPage() {
                       {a.approver_name}
                       <span className="ink-faint font-normal"> ({roleLabel[a.approver_role] ?? a.approver_role})</span>
                     </p>
-                    <p className="ink-soft truncate text-xs">
+                    <p className="ink-soft text-xs sm:truncate">
                       {a.requested_by_name ? t(`diminta ${a.requested_by_name} · `, `requested by ${a.requested_by_name} · `) : ""}
                       {dayLabel(new Date(a.created_at), tz, dayStart, new Date(), lang)} {timeLabel(new Date(a.created_at), tz, lang)}
-                      {a.note ? ` · “${a.note}”` : ""}
+                      {a.note ? <span className="hidden sm:inline">{` · “${a.note}”`}</span> : ""}
                     </p>
+                    {/* On a phone the reason has a line of its own: it is what the owner came to read. */}
+                    {a.note && (
+                      <p className="ink-soft mt-0.5 text-xs [overflow-wrap:anywhere] sm:hidden">“{a.note}”</p>
+                    )}
                   </div>
                   <span className="shrink-0 text-right text-sm font-semibold tabular-nums">
                     {a.amount ? formatRupiah(a.amount, lang) : "—"}

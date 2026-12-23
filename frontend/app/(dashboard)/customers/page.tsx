@@ -13,6 +13,7 @@ import { EmptyState, ErrorState, Glass, Sheet, Skeleton } from "@/components/ui"
 import { HelpTip } from "@/components/HelpTip";
 import { PageTitle } from "@/components/motion";
 import { FormHint } from "@/components/FormHint";
+import { SaveError, useSaveErrorText } from "@/components/SaveError";
 import { IconChevronLeft, IconChevronRight, IconPlus, IconSearch, IconUsers } from "@/components/icons";
 
 function prettyBirthday(isoDate: string, lang: Lang): string {
@@ -59,22 +60,21 @@ export default function CustomersPage() {
   const history = useOwnerData<PointsMovementRow[]>(editingId ? `/api/customers/${editingId}/points?limit=20` : null);
   const [adjust, setAdjust] = useState({ delta: "", notes: "" });
   const [adjustBusy, setAdjustBusy] = useState(false);
+  const [adjustError, setAdjustError] = useState<string | null>(null);
+  const errorText = useSaveErrorText();
 
   async function saveAdjust() {
     if (!editingId || !Number(adjust.delta)) return;
     setAdjustBusy(true);
     setError(null);
+    setAdjustError(null);
     try {
       await mutate(`/api/customers/${editingId}/points/adjust`, { points_delta: Number(adjust.delta), notes: adjust.notes.trim() || null });
       setAdjust({ delta: "", notes: "" });
       history.reload();
       customers.reload();
     } catch (e: unknown) {
-      setError(
-        e instanceof Error && "detail" in e
-          ? String((e as { detail: string }).detail)
-          : t("Gagal menyimpan poin.", "Could not save points.")
-      );
+      setAdjustError(errorText(e));
     } finally {
       setAdjustBusy(false);
     }
@@ -84,6 +84,7 @@ export default function CustomersPage() {
     setEditing(c);
     setSubmitted(false);
     setError(null);
+    setAdjustError(null);
     setAdjust({ delta: "", notes: "" });
     setDraft(
       c === "new"
@@ -100,6 +101,7 @@ export default function CustomersPage() {
     }
     setBusy(true);
     setError(null);
+    setAdjustError(null);
     const body = {
       name: draft.name.trim(),
       phone: draft.phone.trim(),
@@ -114,19 +116,24 @@ export default function CustomersPage() {
       setEditing(null);
       customers.reload();
     } catch (e: unknown) {
-      setError(
-        e instanceof Error && "detail" in e
-          ? String((e as { detail: string }).detail)
-          : t("Gagal menyimpan — coba lagi.", "Could not save — please try again.")
-      );
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
   }
 
   async function toggleActive(c: CustomerRow) {
-    await mutate(`/api/customers/${c.id}`, { is_active: !c.is_active }, "PATCH");
-    customers.reload();
+    setBusy(true);
+    setError(null);
+    setAdjustError(null);
+    try {
+      await mutate(`/api/customers/${c.id}`, { is_active: !c.is_active }, "PATCH");
+      customers.reload();
+    } catch (e: unknown) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
   }
 
   const totalPages = customers.data ? Math.max(1, Math.ceil(customers.data.total / customers.data.page_size)) : 1;
@@ -383,6 +390,7 @@ export default function CustomersPage() {
                 {editing !== "new" && (
                   <button
                     onClick={() => toggleActive(editing)}
+                    disabled={busy}
                     className={`btn-quiet px-4 py-3 ${editing.is_active ? "hover:!text-[color:var(--bad)]" : ""}`}
                   >
                     {editing.is_active ? t("Nonaktifkan", "Deactivate") : t("Aktifkan lagi", "Reactivate")}
@@ -505,6 +513,7 @@ export default function CustomersPage() {
                     {t("Terapkan", "Apply")}
                   </button>
                 </div>
+                <SaveError text={adjustError} className="mt-3" />
                 <FormHint
                   className="!text-left"
                   missing={!Number(adjust.delta) ? t("Pilih cepat atau isi jumlah poin, mis. +10 atau -5", "Tap a preset or enter points, e.g. +10 or -5") : null}

@@ -19,8 +19,8 @@ import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { FormHint, missingText } from "@/components/FormHint";
 import { formatRupiah } from "@/lib/format";
 import { todayIso } from "@/lib/photo";
-import { translateApiError, useLang } from "@/lib/i18n";
-import { ApiError } from "@/lib/api";
+import { useLang } from "@/lib/i18n";
+import { useSaveErrorText } from "@/components/SaveError";
 import type { InventoryItem, OrderRow, StaffMember } from "@/lib/types";
 import { EmptyState, Plate, Sheet, Skeleton } from "@/components/ui";
 import { HelpTip } from "@/components/HelpTip";
@@ -48,6 +48,7 @@ function defaultWhen(): string {
 
 export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
   const { lang, isEn, t } = useLang();
+  const errorText = useSaveErrorText();
   const methods = isEn ? METHODS_EN : METHODS_ID;
   const items = useOwnerData<InventoryItem[]>("/api/items");
   const staff = useOwnerData<StaffMember[]>("/auth/staff");
@@ -121,11 +122,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
       reset();
       onRecorded?.();
     } catch (e) {
-      setError(
-        e instanceof ApiError
-          ? translateApiError(e.detail, lang)
-          : t("Gagal menyimpan — coba lagi.", "Failed to save — please try again.")
-      );
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }

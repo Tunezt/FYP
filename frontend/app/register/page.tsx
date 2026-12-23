@@ -163,7 +163,7 @@ export default function RegisterPage() {
                 {t("Penghapusan data", "Data deletion")}
               </Link>
             </nav>
-            <OperatorLine className="mt-2" />
+            <OperatorLine className="mt-2" en={isEn} />
           </div>
         </div>
       </main>

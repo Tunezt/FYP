@@ -138,7 +138,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const alerts = useOwnerData<AlertRow[]>(ready ? "/api/alerts?limit=100" : null);
   const reloadAlerts = alerts.reload;
   useEffect(() => reloadAlerts(), [pathname, reloadAlerts]);
-  const openAlerts = (alerts.data ?? []).filter((a) => !a.is_acknowledged).length;
+  const openRows = (alerts.data ?? []).filter((a) => !a.is_acknowledged);
+  const openAlerts = openRows.length;
+  const urgent = openRows.some((a) => a.severity === "high");
 
   if (!ready) return null;
 
@@ -204,7 +206,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       >
         <Icon />
         <span>{shown}</span>
-        {count !== 0 && <span className="rail-count">{count}</span>}
+        {count !== 0 && <span className="rail-count" data-urgent={urgent}>{count}</span>}
       </Link>
     );
   };
@@ -368,7 +370,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         >
           <IconMore className="h-[21px] w-[21px]" />
           {t("Lainnya", "More")}
-          {openAlerts > 0 && <span className="glow-dot absolute right-[calc(50%-1.1rem)] top-1.5" aria-hidden />}
+          {openAlerts > 0 && <span className="bell-dot absolute right-[calc(50%-1.1rem)] top-1.5" data-urgent={urgent} aria-hidden />}
         </button>
       </nav>
 

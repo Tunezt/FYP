@@ -20,6 +20,7 @@ import { useLang, type Lang } from "@/lib/i18n";
 import type { PinLockoutRow } from "@/lib/types";
 import { HelpTip } from "@/components/HelpTip";
 import { Plate, Skeleton } from "@/components/ui";
+import { SaveError, usePressSave } from "@/components/SaveError";
 
 const SCOPE_LABEL_ID: Record<string, string> = {
   owner_login: "PIN pemilik",
@@ -57,19 +58,19 @@ export function PinLockouts({ tz }: { tz?: string }) {
   const scopeLabel = isEn ? SCOPE_LABEL_EN : SCOPE_LABEL_ID;
   const lockouts = useOwnerData<PinLockoutRow[]>("/api/pin-lockouts");
   const mutate = useOwnerMutation();
-  const [clearing, setClearing] = useState<string | null>(null);
+  const { busy: clearing, press, errorOf } = usePressSave();
   const rows = lockouts.data ?? [];
   const now = useNow(rows.some((r) => r.locked_now));
 
-  async function clear(id: string) {
-    setClearing(id);
-    try {
-      await mutate(`/api/pin-lockouts/${id}`, undefined, "DELETE");
-      lockouts.reload();
-    } finally {
-      setClearing(null);
-    }
-  }
+  const clear = (id: string) =>
+    press(
+      id,
+      async () => {
+        await mutate(`/api/pin-lockouts/${id}`, undefined, "DELETE");
+        lockouts.reload();
+      },
+      t("Gagal membuka blokir. Coba lagi.", "Could not unblock. Try again.")
+    );
 
   if (!lockouts.loading && rows.length === 0) return null;
 
@@ -90,7 +91,7 @@ export function PinLockouts({ tz }: { tz?: string }) {
         <Plate className="px-5 py-4">
           <ul className="space-y-3">
             {rows.map((row) => (
-              <li key={row.id} className="flex items-center gap-3">
+              <li key={row.id} className="flex flex-wrap items-center gap-3">
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-semibold">
                     {row.who}
@@ -111,6 +112,7 @@ export function PinLockouts({ tz }: { tz?: string }) {
                 >
                   {clearing === row.id ? "…" : t("Buka blokir", "Unblock")}
                 </button>
+                <SaveError text={errorOf(row.id)} row />
               </li>
             ))}
           </ul>

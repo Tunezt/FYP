@@ -113,6 +113,10 @@ export default function SalesPage() {
                 </div>
               </dl>
             </>
+          ) : trend.error ? (
+            <div className="flex flex-1 items-center justify-center">
+              <ErrorState onRetry={trend.reload} />
+            </div>
           ) : (
             <div className="mt-4 flex flex-1 flex-col gap-4">
               <Skeleton className="h-11 w-52 max-w-full" />

@@ -389,8 +389,27 @@
   color: transparent;
 }
 
+/* The bell's dot: amber while something is waiting, red once one is important. */
+.bell-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.bell-dot,
+:root .owner[data-folded="true"] .rail-count {
+  background: #b77621;
+}
+
+:root[data-theme="dark"] .bell-dot,
 :root[data-theme="dark"] .owner[data-folded="true"] .rail-count {
-  background: var(--down);
+  background: var(--warn);
+}
+
+:root .bell-dot[data-urgent="true"],
+:root .owner[data-folded="true"] .rail-count[data-urgent="true"] {
+  background: var(--bad);
 }
 
 .owner[data-folded="true"] .rail-account {
