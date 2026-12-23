@@ -160,7 +160,7 @@ export function ActiveOrders({
       </div>
 
       {isWide ? (
-        <aside className="till-side max-lg:hidden">
+        <aside className="till-side max-lg:!hidden">
           {current ? (
             <OrderDetail key={current.id} order={current} busy={busyId === current.id} actions={actions} onClose={() => setSelected(null)} printSlot={printSlot} />
           ) : (
@@ -186,7 +186,7 @@ export function ActiveOrders({
           )}
         </aside>
       ) : current ? (
-        <div className="till-scrim lg:hidden" onClick={() => setSelected(null)}>
+        <div className="till-scrim lg:!hidden" onClick={() => setSelected(null)}>
           <div role="dialog" aria-modal="true" aria-label={t("Rincian pesanan", "Order details")} className="till-drawer" onClick={(e) => e.stopPropagation()}>
             <OrderDetail key={current.id} order={current} busy={busyId === current.id} actions={actions} onClose={() => setSelected(null)} printSlot={printSlot} />
           </div>

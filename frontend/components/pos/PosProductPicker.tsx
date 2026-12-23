@@ -196,7 +196,7 @@ export function PosProductPicker({
             );
           })}
 
-          <div className={required || product.modifier_groups.length ? "mt-6" : ""}>
+          <div className={required || product.modifier_groups.length ? "mt-5" : ""}>
             <label htmlFor={noteId} className="mb-2 flex items-baseline justify-between">
               <span className="text-[17px] font-semibold">{t("Catatan bar/dapur", "Bar/kitchen note")}</span>
               <span className="ink-soft text-[15px] font-medium">{t("Opsional", "Optional")}</span>

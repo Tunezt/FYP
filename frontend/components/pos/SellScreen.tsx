@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, POS_TOKEN_KEY } from "@/lib/api";
 import { Select } from "@/components/Select";
 import { missingText } from "@/components/FormHint";
-import { Figure, headingText, Hint, IconMinus, MoneyField, Sheet, SheetBody, StepHeader, Stepper, Tick, TillBrand } from "@/components/pos/parts";
+import { BigFigure, Figure, headingText, Hint, IconMinus, MoneyField, Sheet, SheetBody, StepHeader, Stepper, Tick, TillBrand } from "@/components/pos/parts";
 import { PosPhoto } from "@/components/pos/PosPhoto";
 import { PosProductPicker } from "@/components/pos/PosProductPicker";
 import { IconArrowDown, IconArrowUp, IconCheck, IconChevronDown, IconClose, IconLock, IconPlus, IconPrinter, IconSearch, IconWallet } from "@/components/icons";
@@ -1199,7 +1199,7 @@ export function SellScreen({
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.key !== "Escape") return;
-      if (picker || receiptAsk || printSheet || browserJob || previewJob) return;
+      if (picker || receiptAsk || browserJob || previewJob) return;
       if (conflict) {
         setConflict(null);
       } else if (voiding && !busy) {
@@ -1216,6 +1216,8 @@ export function SellScreen({
         setShiftSheet(null);
       } else if (paying && !busy) {
         setPaying(false);
+      } else if (printSheet) {
+        setPrintSheet(false);
       } else if (drawer) {
         setDrawer(false);
       }
@@ -1371,7 +1373,7 @@ export function SellScreen({
 
   return (
     <div className="till">
-      <header className="till-headbar max-lg:py-2">
+      <header className="till-headbar max-lg:!py-2">
         <TillBrand name={businessName} />
         <nav aria-label={t("Ruang kerja kasir", "POS workspace")} className="min-w-0 max-lg:order-last max-lg:mt-1 max-lg:w-full min-[1200px]:pl-2">
           <div className="till-tabs" role="tablist">
@@ -1392,7 +1394,7 @@ export function SellScreen({
             ))}
           </div>
         </nav>
-        <div className="ml-auto flex shrink-0 items-center">
+        <div className="ml-auto flex shrink-0 items-center max-sm:-mr-2">
           {shift === undefined ? null : shift === null ? (
             <button type="button" onClick={() => openShiftSheet("open")} className="till-tool mr-1 !bg-[color:var(--warn-bg)] !px-4 !text-[color:var(--warn)]">
               {t("Buka shift", "Open shift")}
@@ -1417,7 +1419,7 @@ export function SellScreen({
                 {t(`${printQueue.attention} perlu dicek`, `${printQueue.attention} ${printQueue.attention === 1 ? "issue" : "issues"}`)}
               </span>
             ) : printQueue.waiting > 0 ? (
-              <span className="tabular-nums">{t(`${printQueue.waiting} antre`, `${printQueue.waiting} queued`)}</span>
+              <span className="tabular-nums max-sm:hidden">{t(`${printQueue.waiting} antre`, `${printQueue.waiting} queued`)}</span>
             ) : (
               <span className="hidden min-[1200px]:inline">{t("Cetak", "Print")}</span>
             )}
@@ -1426,7 +1428,7 @@ export function SellScreen({
             <IconWallet className="h-5 w-5 shrink-0" /> <span className="hidden min-[1200px]:inline">{t("Kas", "Cash")}</span>
           </button>
           <ThemeToggle scope="pos" className="h-12 w-12" />
-          <span className="mx-1 h-8 w-px bg-[color:var(--border)]" aria-hidden />
+          <span className="mx-1 h-8 w-px bg-[color:var(--border)] max-sm:hidden" aria-hidden />
           {/* Who is on the till, and the way to hand it over: one control. */}
           <button
             type="button"
@@ -1435,7 +1437,7 @@ export function SellScreen({
             title={t("Kunci kasir", "Lock POS")}
             aria-label={t(`Kasir ${staffName} — kunci kasir`, `Cashier ${staffName} — lock POS`)}
           >
-            <span className="till-avatar">{initials(staffName)}</span>
+            <span className="till-avatar max-sm:!hidden">{initials(staffName)}</span>
             <span className="hidden max-w-[5rem] truncate min-[1100px]:inline min-[1200px]:max-w-[7rem]">{staffName}</span>
             <IconLock className="h-5 w-5 shrink-0" />
           </button>
@@ -1539,7 +1541,7 @@ export function SellScreen({
                   {isEn ? `${visible.length} ${visible.length === 1 ? "item" : "items"} found` : `${visible.length} menu ditemukan`}
                 </p>
               )}
-              <div className="till-menu pb-6">
+              <div className="till-menu pb-6 max-lg:pb-32">
                 {(search.trim()
                   ? visible
                   : groups.filter((g) => activeCategory === null || g.name === activeCategory).flatMap((g) => g.items)
@@ -1550,7 +1552,7 @@ export function SellScreen({
           </div>
 
           {/* Wide till: the order is always in view */}
-          <aside className="till-side max-lg:hidden">{panel()}</aside>
+          <aside className="till-side max-lg:!hidden">{panel()}</aside>
 
           {/* Narrow till: a summary that opens the order */}
           <div className="fixed inset-x-0 bottom-0 z-20 border-t border-[color:var(--border)] bg-[color:var(--surface)] px-5 pb-4 pt-3 lg:hidden">
@@ -1586,7 +1588,7 @@ export function SellScreen({
             </div>
           </div>
           {drawer && (
-            <div className="till-scrim lg:hidden" onClick={() => setDrawer(false)}>
+            <div className="till-scrim lg:!hidden" onClick={() => setDrawer(false)}>
               <div className="till-drawer" onClick={(e) => e.stopPropagation()}>
                 {panel(() => setDrawer(false))}
               </div>
@@ -1884,7 +1886,6 @@ export function SellScreen({
           ...panelSent.map((l) => ({ key: `s${l.uid}`, qty: l.qty, title: l.title, each: l.lineTotal / (l.qty || 1), detail: l.modifiers.join(", "), notes: l.notes, discount: 0, total: l.lineTotal })),
           ...panelLines.map((l) => ({ key: l.uid, qty: l.qty, title: l.title, each: l.unitPrice, detail: l.modifiers.join(", "), notes: l.notes, discount: l.discount, total: l.unitPrice * l.qty - l.discount })),
         ];
-        const figure = "till-figure block text-[clamp(3.25rem,7.5vw,6rem)]";
         const label = "mb-2 block text-[15px] font-semibold";
         return (
           <div role="dialog" aria-modal="true" aria-label={t("Pembayaran", "Payment")} className="till till-full till-fade z-[55]">
@@ -1973,7 +1974,7 @@ export function SellScreen({
                 )}
 
                 {/* The one number that matters now, readable from an arm's length. */}
-                <div className="flex min-h-[13rem] flex-1 flex-col justify-center py-5" role="status">
+                <div className="flex min-h-[13rem] flex-1 shrink-0 flex-col justify-center py-5" role="status">
                   {payMode === "split" ? (
                     <>
                       <div className="grid grid-cols-2 gap-6">
@@ -1985,7 +1986,7 @@ export function SellScreen({
                         ).map(([text, amount]) => (
                           <div key={text}>
                             <p className="ink-soft text-[22px] font-bold">{text}</p>
-                            <p className="till-figure mt-2 text-[clamp(2.125rem,3.9vw,3.125rem)]">{formatRupiah(amount)}</p>
+                            <BigFigure className="mt-2" max={3.75} text={formatRupiah(amount)} />
                           </div>
                         ))}
                       </div>
@@ -2002,7 +2003,7 @@ export function SellScreen({
                   ) : payMode === "qris" || payMode === "app" ? (
                     <>
                       <p className="ink-soft text-[22px] font-bold">{payMode === "qris" ? t("Minta pelanggan memindai QRIS sebesar", "Ask customer to scan QRIS for") : t("Sudah dibayar di aplikasi ojol", "Already paid in delivery app")}</p>
-                      <p className={`${figure} mt-3`}>{formatRupiah(payMode === "qris" ? qrisAmount : appAmount)}</p>
+                      <BigFigure className="mt-3" max={7.5} text={formatRupiah(payMode === "qris" ? qrisAmount : appAmount)} />
                       <p className="ink-soft mt-5 max-w-[42rem] text-[18px] font-medium leading-snug">
                         {payMode === "qris"
                           ? t("Pastikan notifikasi dana masuk sudah muncul sebelum menekan Terima.", "Confirm the incoming payment notification before tapping Charge.")
@@ -2015,7 +2016,7 @@ export function SellScreen({
                   ) : tenderedShort ? (
                     <>
                       <p className={`text-[22px] font-bold ${showCashError ? "text-[color:var(--bad)]" : "ink-soft"}`}>{t("Kurang", "Short by")}</p>
-                      <p className={`${figure} mt-3 ${showCashError ? "text-[color:var(--bad)]" : "ink-soft"}`}>{formatRupiah(cashAmount - tenderedValue)}</p>
+                      <BigFigure className={`mt-3 ${showCashError ? "text-[color:var(--bad)]" : "ink-soft"}`} max={7.5} text={formatRupiah(cashAmount - tenderedValue)} />
                       <p className="ink-soft mt-5 text-[18px] font-medium tabular-nums">
                         {formatRupiah(tenderedValue)} {t("diterima", "received")} − {formatRupiah(cashAmount)} {t("tagihan", "bill")}
                       </p>
@@ -2023,7 +2024,7 @@ export function SellScreen({
                   ) : (
                     <>
                       <p className="ink-soft text-[22px] font-bold">{t("Kembalian", "Change")}</p>
-                      <p className={`${figure} mt-3 ${changeDue > 0 ? "" : "ink-soft"}`}>{formatRupiah(changeDue)}</p>
+                      <BigFigure className={`mt-3 ${changeDue > 0 ? "" : "ink-soft"}`} max={7.5} text={formatRupiah(changeDue)} />
                       <p className="ink-soft mt-5 text-[18px] font-medium tabular-nums">
                         {changeDue > 0
                           ? `${formatRupiah(tenderedValue)} ${t("diterima", "received")} − ${formatRupiah(cashAmount)} ${t("tagihan", "bill")}`
@@ -2102,7 +2103,7 @@ export function SellScreen({
                   </div>
                 )}
 
-                <div className="grid grid-cols-3 gap-2.5">
+                <div className="grid gap-2.5 sm:grid-cols-3">
                   <div className="min-w-0">
                     <span className={`${label} truncate`}>{t("Pelanggan terdaftar (opsional)", "Registered customer (optional)")}</span>
                     {customer ? (
@@ -2201,7 +2202,7 @@ export function SellScreen({
               <aside className="till-side" aria-label={t("Total tagihan", "Amount due")}>
                 <div className="till-pad flex-none pt-5">
                   <h2 className="text-[26px] font-bold leading-tight tracking-[-0.025em]">{t("Tagihan", "Bill")}</h2>
-                  <p className="ink-soft mt-1 truncate text-[15px] font-medium tabular-nums">
+                  <p className="ink-soft mt-1 text-[15px] font-medium leading-snug tabular-nums">
                     {ctx.kind === "open" ? `${panelTitle} · ` : ""}
                     {totalItemCount} {isEn ? (totalItemCount === 1 ? "item" : "items") : "item"} · {orderType ? `${serviceLabel(orderType, lang)} · ` : ""}
                     {t("belum dibayar", "unpaid")}

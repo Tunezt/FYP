@@ -449,6 +449,12 @@
   letter-spacing: 0;
 }
 
+/* An empty amount reads as part of the figure: "Rp 0", one size. */
+:root[data-surface="pos"] .till-money > .till-field-lg::placeholder {
+  font-size: inherit;
+  font-weight: 700;
+}
+
 :root[data-surface="pos"] .till-money > .till-field {
   padding-left: 2.6rem;
 }

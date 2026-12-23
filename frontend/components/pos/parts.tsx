@@ -187,3 +187,15 @@ export function StepHeader({ businessName, title, staffName }: { businessName?: 
 export function TillBrand({ name }: { name: string }) {
   return <BrandMark name={name} showWordmark={name === "Poernama"} size="sm" className="!w-auto max-w-[8.5rem] flex-none min-[1200px]:!w-[9.375rem] min-[1200px]:max-w-[9.375rem]" />;
 }
+
+/** The one amount a screen is about, as large as its column allows: a long
+ *  figure shrinks to stay on one line instead of wrapping or being cut. */
+export function BigFigure({ text, max, className = "" }: { text: string; max: number; className?: string }) {
+  return (
+    <div style={{ containerType: "inline-size" }}>
+      <p className={`till-figure ${className}`} style={{ fontSize: `min(${max}rem, ${(100 / (text.length * 0.53)).toFixed(2)}cqw)` }}>
+        {text}
+      </p>
+    </div>
+  );
+}

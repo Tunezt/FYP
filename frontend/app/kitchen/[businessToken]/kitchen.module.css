@@ -1202,8 +1202,9 @@
   }
 }
 
+/* Start is ink, ready is teal: the two steps stay apart from across the kitchen. */
 .ctaPrimary {
-  background: var(--accent-fill);
+  background: var(--ink);
   color: var(--on-accent);
   cursor: pointer;
   transition:
@@ -1213,7 +1214,7 @@
 }
 
 .ctaPrimary:hover:not(:disabled) {
-  background: var(--accent-fill-hover);
+  background: color-mix(in srgb, var(--ink) 86%, var(--surface));
 }
 
 .ctaPrimary:active:not(:disabled) {

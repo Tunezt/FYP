@@ -299,7 +299,7 @@ export function TransactionsView({
           <p className="ink-soft mt-0.5 text-[15px] font-medium leading-snug tabular-nums">
             {[time(open.sold_at), open.staff_name, open.customer_name ? `${t("untuk", "for")} ${open.customer_name}` : null, `Ref ${open.number}`].filter(Boolean).join(" · ")}
           </p>
-          <div className="mt-2.5 flex flex-wrap gap-1.5">
+          <div className={`mt-2.5 flex-wrap gap-1.5 ${compactMode && !showReceiptInMode ? "hidden" : "flex"}`}>
             {open.status === "completed" ? (
               <span className="till-pill" data-tone="good">{t("Lunas", "Paid")}</span>
             ) : (
@@ -428,9 +428,9 @@ export function TransactionsView({
             {!mode && <p className="ink-soft mt-2.5 text-[14px] font-medium">{t("Perlu PIN pemilik atau manajer.", "Needs an owner or manager PIN.")}</p>}
 
             {mode && (
-              <div className="mt-4 space-y-4">
+              <div className="mt-3.5 space-y-3">
                 {mode === "refund" && (
-                  <label className="flex min-h-[3rem] cursor-pointer items-center justify-between gap-3">
+                  <label className="flex min-h-[2.75rem] cursor-pointer items-center justify-between gap-3">
                     <span>
                       <span className="block text-[16px] font-semibold">{t("Barang kembali ke stok", "Return items to stock")}</span>
                       <span className="ink-soft block text-[14px] font-medium leading-snug">
@@ -612,8 +612,8 @@ export function TransactionsView({
                     className="till-card flex min-h-[5.5rem] items-center gap-4 py-3 pl-4 pr-5"
                   >
                     {/* The list from the server has no dish names, so no photo here. */}
-                    <span className={`till-shot till-shot-sm flex items-center justify-center !h-14 !w-14 ${isReversed ? "ink-soft" : ""}`} aria-hidden>
-                      <IconReceipt className="m-auto !h-6 !w-6" />
+                    <span className={`till-shot !flex !h-14 !w-14 items-center justify-center ${isReversed ? "ink-soft" : ""}`} aria-hidden>
+                      <IconReceipt className="h-6 w-6" />
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="flex items-baseline gap-2.5">
@@ -642,10 +642,10 @@ export function TransactionsView({
       </div>
 
       {isWide ? (
-        <aside className="till-side max-lg:hidden">{detailContent}</aside>
+        <aside className="till-side max-lg:!hidden">{detailContent}</aside>
       ) : open || done ? (
         <div
-          className="till-scrim lg:hidden"
+          className="till-scrim lg:!hidden"
           onClick={() => {
             setOpen(null);
             setDone(null);

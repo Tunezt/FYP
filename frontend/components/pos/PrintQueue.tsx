@@ -48,9 +48,9 @@ export function printerLabel(printer: "front" | "kitchen", lang: Lang = getActiv
 }
 
 export const PRINT_STATUS: Record<PrintStatus, { text: string; cls: string }> = {
-  pending: { text: "Menunggu printer", cls: "pill-quiet" },
+  pending: { text: "Menunggu printer", cls: "pill-warn" },
   held: { text: "Tertahan", cls: "pill-warn" },
-  sending: { text: "Sedang dikirim", cls: "pill-quiet" },
+  sending: { text: "Sedang dikirim", cls: "pill-warn" },
   uncertain: { text: "Belum pasti tercetak", cls: "pill-warn" },
   delivered: { text: "Terkirim ke printer", cls: "pill-quiet" },
   printed: { text: "Tercetak", cls: "pill-good" },
@@ -58,9 +58,9 @@ export const PRINT_STATUS: Record<PrintStatus, { text: string; cls: string }> = 
   cancelled: { text: "Ditarik", cls: "pill-quiet" },
 };
 export const PRINT_STATUS_EN: Record<PrintStatus, { text: string; cls: string }> = {
-  pending: { text: "Waiting for printer", cls: "pill-quiet" },
+  pending: { text: "Waiting for printer", cls: "pill-warn" },
   held: { text: "Held", cls: "pill-warn" },
-  sending: { text: "Sending", cls: "pill-quiet" },
+  sending: { text: "Sending", cls: "pill-warn" },
   uncertain: { text: "Print uncertain", cls: "pill-warn" },
   delivered: { text: "Sent to printer", cls: "pill-quiet" },
   printed: { text: "Printed", cls: "pill-good" },
@@ -322,7 +322,7 @@ export function PrintQueueSheet({
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <p className="text-[18px] font-bold leading-snug tracking-[-0.01em]">
-                        {j.table_label ? `${localizeOrderLabel(j.table_label, lang)} · ` : ""}
+                        {j.table_label ? `${/^\d+$/.test(j.table_label.trim()) ? `${t("Meja", "Table")} ${j.table_label.trim()}` : localizeOrderLabel(j.table_label, lang)} · ` : ""}
                         {localizeOrderLabel(j.order_label, lang)}
                       </p>
                       <p className="ink-soft text-[14.5px] font-medium">

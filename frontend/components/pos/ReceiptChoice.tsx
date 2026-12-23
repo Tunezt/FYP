@@ -6,7 +6,7 @@ import { api, ApiError } from "@/lib/api";
 import { formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import { IconChat, IconCheck, IconPrinter } from "@/components/icons";
-import { Hint, IconQr, StepHeader } from "@/components/pos/parts";
+import { BigFigure, Hint, IconQr, StepHeader } from "@/components/pos/parts";
 import { changeBreakdown } from "@/components/pos/posMoney";
 
 type Choice = "paper" | "qr" | "whatsapp" | "none";
@@ -114,7 +114,7 @@ export function ReceiptChoiceSheet({
               {change > 0 ? (
                 <>
                   <p className="text-[28px] font-bold tracking-[-0.02em]">{t("Kembalian", "Change")}</p>
-                  <p className="till-figure mt-4 text-[clamp(3.5rem,8.6vw,6.875rem)] text-[color:var(--ink)]">{formatRupiah(change)}</p>
+                  <BigFigure className="mt-4 text-[color:var(--ink)]" max={8.75} text={formatRupiah(change)} />
                   <p className="mt-6 text-[20px] font-semibold">{t("Serahkan ke pelanggan, lalu tanyakan struknya.", "Hand it over, then ask about the receipt.")}</p>
                   {parts.length > 0 && (
                     <p className="mt-1.5 text-[20px] font-semibold tabular-nums text-[color:var(--ink)]" aria-label={t("Pecahan kembalian", "Suggested change breakdown")}>
@@ -128,7 +128,7 @@ export function ReceiptChoiceSheet({
                   <p className="mt-4 text-[20px] font-semibold tabular-nums">{t(`Tagihan ${formatRupiah(amount)} sudah pas.`, `The ${formatRupiah(amount)} bill is settled.`)}</p>
                 </>
               ) : (
-                <p className="till-figure text-[clamp(3.5rem,8.6vw,6.875rem)] text-[color:var(--ink)]">{formatRupiah(amount)}</p>
+                <BigFigure className="text-[color:var(--ink)]" max={8.75} text={formatRupiah(amount)} />
               )}
             </div>
           </div>

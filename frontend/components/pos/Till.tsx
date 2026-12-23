@@ -163,18 +163,18 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
       businessName={screen.businessName}
       onLock={() => {
         localStorage.removeItem(POS_TOKEN_KEY);
-        setPosToken(null);
+        // The token goes together with the till's screen. Dropped first, the till
+        // would ask for everything once more without one, all refused.
+        const leave = (next: Screen) => {
+          setPosToken(null);
+          setScreen(next);
+        };
         api<PosBusiness>(`/pos/business/${pairingToken}`)
           .then((business) => {
             syncLang(business.language_preference);
-            setScreen({ kind: "pick-staff", business });
+            leave({ kind: "pick-staff", business });
           })
-          .catch((e: unknown) =>
-            setScreen({
-              kind: "error",
-              message: e instanceof ApiError ? e.detail : t("Koneksi terputus.", "Connection lost."),
-            })
-          );
+          .catch((e: unknown) => leave({ kind: "error", message: e instanceof ApiError ? e.detail : t("Koneksi terputus.", "Connection lost.") }));
       }}
     />
   );
