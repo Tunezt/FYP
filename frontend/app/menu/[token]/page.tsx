@@ -517,7 +517,7 @@ export default function MenuPage() {
     const f = facts(item);
     const words = item.name.split(/\s+/);
     const short = words.length <= 2 && words.every((w) => w.length <= 8);
-    // Long names take a second or third line; the food makes room for them.
+    // Long names take a second line; the food makes room for them.
     let rows = 1;
     let used = 0;
     for (const w of words) {
@@ -526,11 +526,11 @@ export default function MenuPage() {
         used = w.length;
       } else used += (used ? 1 : 0) + w.length;
     }
-    const textFoot = 10 + rows * 20.5 + 22 + (f.choose || f.summary ? 18 : 0) + 5;
+    const textFoot = 10 + Math.min(rows, 2) * 20.5 + 22 + (f.choose || f.summary ? 18 : 0) + 5;
     const small: DishStage = { ...DISH_STAGES.card, tall: Math.min(58.5, ((200 - textFoot) / 214) * 100) };
     return (
       <li key={item.id} className={wide ? "col-span-2" : ""}>
-        <div className="gm-card" data-wide={wide} data-short={short} data-out={!item.available}>
+        <div className="gm-card" data-wide={wide} data-short={short} data-long={item.name.length > 24} data-out={!item.available}>
           <button
             type="button"
             className="gm-card-hit"
@@ -864,9 +864,10 @@ export default function MenuPage() {
               `View order, ${count} ${count === 1 ? "item" : "items"}, ${formatRupiah(estimate)}`
             )}
             className="gm-bar gm-press"
+            data-long={`${count} item · ${formatRupiah(estimate)}`.length > 22}
           >
             <span className="min-w-0 text-left">
-              <span className="flex items-baseline gap-[5px]">
+              <span className="flex items-baseline gap-[5px] whitespace-nowrap">
                 <span key={count} className="gm-tick">
                   {count}
                 </span>

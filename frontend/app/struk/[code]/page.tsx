@@ -505,7 +505,7 @@ export default function ReceiptPage() {
                   )}
                 </span>
               </button>
-              <p className="struk-no-print inline-flex items-center gap-1 text-[13px]">
+              <p className="struk-no-print inline-flex items-center gap-1 text-[13px] max-[379px]:mb-3">
                 <IconLeaf className="h-3.5 w-3.5" />
                 {t("Struk digital · bebas kertas", "Digital receipt · paperless")}
               </p>

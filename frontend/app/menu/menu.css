@@ -341,6 +341,17 @@
   overflow-wrap: break-word;
 }
 
+/* A very long name stops here; the dish page has all of it. */
+.gm-card-text > b {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  /* Room for the tails of g and p, taken back below. */
+  margin-bottom: -3px;
+  padding-bottom: 3px;
+}
+
 .gm-card-text > i {
   display: block;
   margin-top: 4px;
@@ -364,13 +375,43 @@
   top: 21px;
   right: auto;
   left: 20px;
+  display: flex;
   width: 47.5%;
+  /* Down to the button. */
+  max-height: 124px;
+  flex-direction: column;
+}
+
+/* The gap between name and price: the one thing that gives when it is full. */
+.gm-card[data-wide="true"] .gm-card-text::before {
+  content: "";
+  order: 1;
+  flex: 0 1 12px;
+}
+
+.gm-card[data-wide="true"] .gm-card-text > * {
+  flex-shrink: 0;
+}
+
+.gm-card[data-wide="true"] .gm-card-text > :not(b) {
+  order: 2;
+}
+
+/* Food may start at 47.5% of the card; what was picked ends 10px before it. */
+.gm-card[data-wide="true"] .gm-card-text > small {
+  max-width: calc(100% - 30px);
 }
 
 .gm-card[data-wide="true"] .gm-card-text > b {
   font-size: 26px;
   font-weight: 720;
   line-height: 27px;
+  -webkit-line-clamp: 3;
+}
+
+/* A long name fills its lines, and still ends clear of the food. */
+.gm-card[data-wide="true"][data-long="true"] .gm-card-text > b {
+  padding-right: 12px;
 }
 
 .gm-card[data-wide="true"][data-short="true"] .gm-card-text > b {
@@ -380,7 +421,7 @@
 }
 
 .gm-card[data-wide="true"] .gm-card-text > i {
-  margin-top: 12px;
+  margin-top: 0;
   font-size: 17px;
   line-height: 20px;
 }
@@ -532,6 +573,13 @@
 @keyframes gm-dock-in {
   from {
     transform: translateY(96px);
+  }
+}
+
+/* A hundred dishes and millions still fit on one line. */
+@media (max-width: 379px) {
+  .gm-bar[data-long="true"] {
+    font-size: 14.5px;
   }
 }
 

@@ -534,18 +534,8 @@ export function OrderStatusView({
                       )}
                     </div>
                   )}
-                  {/* One status for the whole order is said once, not on every dish. */}
-                  {!multiRound && dineIn && ticket.status === "open" && !grp.hasMixed && (
-                    <p
-                      className={`pt-3.5 text-right text-[14px] font-[620] leading-[18px] ${
-                        grp.allSent ? "text-[color:var(--good)]" : "text-[color:var(--warn)]"
-                      }`}
-                    >
-                      {grp.allSent && <IconCheck className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />}
-                      {grp.allSent ? sentWord : waiting}
-                    </p>
-                  )}
-                  <ul className="space-y-4 py-4">
+                  {/* One status for the whole order: the headline and the steps say it. */}
+                  <ul className={`space-y-4 pb-4 ${multiRound ? "pt-4" : "pt-5"}`}>
                     {grp.lines.map((l, i) => (
                       <li key={i} className="flex gap-3">
                         <DishPhoto name={l.name} size={56} dim={cancelled} className="h-14 w-14 rounded-[15px]" />
