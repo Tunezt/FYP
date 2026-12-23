@@ -251,7 +251,7 @@ export function MenuItemSheet({
                   : t(`maks. ${max}`, `up to ${max}`)
                 : min > 1
                   ? t(`min. ${min}`, `at least ${min}`)
-                  : null
+                  : t("boleh lebih dari satu", "pick any")
               : null;
           const singleCol = g.modifiers.some((m) => m.name.length > 22);
 

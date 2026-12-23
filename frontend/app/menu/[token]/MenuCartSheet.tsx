@@ -76,11 +76,16 @@ export function MenuCartSheet({
   const tableInvalid = triedSubmit && needsTable;
   const quoting = !empty && !quote && !quoteError;
 
+  // While a changed bag is being priced again, the last rows stay, dimmed like
+  // the total, so nothing under the guest's thumb jumps.
+  const lastQuote = useRef(quote);
+  if (quote) lastQuote.current = quote;
+  const priced = quote ?? (quoteError ? null : lastQuote.current);
   const hasExtras =
-    quote !== null &&
-    (Number(quote.service_charge) > 0 ||
-      Number(quote.tax_total) > 0 ||
-      Number(quote.rounding) !== 0);
+    priced !== null &&
+    (Number(priced.service_charge) > 0 ||
+      Number(priced.tax_total) > 0 ||
+      Number(priced.rounding) !== 0);
 
   function handlePrimaryClick() {
     if (empty || busy || !quote) return;
@@ -110,6 +115,22 @@ export function MenuCartSheet({
     </button>
   ) : (
     <>
+      {/* Pinned with the total: the tax is read before the order is sent. */}
+      {priced && hasExtras && (
+        <dl
+          className="space-y-px pt-1 text-[15px] font-medium leading-[19px] transition-opacity duration-200"
+          style={{ opacity: quote ? 1 : 0.55 }}
+        >
+          {row("Subtotal", formatRupiah(priced.subtotal))}
+          {Number(priced.service_charge) > 0 && row("Service", formatRupiah(priced.service_charge))}
+          {Number(priced.tax_total) > 0 &&
+            row(
+              taxLineLabel(priced.tax_label, priced.tax_rate, priced.tax_inclusive, lang),
+              formatRupiah(priced.tax_total)
+            )}
+          {Number(priced.rounding) !== 0 && row(t("Pembulatan", "Rounding"), formatRupiah(priced.rounding))}
+        </dl>
+      )}
       <div className="flex items-baseline justify-between gap-3">
         <span className="text-[17px] font-[650]">Total</span>
         <span
@@ -121,7 +142,7 @@ export function MenuCartSheet({
         </span>
       </div>
 
-      <p className="mt-1.5 text-[13.5px] font-medium leading-[18.5px] text-[#555860]">
+      <p className="mt-1 text-[13.5px] font-medium leading-[18px] text-[#555860]">
         {adding || orderType === "dine_in"
           ? t(
               "Belum dibayar. Kasir mengonfirmasi pesananmu lalu mengirimnya ke dapur/bar, dan notanya diantar ke meja. Bayar di kasir sebelum pulang.",
@@ -152,7 +173,7 @@ export function MenuCartSheet({
         disabled={busy || quoting || !quote}
         aria-disabled={needsTable || undefined}
         data-wait={needsTable}
-        className="gm-cta gm-press mt-3"
+        className="gm-cta gm-press mt-2.5"
       >
         {busy ? (
           <>
@@ -226,7 +247,7 @@ export function MenuCartSheet({
                       type="button"
                       onClick={() => onEditLine(l)}
                       aria-label={`${editLabel}: ${displayName(l.item, l.variant)}, ${formatRupiah(unit * l.qty)}`}
-                      className="grid min-h-[107px] w-full grid-cols-[72px_1fr] items-start gap-x-[14px] py-2.5 text-left"
+                      className="grid min-h-[95px] w-full grid-cols-[72px_1fr] items-start gap-x-[14px] py-2 text-left"
                     >
                       <DishPhoto name={l.item.name} size={78} className="h-[78px] w-[72px] rounded-[14px]" />
                       <span className="block min-w-0 pt-px">
@@ -252,7 +273,7 @@ export function MenuCartSheet({
                         </span>
                       </span>
                     </button>
-                    <div className="absolute bottom-2.5 right-0">
+                    <div className="absolute bottom-2 right-0">
                       <div className="gm-step">
                         <button
                           type="button"
@@ -299,7 +320,7 @@ export function MenuCartSheet({
             )}
 
             {/* Sits at the foot of the page while the order is short. */}
-            <div className="mt-auto border-t border-[#d9dbe0] px-5 pt-3">
+            <div className="mt-auto border-t border-[#d9dbe0] px-5 pt-2.5">
               {adding ? (
                 <p className="rounded-2xl bg-[#f5f6f8] px-4 py-3 text-[14.5px] font-medium text-[#555860]">
                   {isEn
@@ -328,7 +349,7 @@ export function MenuCartSheet({
                     ))}
                   </div>
 
-                  <div className="mt-2.5 grid grid-cols-2 gap-2.5">
+                  <div className="mt-2 grid grid-cols-2 gap-2.5">
                     {orderType === "dine_in" && (
                       // Owner decision 2 Dec: required fields turn red only after a blocked submit tap.
                       <button
@@ -360,28 +381,18 @@ export function MenuCartSheet({
                 </>
               )}
 
-              <input
-                value={note}
-                onChange={(e) => onNote(e.target.value.slice(0, 200))}
-                enterKeyHint="done"
-                className="gm-field mt-2.5"
-                placeholder={t("Pesan untuk dapur (opsional)", "Note for kitchen (optional)")}
-                aria-label={t("Pesan untuk dapur", "Note for kitchen")}
-              />
+              <label className="gm-field-tall mt-2">
+                <span>{t("Pesan untuk dapur (opsional)", "Note for kitchen (optional)")}</span>
+                <input
+                  value={note}
+                  onChange={(e) => onNote(e.target.value.slice(0, 200))}
+                  enterKeyHint="done"
+                  placeholder={t("mis. jangan pedas, alergi kacang", "e.g. not spicy, nut allergy")}
+                  aria-label={t("Pesan untuk dapur", "Note for kitchen")}
+                />
+              </label>
 
-              {quote && hasExtras && (
-                <dl className="mt-3.5 space-y-[3px] text-[15px] font-medium leading-[19px]">
-                  {row("Subtotal", formatRupiah(quote.subtotal))}
-                  {Number(quote.service_charge) > 0 && row("Service", formatRupiah(quote.service_charge))}
-                  {Number(quote.tax_total) > 0 &&
-                    row(
-                      taxLineLabel(quote.tax_label, quote.tax_rate, quote.tax_inclusive, lang),
-                      formatRupiah(quote.tax_total)
-                    )}
-                  {Number(quote.rounding) !== 0 && row(t("Pembulatan", "Rounding"), formatRupiah(quote.rounding))}
-                </dl>
-              )}
-              <div className="h-4" />
+              <div className="h-3.5" />
             </div>
           </>
         )}

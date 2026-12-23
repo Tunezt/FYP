@@ -627,6 +627,7 @@
   flex: 1;
   flex-direction: column;
   overflow-y: auto;
+  scroll-padding-bottom: 18px;
   overscroll-behavior: contain;
 }
 
@@ -644,7 +645,7 @@
   right: 0;
   bottom: 100%;
   left: 0;
-  height: 20px;
+  height: 14px;
   background: linear-gradient(rgb(255 255 255 / 0), #fff);
   pointer-events: none;
 }
@@ -830,6 +831,47 @@
 .gm-root .gm-note:focus {
   outline: none;
   box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+/* The question stays on top, so its example can sit where the answer goes. */
+.gm-field-tall {
+  display: block;
+  border-radius: 13px;
+  background: #fff;
+  padding: 6px 15px 7px;
+  box-shadow: inset 0 0 0 1px #96989e;
+  transition: box-shadow 160ms ease-out;
+}
+
+.gm-field-tall > span {
+  display: block;
+  color: #555860;
+  font-size: 13px;
+  font-weight: 560;
+  line-height: 16px;
+}
+
+.gm-field-tall > input {
+  display: block;
+  width: 100%;
+  background: none;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 21px;
+}
+
+.gm-field-tall > input::placeholder {
+  color: #6b6e76;
+  font-weight: 500;
+  opacity: 1;
+}
+
+.gm-field-tall:focus-within {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.gm-root .gm-field-tall > input:focus {
+  outline: none;
 }
 
 .gm-field[data-empty="true"] {
