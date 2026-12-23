@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { IconAlert, IconCheck, IconClock, IconClose } from "@/components/icons";
-import { Hint, orderTitle, Sheet, SheetBody } from "@/components/pos/parts";
+import { Arriving, Hint, orderTitle, Sheet, SheetBody } from "@/components/pos/parts";
 import { PosPhoto } from "@/components/pos/PosPhoto";
 import { formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
@@ -186,11 +186,11 @@ export function ActiveOrders({
           )}
         </aside>
       ) : current ? (
-        <div className="till-scrim lg:!hidden" onClick={() => setSelected(null)}>
+        <Arriving className="till-scrim lg:!hidden" onClick={() => setSelected(null)}>
           <div role="dialog" aria-modal="true" aria-label={t("Rincian pesanan", "Order details")} className="till-drawer" onClick={(e) => e.stopPropagation()}>
             <OrderDetail key={current.id} order={current} busy={busyId === current.id} actions={actions} onClose={() => setSelected(null)} printSlot={printSlot} />
           </div>
-        </div>
+        </Arriving>
       ) : null}
     </main>
   );

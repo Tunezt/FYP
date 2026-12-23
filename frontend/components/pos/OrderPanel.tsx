@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { IconClose, IconLock } from "@/components/icons";
 import { formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import { serviceHint, serviceLabel, taxLineLabel } from "@/lib/pos";
 import { Figure, Hint, Stepper } from "@/components/pos/parts";
+import type { QuoteState } from "@/components/pos/useQuote";
 
 export type PanelLine = {
   uid: string;
@@ -103,12 +104,22 @@ function useLineInView(contextKey: string, lines: PanelLine[]) {
   }, [sigKey]);
   useEffect(() => () => window.clearTimeout(wait.current), []);
 
+  // A long order that was scrolled and then paid leaves its soft top edge
+  // behind, because a scroll timeline keeps its last state once there is
+  // nothing to scroll. A list that fits is marked, and drops its fades.
+  const fits = () => {
+    const box = boxRef.current;
+    box?.toggleAttribute("data-fits", box.scrollHeight <= box.clientHeight);
+  };
+  useLayoutEffect(fits);
+
   // The total under the list grows a moment later (tax, a message), which
   // would push the new line out again.
   useEffect(() => {
     const box = boxRef.current;
     if (!box) return;
     const watch = new ResizeObserver(() => {
+      fits();
       if (hold.current && Date.now() < hold.current.until) show(hold.current.uid);
     });
     watch.observe(box);
@@ -137,7 +148,7 @@ export function OrderPanel({
   lines,
   sentLines,
   quote,
-  quoting,
+  pricing,
   orderType,
   orderTypes,
   onOrderType,
@@ -164,8 +175,9 @@ export function OrderPanel({
   context: PanelContext;
   lines: PanelLine[];
   sentLines: SentPanelLine[];
+  /** The server's price, or null while there is none for this order. */
   quote: PanelQuote;
-  quoting: boolean;
+  pricing: QuoteState;
   orderType: string;
   orderTypes: string[];
   onOrderType: ((t: string) => void) | null;
@@ -200,9 +212,11 @@ export function OrderPanel({
 
   const unsentCount = lines.reduce((n, l) => n + l.qty, 0);
   const sentCount = sentLines.reduce((n, l) => n + l.qty, 0);
-  const gross = lines.reduce((s, l) => s + l.unitPrice * l.qty - l.discount, 0) + sentLines.reduce((s, l) => s + l.lineTotal, 0);
-  const total = quote ? Number(quote.total) : gross;
   const empty = lines.length === 0 && sentLines.length === 0;
+  // No total of our own: menu prices added up would leave out the tax. The very
+  // first item keeps the empty look for the blink its price takes.
+  const total = quote && !empty ? formatRupiah(quote.total) : null;
+  const totalText = total ?? (empty || pricing === "brief" ? formatRupiah(0) : t("Menghitung…", "Calculating…"));
   const bill = orderType === "dine_in";
   const sendFirst = onSend !== null && lines.length > 0;
   const sendMissing = sendFirst && !tableLabel.trim() ? t("Isi nomor meja dulu", "Enter table number first") : null;
@@ -229,7 +243,7 @@ export function OrderPanel({
   const showOjolError = attempted && ojol && !externalRef.trim();
 
   function handlePayClick() {
-    if (busy) return;
+    if (busy || !total) return;
     if (payMissing) {
       if (!empty) setAttempted(true);
       if (ojol && !externalRef.trim()) ojolRef.current?.focus();
@@ -541,9 +555,9 @@ export function OrderPanel({
         <div className="flex items-baseline justify-between gap-3">
           <span className="text-[17px] font-bold">{bill && !empty ? t("Total tagihan", "Total bill") : "Total"}</span>
           <span
-            className={`leading-[1.2] tabular-nums tracking-[-0.03em] transition-opacity ${empty ? "ink-soft text-[24px] font-semibold" : "text-[30px] font-bold min-[1200px]:text-[32px]"} ${quoting ? "opacity-60" : ""}`}
+            className={`leading-[1.2] tabular-nums tracking-[-0.03em] transition-opacity ${total ? "text-[30px] font-bold min-[1200px]:text-[32px]" : "ink-soft text-[24px] font-semibold"} ${total && pricing === "brief" ? "opacity-60" : ""}`}
           >
-            {formatRupiah(total)}
+            {totalText}
           </span>
         </div>
         {error && (
@@ -554,7 +568,7 @@ export function OrderPanel({
         <div className="mt-2.5 flex items-start gap-2.5">
           {sendFirst ? (
             <>
-              <button type="button" onClick={handlePayClick} disabled={busy} className="till-btn till-btn-lg shrink-0 !px-3 !text-[15px] min-[1200px]:!px-3.5 min-[1200px]:!text-[16px]">
+              <button type="button" onClick={handlePayClick} disabled={busy || !total} className="till-btn till-btn-lg shrink-0 !px-3 !text-[15px] min-[1200px]:!px-3.5 min-[1200px]:!text-[16px]">
                 {t("Bayar sekarang", "Pay now")}
               </button>
               <div className="min-w-0 flex-1">
@@ -588,13 +602,13 @@ export function OrderPanel({
                 <button
                   type="button"
                   onClick={handlePayClick}
-                  disabled={busy || empty}
-                  aria-disabled={(!empty && !!payMissing) || undefined}
+                  disabled={busy || !total}
+                  aria-disabled={!!payMissing || undefined}
                   data-tone="primary"
                   className="till-btn till-btn-lg w-full !px-3"
                 >
                   {t("Bayar", "Pay")}
-                  {empty ? "" : ` ${formatRupiah(total)}`}
+                  {total ? ` ${total}` : ""}
                 </button>
                 {payMissing && <Hint missing={payMissing} blocked={attempted && !empty} />}
               </div>

@@ -70,14 +70,36 @@ export function CancelBanners({
     if (added) listRef.current?.scrollTo({ top: 0 });
   }, [allKey]);
 
+  // Which edge has more behind it. Measured rather than left to a scroll
+  // timeline: that one keeps its last fade when the list shrinks to fit.
+  const [more, setMore] = useState({ above: false, below: false });
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const look = () => {
+      const above = list.scrollTop > 1;
+      const below = list.scrollHeight - list.clientHeight - list.scrollTop > 1;
+      setMore((m) => (m.above === above && m.below === below ? m : { above, below }));
+    };
+    look();
+    const watch = new ResizeObserver(look);
+    watch.observe(list);
+    for (const row of list.children) watch.observe(row);
+    list.addEventListener("scroll", look, { passive: true });
+    return () => {
+      watch.disconnect();
+      list.removeEventListener("scroll", look);
+    };
+  }, [shownKey, open]);
+
   const nameOf = (tk: KitchenTicket) => {
     const table = tableOf(tk);
     return table ? `${tableName(table, lang)} (${tk.order_no})` : tk.order_no;
   };
 
   return (
-    <section aria-label={t("Pesanan dibatalkan", "Cancelled orders")} className={styles.cancelArea}>
-      <div ref={listRef} className={styles.cancelList}>
+    <section aria-label={t("Pesanan dibatalkan", "Cancelled orders")} className={styles.cancelArea} data-open={(open && folded.length > 0) || undefined}>
+      <div ref={listRef} className={styles.cancelList} data-above={more.above || undefined} data-below={more.below || undefined}>
         {shown.map((tk, i) => (
           <Banner
             key={tk.order_id}
@@ -95,7 +117,13 @@ export function CancelBanners({
       {folded.length > 0 && (
         <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className={styles.cancelFold}>
           <span className="min-w-0 flex-1 text-left">
-            <span className="font-medium">{t("Batal juga:", "Also cancelled:")}</span> <strong className="font-bold tabular-nums">{folded.map(nameOf).join(", ")}</strong>
+            {open ? (
+              <strong className="font-bold tabular-nums">{t(`${sorted.length} pembatalan`, `${sorted.length} cancellations`)}</strong>
+            ) : (
+              <>
+                <span className="font-medium">{t("Batal juga:", "Also cancelled:")}</span> <strong className="font-bold tabular-nums">{folded.map(nameOf).join(", ")}</strong>
+              </>
+            )}
           </span>
           <span className="flex shrink-0 items-center gap-1.5">
             {open ? t("Lipat", "Fold") : t("Buka", "Open")}

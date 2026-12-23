@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, type HTMLAttributes, type ReactNode, type SyntheticEvent } from "react";
 import { IconCheck, IconClose, IconPlus } from "@/components/icons";
 import { BrandMark, MoneyInput } from "@/components/ui";
 import { FormHint } from "@/components/FormHint";
@@ -66,6 +66,46 @@ export function Hint({ missing, blocked = false, children }: { missing: string |
   );
 }
 
+const SETTLE_MS = 500;
+
+/** Anything that comes up over the till. It takes no taps for its first half
+ *  second: a quick second tap was meant for the button that was there before,
+ *  not for the one that appeared under the finger. Only fingers and the mouse
+ *  wait; the keyboard (a click without a press) works right away.
+ *  A new `step` counts as a new screen. */
+export function Arriving({ step, ...props }: HTMLAttributes<HTMLDivElement> & { step?: string }) {
+  const since = useRef(Infinity);
+  const early = useRef(false);
+  useLayoutEffect(() => {
+    since.current = Infinity;
+    // Counted from when it is on screen, not from when it was asked for.
+    const frame = requestAnimationFrame(() => {
+      since.current = performance.now();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [step]);
+  // The time of the tap itself: on a busy tablet it is handled later.
+  const tooSoon = (e: SyntheticEvent) => !(e.timeStamp - since.current >= SETTLE_MS);
+  const stop = (e: SyntheticEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  return (
+    <div
+      {...props}
+      onPointerDownCapture={(e) => {
+        early.current = tooSoon(e);
+      }}
+      onMouseDownCapture={(e) => {
+        if (early.current || tooSoon(e)) stop(e); // no field may take the focus either
+      }}
+      onClickCapture={(e) => {
+        if (e.detail > 0 && (early.current || tooSoon(e))) stop(e);
+      }}
+    />
+  );
+}
+
 /** A task that opens over the till: slides in from the right, title on top,
  *  the answer pinned at the bottom under the thumb. */
 export function Sheet({
@@ -90,7 +130,7 @@ export function Sheet({
   const { t } = useLang();
   const id = useId();
   return (
-    <div className="till-scrim" style={{ zIndex: z }} onClick={onClose}>
+    <Arriving className="till-scrim" style={{ zIndex: z }} onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-labelledby={id} className={`till-drawer ${className}`} onClick={(e) => e.stopPropagation()}>
         <header className="flex flex-none items-start gap-4 px-6 pb-4 pt-6 sm:px-8 sm:pt-7 print:hidden">
           {media}
@@ -107,7 +147,7 @@ export function Sheet({
         {children}
         {footer && <footer className="flex-none px-6 pb-5 pt-3 sm:px-8 print:hidden">{footer}</footer>}
       </div>
-    </div>
+    </Arriving>
   );
 }
 

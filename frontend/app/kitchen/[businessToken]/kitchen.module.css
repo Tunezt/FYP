@@ -1312,6 +1312,12 @@
   margin-bottom: 0.75rem;
 }
 
+/* Unfolded: room for three and a half, so it reads as opened, and the first
+   new order still shows its table and first dish underneath. */
+.cancelArea[data-open] {
+  max-height: 45dvh;
+}
+
 .cancelList {
   display: flex;
   min-height: 0;
@@ -1321,6 +1327,36 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   border-radius: 1rem;
+}
+
+/* The list dissolves where there is more of it, like the till's own lists, and
+   stands whole once it is scrolled to the end. */
+@property --cancel-fade-top {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --cancel-fade-bottom {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+.cancelList {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--cancel-fade-top), #000 calc(100% - var(--cancel-fade-bottom)), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--cancel-fade-top), #000 calc(100% - var(--cancel-fade-bottom)), transparent);
+  transition:
+    --cancel-fade-top 120ms ease-out,
+    --cancel-fade-bottom 120ms ease-out;
+}
+
+.cancelList[data-above] {
+  --cancel-fade-top: 24px;
+}
+
+.cancelList[data-below] {
+  --cancel-fade-bottom: 24px;
 }
 
 /* The older ones in one row. It wraps when it must; no number is ever cut. */

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, POS_TOKEN_KEY } from "@/lib/api";
 import { Select } from "@/components/Select";
 import { missingText } from "@/components/FormHint";
-import { BigFigure, Figure, Hint, IconMinus, MoneyField, orderTitle, Sheet, SheetBody, StepHeader, Stepper, Tick, TillBrand } from "@/components/pos/parts";
+import { Arriving, BigFigure, Figure, Hint, IconMinus, MoneyField, orderTitle, Sheet, SheetBody, StepHeader, Stepper, Tick, TillBrand } from "@/components/pos/parts";
 import { PosPhoto } from "@/components/pos/PosPhoto";
 import { PosProductPicker } from "@/components/pos/PosProductPicker";
 import { IconAlert, IconArrowDown, IconArrowUp, IconCheck, IconChevronDown, IconClose, IconLock, IconPlus, IconPrinter, IconSearch, IconWallet } from "@/components/icons";
@@ -42,6 +42,7 @@ import { TransactionsView } from "@/components/pos/Receipts";
 import { ReceiptChoiceSheet } from "@/components/pos/ReceiptChoice";
 import { changeBreakdown, IDR_NOTES, quickCashOptions } from "@/components/pos/posMoney";
 import { itemNoteKind, quickNotesFor, toggleQuickNote } from "@/components/pos/posNotes";
+import { useQuote } from "@/components/pos/useQuote";
 import {
   BrowserPrintSheet,
   printerLabel,
@@ -310,46 +311,33 @@ export function SellScreen({
   }
 
   // ── Server pricing (M7-T4b): the panel never adds tax itself ──────────────
-  const [quote, setQuote] = useState<Quote | null>(null);
-  const [quoting, setQuoting] = useState(false);
   const [billDiscount, setBillDiscount] = useState("");
   const [voucherCode, setVoucherCode] = useState("");
   const [managerPin, setManagerPin] = useState("");
   const managerPinRef = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (cart.length === 0 && sentLines.length === 0) {
-      setQuote(null);
-      return;
-    }
-    setQuoting(true);
-    const handle = setTimeout(() => {
-      api<Quote>("/pos/quote", {
-        token,
-        body: {
-          lines: [
-            ...sentBody(sentLines),
-            ...cart.map((l) => ({ ...cartBody([l])[0], line_discount: l.discount })),
-          ],
+  const pricing = useQuote<Quote>(
+    cart.length === 0 && sentLines.length === 0
+      ? null
+      : {
+          lines: [...sentBody(sentLines), ...cart.map((l) => ({ ...cartBody([l])[0], line_discount: l.discount }))],
           bill_discount: Number(billDiscount || 0),
           voucher_code: voucherCode.trim() || null,
           order_type: orderType || undefined,
         },
-      })
-        .then((q) => {
-          setQuote(q);
-          setPanelError(null);
-        })
-        .catch((e: unknown) => {
-          setQuote(null);
-          setPanelError(e instanceof ApiError ? e.detail : t("Total belum bisa dihitung — periksa koneksi.", "Could not calculate total — check connection."));
-        })
-        .finally(() => setQuoting(false));
-    }, 150);
-    return () => clearTimeout(handle);
-  }, [cart, sentLines, billDiscount, voucherCode, token, orderType, t]);
-  const cartTotal = quote
-    ? Number(quote.total)
-    : cart.reduce((s, l) => s + linePrice(l) * l.qty - l.discount, 0) + sentLines.reduce((s, l) => s + Number(l.line_total ?? 0), 0);
+    ctx.kind === "open" ? ctx.id : "new",
+    token,
+    () => setPanelError(null)
+  );
+  const quote = pricing.shown;
+  const quoting = pricing.state === "brief";
+  // Without the server's total there is no total: menu prices added up leave out
+  // the tax, and somebody would be told the wrong amount.
+  const totalKnown = quote !== null;
+  const cartTotal = Number(quote?.total ?? 0);
+  const waiting = t("Menghitung…", "Calculating…");
+  const quoteError =
+    pricing.failed &&
+    (pricing.failed.detail ?? t("Total belum bisa dihitung — periksa koneksi. Dicoba lagi otomatis.", "Could not calculate total — check connection. Trying again automatically."));
 
   // ── Active orders: polled, never pushed (café wifi) ──────────────────────
   const [active, setActive] = useState<ActiveOrder[] | null>(null);
@@ -741,7 +729,7 @@ export function SellScreen({
   }
 
   const anyDiscount = Number(billDiscount || 0) > 0 || cart.some((l) => l.discount > 0);
-  const needsPin = anyDiscount && (quote?.discount_requires_pin ?? true);
+  const needsPin = anyDiscount && (pricing.last?.discount_requires_pin ?? true);
   const pointValue = Number(loyalty?.point_value ?? 0);
   const pointsUsable =
     usePoints && loyalty?.is_active && customer && pointValue > 0
@@ -752,9 +740,9 @@ export function SellScreen({
   const cashAmount = payMode === "cash" ? moneyDue : payMode === "qris" || payMode === "app" ? 0 : Number(cashPart || 0);
   const qrisAmount = payMode === "app" ? 0 : moneyDue - cashAmount;
   const appAmount = payMode === "app" ? moneyDue : 0;
-  const splitValid = payMode !== "split" || (cashAmount > 0 && cashAmount < moneyDue) || moneyDue === 0;
+  const splitValid = payMode !== "split" || !totalKnown || (cashAmount > 0 && cashAmount < moneyDue) || moneyDue === 0;
   const tenderedValue = payMode === "cash" ? Number(tendered || 0) : 0;
-  const tenderedShort = payMode === "cash" && tendered !== "" && tenderedValue < cashAmount;
+  const tenderedShort = payMode === "cash" && totalKnown && tendered !== "" && tenderedValue < cashAmount;
   const pinInvalid = needsPin && managerPin.length < 4;
   const deliveryPhoneInvalid = orderType === "delivery" && !deliveryPhone.trim() && !customer?.phone;
   const deliveryAddressInvalid = orderType === "delivery" && !deliveryAddress.trim();
@@ -790,7 +778,9 @@ export function SellScreen({
       ? t("Kode voucher tidak berlaku — hapus atau ganti kodenya", "Voucher code is invalid — clear or change it")
       : null);
 
-  function openPay() {
+  /** `type` is the order being paid; one just opened from the list is not on
+   *  the panel yet when this runs. */
+  function openPay(type = orderType) {
     if ((cart.length === 0 && sentLines.length === 0) || !orderType) return;
     const missing = cart.filter((l) => !itemById.has(l.item.id));
     if (missing.length) {
@@ -802,14 +792,20 @@ export function SellScreen({
     setBlockedPay(null);
     setManagerPin("");
     // An ojol order is normally paid inside the app; anything else never is.
-    if (orderType === "pickup") setPayMode("app");
+    if (type === "pickup") setPayMode("app");
     else if (payMode === "app") setPayMode("cash");
     setDrawer(false);
     setPaying(true);
+    pricing.recheck();
   }
 
   async function confirmPay() {
     if ((cart.length === 0 && sentLines.length === 0) || busy) return;
+    if (!pricing.fresh) {
+      // The order or a discount changed a moment ago: never charge the old figure.
+      pricing.recheck();
+      return;
+    }
     if (payMissing) {
       setBlockedPay({
         pin: pinInvalid,
@@ -939,6 +935,8 @@ export function SellScreen({
             )
       );
       if (e instanceof ApiError && e.status === 409) void loadActive();
+      // Refused: the price may have moved on the server, so look again.
+      if (e instanceof ApiError) pricing.recheck();
       if (e instanceof ApiError && /^(Shift belum dibuka|Shift is not open)/i.test(e.detail)) {
         setPaying(false);
         loadShift();
@@ -953,7 +951,7 @@ export function SellScreen({
   // ── Active-order actions ─────────────────────────────────────────────────
   const actions: ActiveActions = {
     pay: async (o) => {
-      if (await switchTo(o)) openPay();
+      if (await switchTo(o)) openPay(o.order_type);
     },
     resume: (o) => void switchTo(o),
     cancel: async (o, reason) => {
@@ -1327,7 +1325,7 @@ export function SellScreen({
       lines={panelLines}
       sentLines={panelSent}
       quote={quote}
-      quoting={quoting}
+      pricing={pricing.state}
       orderType={orderType}
       orderTypes={ctx.kind === "new" ? NEW_TYPES : HELD_TYPES}
       onOrderType={sentLines.length ? null : setOrderType}
@@ -1364,10 +1362,10 @@ export function SellScreen({
       onClear={closePanelWork}
       onHold={() => void holdCurrent()}
       onSend={tableBill ? () => void sendCurrent() : null}
-      onPay={openPay}
+      onPay={() => openPay()}
       onClose={onClose}
       notice={strip}
-      error={panelError}
+      error={panelError ?? quoteError}
       busy={busy}
     />
   );
@@ -1613,8 +1611,13 @@ export function SellScreen({
                       : t("kosong", "empty")}
                   {tableBill && cart.length > 0 && !tableLabel.trim() && <span className="text-[color:var(--warn)]">{t(" · isi nomor meja", " · enter table no.")}</span>}
                   {count > 0 && !orderType && <span className="text-[color:var(--warn)]">{t(" · pilih jenis pesanan", " · choose order type")}</span>}
+                  {quoteError && <span className="text-[color:var(--bad)]">{t(" · total belum bisa dihitung", " · could not calculate total")}</span>}
                 </span>
-                <span className="block text-[28px] font-bold leading-tight tabular-nums tracking-[-0.03em]">{formatRupiah(cartTotal)}</span>
+                {totalKnown || pricing.state === "ok" || pricing.state === "brief" ? (
+                  <span className="block text-[28px] font-bold leading-tight tabular-nums tracking-[-0.03em]">{formatRupiah(cartTotal)}</span>
+                ) : (
+                  <span className="ink-soft block text-[22px] font-semibold leading-[35px]">{waiting}</span>
+                )}
               </button>
               <button type="button" onClick={() => setDrawer(true)} className="till-btn till-btn-lg">
                 {t("Pesanan", "Order")}
@@ -1624,18 +1627,18 @@ export function SellScreen({
                   {t("Kirim", "Send")}
                 </button>
               ) : (
-                <button type="button" onClick={openPay} disabled={(cart.length === 0 && sentLines.length === 0) || busy || !orderType} className="till-btn till-btn-lg" data-tone="primary">
+                <button type="button" onClick={() => openPay()} disabled={!totalKnown || busy || !orderType} className="till-btn till-btn-lg" data-tone="primary">
                   {t("Bayar", "Pay")}
                 </button>
               )}
             </div>
           </div>
           {drawer && (
-            <div className="till-scrim lg:!hidden" onClick={() => setDrawer(false)}>
+            <Arriving className="till-scrim lg:!hidden" onClick={() => setDrawer(false)}>
               <div className="till-drawer" onClick={(e) => e.stopPropagation()}>
                 {panel(() => setDrawer(false))}
               </div>
-            </div>
+            </Arriving>
           )}
         </main>
       )}
@@ -1844,7 +1847,7 @@ export function SellScreen({
                   />
                 </dl>
               )}
-              {(quote?.discount_requires_pin ?? true) && (
+              {(pricing.last?.discount_requires_pin ?? true) && (
                 <p className="ink-soft mt-4 text-[15px] font-medium">{t("Saat bayar perlu PIN pemilik atau manajer.", "Payment will need an owner or manager PIN.")}</p>
               )}
             </SheetBody>
@@ -1916,7 +1919,7 @@ export function SellScreen({
 
       {paying && (() => {
         const totalItemCount = count + sentLines.reduce((n, l) => n + Number(l.quantity), 0);
-        const changeDue = payMode === "cash" && tenderedValue > cashAmount ? tenderedValue - cashAmount : 0;
+        const changeDue = payMode === "cash" && totalKnown && tenderedValue > cashAmount ? tenderedValue - cashAmount : 0;
         const changeParts = changeDue > 0 ? changeBreakdown(changeDue, lang) : [];
         const cashOptions = payMode === "cash" && cashAmount > 0 ? quickCashOptions(cashAmount) : [];
         const totalSavings =
@@ -1928,7 +1931,7 @@ export function SellScreen({
         ];
         const label = "mb-2 block text-[15px] font-semibold";
         return (
-          <div role="dialog" aria-modal="true" aria-label={t("Pembayaran", "Payment")} className="till till-full till-fade z-[55]">
+          <Arriving role="dialog" aria-modal="true" aria-label={t("Pembayaran", "Payment")} className="till till-full till-fade z-[55]">
             <StepHeader businessName={businessName} title={t("Bayar", "Pay")} staffName={staffName} />
             <div className="till-body max-lg:!block max-lg:overflow-y-auto">
               <div className="till-scroll till-pad flex flex-col pb-6 pt-5 max-lg:!overflow-visible">
@@ -1949,7 +1952,7 @@ export function SellScreen({
                   ))}
                 </div>
 
-                {payMode === "cash" && cashAmount > 0 && (
+                {payMode === "cash" && (cashAmount > 0 || !totalKnown) && (
                   <>
                     <div className="mt-5 flex items-baseline gap-3">
                       <label className="mb-2 text-[15px] font-semibold" htmlFor="tendered">
@@ -1963,7 +1966,7 @@ export function SellScreen({
                           id="tendered"
                           value={tendered}
                           onValue={setTendered}
-                          placeholder={formatRupiah(cashAmount).replace(/^-?Rp\s*/, "")}
+                          placeholder={totalKnown ? formatRupiah(cashAmount).replace(/^-?Rp\s*/, "") : "0"}
                           className="!min-h-[3.875rem] !text-[22px] !font-bold tracking-[-0.02em]"
                           invalid={showCashError}
                         />
@@ -1973,6 +1976,8 @@ export function SellScreen({
                           </button>
                         )}
                       </div>
+                      {/* Keeps the row while there is no total to suggest notes for. */}
+                      {!totalKnown && <span className="till-opt invisible" aria-hidden />}
                       {cashOptions.map((v) => {
                         const on = tendered === "" ? v === cashAmount : tenderedValue === v;
                         return (
@@ -2021,16 +2026,18 @@ export function SellScreen({
                         {(
                           [
                             [t("Tunai", "Cash"), cashAmount],
-                            ["QRIS", Math.max(0, qrisAmount)],
-                          ] as [string, number][]
+                            ["QRIS", totalKnown ? Math.max(0, qrisAmount) : null],
+                          ] as [string, number | null][]
                         ).map(([text, amount]) => (
                           <div key={text}>
                             <p className="ink-soft text-[17px] font-semibold">{text}</p>
-                            <BigFigure className="mt-2" max={2.75} text={formatRupiah(amount)} />
+                            <BigFigure className={`mt-2 ${amount === null ? "ink-soft" : ""}`} max={2.75} text={amount === null ? waiting : formatRupiah(amount)} />
                           </div>
                         ))}
                       </div>
-                      {!splitValid && cashPart !== "" ? (
+                      {!totalKnown ? (
+                        <p className="mt-4 text-[16px]">&nbsp;</p>
+                      ) : !splitValid && cashPart !== "" ? (
                         <p className={`mt-4 text-[16px] font-medium ${showSplitError ? "text-[color:var(--bad)]" : "ink-soft"}`}>
                           {t("Bagian tunai harus di antara 0 dan total.", "Cash portion must be between 0 and the total.")}
                         </p>
@@ -2043,7 +2050,7 @@ export function SellScreen({
                   ) : payMode === "qris" || payMode === "app" ? (
                     <>
                       <p className="ink-soft text-[18px] font-semibold">{payMode === "qris" ? t("Minta pelanggan memindai QRIS sebesar", "Ask customer to scan QRIS for") : t("Sudah dibayar di aplikasi ojol", "Already paid in delivery app")}</p>
-                      <BigFigure className="mt-3" max={4.5} text={formatRupiah(payMode === "qris" ? qrisAmount : appAmount)} />
+                      <BigFigure className={`mt-3 ${totalKnown ? "" : "ink-soft"}`} max={4.5} text={totalKnown ? formatRupiah(payMode === "qris" ? qrisAmount : appAmount) : waiting} />
                       <p className="ink-soft mt-4 max-w-[36rem] text-[16px] font-medium leading-snug">
                         {payMode === "qris"
                           ? t("Pastikan notifikasi dana masuk sudah muncul sebelum menekan Terima.", "Confirm the incoming payment notification before tapping Charge.")
@@ -2053,6 +2060,8 @@ export function SellScreen({
                             )}
                       </p>
                     </>
+                  ) : !totalKnown ? (
+                    <p className="ink-soft text-[24px] font-bold leading-snug tracking-[-0.02em] min-[1200px]:text-[28px]">{waiting}</p>
                   ) : tenderedShort ? (
                     <>
                       <p className={`text-[18px] font-semibold ${showCashError ? "text-[color:var(--bad)]" : "ink-soft"}`}>{t("Kurang", "Short by")}</p>
@@ -2323,21 +2332,25 @@ export function SellScreen({
                         </span>
                       )}
                     </span>
-                    <span className={`text-[30px] font-bold leading-[1.2] tabular-nums tracking-[-0.03em] min-[1200px]:text-[32px] ${quoting ? "opacity-60" : ""}`}>{formatRupiah(moneyDue)}</span>
+                    {totalKnown ? (
+                      <span className={`text-[30px] font-bold leading-[1.2] tabular-nums tracking-[-0.03em] min-[1200px]:text-[32px] ${quoting ? "opacity-60" : ""}`}>{formatRupiah(moneyDue)}</span>
+                    ) : (
+                      <span className="ink-soft text-[24px] font-semibold leading-[36px] min-[1200px]:leading-[38.4px]">{waiting}</span>
+                    )}
                   </div>
-                  {payError && (
+                  {(payError ?? quoteError) && (
                     <p role="alert" className="till-notice mt-2" data-tone="bad">
-                      {payError}
+                      {payError ?? quoteError}
                     </p>
                   )}
-                  <button type="button" onClick={confirmPay} disabled={busy} aria-disabled={!!payMissing || undefined} className="till-btn till-btn-lg mt-2.5 w-full" data-tone="primary">
-                    {busy ? t("Memproses…", "Processing…") : `${t("Terima", "Charge")} ${formatRupiah(moneyDue)}`}
+                  <button type="button" onClick={confirmPay} disabled={busy || !totalKnown} aria-disabled={!!payMissing || undefined} className="till-btn till-btn-lg mt-2.5 w-full" data-tone="primary">
+                    {busy ? t("Memproses…", "Processing…") : totalKnown ? `${t("Terima", "Charge")} ${formatRupiah(moneyDue)}` : t("Terima", "Charge")}
                   </button>
                   <Hint missing={payMissing} blocked={showPayHintError} />
                 </div>
               </aside>
             </div>
-          </div>
+          </Arriving>
         );
       })()}
 
@@ -2489,7 +2502,7 @@ export function SellScreen({
       })()}
 
       {shiftGate && (
-        <div className="till till-full till-fade z-[80]" role="dialog" aria-modal="true" aria-labelledby="shift-gate-title">
+        <Arriving className="till till-full till-fade z-[80]" role="dialog" aria-modal="true" aria-labelledby="shift-gate-title">
           <StepHeader businessName={businessName} title={t("Buka shift", "Open shift")} staffName={staffName} />
           <div className="till-scroll flex flex-1 flex-col items-center px-6 py-6">
             <div className="my-auto w-full max-w-[29rem]">
@@ -2533,7 +2546,7 @@ export function SellScreen({
               </button>
             </div>
           </div>
-        </div>
+        </Arriving>
       )}
 
       {shiftResult && (() => {

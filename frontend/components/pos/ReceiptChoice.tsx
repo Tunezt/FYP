@@ -6,7 +6,7 @@ import { api, ApiError } from "@/lib/api";
 import { formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import { IconChat, IconCheck, IconPrinter } from "@/components/icons";
-import { BigFigure, Hint, IconQr, StepHeader } from "@/components/pos/parts";
+import { Arriving, BigFigure, Hint, IconQr, StepHeader } from "@/components/pos/parts";
 import { changeBreakdown } from "@/components/pos/posMoney";
 
 type Choice = "paper" | "qr" | "whatsapp" | "none";
@@ -71,7 +71,7 @@ export function ReceiptChoiceSheet({
   }, [shown, onDone]);
 
   return (
-    <div className="till till-full till-fade z-[75]" role="dialog" aria-modal="true" aria-labelledby="receipt-choice-title">
+    <Arriving step={shown?.kind} className="till till-full till-fade z-[75]" role="dialog" aria-modal="true" aria-labelledby="receipt-choice-title">
       <StepHeader businessName={businessName} staffName={staffName} title={shown ? (shown.kind === "qr" ? t("Struk QR", "QR receipt") : t("Struk WhatsApp", "WhatsApp receipt")) : justPaid ? t("Lunas", "Paid") : t("Struk", "Receipt")} />
       <div className="till-body max-lg:!block max-lg:overflow-y-auto">
         {shown ? (
@@ -208,7 +208,7 @@ export function ReceiptChoiceSheet({
           </div>
         </aside>
       </div>
-    </div>
+    </Arriving>
   );
 }
 

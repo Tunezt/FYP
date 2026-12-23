@@ -181,6 +181,13 @@
     animation-name: none, till-fade-end;
   }
 
+  /* Nothing to scroll: every row stands whole. */
+  .till .till-scroll[data-fits] {
+    -webkit-mask-image: none;
+    mask-image: none;
+    animation-name: none !important;
+  }
+
   .till-stick::after {
     content: "";
     position: absolute;
@@ -1231,7 +1238,7 @@ button.till-card:active {
 /* Standing still is no reason to cut a row in half: the edge fades answer the
    finger, they do not play. */
 @media (prefers-reduced-motion: reduce) {
-  .till .till-scroll:not(.till-scroll-under, .slip-print-tray, .receipt-print-tray),
+  .till .till-scroll:not(.till-scroll-under, .slip-print-tray, .receipt-print-tray, [data-fits]),
   .till .till-cats {
     animation-name: till-fade-start, till-fade-end !important;
     animation-timing-function: linear !important;

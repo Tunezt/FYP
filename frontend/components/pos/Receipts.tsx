@@ -8,7 +8,7 @@ import { orderTypeLabel, type OrderType } from "@/lib/types";
 import { lineSummary, orderHeading, orderLabel, paymentLabel, serviceDateLabel, taxLineLabel, withSize } from "@/lib/pos";
 import { Wordmark } from "@/components/Wordmark";
 import { missingText } from "@/components/FormHint";
-import { Figure, Hint, Sheet, tableName } from "@/components/pos/parts";
+import { Arriving, Figure, Hint, Sheet, tableName } from "@/components/pos/parts";
 import { ReceiptChoiceSheet } from "@/components/pos/ReceiptChoice";
 import { IconClose, IconPrinter, IconSearch } from "@/components/icons";
 
@@ -645,7 +645,7 @@ export function TransactionsView({
       {isWide ? (
         <aside className="till-side max-lg:!hidden">{detailContent}</aside>
       ) : open || done ? (
-        <div
+        <Arriving
           className="till-scrim lg:!hidden"
           onClick={() => {
             setOpen(null);
@@ -655,7 +655,7 @@ export function TransactionsView({
           <div role="dialog" aria-modal="true" aria-label={t("Rincian transaksi", "Transaction details")} className="till-drawer" onClick={(e) => e.stopPropagation()}>
             {detailContent}
           </div>
-        </div>
+        </Arriving>
       ) : null}
 
       {printing && <ReceiptSheet receipt={printing} onClose={() => setPrinting(null)} />}
