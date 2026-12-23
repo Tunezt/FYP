@@ -78,38 +78,66 @@ async def build_menu_draft(session: AsyncSession, business: Business, parsed: di
 
 def menu_draft_summary(draft: dict, lang: str = "id") -> str:
     en = lang == "en"
-    lines: list[str] = []
-    for p in draft["new_products"]:
-        if len(p["variants"]) == 1:
-            v = p["variants"][0]
-            price = _rp(v["price"], lang=lang) if v["price_written"] else ("price ❓" if en else "harga ❓")
-            lines.append(f"🆕 {p['name']} — {price}")
-        else:
-            sizes = ", ".join(f"{v['name']} {_rp(v['price'], lang=lang) if v['price_written'] else '❓'}" for v in p["variants"])
-            lines.append(f"🆕 {p['name']} — {sizes}")
-    for e in draft["existing"]:
-        lines.append(f"↩️ {e['name']} — {'already in your item list, unchanged' if en else 'sudah ada di daftar barang, tidak diubah'}")
-    for q in draft["questions"]:
-        lines.append(
-            f"❓ {q['name']}: {q['reason']} — "
-            + ("will be added at price 0 if you reply YES, or type the prices" if en else "akan dibuat dengan harga 0 kalau kamu balas YA, atau tulis harganya")
-        )
-    for a in draft.get("ambiguities") or []:
-        lines.append(f"⚠️ {a}")
-    n = len(draft["new_products"])
+    new_products = draft["new_products"]
+    existing = draft["existing"]
+    questions = draft["questions"]
+    ambiguities = list(draft.get("ambiguities") or [])
+    has_groups = sum(bool(x) for x in (new_products, existing, questions or ambiguities)) > 1
+    sections: list[str] = []
+
+    if new_products:
+        n_lines: list[str] = []
+        if has_groups:
+            n_lines.append(f"*New items ({len(new_products)})*" if en else f"*Menu baru ({len(new_products)})*")
+        missing_single = "price unreadable" if en else "harga belum terbaca"
+        missing_var = "unreadable" if en else "belum terbaca"
+        for p in new_products:
+            if len(p["variants"]) == 1:
+                v = p["variants"][0]
+                price = _rp(v["price"], lang=lang) if v["price_written"] else missing_single
+                n_lines.append(f"🆕 {p['name']} — {price}")
+            else:
+                sizes = ", ".join(
+                    f"{v['name']} {_rp(v['price'], lang=lang) if v['price_written'] else missing_var}"
+                    for v in p["variants"]
+                )
+                n_lines.append(f"🆕 {p['name']} — {sizes}")
+        sections.append("\n".join(n_lines))
+
+    if existing:
+        e_lines = ["*Already listed*" if en else "*Sudah ada*"]
+        unchanged = "already in your item list, unchanged" if en else "sudah ada di daftar barang, tidak diubah"
+        for e in existing:
+            e_lines.append(f"↩️ {e['name']} — {unchanged}")
+        sections.append("\n".join(e_lines))
+
+    if questions or ambiguities:
+        q_lines = ["*Needs check*" if en else "*Perlu dicek*"]
+        for q in questions:
+            q_lines.append(
+                f"❓ {q['name']}: {q['reason']} — "
+                + ("will be added at price 0 if you reply YES, or type the prices" if en else "akan dibuat dengan harga 0 kalau kamu balas YA, atau tulis harganya")
+            )
+        for a in ambiguities:
+            q_lines.append(f"⚠️ {a}")
+        sections.append("\n".join(q_lines))
+
+    n = len(new_products)
     if n:
         tail = (
-            f"Reply *YES* to create {n} new {'item' if n == 1 else 'items'} (unit '{draft['unit']}', stock 0 — update stock later), or type any correction."
+            f"Reply *YES* to create {n} new {'item' if n == 1 else 'items'}, or type any correction.\n"
+            f"_Unit '{draft['unit']}', starting stock 0 — update stock later._"
             if en else
-            f"Balas *YA* untuk membuat {n} barang baru (satuan '{draft['unit']}', stok 0 — isi stoknya nanti), "
-            "atau tulis koreksinya."
+            f"Balas *YA* untuk membuat {n} barang baru, atau tulis koreksinya.\n"
+            f"_Satuan '{draft['unit']}', stok awal 0 — isi stoknya nanti._"
         )
     else:
         tail = (
             "All products in this photo are already in your item list — nothing to add."
             if en else "Semua produk di foto ini sudah ada di daftar barang — tidak ada yang perlu dibuat."
         )
-    return "\n".join(lines) + ("\n\n" if lines else "") + tail
+    sections.append(tail)
+    return "\n\n".join(sections)
 
 
 async def confirm_menu_draft(session: AsyncSession, business: Business, draft: dict) -> dict:
