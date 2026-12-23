@@ -43,7 +43,7 @@
   --good-bg: #1942401a;
   --warn-bg: #b776211c;
   --bad-bg: #b1382d1c;
-  --bad: #b1382d;
+  --bad: #a52f25;
 }
 
 :root[data-theme="dark"] .owner-main {
@@ -515,7 +515,7 @@
   }
 
   :root[data-theme="dark"] .phone-bar {
-    background: linear-gradient(124deg, #ffffff0f, transparent 42%, #ffffff04), rgba(16, 16, 16, 0.84);
+    background: linear-gradient(124deg, #ffffff0f, transparent 42%, #ffffff04), rgba(28, 28, 28, 0.94);
   }
 }
 

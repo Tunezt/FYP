@@ -383,7 +383,7 @@ export default function PromosPage() {
             <ul className="grid gap-4 md:grid-cols-2 min-[1500px]:grid-cols-3">
               {visiblePromos.map((p) => (
                 <li key={p.id} className="min-w-0">
-                  <Glass className={`flex h-full flex-col px-5 py-4 transition-opacity ${p.is_active ? "" : "opacity-70"}`}>
+                  <Glass className={`flex h-full flex-col px-5 py-4 transition-opacity ${p.is_active ? "" : "opacity-[.88]"}`}>
                     <div className="flex min-w-0 items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         <p className={`flex min-w-0 flex-wrap items-center gap-2 text-[15px] font-semibold leading-snug ${p.is_active ? "" : "ink-soft"}`}>

@@ -132,7 +132,7 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
   );
 
   return (
-    <section>
+    <Glass className="px-5 pb-2 pt-5 md:px-6">
       <h2 className="section-title">{t("Batalkan atau kembalikan transaksi", "Void or refund a sale")}</h2>
       <p className="ink-soft mt-1 text-sm">
         {t(
@@ -143,7 +143,7 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
 
       {done && <p className="notice notice-good mt-3">{done}</p>}
 
-      <Glass className="mt-4 px-5 pb-2 pt-4 md:px-6">
+      <div className="mt-4">
         <div className="relative">
           <IconSearch className="ink-faint pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2" />
           <input
@@ -405,7 +405,7 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
           )}
           </>
         )}
-      </Glass>
-    </section>
+      </div>
+    </Glass>
   );
 }

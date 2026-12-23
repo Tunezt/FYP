@@ -180,42 +180,44 @@ export default function SalesPage() {
 
       <div className="grid items-start gap-x-8 gap-y-8 min-[1440px]:grid-cols-12">
         <section className="min-w-0 min-[1440px]:col-span-7">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="flex items-center gap-2 section-title">
-              {t("Riwayat transaksi", "Transaction history")}
-              {filtered && sales.data && (
-                <span className="pill-quiet tabular-nums">
-                  {sales.data.total} {t("hasil", sales.data.total === 1 ? "result" : "results")}
-                </span>
+          <Glass className="px-5 pb-5 pt-5 md:px-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="flex items-center gap-2 section-title">
+                {t("Riwayat transaksi", "Transaction history")}
+                {filtered && sales.data && (
+                  <span className="pill-quiet tabular-nums">
+                    {sales.data.total} {t("hasil", sales.data.total === 1 ? "result" : "results")}
+                  </span>
+                )}
+              </h2>
+            </div>
+            <p className="ink-faint mt-1 text-[13px]">
+              {t(
+                "Total tiap struk dan tiap hari di bawah ini adalah yang dibayar pelanggan, sudah termasuk pajak.",
+                "Receipt and daily totals below reflect customer-paid amounts, including tax."
               )}
-            </h2>
-          </div>
-          <p className="ink-faint mt-1 text-[13px]">
-            {t(
-              "Total tiap struk dan tiap hari di bawah ini adalah yang dibayar pelanggan, sudah termasuk pajak.",
-              "Receipt and daily totals below reflect customer-paid amounts, including tax."
-            )}
-          </p>
-          <HistoryFilters
-            className="mt-3"
-            optionLabel={t("Kasir", "Cashier")}
-            options={(staff.data ?? []).map((member) => ({ value: member.id, label: member.name }))}
-            value={staffId}
-            onValue={onFilter(setStaffId)}
-            since={since}
-            until={until}
-            onRange={(a, b) => {
-              setPage(1);
-              setSince(a);
-              setUntil(b);
-            }}
-            onReset={() => {
-              setPage(1);
-              setStaffId("");
-              setSince("");
-              setUntil("");
-            }}
-          />
+            </p>
+            <HistoryFilters
+              className="mt-3"
+              optionLabel={t("Kasir", "Cashier")}
+              options={(staff.data ?? []).map((member) => ({ value: member.id, label: member.name }))}
+              value={staffId}
+              onValue={onFilter(setStaffId)}
+              since={since}
+              until={until}
+              onRange={(a, b) => {
+                setPage(1);
+                setSince(a);
+                setUntil(b);
+              }}
+              onReset={() => {
+                setPage(1);
+                setStaffId("");
+                setSince("");
+                setUntil("");
+              }}
+            />
+          </Glass>
           <TransactionHistory
             orders={sales.data?.rows ?? []}
             days={sales.data?.days}
