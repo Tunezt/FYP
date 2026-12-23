@@ -26,23 +26,30 @@ function CounterClock() {
     <div className="flex items-center gap-2 text-[15px] font-medium tabular-nums">
       <MoonPhase date={now} className="ink-soft h-4 w-4" />
       <span className="font-semibold text-[color:var(--ink)]">{clock}</span>
-      <span className="ink-soft">{day}</span>
+      <span className="ink-soft max-sm:hidden">{day}</span>
     </div>
   );
 }
 
 export function PosDoorFrame({
   left,
+  brand,
   children,
 }: {
   left?: React.ReactNode;
+  /** Whose till this is, in the middle of the bar. Left out where the screen
+   *  itself already opens with the mark. */
+  brand?: string;
   children: React.ReactNode;
 }) {
   return (
     <div className="flex min-h-[100dvh] flex-col">
-      <header className="till-pad flex items-center justify-between gap-4 py-3">
+      <header className="till-pad grid min-h-[4.5rem] grid-cols-[1fr_auto_1fr] items-center gap-3 py-3">
         <div className="min-w-0">{left ?? <CounterClock />}</div>
-        <div className="flex items-center gap-3">
+        <div className="flex justify-center">
+          {brand && <BrandMark name={brand} showWordmark={brand === "Poernama"} size="sm" className="!w-auto max-w-[7rem] sm:!w-[9.375rem] sm:max-w-[12rem]" />}
+        </div>
+        <div className="flex items-center justify-end gap-3">
           {left && <CounterClock />}
           <ThemeToggle scope="pos" className="h-12 w-12" />
         </div>
@@ -55,7 +62,7 @@ export function PosDoorFrame({
 function roleLabel(role: string, t: (id: string, en: string) => string): { text: string; tone: "good" | "quiet" } {
   if (role === "owner") return { text: t("Pemilik", "Owner"), tone: "good" };
   if (role === "manager") return { text: t("Manajer", "Manager"), tone: "quiet" };
-  return { text: t("Kasir", "Staff"), tone: "quiet" };
+  return { text: t("Staf", "Staff"), tone: "quiet" };
 }
 
 /** Till-only staff picker (leaves shared StaffDoor.tsx untouched for kitchen).
@@ -83,11 +90,11 @@ export function PosStaffPicker({
         </p>
 
         <div className="mt-10 flex flex-wrap justify-center gap-5">
-          {business.staff.map((s, i) => {
+          {business.staff.map((s) => {
             const badge = roleLabel(s.role, t);
             return (
               <button key={s.id} type="button" onClick={() => onPick(s)} className="till-card !w-[13.25rem] !rounded-[1.5rem] px-4 pb-7 pt-10 !text-center">
-                <span className="till-face h-[5.25rem] w-[5.25rem] text-[26px]" data-face={i % 4}>
+                <span className="till-face h-[5.25rem] w-[5.25rem] text-[26px]">
                   {initials(s.name)}
                 </span>
                 <span className="mt-5 block truncate text-[22px] font-bold tracking-[-0.02em]">{s.name}</span>
@@ -169,6 +176,7 @@ export function PosPinPad({
 
   return (
     <PosDoorFrame
+      brand={business.business_name}
       left={
         <div className="flex items-center gap-3">
           <button type="button" onClick={onBack} className="till-btn !bg-[color:var(--till-raise)]">
@@ -178,7 +186,7 @@ export function PosPinPad({
       }
     >
       <div className="till-fade w-full max-w-md text-center">
-        <span className="till-face h-[4.5rem] w-[4.5rem] text-[23px] [@media(max-height:760px)]:h-14 [@media(max-height:760px)]:w-14 [@media(max-height:760px)]:text-[19px]" data-face={Math.max(0, business.staff.findIndex((s) => s.id === staff.id)) % 4}>
+        <span className="till-face h-[4.5rem] w-[4.5rem] text-[23px] [@media(max-height:760px)]:h-14 [@media(max-height:760px)]:w-14 [@media(max-height:760px)]:text-[19px]">
           {initials(staff.name)}
         </span>
         <div className="mt-3 flex items-center justify-center gap-2.5">

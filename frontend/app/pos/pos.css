@@ -9,21 +9,19 @@
 
 :root[data-surface="pos"] {
   --till-head: 4.375rem;
-  --till-panel: 23.25rem;
+  --till-panel: 24rem;
   --till-gap: 1.25rem;
   --till-raise: #ffffff;
   --till-off: #e6e8ec;
   --till-off-ink: #5d6067; /* 5.1:1 on --till-off */
   --till-press: rgba(24, 25, 29, 0.1);
   --till-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --face-1-bg: #cfe4df;
-  --face-1-ink: #194240;
-  --face-2-bg: #ffc6cf;
-  --face-2-ink: #7a1f33;
-  --face-3-bg: #ffcf9e;
-  --face-3-ink: #6f3c06;
-  --face-4-bg: #ddc3f2;
-  --face-4-ink: #4c2a6b;
+  --till-face: #e6e8ed;
+  --till-skel: #e6e7ec;
+  /* The working panel stands in front of the list: its own surface, a rounded
+     edge and a soft shadow. In the dark the lift comes from a lighter surface. */
+  --till-front: #ffffff;
+  --till-front-shadow: 0 0 0 1px rgba(24, 25, 29, 0.05), 0 2px 6px rgba(24, 25, 29, 0.05), 0 18px 44px -12px rgba(24, 25, 29, 0.18);
 }
 
 :root[data-surface="pos"][data-theme="dark"] {
@@ -31,26 +29,22 @@
   --till-off: #232325;
   --till-off-ink: #a3a3a8;
   --till-press: rgba(255, 255, 255, 0.14);
-  --face-1-bg: #24433f;
-  --face-1-ink: #c6e3dd;
-  --face-2-bg: #56262f;
-  --face-2-ink: #ffc9d2;
-  --face-3-bg: #523414;
-  --face-3-ink: #ffd6ab;
-  --face-4-bg: #402c52;
-  --face-4-ink: #e4d0f5;
+  --till-face: #2a2a2c;
+  --till-skel: #1f1f21;
+  --till-front: #1f1f21;
+  --till-front-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06), 0 18px 44px -8px rgba(0, 0, 0, 0.7);
 }
 
 @media (min-width: 1200px) {
   :root[data-surface="pos"] {
-    --till-panel: 28.5625rem;
+    --till-panel: 29.3125rem;
     --till-gap: 1.75rem;
   }
 }
 
 @media (min-width: 1500px) {
   :root[data-surface="pos"] {
-    --till-panel: 31.25rem;
+    --till-panel: 32rem;
   }
 }
 
@@ -116,7 +110,23 @@
   min-height: 0;
   min-width: 0;
   flex-direction: column;
-  background: var(--surface);
+  background: var(--till-front);
+}
+
+@media (min-width: 1024px) {
+  .till-side {
+    margin: 0.75rem 0.75rem 0.75rem 0;
+    overflow: hidden;
+    border-radius: 1.5rem;
+    box-shadow: var(--till-front-shadow);
+  }
+}
+
+/* What sits on the lighter panel needs lighter greys to stay visible. */
+:root[data-surface="pos"][data-theme="dark"] :is(.till-side, .till-drawer) {
+  --fill: #323235;
+  --border: #3a3a3d;
+  --accent-soft: #1f3532;
 }
 
 .till-pad {
@@ -124,11 +134,71 @@
   padding-right: var(--till-gap);
 }
 
-/* Scrolls without the dashboard's edge fade: the rows meet a line instead. */
+/* Rows dissolve at an edge only while there is more beyond it. Scrolled all the
+   way up or down, the first and last row stand whole. */
+@property --till-fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --till-fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes till-fade-start {
+  to {
+    --till-fade-start: 24px;
+  }
+}
+
+@keyframes till-fade-end {
+  from {
+    --till-fade-end: 32px;
+  }
+}
+
 .till-scroll {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+@supports (animation-timeline: scroll()) {
+  .till-scroll:not(.slip-print-tray, .receipt-print-tray) {
+    -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--till-fade-start), #000 calc(100% - var(--till-fade-end)), transparent);
+    mask-image: linear-gradient(to bottom, transparent, #000 var(--till-fade-start), #000 calc(100% - var(--till-fade-end)), transparent);
+    animation: till-fade-start linear both, till-fade-end linear both;
+    animation-timeline: scroll(self), scroll(self);
+    animation-range: 0px 24px, calc(100% - 32px) 100%;
+  }
+
+  /* A list with a header that stays: the header keeps its edge, and the rows
+     dissolve just under it instead. */
+  .till-scroll.till-scroll-under {
+    animation-name: none, till-fade-end;
+  }
+
+  .till-stick::after {
+    content: "";
+    position: absolute;
+    inset: 100% 0 auto;
+    height: 1.25rem;
+    background: linear-gradient(var(--canvas), transparent);
+    pointer-events: none;
+    opacity: 0;
+    animation: till-under linear both;
+    animation-timeline: scroll(nearest);
+    animation-range: 0px 24px;
+  }
+}
+
+@keyframes till-under {
+  to {
+    opacity: 1;
+  }
 }
 
 .till-line {
@@ -178,6 +248,12 @@
 }
 
 @media (min-width: 1200px) {
+  .till-tool {
+    padding: 0 0.5rem;
+  }
+}
+
+@media (min-width: 1360px) {
   .till-tab {
     padding: 0 1.25rem;
   }
@@ -185,6 +261,13 @@
   .till-tool {
     padding: 0 0.75rem;
   }
+}
+
+/* A long table name takes two lines before it would be cut. */
+.till-tab-label {
+  max-width: 11rem;
+  text-align: left;
+  white-space: normal;
 }
 
 @media (hover: hover) {
@@ -274,15 +357,20 @@
   color: var(--bad);
 }
 
-/* Not ready yet: flat grey, but still tappable so it can say what is missing. */
+/* Not ready yet: a pale wash of its own colour, so it never looks like the grey
+   button beside it. Still tappable, so it can say what is missing. */
 .till-btn[data-tone="primary"]:disabled,
 .till-btn[data-tone="primary"][aria-disabled="true"],
-.till-btn[data-tone="primary"][aria-disabled="true"]:active,
+.till-btn[data-tone="primary"][aria-disabled="true"]:active {
+  background: color-mix(in srgb, var(--accent-fill) 14%, var(--till-front));
+  color: color-mix(in srgb, var(--accent) 78%, var(--till-front));
+}
+
 .till-btn[data-tone="danger"]:disabled,
 .till-btn[data-tone="danger"][aria-disabled="true"],
 .till-btn[data-tone="danger"][aria-disabled="true"]:active {
-  background: var(--till-off);
-  color: var(--till-off-ink);
+  background: color-mix(in srgb, #b3261e 12%, var(--till-front));
+  color: color-mix(in srgb, var(--bad) 80%, var(--till-front));
 }
 
 /* One of several: grey, black when it is the answer. */
@@ -341,6 +429,61 @@
 
 .till-text:active {
   background: var(--till-press);
+}
+
+/* Undoing something is words in red, never a button as heavy as the one that
+   carries on. The solid red button waits for the step that asks why. */
+.till-text[data-tone="bad"] {
+  color: var(--bad);
+}
+
+.till-text:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/* Square icon button on an order line; teal once it holds something. */
+.till-icon {
+  display: inline-flex;
+  width: 2.75rem;
+  height: 2.75rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.875rem;
+  color: var(--ink);
+  background: var(--fill);
+  transition: background-color 90ms ease-out, transform 90ms var(--till-ease);
+}
+
+.till-icon[data-on="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.till-icon:active:not(:disabled) {
+  transform: scale(0.94);
+  background: color-mix(in srgb, var(--fill) 86%, var(--ink));
+}
+
+/* Filters over a list: white on the grey page, one height everywhere. */
+.till-btn.till-chip {
+  min-height: 2.75rem;
+  padding: 0 0.875rem;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+@media (min-width: 1200px) {
+  .till-btn.till-chip {
+    padding: 0 1.125rem;
+  }
+}
+
+.till-btn.till-chip[aria-selected="true"] {
+  background: var(--ink);
+  box-shadow: none;
 }
 
 /* An outlined answer (cara bayar, ukuran, jenis kas): the tick says chosen. */
@@ -607,6 +750,17 @@
   scrollbar-width: none;
 }
 
+/* More categories to the side: the row dissolves at the edge that hides them. */
+@supports (animation-timeline: scroll()) {
+  .till-cats {
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--till-fade-start), #000 calc(100% - var(--till-fade-end)), transparent);
+    mask-image: linear-gradient(to right, transparent, #000 var(--till-fade-start), #000 calc(100% - var(--till-fade-end)), transparent);
+    animation: till-fade-start linear both, till-fade-end linear both;
+    animation-timeline: scroll(self inline), scroll(self inline);
+    animation-range: 0px 24px, calc(100% - 32px) 100%;
+  }
+}
+
 .till-cats::-webkit-scrollbar {
   display: none;
 }
@@ -747,7 +901,7 @@
 
 .till-skeleton {
   border-radius: 0.875rem;
-  background: var(--fill);
+  background: var(--till-skel);
   animation: till-breathe 1.2s ease-in-out infinite alternate;
 }
 
@@ -785,6 +939,16 @@
   text-align: center;
   font-size: 1.1875rem;
   font-weight: 700;
+}
+
+.till-stepper[data-size="sm"] > button {
+  width: 2.75rem;
+  height: 2.75rem;
+}
+
+.till-stepper[data-size="sm"] > span {
+  min-width: 1.75rem;
+  font-size: 1.0625rem;
 }
 
 .till-line-new {
@@ -841,7 +1005,7 @@ button.till-card:active {
   flex-direction: column;
   overflow: hidden;
   border-radius: 1.75rem 0 0 1.75rem;
-  background: var(--surface);
+  background: var(--till-front);
   color: var(--ink);
   animation: till-slide 180ms var(--till-ease);
 }
@@ -856,6 +1020,11 @@ button.till-card:active {
 .till-paid {
   background: var(--good-bg);
   color: var(--good);
+}
+
+/* The green runs behind the panel too, so the panel floats on it. */
+.till-body:has(> .till-paid) {
+  background: var(--good-bg);
 }
 
 .till-paid-disc {
@@ -887,23 +1056,8 @@ button.till-card:active {
   justify-content: center;
   border-radius: 999px;
   font-weight: 700;
-  color: var(--face-1-ink);
-  background: var(--face-1-bg);
-}
-
-.till-face[data-face="1"] {
-  color: var(--face-2-ink);
-  background: var(--face-2-bg);
-}
-
-.till-face[data-face="2"] {
-  color: var(--face-3-ink);
-  background: var(--face-3-bg);
-}
-
-.till-face[data-face="3"] {
-  color: var(--face-4-ink);
-  background: var(--face-4-bg);
+  color: var(--ink);
+  background: var(--till-face);
 }
 
 .till-key {
@@ -1029,7 +1183,35 @@ button.till-card:active {
   }
 }
 
+/* Standing still is no reason to cut a row in half: the edge fades answer the
+   finger, they do not play. */
+@media (prefers-reduced-motion: reduce) {
+  .till .till-scroll:not(.till-scroll-under, .slip-print-tray, .receipt-print-tray),
+  .till .till-cats {
+    animation-name: till-fade-start, till-fade-end !important;
+    animation-timing-function: linear !important;
+    animation-fill-mode: both !important;
+  }
+
+  .till .till-scroll.till-scroll-under {
+    animation-name: none, till-fade-end !important;
+    animation-timing-function: linear !important;
+    animation-fill-mode: both !important;
+  }
+
+  .till .till-stick::after {
+    animation-name: till-under !important;
+    animation-timing-function: linear !important;
+    animation-fill-mode: both !important;
+  }
+}
+
 @media print {
+  .till-scroll {
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
+  }
+
   .till-drawer.slip-print-panel {
     height: auto !important;
     background: none;

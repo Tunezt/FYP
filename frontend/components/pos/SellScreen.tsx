@@ -7,7 +7,7 @@ import { missingText } from "@/components/FormHint";
 import { BigFigure, Figure, headingText, Hint, IconMinus, MoneyField, Sheet, SheetBody, StepHeader, Stepper, Tick, TillBrand } from "@/components/pos/parts";
 import { PosPhoto } from "@/components/pos/PosPhoto";
 import { PosProductPicker } from "@/components/pos/PosProductPicker";
-import { IconArrowDown, IconArrowUp, IconCheck, IconChevronDown, IconClose, IconLock, IconPlus, IconPrinter, IconSearch, IconWallet } from "@/components/icons";
+import { IconAlert, IconArrowDown, IconArrowUp, IconCheck, IconChevronDown, IconClose, IconLock, IconPlus, IconPrinter, IconSearch, IconWallet } from "@/components/icons";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { formatQty, formatRupiah, initials } from "@/lib/format";
 import { translateApiError, useLang, type Lang } from "@/lib/i18n";
@@ -46,7 +46,7 @@ import {
   BrowserPrintSheet,
   printerLabel,
   printStatusMeta,
-  PrintJobActions,
+  PrintJobRow,
   PrintQueueSheet,
   usePrintQueue,
   type PrintJob,
@@ -684,6 +684,8 @@ export function SellScreen({
   const [loyalty, setLoyalty] = useState<Loyalty | null>(null);
   const [usePoints, setUsePoints] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
+  // A refused manager PIN is said at the PIN field, not above the pay button.
+  const [pinError, setPinError] = useState<string | null>(null);
   // Record which payment fields actually blocked Charge. Switching methods
   // must neither clear an outstanding PIN nor flag a newly opened split.
   const [blockedPay, setBlockedPay] = useState<{
@@ -798,6 +800,7 @@ export function SellScreen({
       return;
     }
     setPayError(null);
+    setPinError(null);
     setBlockedPay(null);
     setManagerPin("");
     // An ojol order is normally paid inside the app; anything else never is.
@@ -836,6 +839,7 @@ export function SellScreen({
       return setPayError(t("Diskon perlu PIN manajer — minta pemilik atau manajer memasukkan PIN-nya.", "Discounts require an owner or manager PIN."));
     setBusy(true);
     setPayError(null);
+    setPinError(null);
     const payments = [
       ...(pointsAmount > 0 ? [{ method: "points", amount: pointsAmount }] : []),
       ...(cashAmount > 0
@@ -926,7 +930,9 @@ export function SellScreen({
     } catch (e: unknown) {
       // The payment reference is kept: tapping "Bayar" again after a dropped
       // connection replays this same payment instead of charging twice.
-      setPayError(
+      const refusedPin = needsPin && e instanceof ApiError && /\bPIN\b/.test(e.detail);
+      if (refusedPin) setPinError(e.detail);
+      else setPayError(
         e instanceof ApiError
           ? e.detail
           : t(
@@ -1385,13 +1391,15 @@ export function SellScreen({
           <div className="till-tabs" role="tablist">
             {(
               [
-                ["new", panelTitle, count],
-                ["active", t("Pesanan aktif", "Active orders"), openOrders.length],
-                ["history", t("Riwayat transaksi", "Transactions"), null],
-              ] as [View, string, number | null][]
-            ).map(([id, label, n]) => (
-              <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => setView(id)} className="till-tab max-lg:flex-1">
-                <span className="max-w-[11rem] truncate min-[1200px]:max-w-[13rem]">{label}</span>
+                ["new", ctx.kind === "open" ? panelTitle.split(" · ")[0] : panelTitle, ctx.kind === "open" ? null : t("Baru", "New"), count],
+                ["active", t("Pesanan aktif", "Active orders"), t("Aktif", "Active"), openOrders.length],
+                ["history", t("Riwayat transaksi", "Transactions"), t("Riwayat", "History"), null],
+              ] as [View, string, string | null, number | null][]
+            ).map(([id, label, short, n]) => (
+              <button key={id} type="button" role="tab" aria-selected={view === id} aria-label={n ? `${label} ${n}` : label} onClick={() => setView(id)} className="till-tab max-lg:flex-1">
+                {/* Short names where the bar is narrow, so none is ever cut off. */}
+                <span className={`till-tab-label ${short ? "!max-w-none !whitespace-nowrap max-[1199px]:hidden" : ""}`}>{label}</span>
+                {short && <span className="min-[1200px]:hidden">{short}</span>}
                 {n !== null && n > 0 && <span className="tabular-nums">{n}</span>}
                 {id === "active" && toSend > 0 && (
                   <span className="till-dot ml-1" role="img" aria-label={t(`${toSend} pesanan perlu dikirim ke dapur/bar`, `${toSend} orders waiting to be sent to bar/kitchen`)} />
@@ -1406,9 +1414,12 @@ export function SellScreen({
               {t("Buka shift", "Open shift")}
             </button>
           ) : (
-            <button type="button" onClick={() => openShiftSheet("close")} className="till-tool !block text-left" title={t("Tutup shift", "Close shift")}>
-              <span className="ink-soft block text-[12.5px] font-medium leading-tight">{t("Kas seharusnya", "Expected cash")}</span>
-              <span className="block text-[16px] font-bold leading-tight tabular-nums">{formatRupiah(shift.expected_cash ?? shift.opening_float)}</span>
+            <button type="button" onClick={() => openShiftSheet("close")} className="till-tool !gap-1.5 text-left" title={t("Tutup shift", "Close shift")}>
+              <span>
+                <span className="ink-soft block text-[12.5px] font-medium leading-tight">{t("Kas seharusnya", "Expected cash")}</span>
+                <span className="block text-[16px] font-bold leading-tight tabular-nums">{formatRupiah(shift.expected_cash ?? shift.opening_float)}</span>
+              </span>
+              <IconChevronDown className="ink-soft h-4 w-4 shrink-0" />
             </button>
           )}
           <button
@@ -1416,16 +1427,26 @@ export function SellScreen({
             onClick={() => setPrintSheet(true)}
             className="till-tool min-[1200px]:ml-2"
             title={t("Antrean cetak", "Print queue")}
-            aria-label={t("Antrean cetak", "Print queue")}
+            aria-label={[
+              t("Antrean cetak", "Print queue"),
+              printQueue.attention > 0 && t(`${printQueue.attention} perlu dicek`, `${printQueue.attention} to check`),
+              printQueue.waiting > 0 && t(`${printQueue.waiting} menunggu`, `${printQueue.waiting} waiting`),
+            ]
+              .filter(Boolean)
+              .join(", ")}
             style={{ color: printQueue.attention > 0 ? "var(--bad)" : printQueue.error ? "var(--warn)" : undefined }}
           >
             <IconPrinter className="h-5 w-5 shrink-0" />
             {printQueue.attention > 0 ? (
               <span className="tabular-nums">
-                {t(`${printQueue.attention} perlu dicek`, `${printQueue.attention} ${printQueue.attention === 1 ? "issue" : "issues"}`)}
+                {printQueue.attention}
+                <span className="max-[1199px]:hidden">{t(" perlu dicek", printQueue.attention === 1 ? " issue" : " issues")}</span>
               </span>
             ) : printQueue.waiting > 0 ? (
-              <span className="tabular-nums max-sm:hidden">{t(`${printQueue.waiting} antre`, `${printQueue.waiting} queued`)}</span>
+              <span className="tabular-nums max-sm:hidden">
+                {printQueue.waiting}
+                <span className="max-[1199px]:hidden">{t(" antre", " queued")}</span>
+              </span>
             ) : (
               <span className="hidden min-[1200px]:inline">{t("Cetak", "Print")}</span>
             )}
@@ -1463,8 +1484,8 @@ export function SellScreen({
 
       {view === "new" && (
         <main className="till-body">
-          <div className="till-scroll till-pad max-lg:pb-32">
-            <div className="sticky top-0 z-10 bg-[color:var(--canvas)] pt-5">
+          <div className="till-scroll till-scroll-under till-pad max-lg:pb-32">
+            <div className="till-stick sticky top-0 z-10 bg-[color:var(--canvas)] pt-5">
               <label className="relative block">
                 <span className="sr-only">{t("Cari menu", "Search menu")}</span>
                 <IconSearch className="pointer-events-none absolute left-4 top-1/2 h-[22px] w-[22px] -translate-y-1/2" />
@@ -1482,6 +1503,13 @@ export function SellScreen({
                 )}
               </label>
               {/* till-10: jump to one section, or read them all in order */}
+              {items === null && !itemsError && (
+                <div className="mt-1.5 flex h-12 items-center gap-5 border-b border-[color:var(--border)]" aria-hidden>
+                  {["w-14", "w-24", "w-20", "w-24", "w-16"].map((w, i) => (
+                    <span key={i} className={`till-skeleton h-5 ${w}`} />
+                  ))}
+                </div>
+              )}
               {groups.length > 1 && (
                 <div className="till-cats mt-1.5" role="group" aria-label={t("Kategori menu", "Menu categories")}>
                   {[
@@ -1505,7 +1533,17 @@ export function SellScreen({
                 </div>
               )}
             </div>
-            {itemsError && (
+            {itemsError && items === null && (
+              <div className="flex min-h-[24rem] flex-col items-center justify-center px-6 text-center" role="alert">
+                <IconAlert className="h-10 w-10 text-[color:var(--ink-soft)]" />
+                <p className="mt-4 text-[20px] font-bold tracking-[-0.015em]">{t("Menu belum bisa dimuat", "Could not load the menu")}</p>
+                <p className="ink-soft mt-1.5 max-w-[24rem] text-[16px] font-medium leading-relaxed">{itemsError}</p>
+                <button type="button" onClick={loadItems} className="till-btn mt-5 !min-h-[3rem] !bg-[color:var(--surface)] !px-6">
+                  {t("Coba lagi", "Try again")}
+                </button>
+              </div>
+            )}
+            {itemsError && items !== null && (
               <p className="till-notice mt-3 flex items-center justify-between gap-3" data-tone="bad" role="alert">
                 {itemsError}
                 <button type="button" onClick={loadItems} className="till-text !text-[color:var(--bad)]">
@@ -1618,30 +1656,27 @@ export function SellScreen({
                 {o.print_jobs.map((p) => {
                   const st = printStatusMeta(p.status, lang);
                   return (
-                    <li key={p.job_id} className="border-b border-[color:var(--border)] py-3 last:border-b-0">
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="text-[14px] font-medium">
-                          {printKindLabel(p.kind, lang)}
+                    <PrintJobRow
+                      key={p.job_id}
+                      compact
+                      job={{ id: p.job_id, status: p.status, printer: p.printer }}
+                      title={printKindLabel(p.kind, lang)}
+                      meta={
+                        <>
+                          {printerLabel(p.printer, lang)}
                           {p.batch ? (p.batch > 1 ? t(` · tambahan ${p.batch - 1}`, ` · add-on ${p.batch - 1}`) : t(" · kiriman pertama", " · first batch")) : ""}
-                          <span className="ink-soft">
-                            {" "}
-                            · {printerLabel(p.printer, lang)}
-                            {p.reprints ? t(` · cetak ulang ${p.reprints}×`, ` · reprinted ${p.reprints}×`) : ""}
-                          </span>
-                        </span>
-                        <span className={`${st.cls} shrink-0`}>{st.text}</span>
-                      </div>
-                      <PrintJobActions
-                        job={{ id: p.job_id, status: p.status, printer: p.printer }}
-                        token={token}
-                        onChanged={() => {
-                          void loadActive();
-                          void printQueue.load();
-                        }}
-                        onBrowserPrint={setBrowserJob}
-                        onPreview={setPreviewJob}
-                      />
-                    </li>
+                          {p.reprints ? t(` · cetak ulang ${p.reprints}×`, ` · reprinted ${p.reprints}×`) : ""}
+                        </>
+                      }
+                      pill={<span className={`${st.cls} shrink-0`}>{st.text}</span>}
+                      token={token}
+                      onChanged={() => {
+                        void loadActive();
+                        void printQueue.load();
+                      }}
+                      onBrowserPrint={setBrowserJob}
+                      onPreview={setPreviewJob}
+                    />
                   );
                 })}
               </ul>
@@ -1858,7 +1893,7 @@ export function SellScreen({
                 maxLength={200}
                 onChange={(e) => setNoteDraft(e.target.value.slice(0, 200))}
                 onKeyDown={(e) => e.key === "Enter" && save(noteDraft)}
-                className="till-field till-field-lg !text-[22px]"
+                className="till-field !h-14"
                 placeholder={notePlaceholder}
                 aria-label={t("Catatan untuk bar/dapur", "Note for bar/kitchen")}
               />
@@ -1980,7 +2015,7 @@ export function SellScreen({
                 )}
 
                 {/* The one number that matters now, readable from an arm's length. */}
-                <div className="flex min-h-[13rem] shrink-0 grow basis-auto flex-col justify-center py-5" role="status">
+                <div className="flex min-h-[8.5rem] shrink-0 grow basis-auto flex-col justify-center py-4" role="status">
                   {payMode === "split" ? (
                     <>
                       <div className="grid grid-cols-2 gap-6">
@@ -1991,26 +2026,26 @@ export function SellScreen({
                           ] as [string, number][]
                         ).map(([text, amount]) => (
                           <div key={text}>
-                            <p className="ink-soft text-[22px] font-bold">{text}</p>
-                            <BigFigure className="mt-2" max={3.75} text={formatRupiah(amount)} />
+                            <p className="ink-soft text-[17px] font-semibold">{text}</p>
+                            <BigFigure className="mt-2" max={2.75} text={formatRupiah(amount)} />
                           </div>
                         ))}
                       </div>
                       {!splitValid && cashPart !== "" ? (
-                        <p className={`mt-6 text-[18px] font-medium ${showSplitError ? "text-[color:var(--bad)]" : "ink-soft"}`}>
+                        <p className={`mt-4 text-[16px] font-medium ${showSplitError ? "text-[color:var(--bad)]" : "ink-soft"}`}>
                           {t("Bagian tunai harus di antara 0 dan total.", "Cash portion must be between 0 and the total.")}
                         </p>
                       ) : (
-                        <p className="ink-soft mt-6 text-[18px] font-medium tabular-nums">
+                        <p className="ink-soft mt-4 text-[16px] font-medium tabular-nums">
                           {formatRupiah(cashAmount)} + {formatRupiah(Math.max(0, qrisAmount))} = {formatRupiah(moneyDue)}
                         </p>
                       )}
                     </>
                   ) : payMode === "qris" || payMode === "app" ? (
                     <>
-                      <p className="ink-soft text-[22px] font-bold">{payMode === "qris" ? t("Minta pelanggan memindai QRIS sebesar", "Ask customer to scan QRIS for") : t("Sudah dibayar di aplikasi ojol", "Already paid in delivery app")}</p>
-                      <BigFigure className="mt-3" max={7.5} text={formatRupiah(payMode === "qris" ? qrisAmount : appAmount)} />
-                      <p className="ink-soft mt-5 max-w-[42rem] text-[18px] font-medium leading-snug">
+                      <p className="ink-soft text-[18px] font-semibold">{payMode === "qris" ? t("Minta pelanggan memindai QRIS sebesar", "Ask customer to scan QRIS for") : t("Sudah dibayar di aplikasi ojol", "Already paid in delivery app")}</p>
+                      <BigFigure className="mt-3" max={4.5} text={formatRupiah(payMode === "qris" ? qrisAmount : appAmount)} />
+                      <p className="ink-soft mt-4 max-w-[36rem] text-[16px] font-medium leading-snug">
                         {payMode === "qris"
                           ? t("Pastikan notifikasi dana masuk sudah muncul sebelum menekan Terima.", "Confirm the incoming payment notification before tapping Charge.")
                           : t(
@@ -2021,23 +2056,23 @@ export function SellScreen({
                     </>
                   ) : tenderedShort ? (
                     <>
-                      <p className={`text-[22px] font-bold ${showCashError ? "text-[color:var(--bad)]" : "ink-soft"}`}>{t("Kurang", "Short by")}</p>
-                      <BigFigure className={`mt-3 ${showCashError ? "text-[color:var(--bad)]" : "ink-soft"}`} max={7.5} text={formatRupiah(cashAmount - tenderedValue)} />
-                      <p className="ink-soft mt-5 text-[18px] font-medium tabular-nums">
+                      <p className={`text-[18px] font-semibold ${showCashError ? "text-[color:var(--bad)]" : "ink-soft"}`}>{t("Kurang", "Short by")}</p>
+                      <BigFigure className={`mt-3 ${showCashError ? "text-[color:var(--bad)]" : "ink-soft"}`} max={4.5} text={formatRupiah(cashAmount - tenderedValue)} />
+                      <p className="ink-soft mt-4 text-[16px] font-medium tabular-nums">
                         {formatRupiah(tenderedValue)} {t("diterima", "received")} − {formatRupiah(cashAmount)} {t("tagihan", "bill")}
                       </p>
                     </>
+                  ) : changeDue === 0 ? (
+                    <p className="text-[24px] font-bold leading-snug tracking-[-0.02em] min-[1200px]:text-[28px]">{t("Uang pas. Tidak ada kembalian.", "Exact cash. No change due.")}</p>
                   ) : (
                     <>
-                      <p className="ink-soft text-[22px] font-bold">{t("Kembalian", "Change")}</p>
-                      <BigFigure className={`mt-3 ${changeDue > 0 ? "" : "ink-soft"}`} max={7.5} text={formatRupiah(changeDue)} />
-                      <p className="ink-soft mt-5 text-[18px] font-medium tabular-nums">
-                        {changeDue > 0
-                          ? `${formatRupiah(tenderedValue)} ${t("diterima", "received")} − ${formatRupiah(cashAmount)} ${t("tagihan", "bill")}`
-                          : t("Uang pas. Tidak ada kembalian.", "Exact cash. No change due.")}
+                      <p className="ink-soft text-[18px] font-semibold">{t("Kembalian", "Change")}</p>
+                      <BigFigure className="mt-3" max={4.5} text={formatRupiah(changeDue)} />
+                      <p className="ink-soft mt-4 text-[16px] font-medium tabular-nums">
+                        {`${formatRupiah(tenderedValue)} ${t("diterima", "received")} − ${formatRupiah(cashAmount)} ${t("tagihan", "bill")}`}
                       </p>
                       {changeParts.length > 0 && (
-                        <p className="mt-1.5 text-[18px] font-semibold tabular-nums" aria-label={t("Pecahan kembalian", "Change breakdown")}>
+                        <p className="mt-1 text-[16px] font-semibold tabular-nums" aria-label={t("Pecahan kembalian", "Change breakdown")}>
                           {changeParts.map((cp) => `${cp.count}× ${cp.label}`).join("  +  ")}
                         </p>
                       )}
@@ -2109,9 +2144,11 @@ export function SellScreen({
                   </div>
                 )}
 
-                <div className="grid gap-2.5 sm:grid-cols-3">
-                  <div className="min-w-0">
-                    <span className={`${label} truncate`}>{t("Pelanggan terdaftar (opsional)", "Registered customer (optional)")}</span>
+                <div className="relative grid gap-2.5 sm:grid-cols-3">
+                  <div className="min-w-0 max-sm:relative">
+                    <span className={label}>
+                      {t("Pelanggan", "Customer")} <span className="ink-soft font-medium">{t("opsional", "optional")}</span>
+                    </span>
                     {customer ? (
                       <div className="flex min-h-[3.125rem] items-center gap-1 rounded-[0.875rem] bg-[color:var(--accent-soft)] pl-3.5 shadow-[inset_0_0_0_2px_var(--accent)]">
                         <span className="min-w-0 flex-1 truncate text-[15px] font-semibold">
@@ -2130,10 +2167,10 @@ export function SellScreen({
                         </button>
                       </div>
                     ) : (
-                      <div className="relative">
+                      <>
                         <input value={customerQuery} onChange={(e) => setCustomerQuery(e.target.value)} className="till-field" placeholder={t("Nama atau nomor HP", "Name or phone")} aria-label={t("Cari nama atau nomor HP", "Search name or phone")} />
                         {!customerNew && (customerMatches.length > 0 || customerQuery.trim().length >= 2) && (
-                          <ul className="till-scroll absolute bottom-full left-0 z-10 mb-2 max-h-[18rem] w-[22rem] rounded-2xl bg-[color:var(--surface)] p-1.5" style={{ boxShadow: "var(--shadow-float)" }}>
+                          <ul className="absolute inset-x-0 bottom-full z-10 mb-2 max-h-[18rem] overflow-y-auto overscroll-contain rounded-2xl bg-[color:var(--till-front)] p-1.5" style={{ boxShadow: "var(--till-front-shadow)" }}>
                             {customerMatches.map((m) => (
                               <li key={m.id}>
                                 <button
@@ -2142,10 +2179,10 @@ export function SellScreen({
                                     setCustomer(m);
                                     setCustomerQuery("");
                                   }}
-                                  className="till-text !min-h-[3rem] w-full justify-between gap-3 text-left"
+                                  className="till-text !min-h-[3.25rem] w-full !justify-between gap-4 text-left leading-snug"
                                 >
-                                  <span className="truncate">{m.name}</span>
-                                  <span className="ink-soft shrink-0 text-[14px] font-medium tabular-nums">{m.phone ?? ""}</span>
+                                  <span className="min-w-0 [overflow-wrap:anywhere]">{m.name}</span>
+                                  {m.phone && <span className="ink-soft shrink-0 text-[14px] font-medium tabular-nums">{m.phone}</span>}
                                 </button>
                               </li>
                             ))}
@@ -2159,14 +2196,14 @@ export function SellScreen({
                                 className="till-text !min-h-[3rem] w-full gap-2 text-left !text-[color:var(--accent)]"
                               >
                                 <IconPlus className="h-4 w-4 shrink-0" />
-                                <span className="truncate">
+                                <span className="min-w-0 leading-snug [overflow-wrap:anywhere]">
                                   {t("Pelanggan baru", "New customer")} &ldquo;{customerQuery.trim()}&rdquo;
                                 </span>
                               </button>
                             </li>
                           </ul>
                         )}
-                      </div>
+                      </>
                     )}
                   </div>
                   <label className="block min-w-0">
@@ -2198,8 +2235,8 @@ export function SellScreen({
                 )}
 
                 {/* Not "Kembali": on a payment screen that word is the change handed back. */}
-                <div className="mt-5">
-                  <button type="button" onClick={() => setPaying(false)} disabled={busy} className="till-btn till-btn-lg min-w-[11.75rem]">
+                <div className="mt-4 min-[1200px]:mt-5">
+                  <button type="button" onClick={() => setPaying(false)} disabled={busy} className="till-btn till-btn-lg min-w-[11.75rem] max-[1199px]:!min-h-12">
                     {t("Ubah pesanan", "Edit order")}
                   </button>
                 </div>
@@ -2235,12 +2272,15 @@ export function SellScreen({
                     </li>
                   ))}
                 </ul>
-                <div className="till-pad flex-none pb-2.5 max-lg:sticky max-lg:bottom-0 max-lg:bg-[color:var(--surface)]">
+                <div className="till-pad flex-none pb-2.5 max-lg:sticky max-lg:bottom-0 max-lg:bg-[color:var(--till-front)]">
                   {needsPin && (
                     <label className="block pb-4 pt-3">
-                      <span className={`mb-2 flex items-center gap-2 text-[15px] font-semibold ${showPinError ? "text-[color:var(--bad)]" : ""}`}>
-                        <IconLock className="h-4 w-4" />
-                        {t("PIN pemilik / manajer untuk diskon", "Owner / manager PIN for discount")}
+                      <span
+                        role={pinError ? "alert" : undefined}
+                        className={`mb-2 flex items-start gap-2 font-semibold leading-snug ${pinError ? "text-[14px]" : "text-[15px]"} ${showPinError || pinError ? "text-[color:var(--bad)]" : ""}`}
+                      >
+                        <IconLock className="mt-0.5 h-4 w-4 shrink-0" />
+                        {pinError ?? t("PIN pemilik / manajer untuk diskon", "Owner / manager PIN for discount")}
                       </span>
                       <input
                         ref={managerPinRef}
@@ -2248,11 +2288,14 @@ export function SellScreen({
                         inputMode="numeric"
                         autoComplete="off"
                         value={managerPin}
-                        onChange={(e) => setManagerPin(e.target.value.replace(/[^0-9]/g, "").slice(0, 6))}
+                        onChange={(e) => {
+                          setManagerPin(e.target.value.replace(/[^0-9]/g, "").slice(0, 6));
+                          setPinError(null);
+                        }}
                         className="till-field !min-h-[3.625rem] !text-[20px] !font-bold tracking-[0.3em] placeholder:!text-[16px] placeholder:tracking-normal"
                         placeholder={t("Ketuk untuk mengisi PIN", "Tap to enter PIN")}
                         aria-required="true"
-                        aria-invalid={showPinError || undefined}
+                        aria-invalid={showPinError || !!pinError || undefined}
                       />
                     </label>
                   )}
@@ -2281,7 +2324,7 @@ export function SellScreen({
                         </span>
                       )}
                     </span>
-                    <span className={`text-[36px] font-bold leading-[1.15] tabular-nums tracking-[-0.035em] min-[1200px]:text-[42px] ${quoting ? "opacity-60" : ""}`}>{formatRupiah(moneyDue)}</span>
+                    <span className={`text-[30px] font-bold leading-[1.2] tabular-nums tracking-[-0.03em] min-[1200px]:text-[32px] ${quoting ? "opacity-60" : ""}`}>{formatRupiah(moneyDue)}</span>
                   </div>
                   {payError && (
                     <p role="alert" className="till-notice mt-2" data-tone="bad">
@@ -2515,7 +2558,7 @@ export function SellScreen({
                 <p className="text-[17px] font-bold">
                   {t("Selisih kas", "Cash variance")} · {exact ? t("Pas", "Exact") : short ? t("Kurang", "Short") : t("Lebih", "Over")}
                 </p>
-                <p className="till-figure mt-3 text-[52px]">
+                <p className="till-figure mt-3 text-[40px]">
                   {v > 0 ? "+" : ""}
                   {formatRupiah(v)}
                 </p>
@@ -2552,7 +2595,7 @@ export function SellScreen({
             <div className="grid grid-cols-2 gap-2.5">
               {(
                 [
-                  ["petty_cash", t("Kas keluar (beli kecil)", "Petty cash out"), "out"],
+                  ["petty_cash", t("Kas keluar", "Petty cash out"), "out"],
                   ["cash_in", t("Kas masuk", "Cash in"), "in"],
                   ["supplier_payment", t("Bayar supplier", "Pay supplier"), "out"],
                   ["bank_drop", t("Setor ke bank", "Bank drop"), "out"],
@@ -2561,7 +2604,10 @@ export function SellScreen({
                 <button key={kind} type="button" onClick={() => setCashKind(kind)} aria-pressed={cashKind === kind} className="till-opt">
                   <span className="flex min-w-0 items-center gap-2">
                     {dir === "in" ? <IconArrowDown className="h-[18px] w-[18px] shrink-0" /> : <IconArrowUp className="h-[18px] w-[18px] shrink-0" />}
-                    {text}
+                    <span>
+                      {text}
+                      {kind === "petty_cash" && !isEn && <span className="ink-soft mt-0.5 block text-[14px] font-medium">beli kecil</span>}
+                    </span>
                   </span>
                   {cashKind === kind && <Tick />}
                 </button>
@@ -2668,7 +2714,7 @@ export function SellScreen({
               autoFocus
               value={voiding.reason}
               onChange={(e) => setVoiding({ ...voiding, reason: e.target.value.slice(0, 200), error: null })}
-              className="till-field till-field-lg !text-[22px]"
+              className="till-field !h-14"
               placeholder={t("mis. tamu tidak jadi", "e.g. guest cancelled")}
               aria-required="true"
               aria-invalid={Boolean(voiding.error && !voiding.reason.trim()) || undefined}

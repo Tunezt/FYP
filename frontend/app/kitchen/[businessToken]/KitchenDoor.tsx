@@ -63,19 +63,16 @@ function DoorFrame({
   return (
     <div className={styles.doorShell}>
       <header className={styles.doorTop}>
-        <div className={styles.doorBrand}>
+        <span className={styles.stationTag}>{t("Layar dapur", "Kitchen display")}</span>
+        <div className="flex justify-center">
           {businessName && showBrandInBar ? (
-            <>
-              <BrandMark
-                name={businessName}
-                showWordmark={isPoernama}
-                size="sm"
-                className={isPoernama ? "!w-[120px] text-[color:var(--shell-ink)]" : "text-[color:var(--shell-ink)]"}
-              />
-              <span className={styles.shellDivider} aria-hidden />
-            </>
+            <BrandMark
+              name={businessName}
+              showWordmark={isPoernama}
+              size="sm"
+              className={isPoernama ? "!w-[6.5rem] text-[color:var(--ink)] sm:!w-[9.375rem]" : "text-[color:var(--ink)]"}
+            />
           ) : null}
-          <span className={styles.stationTag}>{t("Layar dapur", "Kitchen display")}</span>
         </div>
         {clock ? (
           <p className={`${styles.doorClock} tabular-nums`} aria-label={t("Jam sekarang", "Current time")}>
@@ -108,7 +105,7 @@ export function KitchenStaffPicker({
             name={business.business_name}
             showWordmark={isPoernama}
             size="md"
-            className="text-[color:var(--ink)]"
+            className={isPoernama ? "!w-[14rem] text-[color:var(--ink)]" : "text-[color:var(--ink)]"}
           />
         </div>
         <h1 className="display-voice text-[2rem] font-semibold leading-tight tracking-[-0.025em] sm:text-[2.25rem]">
@@ -126,16 +123,10 @@ export function KitchenStaffPicker({
                 <span className={styles.staffAvatar}>
                   {initials(s.name)}
                 </span>
-                <span className="max-w-full truncate text-[1.1875rem] font-semibold tracking-[-0.015em]">
+                <span className="max-w-full text-[1.375rem] font-bold leading-tight tracking-[-0.02em] [overflow-wrap:anywhere]">
                   {s.name}
                 </span>
-                <span className={styles.staffRoleSlot}>
-                  {isOwner ? (
-                    <span className={styles.ownerRolePill}>{roleLabel(s.role, t)}</span>
-                  ) : (
-                    <span className="ink-faint text-[13px] font-medium">{roleLabel(s.role, t)}</span>
-                  )}
-                </span>
+                <span className={`${styles.rolePill} ${isOwner ? styles.rolePillOwner : ""}`}>{roleLabel(s.role, t)}</span>
               </button>
             );
           })}
@@ -187,16 +178,23 @@ export function KitchenPinPad({
         <span className={`${styles.staffAvatar} mx-auto`}>
           {initials(staff.name)}
         </span>
-        <h1 className="display-voice mt-4 text-[1.75rem] font-semibold tracking-[-0.02em]">
+        <h1 className="display-voice mt-3 text-[1.75rem] font-bold leading-tight tracking-[-0.025em]">
           {t(`Halo, ${staff.name}`, `Hi, ${staff.name}`)}
         </h1>
 
-        <p className="ink-soft mt-1.5 text-base">
-          {t("Masukkan PIN 4 angka", "Enter 4-digit PIN")}
-        </p>
+        {/* One slot for the prompt and what went wrong, so the keys never move. */}
+        <div className={styles.pinFeedback}>
+          {notice ? (
+            <p className={styles.pinError} role="alert">
+              {notice}
+            </p>
+          ) : (
+            <p className="ink-soft text-[1.0625rem] font-medium">{t("Masukkan PIN 4 angka", "Enter 4-digit PIN")}</p>
+          )}
+        </div>
 
         <div
-          className={`mt-6 flex justify-center gap-4 ${shake ? "shake" : ""}`}
+          className={`mt-2 flex justify-center gap-5 ${shake ? "shake" : ""}`}
           role="img"
           aria-label={t(`${pin.length} dari 4 angka`, `${pin.length} of 4 digits`)}
         >
@@ -205,15 +203,7 @@ export function KitchenPinPad({
           ))}
         </div>
 
-        <div className={styles.pinFeedback}>
-          {notice ? (
-            <p className={styles.pinError} role="alert">
-              {notice}
-            </p>
-          ) : null}
-        </div>
-
-        <div className="mx-auto mt-2 grid max-w-[21rem] grid-cols-3 gap-3.5">
+        <div className={styles.pinPad}>
           {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => (
             <button key={d} type="button" onClick={() => onDigit(d)} className={`${styles.pinKey} ${styles.brandNum}`}>
               {d}
@@ -257,7 +247,7 @@ export function KitchenBootError({
           {t("Layar dapur tidak bisa dibuka", "Kitchen display unavailable")}
         </h1>
         <p className="ink-soft mt-2 text-base leading-relaxed">{detail}</p>
-        <button type="button" onClick={onRetry} className="btn-accent mt-6 min-h-[3.25rem] px-6 text-base">
+        <button type="button" onClick={onRetry} className="btn-accent mt-6 min-h-[3.25rem] !rounded-2xl px-6 text-base">
           <IconRefresh className="h-5 w-5" />
           {t("Coba lagi", "Try again")}
         </button>

@@ -179,7 +179,7 @@ export function KitchenHistory({
               return (
                 <li key={tk.order_id} className={`${styles.historyRow} ${i > 0 ? "hairline-t" : ""}`}>
                   <div className="min-w-0">
-                    <p className={`${styles.brandNum} whitespace-nowrap text-[1.125rem] font-bold leading-tight tracking-[-0.015em]`}>
+                    <p className={`${styles.brandNum} [overflow-wrap:anywhere] text-[1.125rem] font-bold leading-tight tracking-[-0.015em]`}>
                       {head.main}
                     </p>
                     {head.sub ? (
@@ -189,7 +189,7 @@ export function KitchenHistory({
                       <ServiceBadge orderType={tk.order_type} />
                       {tk.source === "menu" ? <span className={styles.sourceTag}>QR</span> : null}
                       {tk.guest_name ? (
-                        <span className="ink-soft truncate text-[13px] font-medium">{tk.guest_name}</span>
+                        <span className="ink-soft min-w-0 text-[13px] font-medium [overflow-wrap:anywhere]">{tk.guest_name}</span>
                       ) : null}
                     </div>
                   </div>

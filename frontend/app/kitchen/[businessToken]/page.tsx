@@ -651,7 +651,7 @@ function Board({
                 <p className="ink-soft mt-2 text-base leading-relaxed">
                   {fetchError}. {t("Pesanan tidak hilang — layar akan mencoba lagi otomatis.", "Orders are safe — the display will retry automatically.")}
                 </p>
-                <button type="button" onClick={() => void load()} className="btn-accent mt-6 min-h-[3.25rem] px-6 text-base">
+                <button type="button" onClick={() => void load()} className="btn-accent mt-6 min-h-[3.25rem] !rounded-2xl px-6 text-base">
                   <IconRefresh className="h-5 w-5" />
                   <span>{t("Coba sekarang", "Try now")}</span>
                 </button>
@@ -696,13 +696,13 @@ function Board({
                         <span>{t("Hentikan", "Stop")}</span>
                       </span>
                       <div className="min-w-0 flex-1">
-                        <p className={`${styles.brandNum} text-[1.1875rem] font-bold leading-tight tracking-[-0.015em] xl:text-[1.3125rem]`}>
-                          {head.main}
-                          {head.sub ? ` · ${head.sub}` : ""}{" "}
-                          {tk.status === "refunded" ? t("dikembalikan", "refunded") : t("dibatalkan", "voided")}
-                        </p>
-                        <p className="mt-0.5 text-[15.5px] font-semibold leading-snug xl:text-[16.5px]">
-                          {lineText(tk.lines)}
+                        <p className={styles.cancelItems}>
+                          <span className={`${styles.brandNum} ${styles.cancelTitle}`}>
+                            {head.main}
+                            {head.sub ? ` · ${head.sub}` : ""}{" "}
+                            {tk.status === "refunded" ? t("dikembalikan", "refunded") : t("dibatalkan", "voided")}
+                          </span>{" "}
+                          <span>{lineText(tk.lines)}</span>
                         </p>
                         {/* A voided order never stays on the board, so say which cards are NOT affected:
                             the cook must not throw away another order from the same table. */}
@@ -717,17 +717,17 @@ function Board({
                             const nos = others.map((o) => o.order_no).join(", ");
                             return `${removed} ${t(`Pesanan lain Meja ${table} (${nos}) tetap berjalan.`, `Other Table ${table} orders (${nos}) carry on.`)}`;
                           })()}
+                          {(tk.reversed_by || tk.reversal_reason) ? (
+                            <span className={styles.cancelMeta}>
+                              {[
+                                tk.reversed_by ? `${t("Disetujui", "Approved by")} ${tk.reversed_by}` : null,
+                                tk.reversal_reason ? `${t("Alasan:", "Reason:")} ${tk.reversal_reason}` : null,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </span>
+                          ) : null}
                         </p>
-                        {(tk.reversed_by || tk.reversal_reason) ? (
-                          <p className={styles.cancelMeta}>
-                            {[
-                              tk.reversed_by ? `${t("Disetujui", "Approved by")} ${tk.reversed_by}` : null,
-                              tk.reversal_reason ? `${t("Alasan:", "Reason:")} ${tk.reversal_reason}` : null,
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")}
-                          </p>
-                        ) : null}
                         {notices[tk.order_id] ? (
                           <p role="alert" className={styles.cancelNotice}>
                             <IconAlert className="h-4 w-4 shrink-0" />
@@ -773,7 +773,7 @@ function Board({
                       </span>
                     </p>
                   )}
-                  <h1 className="display-voice mt-4 text-[2.25rem] font-normal leading-tight tracking-[-0.02em] xl:text-[2.625rem]">
+                  <h1 className="display-voice mt-4 text-[2.25rem] font-semibold leading-tight tracking-[-0.025em] xl:text-[2.5rem]">
                     {t("Antrean kosong", "Queue is empty")}
                   </h1>
                   <p className="ink-soft mt-2 text-balance text-base leading-relaxed">

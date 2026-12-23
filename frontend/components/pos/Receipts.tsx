@@ -10,7 +10,7 @@ import { Wordmark } from "@/components/Wordmark";
 import { missingText } from "@/components/FormHint";
 import { Figure, headingText, Hint, Sheet } from "@/components/pos/parts";
 import { ReceiptChoiceSheet } from "@/components/pos/ReceiptChoice";
-import { IconClose, IconPrinter, IconReceipt, IconSearch } from "@/components/icons";
+import { IconClose, IconPrinter, IconSearch } from "@/components/icons";
 
 export type Receipt = {
   order_id: string;
@@ -328,7 +328,7 @@ export function TransactionsView({
             the PIN and the button fit without scrolling. */}
         {compactMode && !showReceiptInMode ? (
           <div className="flex items-center justify-between gap-3 border-b border-[color:var(--border)] py-2">
-            <p className="min-w-0 truncate text-[17px] font-semibold">
+            <p className="min-w-0 text-[16px] font-semibold leading-snug">
               {lineSummary(
                 positiveLines.map((l) => ({ name: l.name, size: l.size ?? null, quantity: l.quantity })),
                 2,
@@ -418,9 +418,9 @@ export function TransactionsView({
                   aria-pressed={mode === id}
                   onClick={() => selectMode(id)}
                   disabled={busy}
-                  className="till-btn !min-h-[4.5rem] !flex-col !items-start !justify-center !gap-0.5 !px-4 !text-left"
+                  className="till-btn !min-h-[4.5rem] !flex-col !items-start !justify-start !gap-0.5 !px-4 !py-3 !text-left"
                 >
-                  <span className="text-[17px]">{text}</span>
+                  <span className={`text-[17px] ${mode === id ? "" : "text-[color:var(--bad)]"}`}>{text}</span>
                   <span className={`text-[14px] font-medium leading-snug ${mode === id ? "opacity-80" : "ink-soft"}`}>{sub}</span>
                 </button>
               ))}
@@ -483,10 +483,10 @@ export function TransactionsView({
         )}
       </div>
       <footer className="till-pad flex-none pb-2.5">
-        <div className="till-line pt-2.5" />
+        <div className="till-line pt-3.5" />
         <div className="flex items-baseline justify-between gap-3">
           <span className="text-[17px] font-bold">Total</span>
-          <span className={`text-[36px] font-bold leading-[1.15] tabular-nums tracking-[-0.035em] min-[1200px]:text-[42px] ${open.status === "completed" ? "" : "ink-soft line-through decoration-2"}`}>{formatRupiah(open.total)}</span>
+          <span className={`text-[30px] font-bold leading-[1.2] tabular-nums tracking-[-0.03em] min-[1200px]:text-[32px] ${open.status === "completed" ? "" : "ink-soft line-through decoration-2"}`}>{formatRupiah(open.total)}</span>
         </div>
         {open.status === "completed" && mode && (
           <>
@@ -506,9 +506,9 @@ export function TransactionsView({
       </footer>
     </div>
   ) : (
-    <div className="till-pad pt-5">
-      <p className="text-[24px] font-bold leading-tight tracking-[-0.025em]">{t("Salah pencet setelah dibayar?", "Rang it up wrong?")}</p>
-      <p className="ink-soft mt-2.5 text-[16px] font-medium leading-relaxed">
+    <div className="till-pad flex flex-1 flex-col items-center justify-center text-center">
+      <p className="text-[20px] font-bold tracking-[-0.015em]">{t("Salah pencet setelah dibayar?", "Rang it up wrong?")}</p>
+      <p className="ink-soft mt-2 max-w-[21rem] text-[16px] font-medium leading-relaxed">
         {t(
           "Buka transaksinya, lalu batalkan atau kembalikan. Perlu PIN pemilik atau manajer. Struk bisa dicetak ulang dari sini juga. Pesanan yang belum dibayar ada di Pesanan aktif.",
           "Open the sale, then void or refund it. Needs an owner or manager PIN. Receipts can be reprinted here too. Unpaid orders stay in Active orders."
@@ -519,8 +519,8 @@ export function TransactionsView({
 
   return (
     <main className="till-body">
-      <div className="till-scroll till-pad pb-6">
-        <div className="sticky top-0 z-10 bg-[color:var(--canvas)] pb-3 pt-4">
+      <div className="till-scroll till-scroll-under till-pad pb-6">
+        <div className="till-stick sticky top-0 z-10 bg-[color:var(--canvas)] pb-3 pt-4">
           <div className="flex items-end justify-between gap-3">
             <h1 className="text-[26px] font-bold leading-tight tracking-[-0.025em]">{t("Riwayat transaksi hari ini", "Today's transactions")}</h1>
             {page && page.total > page.rows.length ? (
@@ -557,7 +557,7 @@ export function TransactionsView({
           </label>
           <div className="mt-2.5 flex flex-wrap gap-2" role="tablist" aria-label={t("Saring status", "Filter status")}>
             {statusFilters.map((f) => (
-              <button key={f.id} type="button" role="tab" aria-selected={statusFilter === f.id} onClick={() => setStatusFilter(f.id)} className="till-btn !min-h-[2.75rem] !px-4">
+              <button key={f.id} type="button" role="tab" aria-selected={statusFilter === f.id} onClick={() => setStatusFilter(f.id)} className="till-btn till-chip">
                 {f.label}
                 <span className="tabular-nums">{f.count}</span>
               </button>
@@ -609,12 +609,8 @@ export function TransactionsView({
                     type="button"
                     aria-current={open?.order_id === row.id || undefined}
                     onClick={() => void openOrder(row)}
-                    className="till-card flex min-h-[5.5rem] items-center gap-4 py-3 pl-4 pr-5"
+                    className="till-card flex min-h-[5.5rem] items-center gap-4 px-5 py-3"
                   >
-                    {/* The list from the server has no dish names, so no photo here. */}
-                    <span className={`till-shot !flex !h-14 !w-14 items-center justify-center ${isReversed ? "ink-soft" : ""}`} aria-hidden>
-                      <IconReceipt className="h-6 w-6" />
-                    </span>
                     <span className="min-w-0 flex-1">
                       <span className="flex items-baseline gap-2.5">
                         <span className={`text-[19px] font-bold leading-snug tracking-[-0.015em] ${isReversed ? "ink-soft" : ""}`}>

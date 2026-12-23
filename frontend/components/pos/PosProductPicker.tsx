@@ -105,7 +105,7 @@ export function PosProductPicker({
               less={t("Kurangi jumlah", "Decrease quantity")}
               more={t("Tambah jumlah", "Increase quantity")}
             />
-            <p className="text-[40px] font-bold leading-[1.15] tabular-nums tracking-[-0.035em]">{formatRupiah(unit * cappedQty)}</p>
+            <p className="text-[28px] font-bold leading-[1.2] tabular-nums tracking-[-0.03em]">{formatRupiah(unit * cappedQty)}</p>
           </div>
           <div className="mt-3 flex gap-3">
             {editing && onRemove && (
@@ -253,7 +253,7 @@ function ChoiceGroup({
         <h3 className="text-[17px] font-semibold" style={invalid ? { color: "var(--bad)" } : undefined}>
           {label}
         </h3>
-        <span className={`text-[15px] font-semibold ${required ? (answered ? "text-[color:var(--good)]" : "text-[color:var(--bad)]") : "ink-soft !font-medium"}`}>
+        <span className={`text-[15px] font-semibold ${invalid ? "text-[color:var(--bad)]" : required && answered ? "text-[color:var(--good)]" : "ink-soft !font-medium"}`}>
           {required ? (answered ? t("Sudah dipilih", "Selected") : (hint ?? t("Wajib dipilih", "Required"))) : (hint ?? t("Opsional", "Optional"))}
         </span>
       </div>

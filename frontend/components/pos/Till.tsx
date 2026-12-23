@@ -5,6 +5,7 @@ import { api, ApiError, POS_PAIRING_KEY, POS_TOKEN_KEY } from "@/lib/api";
 import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
 import { IconPlugOff } from "@/components/icons";
 import { MoonSpinner } from "@/components/motion";
+import { BrandMark } from "@/components/ui";
 import { SellScreen } from "@/components/pos/SellScreen";
 import { PosDoorFrame, PosPinPad, PosStaffPicker } from "@/components/pos/PosStaffDoor";
 import type { PosBusiness, StaffLite } from "@/components/pos/StaffDoor";
@@ -90,6 +91,7 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
     return (
       <PosDoorFrame>
         <div className="flex flex-col items-center gap-3 text-center">
+          <BrandMark name="Poernama" showWordmark size="lg" className="mb-6 !w-[12.5rem]" />
           <MoonSpinner className="h-7 w-7 text-[color:var(--ink)]" />
           <p className="ink-soft text-base font-medium">{t("Menyiapkan kasir…", "Preparing POS…")}</p>
         </div>
@@ -99,7 +101,7 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
 
   if (screen.kind === "error") {
     return (
-      <PosDoorFrame>
+      <PosDoorFrame brand="Poernama">
         <div className="till-card w-full max-w-md !rounded-[1.75rem] px-8 py-10 !text-center">
           <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[color:var(--fill)]">
             <IconPlugOff className="h-6 w-6" />

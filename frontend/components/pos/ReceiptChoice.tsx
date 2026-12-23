@@ -104,7 +104,7 @@ export function ReceiptChoiceSheet({
               </span>
               <div className="min-w-0">
                 <p className="text-[28px] font-bold leading-tight tracking-[-0.025em]">{justPaid ? t("Pembayaran diterima", "Payment received") : title}</p>
-                <p className="text-[19px] font-semibold tabular-nums">
+                <p className="mt-0.5 text-[17px] font-medium tabular-nums">
                   {justPaid ? `${title} · ` : ""}
                   {t("Lunas", "Paid")} {formatRupiah(amount)}
                 </p>
@@ -113,22 +113,22 @@ export function ReceiptChoiceSheet({
             <div className="my-auto py-8" role="status">
               {change > 0 ? (
                 <>
-                  <p className="text-[28px] font-bold tracking-[-0.02em]">{t("Kembalian", "Change")}</p>
-                  <BigFigure className="mt-4 text-[color:var(--ink)]" max={8.75} text={formatRupiah(change)} />
-                  <p className="mt-6 text-[20px] font-semibold">{t("Serahkan ke pelanggan, lalu tanyakan struknya.", "Hand it over, then ask about the receipt.")}</p>
+                  <p className="text-[20px] font-semibold tracking-[-0.01em]">{t("Kembalian", "Change")}</p>
+                  <BigFigure className="mt-3 text-[color:var(--ink)]" max={5.25} text={formatRupiah(change)} />
+                  <p className="mt-6 text-[17px] font-medium">{t("Serahkan ke pelanggan, lalu tanyakan struknya.", "Hand it over, then ask about the receipt.")}</p>
                   {parts.length > 0 && (
-                    <p className="mt-1.5 text-[20px] font-semibold tabular-nums text-[color:var(--ink)]" aria-label={t("Pecahan kembalian", "Suggested change breakdown")}>
+                    <p className="mt-1.5 text-[17px] font-semibold tabular-nums text-[color:var(--ink)]" aria-label={t("Pecahan kembalian", "Suggested change breakdown")}>
                       {parts.map((p) => `${p.count}× ${p.label}`).join("  +  ")}
                     </p>
                   )}
                 </>
               ) : justPaid ? (
                 <>
-                  <p className="text-[clamp(2.75rem,5.6vw,4.5rem)] font-bold leading-[1.05] tracking-[-0.04em] text-[color:var(--ink)]">{t("Tidak ada kembalian", "No change due")}</p>
-                  <p className="mt-4 text-[20px] font-semibold tabular-nums">{t(`Tagihan ${formatRupiah(amount)} sudah pas.`, `The ${formatRupiah(amount)} bill is settled.`)}</p>
+                  <p className="text-[clamp(2.25rem,3.6vw,2.875rem)] font-bold leading-[1.1] tracking-[-0.03em] text-[color:var(--ink)]">{t("Tidak ada kembalian", "No change due")}</p>
+                  <p className="mt-3 text-[17px] font-medium tabular-nums">{t(`Tagihan ${formatRupiah(amount)} sudah pas.`, `The ${formatRupiah(amount)} bill is settled.`)}</p>
                 </>
               ) : (
-                <BigFigure className="text-[color:var(--ink)]" max={8.75} text={formatRupiah(amount)} />
+                <BigFigure className="text-[color:var(--ink)]" max={5.25} text={formatRupiah(amount)} />
               )}
             </div>
           </div>

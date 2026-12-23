@@ -125,7 +125,7 @@ export function TicketCard({
 
   return (
     <article
-      className={`${styles.ticket} ${level === "long" || readyLevel === "long" ? styles.ticketLong : ""} ${
+      className={`${styles.ticket} ${
         justIn && !dimmedByFocus ? styles.ticketJustIn : ""
       } ${hasFocusedPending ? styles.ticketFocused : ""} ${dimmedByFocus ? styles.ticketDimmed : ""} ${edgeClass}`}
       aria-label={orderLabel(tk, lang)}
@@ -133,7 +133,12 @@ export function TicketCard({
     >
       <div className={styles.ticketHead}>
         <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-          <p className={`${styles.brandNum} whitespace-nowrap text-[1.5rem] font-bold leading-[1.06] tracking-[-0.02em] xl:text-[1.8125rem] 2xl:text-[1.9375rem]`}>
+          {/* A long table name takes a second line instead of being cut. */}
+          <p
+            className={`${styles.brandNum} min-w-0 font-bold tracking-[-0.02em] [overflow-wrap:anywhere] ${
+              head.main.length > 12 ? "text-[1.375rem] leading-[1.15]" : "text-[1.5rem] leading-[1.06] xl:text-[1.8125rem] 2xl:text-[1.9375rem]"
+            }`}
+          >
             {head.main}
           </p>
           <span className={`${styles.ageBadge} ${ageClass} tabular-nums`}>
@@ -156,7 +161,7 @@ export function TicketCard({
                 </span>
               </>
             ) : isTableMain ? (
-              <span className={`${styles.cardMeta} truncate`}>
+              <span className={`${styles.cardMeta} min-w-0 [overflow-wrap:anywhere]`}>
                 {t(`Pesanan ${tk.order_no}`, `Order ${tk.order_no}`)}
                 {tk.guest_name ? ` · ${tk.guest_name}` : ""}
               </span>
@@ -179,7 +184,7 @@ export function TicketCard({
             ) : null}
             {tk.source === "menu" ? <span className={styles.sourceTag}>QR</span> : null}
             {!isTableMain && tk.guest_name ? (
-              <span className={`${styles.cardMeta} min-w-0 truncate`}>
+              <span className={`${styles.cardMeta} min-w-0 [overflow-wrap:anywhere]`}>
                 {tk.guest_name}
               </span>
             ) : null}

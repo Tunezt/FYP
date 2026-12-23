@@ -117,12 +117,10 @@ function SetUpTill({ onPaired }: { onPaired: (token: string) => void }) {
 
       <main className="flex flex-1 items-center justify-center px-6 pb-14 pt-2">
         <div className="till-fade w-full max-w-[27rem]">
-          {!isEn && (
-            <div className="flex justify-center">
-              <BrandMark size="md" showWordmark name="Poernama" />
-            </div>
-          )}
-          <h1 className={`${!isEn ? "mt-7" : ""} text-center text-[36px] font-bold leading-tight tracking-[-0.03em]`}>{t("Siapkan kasir", "Set up POS")}</h1>
+          <div className="flex justify-center">
+            <BrandMark size="md" showWordmark name="Poernama" />
+          </div>
+          <h1 className={`mt-7 text-center text-[36px] font-bold leading-tight tracking-[-0.03em]`}>{t("Siapkan kasir", "Set up POS")}</h1>
           <p className="ink-soft mx-auto mt-2 max-w-[24rem] text-center text-[17px] font-medium leading-relaxed">
             {t(
               "Sekali saja di tablet ini. Setelah itu kasir langsung terbuka di alamat ini.",

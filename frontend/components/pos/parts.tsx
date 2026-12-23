@@ -19,6 +19,14 @@ export const IconMinus = ({ className }: { className?: string }) => (
   </svg>
 );
 
+export const IconDots = ({ className }: { className?: string }) => (
+  <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden>
+    <circle cx="5.5" cy="12" r="1.75" />
+    <circle cx="12" cy="12" r="1.75" />
+    <circle cx="18.5" cy="12" r="1.75" />
+  </svg>
+);
+
 export const IconQr = ({ className = "h-5 w-5" }: { className?: string }) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
     <rect x="4" y="4" width="6.5" height="6.5" rx="1.2" />
@@ -107,6 +115,7 @@ export function Stepper({
   label,
   less,
   more,
+  size,
 }: {
   qty: number;
   onChange: (delta: number) => void;
@@ -115,9 +124,10 @@ export function Stepper({
   label: string;
   less: string;
   more: string;
+  size?: "sm";
 }) {
   return (
-    <div className="till-stepper" role="group" aria-label={label}>
+    <div className="till-stepper" data-size={size} role="group" aria-label={label}>
       <button type="button" onClick={() => onChange(-1)} disabled={qty <= min} aria-label={less}>
         <IconMinus className="h-5 w-5" />
       </button>

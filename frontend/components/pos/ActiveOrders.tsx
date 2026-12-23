@@ -98,11 +98,11 @@ export function ActiveOrders({
 
   return (
     <main className="till-body">
-      <div className="till-scroll till-pad pb-6">
-        <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 bg-[color:var(--canvas)] pb-3 pt-4">
+      <div className="till-scroll till-scroll-under till-pad pb-6">
+        <div className="till-stick sticky top-0 z-10 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 bg-[color:var(--canvas)] pb-3 pt-4">
           <div className="flex flex-wrap gap-2" role="tablist" aria-label={t("Saring pesanan", "Filter orders")}>
             {filters.map((f) => (
-              <button key={f.id} type="button" role="tab" aria-selected={filter === f.id} onClick={() => setFilter(f.id)} className="till-btn !px-5">
+              <button key={f.id} type="button" role="tab" aria-selected={filter === f.id} onClick={() => setFilter(f.id)} className="till-btn till-chip">
                 {f.label}
                 <span className="tabular-nums">{counts[f.id]}</span>
               </button>
@@ -174,7 +174,7 @@ export function ActiveOrders({
                   <p className="ink-soft text-[15px] font-medium">
                     {isEn ? `${open.length} unpaid ${open.length === 1 ? "order" : "orders"} open` : `${open.length} pesanan belum dibayar`}
                   </p>
-                  <p className="mt-1 text-[34px] font-bold leading-tight tracking-[-0.03em]">{formatRupiah(openSum)}</p>
+                  <p className="mt-1 text-[28px] font-bold leading-tight tracking-[-0.03em]">{formatRupiah(openSum)}</p>
                   {counts.send > 0 && (
                     <p className="mt-1 text-[15px] font-semibold text-[color:var(--warn)]">
                       {isEn ? `${counts.send} waiting to send` : `${counts.send} perlu dikirim ke dapur/bar`}
@@ -246,7 +246,7 @@ function OrderState({ o }: { o: ActiveOrder }) {
         </span>
       )}
       {o.previous_day && (
-        <span className="till-pill" data-tone="warn">
+        <span className="till-pill">
           {serviceDateLabel(o.service_date, lang)}
         </span>
       )}
@@ -303,7 +303,7 @@ function OrderCard({
             </span>
           ))}
         </span>
-        <span className="ink-soft block truncate text-[14px] font-medium">
+        <span className="ink-soft line-clamp-2 text-[14px] font-medium leading-snug">
           {serviceLabel(o.order_type, lang)} · {dishes.slice(0, 2).map((d) => d.name).join(", ")}
           {rest > 0 ? ` +${rest} ${t("lagi", "more")}` : ""}
         </span>
@@ -311,7 +311,7 @@ function OrderCard({
       <span className="flex shrink-0 flex-col items-end justify-between text-right">
         <span>
           <span className="block text-[21px] font-bold leading-tight tabular-nums tracking-[-0.025em] min-[1200px]:text-[23px]">{formatRupiah(o.total)}</span>
-          <span className={`mt-1 block text-[14px] tabular-nums ${urgent ? "font-semibold text-[color:var(--warn)]" : "ink-soft font-medium"}`}>
+          <span className={`mt-1 block text-[14px] tabular-nums ${urgent ? "font-semibold" : "ink-soft font-medium"}`}>
             {clockTime(o.placed_at, lang)} · {waitLabel(waited, lang)}
           </span>
         </span>
@@ -331,7 +331,7 @@ function LineRow({ l, table }: { l: ActiveLine; table: boolean }) {
         <p className="text-[17px] font-semibold leading-snug">
           {l.name}
           {l.size ? ` · ${l.size}` : ""}
-          {l.from_guest && !l.sent_batch && <>{" "}<span className="pill-warn align-middle">QR{l.guest_name ? ` · ${l.guest_name}` : ""}</span></>}
+          {l.from_guest && !l.sent_batch && <>{" "}<span className="pill-quiet align-middle">QR{l.guest_name ? ` · ${l.guest_name}` : ""}</span></>}
         </p>
         <p className="ink-soft text-[14px] font-medium leading-snug">
           {l.modifiers.length > 0 ? l.modifiers.join(", ") : qty > 1 && l.line_total ? `${formatRupiah(Number(l.line_total) / qty)} ${t("per item", "each")}` : ""}
@@ -391,13 +391,12 @@ function OrderDetail({
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-[26px] font-bold leading-tight tabular-nums tracking-[-0.025em]">{title}</h2>
           <p className="ink-soft mt-0.5 truncate text-[15px] font-medium tabular-nums">{[head.sub, whoOf(o, lang)].filter(Boolean).join(" · ")}</p>
-          <p className={`text-[15px] tabular-nums ${needsSending(o) && waited >= 10 ? "font-semibold text-[color:var(--warn)]" : "ink-soft font-medium"}`}>
+          <p className={`text-[15px] tabular-nums ${needsSending(o) && waited >= 10 ? "font-semibold" : "ink-soft font-medium"}`}>
             {serviceLabel(o.order_type, lang)} · {t("Dibuka", "Opened").toLowerCase()} {clockTime(o.placed_at, lang)} · {waitLabel(waited, lang)}
             {waited >= 1 ? t(" lalu", " ago") : ""}
           </p>
           <div className="mt-2.5 flex flex-wrap gap-1.5">
             <OrderState o={o} />
-            <span className="till-pill">{t("Belum dibayar", "Unpaid")}</span>
           </div>
         </div>
         <button type="button" onClick={onClose} aria-label={t("Tutup rincian", "Close details")} className="till-round">
@@ -465,8 +464,9 @@ function OrderDetail({
       </div>
 
       <footer className="till-pad flex-none pb-2.5">
-        <div className="grid grid-cols-2 gap-2.5 pb-3">
-          <button type="button" onClick={() => actions.resume(o)} disabled={busy} className="till-btn">
+        <div className="till-line pt-3" />
+        <div className="flex items-center gap-2 pb-2.5">
+          <button type="button" onClick={() => actions.resume(o)} disabled={busy} className="till-btn min-w-0 flex-1">
             {t("Tambah / ubah", "Add / edit")}
           </button>
           <button
@@ -477,15 +477,15 @@ function OrderDetail({
               setCancelling(true);
             }}
             disabled={busy}
-            className="till-btn"
+            data-tone="bad"
+            className="till-text !min-h-[3rem] !px-5"
           >
             {t("Batalkan", "Cancel")}
           </button>
         </div>
-        <div className="till-line pt-2.5" />
         <div className="flex items-baseline justify-between gap-3">
           <span className="text-[17px] font-bold">{table ? t("Total sementara", "Estimated bill") : t("Total sementara", "Estimated total")}</span>
-          <span className="text-[36px] font-bold leading-[1.15] tabular-nums tracking-[-0.035em] min-[1200px]:text-[42px]">{formatRupiah(o.total)}</span>
+          <span className="text-[30px] font-bold leading-[1.2] tabular-nums tracking-[-0.03em] min-[1200px]:text-[32px]">{formatRupiah(o.total)}</span>
         </div>
         <div className="mt-2.5 flex gap-2.5">
           {needsSending(o) ? (
@@ -560,7 +560,7 @@ function OrderDetail({
                 setReason(e.target.value.slice(0, 200));
                 setAttemptedCancel(false);
               }}
-              className="till-field till-field-lg !text-[22px]"
+              className="till-field !h-14"
               placeholder={t("mis. tamu tidak jadi", "e.g. guest cancelled")}
               aria-required={reasonNeeded}
               aria-invalid={(attemptedCancel && missingReason) || undefined}
