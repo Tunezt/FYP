@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import "../menu/menu.css";
 import "./struk.css";
 
 /** A scanned receipt is read on a customer's phone (till-5b) — the same

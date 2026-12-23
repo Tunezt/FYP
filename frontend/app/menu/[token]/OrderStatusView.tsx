@@ -476,6 +476,19 @@ export function OrderStatusView({
               </ol>
             )}
 
+            {paid && ticket.receipt_code && (
+              <Link
+                href={`/struk/${encodeURIComponent(ticket.receipt_code)}`}
+                className="gm-press mt-4 flex min-h-[52px] items-center justify-between gap-2 rounded-2xl bg-[color:var(--accent-soft)] px-4 text-[16px] font-[660] text-[color:var(--accent)]"
+              >
+                <span className="flex items-center gap-2.5">
+                  <IconReceipt className="h-5 w-5 shrink-0" />
+                  {t("Lihat struk digital", "View receipt")}
+                </span>
+                <IconChevronRight className="h-5 w-5 shrink-0" />
+              </Link>
+            )}
+
             {ticket.revised && !cancelled && !paid && (
               <p role="status" className="gm-notice mt-4" data-tone="warn">
                 {t(
@@ -603,19 +616,6 @@ export function OrderStatusView({
                 {ticket.code && ticket.code !== ticket.order_no && <span>Ref {ticket.code}</span>}
               </p>
             </div>
-
-            {paid && ticket.receipt_code && (
-              <Link
-                href={`/struk/${encodeURIComponent(ticket.receipt_code)}`}
-                className="gm-press mt-4 flex min-h-[52px] items-center justify-between gap-2 rounded-2xl bg-[color:var(--accent-soft)] px-4 text-[16px] font-[660] text-[color:var(--accent)]"
-              >
-                <span className="flex items-center gap-2.5">
-                  <IconReceipt className="h-5 w-5 shrink-0" />
-                  {t("Lihat struk digital", "View receipt")}
-                </span>
-                <IconChevronRight className="h-5 w-5 shrink-0" />
-              </Link>
-            )}
 
             {stage === "pay" && (
               <p className="mt-4 text-[14px] font-medium leading-[19px] text-[#555860]">

@@ -1,142 +1,134 @@
-/* Route-scoped styling for the public digital receipt (/struk/[code]).
-   Kept separate from shared globals.css so U6 never collides with other units.
-   Uses the existing "Porcelain & ink" tokens from globals.css. */
+/* The public digital receipt (/struk/[code]): the guest menu's own paper, type
+   and buttons (app/menu/menu.css), plus what only a receipt needs. */
 
 .struk-main {
   min-height: 100vh;
   min-height: 100dvh;
+  background: #f5f6f8;
 }
 
-/* Split the paper into two masked halves (order stub + ledger body) inside
-   .receipt-shadow so drop-shadow traces both the side perforation notches and
-   the torn bottom edge regardless of header height. */
-.receipt-paper.struk-sheet {
-  --notch: 8px;
-  --tear: 7px;
-  background: transparent;
-  border-radius: 0;
-  -webkit-mask: none;
-  mask: none;
-}
-
-.struk-stub {
+.struk-paper {
   position: relative;
-  background: var(--surface);
-  border-radius: 1.25rem 1.25rem 0 0;
-  -webkit-mask-image:
-    radial-gradient(circle var(--notch) at 0 100%, transparent 95%, #000 100%),
-    radial-gradient(circle var(--notch) at 100% 100%, transparent 95%, #000 100%);
-  -webkit-mask-size: 100% 100%, 100% 100%;
-  -webkit-mask-repeat: no-repeat, no-repeat;
-  -webkit-mask-composite: source-in;
-  mask-image:
-    radial-gradient(circle var(--notch) at 0 100%, transparent 95%, #000 100%),
-    radial-gradient(circle var(--notch) at 100% 100%, transparent 95%, #000 100%);
-  mask-size: 100% 100%, 100% 100%;
-  mask-repeat: no-repeat, no-repeat;
-  mask-composite: intersect;
+  display: flex;
+  min-height: 100dvh;
+  max-width: 480px;
+  margin-inline: auto;
+  flex-direction: column;
+  background: #fff;
 }
 
-.struk-stub::after {
-  content: "";
-  position: absolute;
-  left: 1rem;
-  right: 1rem;
-  bottom: 0;
-  border-bottom: 1px dashed var(--border);
-  pointer-events: none;
+.struk-band img {
+  animation: gm-settle 520ms calc(60ms + var(--i, 0) * 70ms) var(--gm-ease) backwards;
 }
 
-.struk-body {
-  position: relative;
-  background: var(--surface);
-  -webkit-mask-image:
-    radial-gradient(circle var(--notch) at 0 0, transparent 95%, #000 100%),
-    radial-gradient(circle var(--notch) at 100% 0, transparent 95%, #000 100%),
-    radial-gradient(circle var(--tear) at 50% 100%, transparent 96%, #000 100%);
-  -webkit-mask-size: 100% 100%, 100% 100%, calc(var(--tear) * 2.6) 100%;
-  -webkit-mask-position: 0 0, 0 0, 50% 100%;
-  -webkit-mask-repeat: no-repeat, no-repeat, repeat-x;
-  -webkit-mask-composite: source-in;
-  mask-image:
-    radial-gradient(circle var(--notch) at 0 0, transparent 95%, #000 100%),
-    radial-gradient(circle var(--notch) at 100% 0, transparent 95%, #000 100%),
-    radial-gradient(circle var(--tear) at 50% 100%, transparent 96%, #000 100%);
-  mask-size: 100% 100%, 100% 100%, calc(var(--tear) * 2.6) 100%;
-  mask-position: 0 0, 0 0, 50% 100%;
-  mask-repeat: no-repeat, no-repeat, repeat-x;
-  mask-composite: intersect;
+.struk-sheet {
+  flex: 1;
+  padding-top: 20px;
+  padding-bottom: 12px;
+  animation: struk-rise 420ms var(--gm-ease) backwards;
 }
 
-.struk-rule-dashed {
-  border-top: 1px dashed var(--border);
+@keyframes struk-rise {
+  from {
+    transform: translateY(28px);
+  }
 }
 
-.struk-qty {
+.struk-chip {
   display: inline-flex;
+  min-height: 34px;
+  flex-shrink: 0;
   align-items: center;
-  justify-content: center;
-  min-width: 1.5rem;
-  height: 1.5rem;
-  padding: 0 0.3rem;
-  border-radius: 0.425rem;
-  background: var(--surface-inset);
-  color: var(--ink);
-  font-size: 0.75rem;
-  font-weight: 600;
-  line-height: 1;
+  gap: 5px;
+  border-radius: 999px;
+  padding: 0 13px 0 10px;
+  font-size: 15px;
+  font-weight: 680;
 }
 
-.struk-savings {
+.struk-chip[data-tone="good"],
+.struk-good {
   background: var(--good-bg);
   color: var(--good);
 }
 
-.struk-promo-tag {
-  display: inline-flex;
-  align-items: flex-start;
-  gap: 0.25rem;
-  margin-top: 0.25rem;
-  padding: 0.175rem 0.5rem;
-  border-radius: 0.45rem;
-  background: var(--good-bg);
-  color: var(--good);
-  font-size: 0.72rem;
-  font-weight: 500;
-  line-height: 1.35;
-}
-
-.struk-reversal-void {
-  background: var(--bad-bg);
-  color: var(--bad);
-}
-
-.struk-reversal-refund {
+.struk-chip[data-tone="warn"] {
   background: var(--warn-bg);
   color: var(--warn);
 }
 
-.struk-qr-drawer {
-  background: var(--surface);
-  box-shadow: var(--shadow-raised);
-  animation: struk-qr-in 220ms var(--ease-out) both;
+.struk-chip[data-tone="bad"] {
+  background: var(--bad-bg);
+  color: var(--bad);
 }
 
-@keyframes struk-qr-in {
-  from {
-    opacity: 0;
-    transform: translateY(-6px) scale(0.985);
+.struk-promo-tag {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  color: var(--good);
+  font-weight: 620;
+}
+
+.struk-qr {
+  animation: gm-in 260ms var(--gm-ease);
+}
+
+/* What the guest can do with it, always within reach of the thumb. */
+.struk-dock {
+  position: sticky;
+  z-index: 5;
+  bottom: 0;
+  display: flex;
+  gap: 8px;
+  padding: 22px 20px max(16px, env(safe-area-inset-bottom));
+  background: linear-gradient(to top, #fff 74%, rgb(255 255 255 / 0));
+}
+
+.struk-side {
+  display: flex;
+  min-height: 52px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 26px;
+  background: #e9ebef;
+  padding: 0 15px;
+  color: var(--ink);
+  font-size: 15.5px;
+  font-weight: 640;
+}
+
+.struk-side[aria-expanded="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.struk-dock > button {
+  white-space: nowrap;
+}
+
+/* A narrow phone keeps the words and drops the small pictures. */
+@media (max-width: 379px) {
+  .struk-side > svg {
+    display: none;
   }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
+}
+
+@media (min-width: 640px) {
+  .struk-main {
+    padding-block: 32px;
+  }
+
+  .struk-paper {
+    min-height: 0;
+    border-radius: 28px;
+    overflow: clip;
   }
 }
 
-.struk-error-sheet {
-  border-radius: 1.25rem 1.25rem 0 0;
-}
-
+/* On paper: the words and the numbers, no colour, no buttons. */
 @media print {
   html,
   body {
@@ -150,39 +142,22 @@
     background: white !important;
   }
 
-  .receipt-shadow {
-    filter: none !important;
-    animation: none !important;
+  .struk-paper {
+    min-height: 0 !important;
     max-width: 24rem !important;
     margin: 6mm auto !important;
-  }
-
-  .receipt-paper.struk-sheet {
-    border: 1px solid var(--border);
+    border: 1px solid #d9dbe0;
     border-radius: 0 !important;
   }
 
-  .struk-stub,
-  .struk-body {
-    -webkit-mask: none !important;
-    mask: none !important;
-    background: white !important;
+  .struk-sheet {
+    margin-top: 0 !important;
     border-radius: 0 !important;
-  }
-
-  .struk-stub::after {
-    left: 1.25rem;
-    right: 1.25rem;
-  }
-
-  .struk-no-print,
-  .receipt-after {
-    display: none !important;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .struk-qr-drawer {
     animation: none !important;
+  }
+
+  .struk-band,
+  .struk-no-print {
+    display: none !important;
   }
 }
