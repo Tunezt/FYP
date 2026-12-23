@@ -6,7 +6,8 @@ import { api, ApiError } from "@/lib/api";
 import { formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import { IconChat, IconCheck, IconPrinter } from "@/components/icons";
-import { Arriving, BigFigure, Hint, IconQr, StepHeader } from "@/components/pos/parts";
+import { BigFigure, Hint, IconQr, StepHeader } from "@/components/pos/parts";
+import { Arriving } from "@/components/taps";
 import { changeBreakdown } from "@/components/pos/posMoney";
 
 type Choice = "paper" | "qr" | "whatsapp" | "none";

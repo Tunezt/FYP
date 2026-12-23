@@ -6,7 +6,7 @@ import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
 import { IconPlugOff } from "@/components/icons";
 import { MoonSpinner } from "@/components/motion";
 import { BrandMark } from "@/components/ui";
-import { Arriving } from "@/components/pos/parts";
+import { Arriving } from "@/components/taps";
 import { SellScreen } from "@/components/pos/SellScreen";
 import { PosDoorFrame, PosPinPad, PosStaffPicker } from "@/components/pos/PosStaffDoor";
 import type { PosBusiness, StaffLite } from "@/components/pos/StaffDoor";

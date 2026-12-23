@@ -8,7 +8,8 @@ import { orderTypeLabel, type OrderType } from "@/lib/types";
 import { lineSummary, orderHeading, orderLabel, paymentLabel, serviceDateLabel, taxLineLabel, withSize } from "@/lib/pos";
 import { Wordmark } from "@/components/Wordmark";
 import { missingText } from "@/components/FormHint";
-import { Arriving, Figure, Hint, Sheet, tableName } from "@/components/pos/parts";
+import { Figure, Hint, Sheet, tableName } from "@/components/pos/parts";
+import { Arriving } from "@/components/taps";
 import { ReceiptChoiceSheet } from "@/components/pos/ReceiptChoice";
 import { IconClose, IconPrinter, IconSearch } from "@/components/icons";
 
