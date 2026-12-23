@@ -76,7 +76,7 @@
   text-shadow: none;
 }
 
-:root[data-theme="dark"] .owner-main .btn-accent {
+:root[data-theme="dark"] .owner-main :is(.btn-accent, .choice-chip[aria-pressed="true"], .settings-chips *) {
   text-shadow: none;
 }
 

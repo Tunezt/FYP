@@ -97,8 +97,8 @@ function TransactionRow({ order, tz }: { order: OrderRow; tz?: string }) {
                 {r.lines.map((line, i) => {
                   const neg = Number(line.quantity) < 0 || Number(line.line_total) < 0;
                   return (
-                    <li key={`${line.name}-${i}`} className="flex items-center gap-3 py-1.5">
-                      <ItemIcon name={line.name} className="h-7 w-7 rounded-lg text-[10px]" />
+                    <li key={`${line.name}-${i}`} className="flex items-center gap-3 py-2">
+                      <ItemIcon name={line.name} className="h-7 w-7 rounded-lg" />
                       <div className="min-w-0 flex-1">
                         <p className={`truncate text-sm ${neg ? "ink-soft" : ""}`}>
                           {neg ? "−" : ""}
