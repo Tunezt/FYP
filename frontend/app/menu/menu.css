@@ -1,0 +1,329 @@
+/* Scoped styles for the guest QR menu route (/menu/[token]).
+ * Kept strictly isolated from POS, kitchen, receipt, and dashboard surfaces.
+ * Every colour reads from Poernama's "Porcelain & ink" tokens in globals.css. */
+
+[data-surface="menu"] .menu-search-input::-webkit-search-cancel-button,
+[data-surface="menu"] .menu-search-input::-webkit-search-decoration,
+.menu-search-input::-webkit-search-cancel-button,
+.menu-search-input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
+.menu-sticky-bar {
+  background: var(--canvas);
+  transition: box-shadow 180ms ease-out;
+}
+
+.menu-sticky-bar[data-scrolled="true"] {
+  box-shadow: inset 0 -1px 0 var(--hairline), 0 8px 18px -16px color-mix(in srgb, var(--ink) 28%, transparent);
+}
+
+/* When a tall checkout sheet sits near the top of a phone screen, fade the
+ * sticky chip strip out so no half-sliced active pill pokes above the sheet. */
+.menu-sticky-bar[data-sheet-open="true"] .menu-chip-nav {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease-out;
+}
+
+.menu-sheet-scrim {
+  background: color-mix(in srgb, var(--shell-bg) 42%, transparent);
+  -webkit-backdrop-filter: blur(10px) saturate(1.15);
+  backdrop-filter: blur(10px) saturate(1.15);
+}
+
+/* Horizontal category strip: full-bleed soft edge fade, no default scrollbar,
+ * quiet inactive labels, one dark-ink gliding pill behind the active section. */
+@keyframes menu-chip-fade {
+  0% {
+    --fade-start: 0px;
+    --fade-end: 2.75rem;
+  }
+  8% {
+    --fade-start: 3rem;
+  }
+  92% {
+    --fade-end: 2.75rem;
+  }
+  100% {
+    --fade-start: 3rem;
+    --fade-end: 0px;
+  }
+}
+
+.menu-chip-track {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.25rem 1rem;
+  margin-inline: -1rem;
+  scroll-padding-inline: 1rem;
+  -webkit-overflow-scrolling: touch;
+  animation: menu-chip-fade linear both;
+  animation-timeline: scroll(self inline);
+}
+
+.menu-chip {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  min-height: 2.75rem;
+  min-width: 2.75rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  border-radius: 999px;
+  padding: 0.5rem 0.85rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--ink-soft);
+  background: transparent;
+  transition: color 180ms ease-out, background-color 150ms ease-out, transform 90ms ease-out;
+}
+
+.menu-chip:hover {
+  color: var(--ink);
+  background: var(--row-hover);
+}
+
+.menu-chip:active {
+  transform: scale(0.97);
+}
+
+.menu-chip[data-slide-active="true"] {
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+.menu-chip-pill {
+  border-radius: 999px;
+  background: var(--accent-fill);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 18%, transparent);
+}
+
+/* Fallback active fill before SlideIndicator settles on the first layout pass. */
+.menu-chip-track:not(:has(.slide-indicator[data-settled="true"])) .menu-chip[data-slide-active="true"] {
+  background: var(--accent-fill) !important;
+}
+
+/* Tactile micro-press on option buttons and quick controls (~75ms feel). */
+.menu-press {
+  transition:
+    transform 80ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 150ms ease-out,
+    box-shadow 150ms ease-out,
+    color 150ms ease-out;
+}
+
+.menu-press:active:not(:disabled) {
+  transform: scale(0.972);
+}
+
+/* Primary sheet CTA while required choices or table number are still missing:
+ * unmistakably "not yet" (matte stone fill, no lift shadow) yet fully legible
+ * (#3a3b39 on #e3e3df = 8.7:1; secondary price #4f504d = 6.3:1). */
+.menu-cta-pending {
+  user-select: none;
+  border-radius: 999px;
+  background: var(--fill);
+  color: #3a3b39;
+  box-shadow: inset 0 0 0 1px var(--border);
+  transition: background-color 150ms ease-out, box-shadow 150ms ease-out, color 150ms ease-out, transform 80ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.menu-cta-pending:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--fill) 78%, var(--border));
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+}
+
+.menu-cta-pending:disabled {
+  cursor: not-allowed;
+}
+
+.menu-cta-pending-meta {
+  color: #4f504d;
+}
+
+/* Selected option card inside the item sheet: crisp charcoal rim with subtle
+ * Porcelain & ink elevation so chosen options stand apart at a glance. */
+.menu-option-on {
+  background: var(--accent-soft);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1.5px var(--accent), 0 2px 8px -4px color-mix(in srgb, var(--ink) 22%, transparent);
+}
+
+.menu-option-off {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.menu-option-off:hover:not(:disabled) {
+  background: var(--surface-inset);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+}
+
+/* Quantity stepper visual disc: sits inset inside its 44px/48px pill button so
+ * hover/focus fills stay strictly within the pill's hairline border. */
+.menu-stepper-disc {
+  transition: background-color 150ms ease-out, box-shadow 150ms ease-out, color 150ms ease-out;
+}
+
+.menu-stepper-btn:hover:not(:disabled) .menu-stepper-disc {
+  background: var(--surface);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 12%, transparent);
+}
+
+/* Soft porcelain fade behind floating bottom thumb bars so scrolled rows dissolve cleanly. */
+.menu-bar-fade {
+  background: linear-gradient(
+    to top,
+    var(--canvas) 0%,
+    var(--canvas) 44%,
+    color-mix(in srgb, var(--canvas) 0%, transparent) 100%
+  );
+  pointer-events: none;
+}
+
+.menu-bar-fade > * {
+  pointer-events: auto;
+}
+
+.menu-floating-cta {
+  box-shadow: inset 0 1px 0 var(--shell-edge), var(--shell-shadow);
+}
+
+/* Inline stepper expanding from the quick-add "+" button. */
+.menu-stepper-in {
+  animation: menu-stepper-in 190ms var(--ease-out) backwards;
+  transform-origin: right center;
+}
+
+@keyframes menu-stepper-in {
+  from {
+    opacity: 0.4;
+    transform: scaleX(0.76);
+  }
+}
+
+/* Deeper Poernama brand emerald on the charcoal order pass (#4ca672 = 5.2:1
+ * on #242426; #2c7a4f badge fill with #f5f5ef tick = 5.0:1), replacing bright mint. */
+.menu-pass-card {
+  --good: #4ca672;
+  --menu-pass-check-bg: #2c7a4f;
+}
+
+/* Active order-progress segment on the charcoal ink pass: solid crisp bar with
+ * a gentle live pulse (stopped under prefers-reduced-motion). */
+.menu-step-active {
+  position: relative;
+  overflow: hidden;
+  background: var(--shell-ink);
+  animation: menu-step-pulse 2.2s ease-in-out infinite;
+}
+
+@keyframes menu-step-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.72;
+  }
+}
+
+.menu-live-dot {
+  animation: menu-live-pulse 2.2s ease-in-out infinite;
+}
+
+@keyframes menu-live-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.42;
+    transform: scale(0.82);
+  }
+}
+
+.menu-spin {
+  animation: menu-spin 700ms linear infinite;
+}
+
+@keyframes menu-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Skeleton bars on the charcoal order pass. */
+.menu-ink-skeleton {
+  border-radius: 1rem;
+  background: linear-gradient(
+    100deg,
+    color-mix(in srgb, var(--shell-ink) 8%, transparent) 0%,
+    color-mix(in srgb, var(--shell-ink) 8%, transparent) 38%,
+    color-mix(in srgb, var(--shell-ink) 16%, transparent) 50%,
+    color-mix(in srgb, var(--shell-ink) 8%, transparent) 62%,
+    color-mix(in srgb, var(--shell-ink) 8%, transparent) 100%
+  );
+  background-size: 220% 100%;
+  animation: sheen 1.5s ease-in-out infinite;
+}
+
+/* Quiet context pill inside the dark ink order pass (8:1 contrast on #242426). */
+.menu-pass-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  border-radius: 999px;
+  padding: 0.25rem 0.65rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.menu-pass-pill-muted {
+  background: color-mix(in srgb, var(--shell-ink) 10%, transparent);
+  color: var(--shell-ink-soft);
+}
+
+/* Cart bar label swap ("+1 Croissant" then back to "View order"): a short rise. */
+.menu-added-in {
+  animation: menu-added-in 240ms var(--ease-out);
+}
+
+@keyframes menu-added-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .menu-added-in,
+  .menu-stepper-in,
+  .menu-step-active,
+  .menu-live-dot,
+  .menu-spin,
+  .menu-ink-skeleton {
+    animation: none !important;
+  }
+
+  .menu-step-active {
+    opacity: 1 !important;
+  }
+
+  .menu-press:active:not(:disabled),
+  .menu-chip:active {
+    transform: none;
+  }
+}

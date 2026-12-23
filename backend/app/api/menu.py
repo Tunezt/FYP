@@ -61,7 +61,7 @@ def _stage(order: Order, viewer_ref: str | None) -> str:
 
 
 def ticket_out(order: Order, model=TicketOut, kitchen_state: str | None = None, *, private: bool = True,
-               with_key: bool | str = False, viewer_ref: str | None = None) -> TicketOut:
+               with_key: bool | str = False, viewer_ref: str | None = None, config=None) -> TicketOut:
     """`private=False` is the view for someone holding only the order id
     (svc-5): the status, the items and the total, but not who ordered, where
     they sit, or their notes. `with_key` hands this phone its key, once;
@@ -100,8 +100,12 @@ def ticket_out(order: Order, model=TicketOut, kitchen_state: str | None = None, 
             for l in cart["lines"]
         ],
         subtotal=order.subtotal, service_charge=order.service_charge, tax_total=order.tax_total,
+        tax_label=config.tax_label if config is not None else "Pajak",
+        tax_rate=config.tax_rate if config is not None else Decimal(0),
+        tax_inclusive=config.tax_inclusive if config is not None else False,
         rounding=order.rounding, total=order.total,
         is_estimate=order.status == "open",
+        receipt_code=order.receipt_code if order.status == "completed" and (private or viewer_ref is not None) else None,
         order_no=service_label(order),
         batch_no=order.batch_no or 0,
     )
@@ -192,14 +196,19 @@ async def place(menu_token: str, payload: TicketIn):
             raise HTTPException(status_code=422, detail=messages[exc.code])
         except TicketUnavailable as exc:
             raise HTTPException(status_code=409, detail=f"{exc.item_name} sedang tidak tersedia — pilih menu lain ya")
+        from app.services.pricing import pricing_config
+
+        config = await pricing_config(session, business_id)
         ref = guest_ref(key) if key else None
-        return ticket_out(ticket, with_key=key or False, viewer_ref=ref, private=ref is not None and key == (ticket.cart or {}).get("access_key"))
+        return ticket_out(ticket, with_key=key or False, viewer_ref=ref, private=ref is not None and key == (ticket.cart or {}).get("access_key"), config=config)
 
 
 @router.get("/{menu_token}/orders/{order_id}", response_model=TicketOut)
 async def watch(menu_token: str, order_id: uuid.UUID, key: str | None = None):
     """The guest's own ticket: still waiting, paid, or cancelled. Personal
     details only with the key the placing phone was given (svc-5)."""
+    from app.services.pricing import pricing_config
+
     business_id = _menu_business_id(menu_token)
     async with tenant_session(business_id) as session:
         try:
@@ -215,9 +224,10 @@ async def watch(menu_token: str, order_id: uuid.UUID, key: str | None = None):
             from app.services.kitchen import current_state
 
             kitchen_state, _since = await current_state(session, ticket.id)
+        config = await pricing_config(session, business_id)
         stored = (ticket.cart or {}).get("access_key")
         private = bool(stored) and bool(key) and secrets.compare_digest(stored, key)
-        return ticket_out(ticket, kitchen_state=kitchen_state, private=private, viewer_ref=ref)
+        return ticket_out(ticket, kitchen_state=kitchen_state, private=private, viewer_ref=ref, config=config)
 
 
 @router.post("/{menu_token}/orders/{order_id}/lines", response_model=TicketOut)
@@ -225,6 +235,7 @@ async def add_more(menu_token: str, order_id: uuid.UUID, payload: GuestAddIn):
     """A guest orders another round onto their open bill (bill-2). The items
     wait for the cashier to send them, like everything else on the bill."""
     from app.services.orders import TicketNotOpen
+    from app.services.pricing import pricing_config
     from app.services.tickets import find_by_client_ref
 
     business_id = _menu_business_id(menu_token)
@@ -236,7 +247,8 @@ async def add_more(menu_token: str, order_id: uuid.UUID, payload: GuestAddIn):
             if ref is None:
                 raise TicketNotFound()
             if payload.client_ref and any(a.get("client_ref") == payload.client_ref for a in (ticket.cart or {}).get("guest_adds", [])):
-                return ticket_out(ticket, viewer_ref=ref, private=(ticket.cart or {}).get("access_key") == payload.key)
+                config = await pricing_config(session, business_id)
+                return ticket_out(ticket, viewer_ref=ref, private=(ticket.cart or {}).get("access_key") == payload.key, config=config)
             from app.services.tickets import MAX_OPEN_TICKETS, guest_backlog
 
             if await guest_backlog(session) >= MAX_OPEN_TICKETS:
@@ -263,8 +275,9 @@ async def add_more(menu_token: str, order_id: uuid.UUID, payload: GuestAddIn):
             raise HTTPException(status_code=422, detail=choice_missing_message(exc))
         except ModifierSelectionInvalid as exc:
             raise HTTPException(status_code=422, detail=f"Pilihan '{exc.group_name}' perlu diperiksa lagi" if exc.group_name else "Pilihan tambahan sudah tidak tersedia")
+        config = await pricing_config(session, business_id)
         private = (ticket.cart or {}).get("access_key") == payload.key
-        return ticket_out(ticket, viewer_ref=ref, private=private)
+        return ticket_out(ticket, viewer_ref=ref, private=private, config=config)
 
 
 _CLOSED_FOR_GUEST = {

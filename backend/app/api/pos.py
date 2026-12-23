@@ -669,9 +669,11 @@ async def _order_out(session, created) -> OrderOut:
 @router.get("/tickets", response_model=list[PosTicketOut])
 async def pos_tickets(ctx: PosCtx):
     from app.api.menu import ticket_out
+    from app.services.pricing import pricing_config
     from app.services.tickets import open_tickets
 
-    return [ticket_out(t, PosTicketOut) for t in await open_tickets(ctx.session)]
+    config = await pricing_config(ctx.session, ctx.business_id)
+    return [ticket_out(t, PosTicketOut, config=config) for t in await open_tickets(ctx.session)]
 
 
 @router.post("/tickets/{order_id}/settle", response_model=OrderOut)
@@ -764,7 +766,10 @@ async def pos_cancel_ticket(order_id: uuid.UUID, payload: TicketCancelIn, ctx: P
         raise HTTPException(status_code=409, detail=_TICKET_CLOSED.get(exc.status, "Pesanan ini sudah diproses"))
     except ReasonRequired:
         raise HTTPException(status_code=422, detail=_REASON_REQUIRED)
-    return ticket_out(ticket, PosTicketOut)
+    from app.services.pricing import pricing_config
+
+    config = await pricing_config(ctx.session, ctx.business_id)
+    return ticket_out(ticket, PosTicketOut, config=config)
 
 
 def prices_changed_message(exc) -> str:

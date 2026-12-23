@@ -116,9 +116,13 @@ class TicketOut(BaseModel):
     subtotal: Decimal
     service_charge: Decimal
     tax_total: Decimal
+    tax_label: str = "Pajak"          # till-5a: the same words as the cart and receipt
+    tax_rate: Decimal = Decimal(0)
+    tax_inclusive: bool = False
     rounding: Decimal
     total: Decimal
     is_estimate: bool
+    receipt_code: str | None = None   # till-5b: set once a web/WhatsApp receipt exists for this paid order
     order_no: str | None = None         # prt-1: "042", the number said at the counter
     batch_no: int = 0
     kitchen_state: str | None = None   # once paid: new · preparing · ready · done (M11-T2)

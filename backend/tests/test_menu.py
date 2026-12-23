@@ -326,3 +326,48 @@ async def test_cancelling_keeps_the_row_and_says_why(client, session_factory, sh
     # A POS order that is not a ticket is not in this queue at all.
     direct = (await client.post("/pos/orders", headers=_auth(c["pos"]), json={**_cart(c), **_cash(48000)})).json()
     assert (await client.post(f"/pos/tickets/{direct['id']}/cancel", headers=_auth(c["pos"]), json={})).status_code == 404
+
+
+async def test_ticket_carries_shop_tax_label_and_receipt_code(client, session_factory, shop):
+    """Order status uses the same tax label/rate/inclusive as the cart quote,
+    and exposes a digital receipt code only to the order holder once paid."""
+    from app.models import PricingSettings
+
+    c = shop
+    async with session_factory() as s:
+        await _set_tenant(s, c["bid"])
+        ps = (await s.execute(select(PricingSettings).where(PricingSettings.business_id == c["bid"]))).scalar_one()
+        ps.tax_label = "PB1"
+        ps.tax_rate = D("0.10")
+        ps.tax_inclusive = False
+        await s.commit()
+
+    quote = (await client.post(f"/menu/{c['token']}/quote", json={"lines": _cart(c)["lines"], "order_type": "dine_in"})).json()
+    placed = (await client.post(f"/menu/{c['token']}/orders", json=_cart(c))).json()
+    key = placed["access_key"]
+    assert key
+
+    watched = (await client.get(f"/menu/{c['token']}/orders/{placed['id']}", params={"key": key})).json()
+    for payload in (placed, watched):
+        assert payload["tax_label"] == quote["tax_label"] == "PB1"
+        assert Decimal(payload["tax_rate"]) == Decimal(quote["tax_rate"]) == D("0.10")
+        assert payload["tax_inclusive"] is quote["tax_inclusive"] is False
+        assert payload["receipt_code"] is None
+
+    # Settle with the tax-included total (48,000 + 10% = 52,800) and issue a QR receipt.
+    settled = await client.post(f"/pos/tickets/{placed['id']}/settle", headers=_auth(c["pos"]), json=_cash(quote["total"]))
+    assert settled.status_code == 200, settled.text
+    paid_before_choice = (await client.get(f"/menu/{c['token']}/orders/{placed['id']}", params={"key": key})).json()
+    assert paid_before_choice["receipt_code"] is None
+
+    rc = await client.post(f"/pos/orders/{placed['id']}/receipt-choice", headers=_auth(c["pos"]), json={"choice": "qr"})
+    assert rc.status_code == 200, rc.text
+    code = rc.json()["receipt_code"]
+    assert code
+
+    paid_with_key = (await client.get(f"/menu/{c['token']}/orders/{placed['id']}", params={"key": key})).json()
+    assert paid_with_key["receipt_code"] == code
+    assert paid_with_key["tax_label"] == "PB1"
+
+    paid_without_key = (await client.get(f"/menu/{c['token']}/orders/{placed['id']}")).json()
+    assert paid_without_key["receipt_code"] is None
