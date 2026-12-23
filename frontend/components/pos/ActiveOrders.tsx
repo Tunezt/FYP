@@ -59,6 +59,7 @@ export function ActiveOrders({
   busyId,
   actions,
   onRetry,
+  onNewOrder,
   printSlot,
 }: {
   orders: ActiveOrder[] | null;
@@ -162,7 +163,7 @@ export function ActiveOrders({
                     "Open table bills, held orders, and QR orders stay here until paid."
                   )
                 : t("Ganti saringan untuk melihat pesanan lain.", "Switch filters to view other orders.")}
-            </p>
+            </EmptyState>
           </div>
         ) : (
           <ul className="glass-card pos-pane mt-3.5 overflow-hidden p-0">
@@ -229,9 +230,15 @@ export function SyncStatus({ stale, error, onRetry }: { stale: boolean; error: s
     );
   }
   return (
-    <span className="flex items-center gap-2 text-[13px] font-medium" role="status" style={{ color: "var(--warn)" }}>
-      <span className="h-2 w-2 rounded-full" style={{ background: "var(--warn)" }} />
-      {error ? t("Koneksi terputus · data mungkin tidak terbaru", "Connection lost · data may be outdated") : t("Memperbarui…", "Updating…")}
+    <span
+      className="inline-flex flex-wrap items-center gap-2 rounded-full py-1 pl-3.5 pr-1.5 text-[13px] font-medium"
+      role="status"
+      style={{ background: "var(--warn-bg)", color: "var(--warn)" }}
+    >
+      <span className="h-2 w-2 shrink-0 rounded-full bg-current" aria-hidden />
+      <span>
+        {error ? t("Koneksi terputus · data mungkin tidak terbaru", "Connection lost · data may be outdated") : t("Memperbarui…", "Updating…")}
+      </span>
       {error && (
         <button onClick={onRetry} className="inline-flex min-h-[2.75rem] items-center rounded-xl px-3 text-[13px] font-semibold underline underline-offset-2">
           {t("Coba lagi", "Retry")}

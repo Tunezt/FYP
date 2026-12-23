@@ -5,8 +5,8 @@ import { useOwnerData } from "@/lib/hooks";
 import { formatCompactRupiah, formatQty, formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import type { Business, OrdersPage, StaffMember, TrendPoint } from "@/lib/types";
-import { ErrorState, Glass, Segmented, Skeleton } from "@/components/ui";
-import { IconChevronLeft, IconChevronRight } from "@/components/icons";
+import { EmptyState, ErrorState, Glass, Segmented, Skeleton } from "@/components/ui";
+import { IconChart, IconChevronLeft, IconChevronRight } from "@/components/icons";
 import { TransactionHistory } from "@/components/TransactionHistory";
 import { HistoryFilters } from "@/components/HistoryFilters";
 import { ReversalPanel } from "@/components/ReversalPanel";
@@ -141,9 +141,32 @@ export default function SalesPage() {
           </div>
           <div className="h-60 w-full shrink-0 md:h-72 xl:h-auto xl:min-h-[19rem] xl:flex-1">
             {trend.loading && !trend.data ? (
-              <Skeleton className="mx-6 h-44" />
+              <div className="flex h-full flex-col justify-end px-6 pb-6 pt-4" aria-busy="true">
+                <div className="grid h-44 grid-cols-7 items-end gap-3 border-b border-[color:var(--hairline)] pb-3 sm:gap-5">
+                  {["h-14", "h-24", "h-20", "h-36", "h-28", "h-32", "h-24"].map((h, i) => (
+                    <Skeleton key={i} className={`w-full rounded-t-xl rounded-b-md ${h}`} />
+                  ))}
+                </div>
+                <div className="mt-3 flex justify-between gap-2">
+                  {[0, 1, 2, 3, 4].map((i) => (
+                    <Skeleton key={i} className="h-2.5 w-10 rounded" />
+                  ))}
+                </div>
+              </div>
             ) : trend.error && !trend.data ? (
               <ErrorState onRetry={trend.reload} />
+            ) : trend.data && rangeTotal === 0 && rangeTx === 0 ? (
+              <div className="flex h-full items-center justify-center px-4 pb-5">
+                <EmptyState
+                  icon={<IconChart className="h-5 w-5" />}
+                  title={t("Belum ada penjualan di rentang ini", "No sales in this range yet")}
+                >
+                  {t(
+                    "Grafik tren langsung muncul begitu transaksi pertama tercatat dari kasir atau nota kertas.",
+                    "The sales curve appears automatically once the first order is recorded at the till or from a paper slip."
+                  )}
+                </EmptyState>
+              </div>
             ) : trend.data ? (
               <TrendChart points={trend.data} axis showAverage />
             ) : (
@@ -198,6 +221,12 @@ export default function SalesPage() {
             error={sales.error}
             onRetry={sales.reload}
             filtered={filtered}
+            onReset={() => {
+              setPage(1);
+              setStaffId("");
+              setSince("");
+              setUntil("");
+            }}
             tz={tz}
             dayStart={dayStart}
           />

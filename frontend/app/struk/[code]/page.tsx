@@ -9,6 +9,7 @@ import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
 import { orderHeading, paymentLabel, serviceDateLabel, taxLineLabel } from "@/lib/pos";
 import { orderTypeLabel, type OrderType } from "@/lib/types";
 import type { Receipt } from "@/components/pos/Receipts";
+import { BrandMark, Skeleton } from "@/components/ui";
 import { Wordmark } from "@/components/Wordmark";
 import { MoonSpinner } from "@/components/motion";
 import {
@@ -139,7 +140,12 @@ export default function ReceiptPage() {
     } catch {}
   }
 
+  useEffect(() => {
+    void loadReceipt();
+  }, [loadReceipt]);
+
   if (error) {
+    const isNotFound = error.kind === "not_found";
     return (
       <main className="struk-main flex items-center justify-center px-4 py-10">
         <div className="receipt-shadow w-full max-w-sm">

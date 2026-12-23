@@ -1,12 +1,13 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useOwnerData } from "@/lib/hooks";
 import { daySubLabel, groupByDay, isRecentDayLabel, timeLabel } from "@/lib/dates";
 import { formatQty, formatRupiah } from "@/lib/format";
 import { useLang, type Lang } from "@/lib/i18n";
 import type { OrderRow, OrdersPage, Receipt } from "@/lib/types";
-import { DayGroup, EmptyState, ErrorState, Glass, ItemIcon, Skeleton } from "@/components/ui";
+import { DayGroup, EmptyState, ErrorState, Glass, ItemIcon, ListSkeleton, Skeleton } from "@/components/ui";
 import { IconChevronDown, IconReceipt } from "@/components/icons";
 
 function statusChip(order: OrderRow, lang: Lang) {
@@ -218,6 +219,7 @@ export function TransactionHistory({
   error,
   onRetry,
   filtered,
+  onReset,
   tz,
   dayStart,
 }: {
@@ -227,6 +229,7 @@ export function TransactionHistory({
   error: string | null;
   onRetry: () => void;
   filtered: boolean;
+  onReset?: () => void;
   tz?: string;
   dayStart: number;
 }) {
@@ -237,7 +240,7 @@ export function TransactionHistory({
   const toggle = (key: string, label: string) =>
     setOpenDays((o) => ({ ...o, [key]: !(o[key] ?? isRecentDayLabel(label)) }));
 
-  if (loading) return <Skeleton className="mt-3 h-64" />;
+  if (loading) return <ListSkeleton rows={5} withHeader className="mt-4" />;
   if (error && orders.length === 0) {
     return (
       <Glass className="mt-3">
@@ -254,6 +257,17 @@ export function TransactionHistory({
             filtered
               ? t("Tidak ada transaksi yang cocok", "No matching transactions")
               : t("Belum ada transaksi", "No transactions yet")
+          }
+          action={
+            filtered && onReset ? (
+              <button type="button" onClick={onReset} className="btn-quiet px-4 py-2 text-sm">
+                {t("Reset saringan", "Reset filters")}
+              </button>
+            ) : !filtered ? (
+              <Link href="/settings" className="btn-quiet px-4 py-2 text-sm">
+                {t("Buka tautan kasir", "Open POS till link")}
+              </Link>
+            ) : undefined
           }
         >
           {filtered

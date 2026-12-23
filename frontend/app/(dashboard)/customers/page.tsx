@@ -217,7 +217,23 @@ export default function CustomersPage() {
       </div>
 
       {customers.loading && !customers.data ? (
-        <Skeleton className="h-64" />
+        <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-3 min-[1640px]:grid-cols-4" aria-busy="true">
+          {[0, 1, 2, 3, 4, 5].map((i) => (
+            <li key={i} className="glass-card space-y-4 px-5 py-4">
+              <div className="flex items-center gap-3">
+                <Skeleton className="h-10 w-10 rounded-full" />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <Skeleton className="h-3.5 w-28 rounded-lg" />
+                  <Skeleton className="h-3 w-24 rounded-lg" />
+                </div>
+              </div>
+              <div className="hairline-t grid grid-cols-2 gap-3 pt-3">
+                <Skeleton className="h-7 w-16 rounded-lg" />
+                <Skeleton className="h-7 w-16 rounded-lg" />
+              </div>
+            </li>
+          ))}
+        </ul>
       ) : customers.error && !customers.data ? (
         <Glass>
           <ErrorState onRetry={customers.reload} />
@@ -227,12 +243,31 @@ export default function CustomersPage() {
           <EmptyState
             icon={<IconUsers className="h-5 w-5" />}
             title={q ? t("Tidak ketemu", "No matches") : t("Belum ada pelanggan", "No customers yet")}
+            action={
+              q ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQ("");
+                    setPage(1);
+                  }}
+                  className="btn-quiet px-4 py-2 text-sm"
+                >
+                  {t("Hapus pencarian", "Clear search")}
+                </button>
+              ) : (
+                <button type="button" onClick={() => open("new")} className="btn-accent px-5 py-2.5 text-sm">
+                  <IconPlus className="h-4 w-4" />
+                  {t("Tambah pelanggan pertama", "Add first customer")}
+                </button>
+              )
+            }
           >
             {q
               ? t("Coba nama lain atau sebagian nomor HP.", "Try another name or part of the phone number.")
               : t(
-                  "Kasir bisa mengaitkan pelanggan saat bayar, atau tambahkan di sini.",
-                  "Cashiers can attach a customer at checkout, or add one here."
+                  "Kasir bisa mengaitkan pelanggan saat bayar untuk mengumpulkan poin, atau tambahkan langsung di sini.",
+                  "Cashiers can link a customer at checkout to collect loyalty points, or add one right here."
                 )}
           </EmptyState>
         </Glass>

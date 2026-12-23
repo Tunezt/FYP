@@ -318,6 +318,29 @@ export const IconAlert = (p: IconProps) => (
   </Svg>
 );
 
+export const IconEye = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" />
+    <circle cx="12" cy="12" r="2.75" />
+  </Svg>
+);
+
+export const IconEyeOff = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M9.9 6.3A9.6 9.6 0 0 1 12 6c6 0 9.5 6 9.5 6a16.8 16.8 0 0 1-3.1 3.9" />
+    <path d="M6.4 8.2C4 10 2.5 12 2.5 12s3.5 6 9.5 6c1.4 0 2.6-.3 3.7-.8" />
+    <path d="M10.1 10.1a2.75 2.75 0 0 0 3.8 3.8" />
+    <path d="M3.5 3.5 20.5 20.5" />
+  </Svg>
+);
+
+export const IconRefresh = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3L19.5 9" />
+    <path d="M19.5 4.5V9H15" />
+  </Svg>
+);
+
 /* ── Product-category icons ── same 24px grid/stroke as above, used by ItemIcon
  * to give stock rows a recognizable mark instead of bare initials. */
 

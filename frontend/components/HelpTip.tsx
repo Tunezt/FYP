@@ -29,9 +29,10 @@ export function HelpTip({ title, children }: { title: string; children: React.Re
           align="start"
           sideOffset={8}
           collisionPadding={16}
-          className="z-[60] max-w-[18rem] animate-scale-in rounded-2xl bg-[color:var(--surface-float)] px-4 py-3 shadow-pop"
+          className="z-[60] max-w-[18.5rem] animate-scale-in rounded-2xl bg-[color:var(--surface-float)] px-4 py-3 shadow-pop backdrop-blur-xl"
+          style={{ boxShadow: "var(--shadow-float)" }}
         >
-          <p className="text-sm font-semibold normal-case tracking-normal">{title}</p>
+          <p className="text-sm font-semibold normal-case tracking-normal text-[color:var(--ink)]">{title}</p>
           <p className="ink-soft mt-1 text-[13px] font-normal normal-case leading-relaxed tracking-normal">
             {children}
           </p>

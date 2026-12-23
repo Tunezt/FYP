@@ -4,7 +4,9 @@ import { BrandMark } from "@/components/ui";
 import { GlassLight, MoonSpinner, shake, travel, travelArrived } from "@/components/motion";
 import { FormHint, missingText } from "@/components/FormHint";
 import { OperatorLine } from "@/components/LegalPage";
+import { IconAlert, IconClock, IconEye, IconEyeOff, IconPlugOff } from "@/components/icons";
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api, ApiError, OWNER_TOKEN_KEY } from "@/lib/api";
 import { demoAllowed, disableDemo, enableDemo } from "@/lib/demo";
@@ -17,19 +19,25 @@ export default function LoginPage() {
   const { lang, isEn, setLang, syncLang, t } = useLang();
   const router = useRouter();
   const [showDemo, setShowDemo] = useState(false);
+  const [expired, setExpired] = useState(false);
   const [phone, setPhone] = useState("");
   const [pin, setPin] = useState("");
+  const [showPin, setShowPin] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ kind: "auth" | "network"; message: string } | null>(null);
 
   // A refused PIN shakes its head.
-  const pinRef = useRef<HTMLLabelElement>(null);
+  const pinRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     travelArrived(); // logging out travels back here
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("expired") === "1") {
+      setExpired(true);
+    }
     // ?demo=1 jumps straight in; otherwise just reveal the button.
     setShowDemo(demoAllowed());
-    if (demoAllowed() && new URLSearchParams(window.location.search).get("demo") === "1") {
+    if (demoAllowed() && params.get("demo") === "1") {
       enableDemo();
       router.replace("/overview");
     }
@@ -47,8 +55,10 @@ export default function LoginPage() {
   const ready = phone.replace(/\D/g, "").length >= 8 && pin.length >= 4;
 
   async function loginWithPin() {
+    if (busy || !ready) return;
     setBusy(true);
     setError(null);
+    setExpired(false);
     try {
       const res = await api<{ registered: boolean; token: string | null; business?: { language_preference?: string | null } }>(
         "/auth/login-pin",
@@ -63,16 +73,17 @@ export default function LoginPage() {
         travel(() => router.replace("/overview"));
       }
     } catch (e) {
-      shake(pinRef.current);
       if (e instanceof ApiError) {
-        setError(e.detail);
+        shake(pinRef.current);
+        setError({ kind: "auth", message: e.detail });
       } else {
-        setError(
-          t(
-            "Tidak bisa terhubung ke server. Pastikan backend berjalan di http://localhost:8000.",
-            "Could not connect to the server. Make sure the backend is running at http://localhost:8000."
-          )
-        );
+        setError({
+          kind: "network",
+          message: t(
+            "Tidak bisa terhubung ke server. Periksa koneksi internet kamu, lalu coba lagi.",
+            "Could not reach the server. Check your internet connection and try again."
+          ),
+        });
       }
     } finally {
       setBusy(false);
@@ -107,8 +118,8 @@ export default function LoginPage() {
         </section>
 
         <div className="glass-card flex flex-col justify-center px-6 pb-6 pt-6 sm:px-8 sm:py-9">
-          <div className="mb-6 flex items-center justify-between gap-2">
-            <h2 className="page-title hidden !text-[1.75rem] lg:block">{t("Masuk", "Sign in")}</h2>
+          <div className="mb-5 flex items-center justify-between gap-2">
+            <h2 className="page-title !text-[1.625rem] lg:!text-[1.75rem]">{t("Masuk", "Sign in")}</h2>
             <div className="segmented ml-auto grid grid-cols-2 gap-[2px]" role="group" aria-label={t("Bahasa", "Language")}>
               <button
                 type="button"
@@ -128,34 +139,70 @@ export default function LoginPage() {
               </button>
             </div>
           </div>
+
+          {expired && !error && (
+            <div className="notice notice-warn mb-4 flex items-start gap-2.5" role="status">
+              <IconClock className="mt-0.5 h-[18px] w-[18px] shrink-0" />
+              <p className="text-[13px] leading-snug">
+                {t(
+                  "Sesi kamu sudah berakhir — silakan masuk lagi untuk melanjutkan.",
+                  "Your session expired — please sign in again to continue."
+                )}
+              </p>
+            </div>
+          )}
+
           <label className="block">
             <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nomor HP pemilik", "Owner phone number")}</span>
             <input
               className="field tabular-nums"
               inputMode="tel"
-              autoComplete="username"
+              autoComplete="tel"
               placeholder="0812 3456 7890"
               value={phone}
-              onChange={(e) => setPhone(e.target.value)}
+              aria-invalid={error?.kind === "auth" ? true : undefined}
+              onChange={(e) => {
+                setPhone(e.target.value);
+                if (error) setError(null);
+              }}
+              onKeyDown={(e) => e.key === "Enter" && ready && !busy && void loginWithPin()}
               autoFocus
             />
           </label>
-          <label ref={pinRef} className="mt-4 block">
-            <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("PIN pemilik", "Owner PIN")}</span>
-            <input
-              className="field py-3 text-center text-2xl font-semibold tabular-nums tracking-[0.45em]"
-              inputMode="numeric"
-              type="password"
-              autoComplete="current-password"
-              maxLength={12}
-              placeholder="••••"
-              value={pin}
-              onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
-              onKeyDown={(e) => e.key === "Enter" && ready && !busy && loginWithPin()}
-            />
-          </label>
+          <div ref={pinRef} className="mt-4 block">
+            <label htmlFor="owner-pin" className="ink-soft mb-1.5 block text-[13px] font-medium">
+              {t("PIN pemilik", "Owner PIN")}
+            </label>
+            <div className="relative">
+              <input
+                id="owner-pin"
+                className="field py-3 pl-12 pr-12 text-center text-2xl font-semibold tabular-nums tracking-[0.45em]"
+                inputMode="numeric"
+                type={showPin ? "text" : "password"}
+                autoComplete="current-password"
+                maxLength={12}
+                placeholder="••••"
+                value={pin}
+                aria-invalid={error?.kind === "auth" ? true : undefined}
+                onChange={(e) => {
+                  setPin(e.target.value.replace(/\D/g, ""));
+                  if (error) setError(null);
+                }}
+                onKeyDown={(e) => e.key === "Enter" && ready && !busy && void loginWithPin()}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPin((v) => !v)}
+                aria-label={showPin ? t("Sembunyikan PIN", "Hide PIN") : t("Tampilkan PIN", "Show PIN")}
+                aria-pressed={showPin}
+                className="icon-btn absolute right-2 top-1/2 h-10 w-10 -translate-y-1/2"
+              >
+                {showPin ? <IconEyeOff className="h-[18px] w-[18px]" /> : <IconEye className="h-[18px] w-[18px]" />}
+              </button>
+            </div>
+          </div>
           {error === null && (
-            <p className="ink-faint mt-2 text-xs">
+            <p className="ink-faint mt-2 text-xs leading-relaxed">
               {t(
                 "PIN yang sama seperti di layar kasir. Salah beberapa kali, harus tunggu sebentar.",
                 "Same PIN used on the POS terminal. Multiple wrong attempts trigger a short cooldown."
@@ -163,6 +210,7 @@ export default function LoginPage() {
             </p>
           )}
           <button
+            type="button"
             onClick={loginWithPin}
             disabled={busy || !ready}
             className="btn-accent mt-5 w-full py-3.5"
@@ -185,11 +233,30 @@ export default function LoginPage() {
             />
           )}
 
-          {error && <p className="notice notice-bad mt-4">{error}</p>}
+          {error && (
+            <div className="notice notice-bad mt-4 flex items-start gap-2.5" role="alert" aria-live="assertive">
+              {error.kind === "network" ? (
+                <IconPlugOff className="mt-0.5 h-[18px] w-[18px] shrink-0" />
+              ) : (
+                <IconAlert className="mt-0.5 h-[18px] w-[18px] shrink-0" />
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="leading-snug">{error.message}</p>
+                {error.kind === "auth" && (
+                  <p className="mt-1 text-xs font-normal opacity-90">
+                    {t(
+                      "Pastikan nomor HP pemilik benar dan gunakan PIN 4 angka yang dipakai di kasir.",
+                      "Check your owner phone number and use the same 4-digit PIN as the POS till."
+                    )}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
 
           {showDemo && (
             <div className="hairline-t mt-5 pt-5">
-              <button onClick={startDemo} className="btn-quiet w-full py-3 text-sm">
+              <button type="button" onClick={startDemo} className="btn-quiet w-full py-3 text-sm">
                 {t("Lihat mode demo (tanpa database)", "Open demo mode (no database)")}
               </button>
               <p className="ink-faint mt-2 text-center text-xs leading-relaxed">
@@ -207,6 +274,18 @@ export default function LoginPage() {
               "Need an account? Contact your administrator to get registered."
             )}
           </p>
+          <nav
+            aria-label={t("Informasi legal", "Legal links")}
+            className="ink-faint mt-2.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs"
+          >
+            <Link href="/privasi" className="underline-offset-4 hover:text-[color:var(--ink)] hover:underline">
+              {t("Kebijakan privasi", "Privacy policy")}
+            </Link>
+            <span aria-hidden>·</span>
+            <Link href="/hapus-data" className="underline-offset-4 hover:text-[color:var(--ink)] hover:underline">
+              {t("Penghapusan data", "Data deletion")}
+            </Link>
+          </nav>
           <OperatorLine className="mt-2" />
         </div>
       </div>

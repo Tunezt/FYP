@@ -123,13 +123,17 @@ export default function MenuPage() {
       setLoadError(null);
       return m;
     } catch (e: unknown) {
-      setLoadError(
-        e instanceof ApiError
-          ? e.detail
-          : getActiveLang() === "en"
-            ? "Could not load menu — check your signal and try again."
-            : "Menu belum bisa dimuat — periksa sinyal, lalu coba lagi."
-      );
+      if (e instanceof ApiError) {
+        setLoadError({ kind: "api", message: e.detail });
+      } else {
+        setLoadError({
+          kind: "network",
+          message:
+            getActiveLang() === "en"
+              ? "Check your phone signal and try reloading, or order directly at the counter."
+              : "Periksa sinyal HP kamu lalu coba lagi, atau pesan langsung ke kasir.",
+        });
+      }
       return null;
     } finally {
       if (manual) setRetryingLoad(false);
@@ -420,6 +424,7 @@ export default function MenuPage() {
   }
 
   if (loadError && !menu) {
+    const isNet = loadError.kind === "network";
     return (
       <main className="mx-auto flex min-h-[100dvh] max-w-md items-center justify-center px-6 py-10">
         <div className="w-full max-w-sm">

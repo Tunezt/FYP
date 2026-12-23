@@ -30,11 +30,12 @@ const KITCHEN_SOUND_KEY = "wp_kitchen_sound";
 const HISTORY_LIMIT = 30;
 
 export default function KitchenPage() {
-  const { syncLang, t } = useLang();
+  const { isEn, syncLang, t } = useLang();
   const params = useParams<{ businessToken: string }>();
   const pairingToken = params.businessToken;
   const [business, setBusiness] = useState<PosBusiness | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
+  const [booting, setBooting] = useState(false);
   const [staff, setStaff] = useState<StaffLite | null>(null);
   const [pin, setPin] = useState("");
   const [shake, setShake] = useState(false);
