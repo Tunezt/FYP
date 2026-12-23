@@ -148,7 +148,7 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={t("Cari nomor struk, mis. A1B2C3D4", "Search receipt reference, e.g. A1B2C3D4")}
+            placeholder={t("Cari nomor struk, mis. A1B2C3D4", "Receipt no., e.g. A1B2C3D4")}
             aria-label={t("Cari nomor struk", "Search receipt reference")}
           />
         </div>
@@ -227,7 +227,7 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
                           <span className={row.status === "voided" ? "pill-bad" : "pill-warn"}>{label}</span>
                         )}
                       </p>
-                      <p className="ink-faint truncate text-xs">
+                      <p className="ink-faint text-xs leading-snug [overflow-wrap:anywhere]">
                         {row.line_count} {t("item", row.line_count === 1 ? "item" : "items")}
                         {row.staff_name ? ` · ${row.staff_name}` : ""}
                         {row.customer_name ? ` · ${row.customer_name}` : ""}

@@ -3,6 +3,7 @@
 import { BrandMark, Landscape } from "@/components/ui";
 import { MoonSpinner, shake, travel, travelArrived } from "@/components/motion";
 import { FormHint, missingText } from "@/components/FormHint";
+import { serverBroke } from "@/components/SaveError";
 import { OperatorLine } from "@/components/LegalPage";
 import { IconAlert, IconClock, IconEye, IconEyeOff, IconPlugOff } from "@/components/icons";
 import { useEffect, useRef, useState } from "react";
@@ -24,7 +25,7 @@ export default function LoginPage() {
   const [pin, setPin] = useState("");
   const [showPin, setShowPin] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ kind: "auth" | "network"; message: string } | null>(null);
+  const [error, setError] = useState<{ kind: "auth" | "server" | "network"; message: string } | null>(null);
 
   // A refused PIN shakes its head.
   const pinRef = useRef<HTMLDivElement>(null);
@@ -73,7 +74,12 @@ export default function LoginPage() {
         travel(() => router.replace("/overview"));
       }
     } catch (e) {
-      if (e instanceof ApiError) {
+      if (serverBroke(e)) {
+        setError({
+          kind: "server",
+          message: t("Server lagi bermasalah. Coba lagi sebentar.", "The server is having trouble. Try again in a moment."),
+        });
+      } else if (e instanceof ApiError) {
         shake(pinRef.current);
         setError({ kind: "auth", message: e.detail });
       } else {

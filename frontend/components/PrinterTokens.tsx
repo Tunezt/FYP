@@ -180,7 +180,7 @@ export function PrinterTokens() {
                 <CopyField value={tokens[p.id]!.token} />
                 <p className="ink-faint text-xs">
                   {t(
-                    `Pasang di perangkat printer ${p.name.toLowerCase()} saja. Tidak ada masa berlaku: token ini terus dipakai sampai kamu menekan “Putuskan perangkat lama” di bagian perangkat kasir.`,
+                    `Pasang di perangkat ${p.name.toLowerCase()} saja. Tidak ada masa berlaku: token ini terus dipakai sampai kamu menekan “Putuskan perangkat lama” di bagian perangkat kasir.`,
                     `Install on the ${p.name.toLowerCase()} bridge only. This token stays valid until you disconnect devices under POS till settings.`
                   )}
                 </p>

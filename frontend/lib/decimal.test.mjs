@@ -1,0 +1,104 @@
+// node --test lib/decimal.test.mjs
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { editDecimal, isUnclear, readDecimal, settleDecimal, showDecimal } from "./decimal.ts";
+
+const UNCLEAR = "ga jelas";
+
+/** Pasted in one go, then the box is left. */
+const paste = (text, kind, lang) => {
+  const { value } = readDecimal(text, kind, lang);
+  return value === null ? UNCLEAR : settleDecimal(value);
+};
+
+/** Typed key by key at the end of the box, then the box is left. */
+const type = (keys, kind, lang, start = "") => {
+  let value = start;
+  for (const key of keys) {
+    const next = editDecimal(value, showDecimal(value, kind, lang) + key, key, kind, lang);
+    if (next !== null) value = next;
+  }
+  value = settleDecimal(value);
+  return { sent: isUnclear(value) ? UNCLEAR : value, shown: showDecimal(value, kind, lang) };
+};
+
+//        text          jumlah ID   jumlah EN   harga ID     harga EN
+const TABLE = [
+  ["2,5", "2.5", "2.5", "2.5", UNCLEAR],
+  ["2.5", "2.5", "2.5", UNCLEAR, "2.5"],
+  ["9,784", "9.784", "9.784", UNCLEAR, "9784"],
+  ["9.784", "9.784", "9.784", "9784", UNCLEAR],
+  ["0,5", "0.5", "0.5", "0.5", UNCLEAR],
+  [",5", "0.5", "0.5", "0.5", UNCLEAR],
+  ["1.234,5", UNCLEAR, UNCLEAR, "1234.5", UNCLEAR],
+  ["1,234.5", UNCLEAR, UNCLEAR, UNCLEAR, "1234.5"],
+  ["", "", "", "", ""],
+  ["145.666,67", UNCLEAR, UNCLEAR, "145666.67", UNCLEAR],
+  ["145,666.67", UNCLEAR, UNCLEAR, UNCLEAR, "145666.67"],
+  ["145666", "145666", "145666", "145666", "145666"],
+  ["12 kg", UNCLEAR, UNCLEAR, UNCLEAR, UNCLEAR],
+  ["1.2.3", UNCLEAR, UNCLEAR, UNCLEAR, UNCLEAR],
+  [",", UNCLEAR, UNCLEAR, UNCLEAR, UNCLEAR],
+];
+
+for (const [text, qtyId, qtyEn, priceId, priceEn] of TABLE) {
+  test(`ditempel "${text}"`, () => {
+    assert.equal(paste(text, "quantity", "id"), qtyId, "jumlah, Indonesia");
+    assert.equal(paste(text, "quantity", "en"), qtyEn, "jumlah, Inggris");
+    assert.equal(paste(text, "price", "id"), priceId, "harga, Indonesia");
+    assert.equal(paste(text, "price", "en"), priceEn, "harga, Inggris");
+  });
+}
+
+test("harga yang ditempel bareng Rp", () => {
+  assert.equal(paste("Rp 25.000", "price", "id"), "25000");
+  assert.equal(paste("Rp 25,000", "price", "en"), "25000");
+});
+
+test("jumlah yang diketik: titik dan koma sama aja, layar ikut bahasa", () => {
+  for (const keys of ["9.5", "9,5"]) {
+    assert.deepEqual(type(keys, "quantity", "id"), { sent: "9.5", shown: "9,5" });
+    assert.deepEqual(type(keys, "quantity", "en"), { sent: "9.5", shown: "9.5" });
+  }
+  assert.deepEqual(type(",5", "quantity", "id"), { sent: "0.5", shown: "0,5" });
+  assert.deepEqual(type("2,", "quantity", "id"), { sent: "2", shown: "2" });
+  assert.deepEqual(type("9,784", "quantity", "id"), { sent: "9.784", shown: "9,784" });
+  assert.deepEqual(type("1,2,5", "quantity", "id"), { sent: "1.25", shown: "1,25" }, "koma kedua ditolak");
+  assert.deepEqual(type("1,2345", "quantity", "id"), { sent: "1.234", shown: "1,234" }, "paling banyak tiga angka");
+  assert.deepEqual(type("007", "quantity", "id"), { sent: "7", shown: "7" });
+  assert.deepEqual(type("1a2", "quantity", "id"), { sent: "12", shown: "12" });
+});
+
+test("harga yang diketik: ribuan muncul sendiri, boleh juga diketik", () => {
+  assert.deepEqual(type("145666,67", "price", "id"), { sent: "145666.67", shown: "145.666,67" });
+  assert.deepEqual(type("145.666,67", "price", "id"), { sent: "145666.67", shown: "145.666,67" });
+  assert.deepEqual(type("145666.67", "price", "en"), { sent: "145666.67", shown: "145,666.67" });
+  assert.deepEqual(type("145,666.67", "price", "en"), { sent: "145666.67", shown: "145,666.67" });
+  assert.deepEqual(type("1.250.000", "price", "id"), { sent: "1250000", shown: "1.250.000" });
+});
+
+test("harga dengan tanda yang salah ga diam-diam jadi 10 atau 100 kali", () => {
+  assert.equal(type("2.5", "price", "id").sent, UNCLEAR);
+  assert.equal(type("145666.67", "price", "id").sent, UNCLEAR);
+  assert.equal(type("2,5", "price", "en").sent, UNCLEAR);
+});
+
+test("yang ga jelas tetap ga jelas sampai dibenerin, dan ga pernah jadi angka", () => {
+  const held = editDecimal("", "1.234,5", "1.234,5", "quantity", "id");
+  assert.equal(held, "?1.234,5");
+  assert.ok(Number.isNaN(Number(held)));
+  const cut = editDecimal(held, "1.234", "", "quantity", "id");
+  assert.equal(cut, "?1.234");
+  assert.equal(editDecimal(cut, "1234", "", "quantity", "id"), "1234");
+  assert.ok(Number.isNaN(Number(editDecimal("", "9,78456", "9,78456", "quantity", "id"))));
+});
+
+test("buka lalu simpan ga ngubah angkanya", () => {
+  for (const lang of ["id", "en"])
+    for (const kind of ["quantity", "price"])
+      for (const value of ["9.784", "0", "0.5", "12500", "145666.67", "-3", "999999999.99", ""]) {
+        assert.equal(settleDecimal(value), value);
+        if (value.startsWith("-") || (kind === "price" && value === "9.784")) continue;
+        assert.equal(paste(showDecimal(value, kind, lang), kind, lang), value, `${kind} ${lang} ${value}`);
+      }
+});

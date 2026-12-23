@@ -2,6 +2,7 @@
 
 import { disableDemo } from "@/lib/demo";
 import { FormHint, missingText } from "@/components/FormHint";
+import { serverBroke } from "@/components/SaveError";
 import { OperatorLine } from "@/components/LegalPage";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -175,6 +176,13 @@ export default function RegisterPage() {
   const missingPin = ownerPin.length !== 4;
   const step1Ready = !missingBiz && !missingOwner && !missingPin;
 
+  const refusal = (e: unknown, offline: string) =>
+    serverBroke(e)
+      ? t("Server lagi bermasalah. Coba lagi sebentar.", "The server is having trouble. Try again in a moment.")
+      : e instanceof ApiError
+        ? e.detail
+        : offline;
+
   async function createBusiness() {
     if (busy) return;
     if (!step1Ready) {
@@ -203,7 +211,7 @@ export default function RegisterPage() {
       sessionStorage.removeItem("wp_registration_token");
       setStep(2);
     } catch (e) {
-      setError(e instanceof ApiError ? e.detail : t("Pendaftaran gagal — periksa koneksi lalu coba lagi.", "Registration failed — check your connection and try again."));
+      setError(refusal(e, t("Pendaftaran gagal — periksa koneksi lalu coba lagi.", "Registration failed — check your connection and try again.")));
     } finally {
       setBusy(false);
     }
@@ -222,7 +230,7 @@ export default function RegisterPage() {
       setStaffName("");
       setStaffPin("");
     } catch (e) {
-      setError(e instanceof ApiError ? e.detail : t("Gagal menambah staf — coba lagi ya.", "Could not add staff — please try again."));
+      setError(refusal(e, t("Gagal menambah staf — coba lagi ya.", "Could not add staff — please try again.")));
     } finally {
       setBusy(false);
     }
@@ -238,7 +246,7 @@ export default function RegisterPage() {
       });
       setPairing(`${window.location.origin}${res.pos_path}`);
     } catch (e) {
-      setError(e instanceof ApiError ? e.detail : t("Tautan kasir belum bisa dibuat — coba lagi ya.", "Could not create POS link — please try again."));
+      setError(refusal(e, t("Tautan kasir belum bisa dibuat — coba lagi ya.", "Could not create POS link — please try again.")));
     } finally {
       setBusy(false);
     }

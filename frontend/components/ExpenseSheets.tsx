@@ -12,6 +12,7 @@ import { MoneyInput, Sheet } from "@/components/ui";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { Select } from "@/components/Select";
 import { FormHint, missingText } from "@/components/FormHint";
+import { DecimalInput, DecimalNote } from "@/components/DecimalInput";
 import { IconAlert, IconCamera, IconCheck, IconClose } from "@/components/icons";
 
 export const EXPENSE_CATEGORIES: { value: string; label: string }[] = [
@@ -296,7 +297,7 @@ type EditLine = {
 
 const SKIP = "__cost_only__";
 const num = (s: string) => {
-  const n = Number(String(s).replace(",", "."));
+  const n = Number(s);
   return Number.isFinite(n) ? n : 0;
 };
 const whole = (s: string) => String(Math.round(num(s)));
@@ -571,9 +572,10 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
                   <li key={l.key} className="hairline-t py-4">
                     <div className="grid grid-cols-[minmax(0,1fr)_5rem_4.5rem] gap-2">
                       <input className="field py-2 text-sm font-medium" aria-label={t("Nama barang", "Item name")} value={l.name} onChange={(e) => set(l.key, { name: e.target.value })} />
-                      <input className="field py-2 text-sm tabular-nums" aria-label={t("Jumlah", "Quantity")} inputMode="decimal" value={l.quantity} onChange={(e) => set(l.key, { quantity: e.target.value.replace(/[^0-9.,]/g, "") })} />
+                      <DecimalInput className="field py-2 text-sm" note={false} aria-label={t("Jumlah", "Quantity")} value={l.quantity} onValue={(v) => set(l.key, { quantity: v })} />
                       <input className="field py-2 text-sm" aria-label={t("Satuan", "Unit")} placeholder={t("satuan", "unit")} value={l.unit} onChange={(e) => set(l.key, { unit: e.target.value.slice(0, 20) })} />
                     </div>
+                    <DecimalNote value={l.quantity} />
                     <div className="mt-2 grid grid-cols-2 gap-2">
                       <label className="block">
                         <span className="ink-soft mb-1 block text-[13px]">{t("Harga satuan", "Unit price")}</span>

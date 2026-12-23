@@ -17,6 +17,8 @@ import { Select } from "@/components/Select";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { FormHint, missingText } from "@/components/FormHint";
+import { DecimalInput, DecimalNote } from "@/components/DecimalInput";
+import { isUnclear } from "@/lib/decimal";
 import { formatRupiah } from "@/lib/format";
 import { todayIso } from "@/lib/photo";
 import { useLang } from "@/lib/i18n";
@@ -80,13 +82,15 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
 
   const timeValid = /^([01]\d|2[0-3]):[0-5]\d$/.test(timeText);
   const hasLine = lines.some((l) => l.itemId && Number(l.quantity) > 0);
-  const ready = when !== "" && timeValid && staffId !== "" && hasLine;
+  const unclear = lines.some((l) => isUnclear(l.quantity));
+  const ready = when !== "" && timeValid && staffId !== "" && hasLine && !unclear;
   const missing = missingText(
     t("Isi", "Enter"),
     [
       (when === "" || !timeValid) && t("tanggal dan jam", "date and time"),
       staffId === "" && t("kasir", "cashier"),
-      !hasLine && t("minimal satu barang", "at least one item"),
+      !hasLine && !unclear && t("minimal satu barang", "at least one item"),
+      unclear && t("jumlah barang", "item quantity"),
     ],
     lang
   );
@@ -115,7 +119,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
         note: note.trim() || null,
         lines: lines
           .filter((l) => l.itemId && Number(l.quantity) > 0)
-          .map((l) => ({ item_id: l.itemId, quantity: l.quantity })),
+          .map((l) => ({ item_id: l.itemId, quantity: String(Number(l.quantity)) })),
       });
       setDone(`#${row.number} · ${formatRupiah(row.total, lang)} ${t("tercatat", "recorded")}`);
       setOpen(false);
@@ -258,45 +262,42 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
             <div className="space-y-2">
               <span className="ink-soft block text-[13px] font-medium">{t("Barang", "Items")}</span>
               {lines.map((line, i) => (
-                <div key={i} className="flex gap-2">
-                  <Select
-                    variant="field"
-                    className={`flex-1 ${submitted && !hasLine && i === 0 ? "!border-[color:var(--bad)]" : ""}`}
-                    placeholder={t("— pilih barang —", "— select item —")}
-                    ariaLabel={t("Barang", "Item")}
-                    options={catalogue.map((item) => ({
-                      value: item.id,
-                      label: `${item.name} · ${formatRupiah(item.sell_price, lang)}`,
-                    }))}
-                    value={line.itemId}
-                    onChange={(value) =>
-                      setLines(lines.map((l, j) => (j === i ? { ...l, itemId: value } : l)))
-                    }
-                  />
-                  <input
-                    className="field w-16 shrink-0 text-center tabular-nums"
-                    inputMode="decimal"
-                    aria-label={t("Jumlah", "Quantity")}
-                    value={line.quantity}
-                    onChange={(e) =>
-                      setLines(
-                        lines.map((l, j) =>
-                          j === i ? { ...l, quantity: e.target.value.replace(/[^0-9.]/g, "") } : l
-                        )
-                      )
-                    }
-                  />
-                  {lines.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => setLines(lines.filter((_, j) => j !== i))}
-                      className="icon-btn h-11 w-11 shrink-0 hover:text-[color:var(--bad)]"
-                      aria-label={t("Hapus baris", "Remove line")}
-                      title={t("Hapus baris", "Remove line")}
-                    >
-                      <IconClose className="h-4 w-4" />
-                    </button>
-                  )}
+                <div key={i}>
+                  <div className="flex gap-2">
+                    <Select
+                      variant="field"
+                      className={`flex-1 ${submitted && !hasLine && !unclear && i === 0 ? "!border-[color:var(--bad)]" : ""}`}
+                      placeholder={t("— pilih barang —", "— select item —")}
+                      ariaLabel={t("Barang", "Item")}
+                      options={catalogue.map((item) => ({
+                        value: item.id,
+                        label: `${item.name} · ${formatRupiah(item.sell_price, lang)}`,
+                      }))}
+                      value={line.itemId}
+                      onChange={(value) =>
+                        setLines(lines.map((l, j) => (j === i ? { ...l, itemId: value } : l)))
+                      }
+                    />
+                    <DecimalInput
+                      className="field w-16 shrink-0 px-2 text-center"
+                      note={false}
+                      aria-label={t("Jumlah", "Quantity")}
+                      value={line.quantity}
+                      onValue={(v) => setLines(lines.map((l, j) => (j === i ? { ...l, quantity: v } : l)))}
+                    />
+                    {lines.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setLines(lines.filter((_, j) => j !== i))}
+                        className="icon-btn h-11 w-11 shrink-0 hover:text-[color:var(--bad)]"
+                        aria-label={t("Hapus baris", "Remove line")}
+                        title={t("Hapus baris", "Remove line")}
+                      >
+                        <IconClose className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                  <DecimalNote value={line.quantity} className="text-right" />
                 </div>
               ))}
               <button

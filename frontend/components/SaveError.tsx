@@ -9,6 +9,9 @@ import { useLang } from "@/lib/i18n";
  *  "Failed to fetch" all fall back to our words. */
 const RAW = /^\s*$|^[[{]|^(internal server error|bad gateway|service unavailable|gateway time-?out|not found|method not allowed|unprocessable (entity|content))$/i;
 
+/** The server itself broke, so nothing the person typed is to blame. */
+export const serverBroke = (e: unknown) => e instanceof ApiError && e.status >= 500;
+
 export function useSaveErrorText() {
   const { t } = useLang();
   return useCallback(

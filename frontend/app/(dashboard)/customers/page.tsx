@@ -128,6 +128,8 @@ export default function CustomersPage() {
     setAdjustError(null);
     try {
       await mutate(`/api/customers/${c.id}`, { is_active: !c.is_active }, "PATCH");
+      setSubmitted(false);
+      setEditing(null);
       customers.reload();
     } catch (e: unknown) {
       setError(errorText(e));

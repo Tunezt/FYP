@@ -11,6 +11,8 @@ import { EmptyState, ErrorState, Glass, MoneyInput, PaneHead, Plate, Sheet, Skel
 import { HelpTip } from "@/components/HelpTip";
 import { PageTitle } from "@/components/motion";
 import { FormHint } from "@/components/FormHint";
+import { DecimalInput } from "@/components/DecimalInput";
+import { showDecimal } from "@/lib/decimal";
 import { SaveError, usePressSave, useSaveErrorText } from "@/components/SaveError";
 import { IconCheck, IconCopy, IconPlus, IconSearch, IconSpark, IconTicket } from "@/components/icons";
 
@@ -92,6 +94,10 @@ const EMPTY_VOUCHER: VoucherDraft = {
   mode: "single", code: "", count: "10", prefix: "", batch_name: "", kind: "amount_off", value: "", max_discount: "",
   min_spend: "", expires_at: "", max_uses: "1",
 };
+
+/** 0.025 as the page writes it: "2,5" in Indonesian, "2.5" in English. */
+const percentText = (rate: string | number, lang: Lang) =>
+  showDecimal(String(Math.round(Number(rate) * 10000) / 100), "quantity", lang);
 
 export default function PromosPage() {
   const { lang, isEn, t } = useLang();
@@ -411,7 +417,7 @@ export default function PromosPage() {
                     <SaveError text={sw.errorOf(p.id)} className="mb-1.5 mt-3" />
                     <p className="ink-soft mt-1.5 text-[13px] leading-snug">
                       {kindLabel[p.kind]}
-                      {p.kind === "percent_off" ? ` · ${Math.round(Number(p.value) * 10000) / 100}%` : ""}
+                      {p.kind === "percent_off" ? ` · ${percentText(p.value, lang)}%` : ""}
                       {p.kind === "amount_off" ? ` · ${formatRupiah(p.value, lang)}` : ""}
                       {p.item_id ? ` · ${itemName(p.item_id)}` : p.kind !== "bonus_item" ? t(" · seluruh struk", " · whole bill") : ""}
                       {p.kind === "bonus_item"
@@ -576,7 +582,7 @@ export default function PromosPage() {
                       {!spent && !expired && !v.is_active && <span className="pill-quiet">{t("mati", "off")}</span>}
                     </div>
                     <p className="mt-0.5 text-[13px] tabular-nums">
-                      {v.kind === "percent_off" ? `${Math.round(Number(v.value) * 10000) / 100}%` : formatRupiah(v.value, lang)}
+                      {v.kind === "percent_off" ? `${percentText(v.value, lang)}%` : formatRupiah(v.value, lang)}
                       {v.max_discount ? ` (${t("maks", "max")} ${formatRupiah(v.max_discount, lang)})` : ""}
                       {Number(v.min_spend) > 0 ? ` · min ${formatRupiah(v.min_spend, lang)}` : ""}
                     </p>
@@ -650,7 +656,7 @@ export default function PromosPage() {
                         </div>
                       </td>
                       <td className="px-4 py-3 tabular-nums">
-                        {v.kind === "percent_off" ? `${Math.round(Number(v.value) * 10000) / 100}%` : formatRupiah(v.value, lang)}
+                        {v.kind === "percent_off" ? `${percentText(v.value, lang)}%` : formatRupiah(v.value, lang)}
                         {v.max_discount ? ` (${t("maks", "max")} ${formatRupiah(v.max_discount, lang)})` : ""}
                         {Number(v.min_spend) > 0 ? ` · min ${formatRupiah(v.min_spend, lang)}` : ""}
                       </td>
@@ -791,13 +797,13 @@ export default function PromosPage() {
                   {vdraft.kind === "percent_off" ? t("Diskon (%)", "Discount (%)") : t("Potongan (Rp)", "Amount off (Rp)")}
                 </span>
                 {vdraft.kind === "percent_off" ? (
-                  <input
-                    className="field tabular-nums"
+                  <DecimalInput
+                    className="field"
+                    places={2}
                     placeholder="15"
-                    inputMode="decimal"
                     aria-invalid={vsubmitted && (!(vNum > 0) || vNum > 100) ? true : undefined}
                     value={vdraft.value}
-                    onChange={(e) => setVdraft({ ...vdraft, value: e.target.value.replace(/[^0-9.]/g, "") })}
+                    onValue={(v) => setVdraft({ ...vdraft, value: v })}
                   />
                 ) : (
                   <MoneyInput
@@ -903,13 +909,13 @@ export default function PromosPage() {
                   {draft.kind === "percent_off" ? t("Diskon (%)", "Discount (%)") : t("Potongan (Rp)", "Amount off (Rp)")}
                 </span>
                 {draft.kind === "percent_off" ? (
-                  <input
-                    className="field tabular-nums"
+                  <DecimalInput
+                    className="field"
+                    places={2}
                     placeholder="15"
-                    inputMode="decimal"
                     aria-invalid={psubmitted && (!(pNum > 0) || pNum > 100) ? true : undefined}
                     value={draft.value}
-                    onChange={(e) => setDraft({ ...draft, value: e.target.value.replace(/[^0-9.]/g, "") })}
+                    onValue={(v) => setDraft({ ...draft, value: v })}
                   />
                 ) : (
                   <MoneyInput

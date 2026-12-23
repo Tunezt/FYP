@@ -16,6 +16,8 @@ import { PageTitle } from "@/components/motion";
 import { PinLockouts } from "@/components/PinLockouts";
 import { PrinterTokens } from "@/components/PrinterTokens";
 import { FormHint, missingText } from "@/components/FormHint";
+import { DecimalInput } from "@/components/DecimalInput";
+import { isUnclear, showDecimal } from "@/lib/decimal";
 import { IconCheck, IconDownload, IconPlus, IconUpload } from "@/components/icons";
 import { formatRupiah, initials } from "@/lib/format";
 
@@ -208,11 +210,13 @@ export default function SettingsPage() {
   const loyaltyForm: LoyaltyForm = loyaltyDraft ?? toLoyaltyForm(loyalty.data);
   // till-2: each save button says what it is waiting for.
   const percentOk = (v: string) => v.trim() !== "" && Number(v) >= 0 && Number(v) < 100;
-  const pricingMissing = !percentOk(pricingForm.tax_percent) || !percentOk(pricingForm.service_percent)
-    ? t("Persentase pajak dan service harus 0–99", "Tax and service rates must be 0–99%")
-    : !pricingForm.tax_label.trim()
-      ? t("Isi nama pajak di struk", "Enter the tax label for receipts")
-      : null;
+  const pricingMissing = isUnclear(pricingForm.tax_percent) || isUnclear(pricingForm.service_percent)
+    ? t("Cek lagi angka yang bertanda merah", "Check the number marked in red")
+    : !percentOk(pricingForm.tax_percent) || !percentOk(pricingForm.service_percent)
+      ? t("Persentase pajak dan service harus 0–99", "Tax and service rates must be 0–99%")
+      : !pricingForm.tax_label.trim()
+        ? t("Isi nama pajak di struk", "Enter the tax label for receipts")
+        : null;
   const loyaltyMissing = !(Number(loyaltyForm.rupiah_per_point) > 0)
     ? t("Isi belanja per 1 poin (lebih dari 0)", "Enter spend per 1 point (greater than 0)")
     : loyaltyForm.point_value === "" || loyaltyForm.min_redeem_points === ""
@@ -224,6 +228,25 @@ export default function SettingsPage() {
     [!staffDraft.name.trim() && t("nama", "name"), staffDraft.pin.length !== 4 && t("PIN 4 angka", "4-digit PIN")],
     lang
   );
+
+  /** Nothing is downloaded unless the server really sent the workbook. */
+  const downloadTemplate = (name: "stock-template" | "catalog-template", filename: string) =>
+    now.press(
+      name,
+      async () => {
+        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"}/api/${name}`, {
+          headers: { Authorization: `Bearer ${localStorage.getItem("wp_owner_token")}` },
+        });
+        if (!res.ok) throw new Error(`${name}: ${res.status}`);
+        const url = URL.createObjectURL(await res.blob());
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = filename;
+        link.click();
+        URL.revokeObjectURL(url);
+      },
+      t("Gagal mengunduh. Coba lagi.", "Could not download. Try again.")
+    );
 
   async function saveLoyalty() {
     setLoyaltyBusy(true);
@@ -565,7 +588,7 @@ export default function SettingsPage() {
           {pricing.data && (
             <span className={Number(pricingForm.tax_percent || 0) > 0 ? "pill-good tabular-nums" : "pill-quiet"}>
               {Number(pricingForm.tax_percent || 0) > 0
-                ? `${pricingForm.tax_label || t("Pajak", "Tax")} ${pricingForm.tax_percent}% · ${
+                ? `${pricingForm.tax_label || t("Pajak", "Tax")} ${showDecimal(pricingForm.tax_percent, "quantity", lang)}% · ${
                     pricingForm.tax_inclusive ? t("termasuk harga", "tax-inclusive") : t("ditambahkan", "added on top")
                   }`
                 : t("Tanpa pajak", "No tax")}
@@ -600,7 +623,7 @@ export default function SettingsPage() {
                       <>
                         <span aria-hidden>·</span>
                         <span>
-                          Service {pricingForm.service_percent}% (+{formatRupiah(preview.service, lang)})
+                          Service {showDecimal(pricingForm.service_percent, "quantity", lang)}% (+{formatRupiah(preview.service, lang)})
                         </span>
                       </>
                     )}
@@ -608,7 +631,7 @@ export default function SettingsPage() {
                       <>
                         <span aria-hidden>·</span>
                         <span>
-                          {pricingForm.tax_label || t("Pajak", "Tax")} {pricingForm.tax_percent}% (
+                          {pricingForm.tax_label || t("Pajak", "Tax")} {showDecimal(pricingForm.tax_percent, "quantity", lang)}% (
                           {pricingForm.tax_inclusive
                             ? t(`termasuk ${formatRupiah(preview.tax, lang)}`, `incl. ${formatRupiah(preview.tax, lang)}`)
                             : `+${formatRupiah(preview.tax, lang)}`}
@@ -632,11 +655,11 @@ export default function SettingsPage() {
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="block">
                 <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Pajak (%)", "Tax (%)")}</span>
-                <input
-                  className="field tabular-nums"
-                  inputMode="decimal"
+                <DecimalInput
+                  className="field"
+                  places={2}
                   value={pricingForm.tax_percent}
-                  onChange={(e) => setPricingDraft({ ...pricingForm, tax_percent: e.target.value })}
+                  onValue={(v) => setPricingDraft({ ...pricingForm, tax_percent: v })}
                   placeholder="0"
                 />
                 {Number(pricingForm.tax_percent || 0) === 0 && (
@@ -668,11 +691,11 @@ export default function SettingsPage() {
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="block">
                 <span className="ink-soft mb-1.5 block text-[13px] font-medium">Service charge (%)</span>
-                <input
-                  className="field tabular-nums"
-                  inputMode="decimal"
+                <DecimalInput
+                  className="field"
+                  places={2}
                   value={pricingForm.service_percent}
-                  onChange={(e) => setPricingDraft({ ...pricingForm, service_percent: e.target.value })}
+                  onValue={(v) => setPricingDraft({ ...pricingForm, service_percent: v })}
                   placeholder="0"
                 />
               </label>
@@ -914,8 +937,8 @@ export default function SettingsPage() {
                 <div className="surface-inset flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-3 text-xs tabular-nums">
                   <span className="ink-soft">
                     {isEn
-                      ? `Spend Rp ${per.toLocaleString(locale)} → 1 point · 100 points = Rp ${(100 * val).toLocaleString(locale)} off`
-                      : `Belanja Rp ${per.toLocaleString(locale)} → 1 poin · 100 poin = potongan Rp ${(100 * val).toLocaleString(locale)}`}
+                      ? `Spend Rp\u00a0${per.toLocaleString(locale)} → 1 point · 100 points = Rp\u00a0${(100 * val).toLocaleString(locale)} off`
+                      : `Belanja Rp\u00a0${per.toLocaleString(locale)} → 1 poin · 100 poin = potongan Rp\u00a0${(100 * val).toLocaleString(locale)}`}
                   </span>
                   {cashbackStr !== null && (
                     <span className={cashback! > 15 ? "pill-warn" : "pill-quiet"}>
@@ -1299,28 +1322,15 @@ export default function SettingsPage() {
               "Name · Unit · Opening stock · Cost price · Sell price · Reorder threshold"
             )}
           </p>
-          <a
-            href={`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"}/api/stock-template`}
-            onClick={(e) => {
-              e.preventDefault();
-              const token = localStorage.getItem("wp_owner_token");
-              void fetch(`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"}/api/stock-template`, {
-                headers: { Authorization: `Bearer ${token}` },
-              })
-                .then((r) => r.blob())
-                .then((blob) => {
-                  const url = URL.createObjectURL(blob);
-                  const link = document.createElement("a");
-                  link.href = url;
-                  link.download = isEn ? "stock-template.xlsx" : "template-stok.xlsx";
-                  link.click();
-                  URL.revokeObjectURL(url);
-                });
-            }}
-            className="btn-quiet inline-flex min-h-[44px] px-4 py-2.5 text-sm xl:min-h-0"
-          >
-            <IconDownload className="h-4 w-4" /> {t("Unduh template-stok.xlsx", "Download stock-template.xlsx")}
-          </a>
+          <div>
+            <button
+              onClick={() => downloadTemplate("stock-template", isEn ? "stock-template.xlsx" : "template-stok.xlsx")}
+              className="btn-quiet min-h-[44px] px-4 py-2.5 text-sm xl:min-h-0"
+            >
+              <IconDownload className="h-4 w-4" /> {t("Unduh template-stok.xlsx", "Download stock-template.xlsx")}
+            </button>
+            <SaveError text={now.errorOf("stock-template")} className="mt-3" />
+          </div>
         </Plate>
       </section>
 
@@ -1346,25 +1356,15 @@ export default function SettingsPage() {
           </div>
           <div className="flex flex-wrap items-center gap-3 pt-0.5">
             <button
-              onClick={() => {
-                const token = localStorage.getItem("wp_owner_token");
-                void fetch(`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"}/api/catalog-template`, {
-                  headers: { Authorization: `Bearer ${token}` },
-                })
-                  .then((r) => r.blob())
-                  .then((blob) => {
-                    const url = URL.createObjectURL(blob);
-                    const link = document.createElement("a");
-                    link.href = url;
-                    link.download = isEn ? "catalog-template.xlsx" : "template-katalog.xlsx";
-                    link.click();
-                    URL.revokeObjectURL(url);
-                  });
-              }}
+              onClick={() => downloadTemplate("catalog-template", isEn ? "catalog-template.xlsx" : "template-katalog.xlsx")}
               className="btn-quiet min-h-[44px] px-4 py-2.5 text-sm xl:min-h-0"
             >
               <IconDownload className="h-4 w-4" /> {t("Unduh template-katalog.xlsx", "Download catalog-template.xlsx")}
             </button>
+            {/* Straight under its own button on a phone, under both when they share a row. */}
+            <div className="w-full empty:hidden sm:order-last">
+              <SaveError text={now.errorOf("catalog-template")} />
+            </div>
             <label className="btn-accent min-h-[44px] cursor-pointer px-4 py-2.5 text-sm focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[color:var(--accent)] xl:min-h-0">
               {importBusy ? t("Memeriksa…", "Checking…") : (
                 <>

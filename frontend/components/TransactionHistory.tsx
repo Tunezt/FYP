@@ -44,7 +44,7 @@ function TransactionRow({ order, tz }: { order: OrderRow; tz?: string }) {
               <span className="pill-quiet shrink-0">{t("dari nota kertas", "from paper slip")}</span>
             )}
           </p>
-          <p className="ink-faint truncate text-xs tabular-nums">
+          <p className="ink-faint text-xs leading-snug tabular-nums [overflow-wrap:anywhere]">
             {order.order_no ? `#${order.number} · ` : ""}
             {order.line_count} {t("item", order.line_count === 1 ? "item" : "items")}
             {order.staff_name ? ` · ${t("oleh", "by")} ${order.staff_name}` : ""}

@@ -6,10 +6,12 @@ import { useMinWidth, useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { formatQty, formatRupiah } from "@/lib/format";
 import { useLang, type Lang } from "@/lib/i18n";
 import { PREP_STATION_LABEL, prepStationLabel, runsOutBeforeDelivery, type InventoryItem, type PrepStation } from "@/lib/types";
-import { EmptyState, ErrorState, Glass, ItemIcon, ListSkeleton, MoneyInput, PaneHead, RowChevron, Sheet, Skeleton } from "@/components/ui";
+import { EmptyState, ErrorState, Glass, ItemIcon, ListSkeleton, PaneHead, RowChevron, Sheet, Skeleton } from "@/components/ui";
 import { HelpTip } from "@/components/HelpTip";
 import { useSaveErrorText } from "@/components/SaveError";
 import { FormHint } from "@/components/FormHint";
+import { DecimalInput, DecimalNote } from "@/components/DecimalInput";
+import { isUnclear } from "@/lib/decimal";
 import { menuCategorySuggestionsFor } from "@/lib/pos";
 import { IconBox, IconPlus, IconSearch, IconUpload } from "@/components/icons";
 import { Figure, PageTitle } from "@/components/motion";
@@ -158,7 +160,7 @@ export default function InventoryPage() {
   }
 
   async function save() {
-    if (itemMissing) {
+    if (itemMissing || unclear) {
       setSubmitted(true);
       if (!draft.name.trim()) nameRef.current?.focus();
       return;
@@ -213,11 +215,16 @@ export default function InventoryPage() {
     return [...seen.values()];
   }, [items.data, lang, locale]);
   const negative = [draft.current_stock, draft.cost_price, draft.sell_price, draft.reorder_threshold].some((v) => Number(v) < 0);
+  const unclear = [draft.current_stock, draft.cost_price, draft.sell_price, draft.reorder_threshold].some(isUnclear);
   const itemMissing = !draft.name.trim()
     ? t("Isi nama barang", "Enter an item name")
     : negative
       ? t("Angka stok dan harga tidak boleh negatif", "Stock and price cannot be negative")
-      : null;
+      : unclear && submitted
+        ? t("Cek lagi angka yang bertanda merah", "Check the number marked in red")
+        : null;
+  // A price still being typed counts as a price, so nothing below it jumps.
+  const sells = Number(draft.sell_price) > 0 || isUnclear(draft.sell_price);
 
   return (
     <div className="animate-fade-up space-y-[var(--g)]">
@@ -472,6 +479,7 @@ export default function InventoryPage() {
                 <button
                   type="button"
                   aria-label={t("Kurangi 1 stok", "Decrease stock by 1")}
+                  disabled={isUnclear(draft.current_stock)}
                   onClick={() => {
                     const next = Math.max(0, (Number(draft.current_stock) || 0) - 1);
                     setDraft({ ...draft, current_stock: String(Math.round(next * 1000) / 1000) });
@@ -480,20 +488,19 @@ export default function InventoryPage() {
                 >
                   −
                 </button>
-                <input
+                <DecimalInput
                   id="item-stock"
-                  className="field min-w-0 px-2 text-center tabular-nums"
-                  type="number"
-                  min="0"
-                  step="any"
+                  className="field min-w-0 px-2 text-center"
+                  note={false}
                   placeholder="0"
                   aria-invalid={submitted && Number(draft.current_stock) < 0 ? true : undefined}
                   value={draft.current_stock}
-                  onChange={(e) => setDraft({ ...draft, current_stock: e.target.value })}
+                  onValue={(v) => setDraft({ ...draft, current_stock: v })}
                 />
                 <button
                   type="button"
                   aria-label={t("Tambah 1 stok", "Increase stock by 1")}
+                  disabled={isUnclear(draft.current_stock)}
                   onClick={() => {
                     const next = (Number(draft.current_stock) || 0) + 1;
                     setDraft({ ...draft, current_stock: String(Math.round(next * 1000) / 1000) });
@@ -503,6 +510,7 @@ export default function InventoryPage() {
                   +
                 </button>
               </div>
+              <DecimalNote value={draft.current_stock} />
             </div>
             <Field label={t("Satuan", "Unit")}>
               <input
@@ -514,14 +522,20 @@ export default function InventoryPage() {
               />
             </Field>
             <Field label={t("Harga modal (Rp)", "Cost price (Rp)")}>
-              <PriceInput
+              <DecimalInput
+                kind="price"
+                className="field"
+                told={submitted}
                 placeholder="0"
                 value={draft.cost_price}
                 onValue={(v) => setDraft({ ...draft, cost_price: v })}
               />
             </Field>
             <Field label={t("Harga jual (Rp)", "Sell price (Rp)")}>
-              <PriceInput
+              <DecimalInput
+                kind="price"
+                className="field"
+                told={submitted}
                 placeholder={t("0 = bahan baku", "0 = ingredient")}
                 value={draft.sell_price}
                 onValue={(v) => setDraft({ ...draft, sell_price: v })}
@@ -530,18 +544,15 @@ export default function InventoryPage() {
           </div>
           <Margin cost={Number(draft.cost_price)} sell={Number(draft.sell_price)} unit={draft.unit.trim() || "pcs"} />
           <Field label={t("Batas minimum (dapat peringatan kalau di bawah ini)", "Reorder threshold (alert when below this)")}>
-            <input
-              className="field tabular-nums"
-              type="number"
-              min="0"
-              step="any"
+            <DecimalInput
+              className="field"
               placeholder="0"
               aria-invalid={submitted && Number(draft.reorder_threshold) < 0 ? true : undefined}
               value={draft.reorder_threshold}
-              onChange={(e) => setDraft({ ...draft, reorder_threshold: e.target.value })}
+              onValue={(v) => setDraft({ ...draft, reorder_threshold: v })}
             />
           </Field>
-          {Number(draft.sell_price) > 0 && (
+          {sells && (
             <div>
               <p className="mb-1.5 text-[13px] font-medium">
                 {t("Disiapkan di", "Prepared at")}{" "}
@@ -572,7 +583,7 @@ export default function InventoryPage() {
               )}
             </div>
           )}
-          {Number(draft.sell_price) > 0 && (
+          {sells && (
             <div>
               <label className="mb-1.5 block text-[13px] font-medium" htmlFor="menu-category">
                 {t("Kategori menu", "Menu category")}{" "}
@@ -715,25 +726,6 @@ function ItemRows({
         );
       })}
     </ul>
-  );
-}
-
-/** A price in whole rupiah is typed grouped (150.000). A price saved with
- * cents (a cost per gram, say) keeps a plain decimal field, so opening and
- * saving the item never rounds it away. */
-function PriceInput({ value, onValue, placeholder }: { value: string; onValue: (v: string) => void; placeholder: string }) {
-  if (/^\d*$/.test(value))
-    return <MoneyInput className="field" placeholder={placeholder} value={value} onValue={onValue} />;
-  return (
-    <input
-      className="field tabular-nums"
-      type="number"
-      min="0"
-      step="any"
-      placeholder={placeholder}
-      value={value}
-      onChange={(e) => onValue(e.target.value)}
-    />
   );
 }
 
