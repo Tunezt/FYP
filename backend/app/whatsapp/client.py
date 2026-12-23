@@ -209,7 +209,7 @@ def _bold_key_figure(line: str) -> str:
 def _alert_text(lang: str, kinds: str, business: str, detail: str) -> str:
     lines = [x.strip().rstrip(".") for x in detail.split("\n") if x.strip()]
     if len(lines) < 2:
-        return _TEMPLATE_TEXT[lang].format(kinds, business, detail)
+        return _TEMPLATE_TEXT[lang].format(kinds, business, detail.strip().rstrip("."))
     more = _MORE.fullmatch(lines[-1])
     count = len(lines) - 1 + int(more[1]) if more else len(lines)
     head, action = _ALERT_LIST[lang]

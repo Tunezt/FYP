@@ -1,0 +1,188 @@
+/* Route-scoped styling for the public digital receipt (/struk/[code]).
+   Kept separate from shared globals.css so U6 never collides with other units.
+   Uses the existing "Porcelain & ink" tokens from globals.css. */
+
+.struk-main {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+/* Split the paper into two masked halves (order stub + ledger body) inside
+   .receipt-shadow so drop-shadow traces both the side perforation notches and
+   the torn bottom edge regardless of header height. */
+.receipt-paper.struk-sheet {
+  --notch: 8px;
+  --tear: 7px;
+  background: transparent;
+  border-radius: 0;
+  -webkit-mask: none;
+  mask: none;
+}
+
+.struk-stub {
+  position: relative;
+  background: var(--surface);
+  border-radius: 1.25rem 1.25rem 0 0;
+  -webkit-mask-image:
+    radial-gradient(circle var(--notch) at 0 100%, transparent 95%, #000 100%),
+    radial-gradient(circle var(--notch) at 100% 100%, transparent 95%, #000 100%);
+  -webkit-mask-size: 100% 100%, 100% 100%;
+  -webkit-mask-repeat: no-repeat, no-repeat;
+  -webkit-mask-composite: source-in;
+  mask-image:
+    radial-gradient(circle var(--notch) at 0 100%, transparent 95%, #000 100%),
+    radial-gradient(circle var(--notch) at 100% 100%, transparent 95%, #000 100%);
+  mask-size: 100% 100%, 100% 100%;
+  mask-repeat: no-repeat, no-repeat;
+  mask-composite: intersect;
+}
+
+.struk-stub::after {
+  content: "";
+  position: absolute;
+  left: 1rem;
+  right: 1rem;
+  bottom: 0;
+  border-bottom: 1px dashed var(--border);
+  pointer-events: none;
+}
+
+.struk-body {
+  position: relative;
+  background: var(--surface);
+  -webkit-mask-image:
+    radial-gradient(circle var(--notch) at 0 0, transparent 95%, #000 100%),
+    radial-gradient(circle var(--notch) at 100% 0, transparent 95%, #000 100%),
+    radial-gradient(circle var(--tear) at 50% 100%, transparent 96%, #000 100%);
+  -webkit-mask-size: 100% 100%, 100% 100%, calc(var(--tear) * 2.6) 100%;
+  -webkit-mask-position: 0 0, 0 0, 50% 100%;
+  -webkit-mask-repeat: no-repeat, no-repeat, repeat-x;
+  -webkit-mask-composite: source-in;
+  mask-image:
+    radial-gradient(circle var(--notch) at 0 0, transparent 95%, #000 100%),
+    radial-gradient(circle var(--notch) at 100% 0, transparent 95%, #000 100%),
+    radial-gradient(circle var(--tear) at 50% 100%, transparent 96%, #000 100%);
+  mask-size: 100% 100%, 100% 100%, calc(var(--tear) * 2.6) 100%;
+  mask-position: 0 0, 0 0, 50% 100%;
+  mask-repeat: no-repeat, no-repeat, repeat-x;
+  mask-composite: intersect;
+}
+
+.struk-rule-dashed {
+  border-top: 1px dashed var(--border);
+}
+
+.struk-qty {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.5rem;
+  height: 1.5rem;
+  padding: 0 0.3rem;
+  border-radius: 0.425rem;
+  background: var(--surface-inset);
+  color: var(--ink);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.struk-savings {
+  background: var(--good-bg);
+  color: var(--good);
+}
+
+.struk-promo-tag {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 0.25rem;
+  margin-top: 0.25rem;
+  padding: 0.175rem 0.5rem;
+  border-radius: 0.45rem;
+  background: var(--good-bg);
+  color: var(--good);
+  font-size: 0.72rem;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.struk-reversal-void {
+  background: var(--bad-bg);
+  color: var(--bad);
+}
+
+.struk-reversal-refund {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.struk-qr-drawer {
+  background: var(--surface);
+  box-shadow: var(--shadow-raised);
+  animation: struk-qr-in 220ms var(--ease-out) both;
+}
+
+@keyframes struk-qr-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.struk-error-sheet {
+  border-radius: 1.25rem 1.25rem 0 0;
+}
+
+@media print {
+  html,
+  body {
+    background: white !important;
+    background-image: none !important;
+  }
+
+  .struk-main {
+    min-height: auto !important;
+    padding: 0 !important;
+    background: white !important;
+  }
+
+  .receipt-shadow {
+    filter: none !important;
+    animation: none !important;
+    max-width: 24rem !important;
+    margin: 6mm auto !important;
+  }
+
+  .receipt-paper.struk-sheet {
+    border: 1px solid var(--border);
+    border-radius: 0 !important;
+  }
+
+  .struk-stub,
+  .struk-body {
+    -webkit-mask: none !important;
+    mask: none !important;
+    background: white !important;
+    border-radius: 0 !important;
+  }
+
+  .struk-stub::after {
+    left: 1.25rem;
+    right: 1.25rem;
+  }
+
+  .struk-no-print,
+  .receipt-after {
+    display: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .struk-qr-drawer {
+    animation: none !important;
+  }
+}

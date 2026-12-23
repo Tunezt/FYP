@@ -73,6 +73,17 @@ def _lang(business: Business) -> str:
     return "en" if getattr(business, "language_preference", "id") == "en" else "id"
 
 
+def _num(v, lang: str = "id", decimals: int = 1) -> str:
+    d = Decimal(str(v))
+    if d and abs(d) < 1:
+        # Below 1, keep two significant digits so 0.03 kg never reads as "0".
+        decimals = min(6, max(decimals, 1 - d.adjusted()))
+    text = f"{d:.{decimals}f}".rstrip("0").rstrip(".")
+    if text in ("", "-0"):
+        text = "0"
+    return text if lang == "en" else text.replace(".", ",")
+
+
 def _rp(v, lang: str = "id") -> str:
     n = float(v)
     sign = "-" if n < 0 else ""
@@ -111,11 +122,15 @@ async def rule_margin_drop(session: AsyncSession, business: Business, now: datet
     drop = Decimal(before.value) - Decimal(recent.value)
     if drop < MARGIN_DROP_POINTS:
         return []
-    en = _lang(business) == "en"
+    lang = _lang(business)
+    en = lang == "en"
+    recent_s = _num(recent.value, lang)
+    drop_s = _num(drop, lang)
+    before_s = _num(before.value, lang)
     msg = (
-        f"7-day gross margin is {recent.value}% — down {drop} pts from {before.value}% over the prior 30 days. Check ingredient costs or menu prices."
+        f"7-day gross margin is {recent_s}% (down {drop_s} points from {before_s}% over the prior 30 days). Review ingredient costs or menu prices."
         if en else
-        f"Margin kotor 7 hari terakhir {recent.value}% — turun {drop}% poin dari {before.value}% pada 30 hari sebelumnya. Cek harga bahan atau harga jual."
+        f"Margin kotor 7 hari {recent_s}% (turun {drop_s} poin dari {before_s}% pada 30 hari sebelumnya). Cek harga bahan atau harga jual."
     )
     return [RuleAlert(
         type="margin_drop", rule_key=f"margin_drop:{local_day(business, moment)}", metric="gross_margin_pct",
@@ -141,7 +156,8 @@ async def rule_stockout_risk(session: AsyncSession, business: Business, now: dat
     moment = now or datetime.now(timezone.utc)
     reading = await compute(session, business, "stock_days_remaining", now=moment)
     found: list[RuleAlert] = []
-    en = _lang(business) == "en"
+    lang = _lang(business)
+    en = lang == "en"
     for r in reading.rows:
         days = r["days_remaining"]
         if days is None:
@@ -149,10 +165,14 @@ async def rule_stockout_risk(session: AsyncSession, business: Business, now: dat
         horizon = await _typical_delivery_days(session, r["item_id"])
         if days >= horizon:
             continue
+        days_s = _num(days, lang)
+        stock_s = _num(r["stock"], lang)
+        usage_s = _num(r["daily_usage"], lang)
+        day_word = "day" if days_s == "1" else "days"
         msg = (
-            f"{r['name']}: runs out in ~{days:g} days, next delivery is usually in {horizon} days ({r['stock']:g} {r['unit']} @ {r['daily_usage']:.1f}/day). Reorder now."
+            f"{r['name']}: runs out in ~{days_s} {day_word} ({stock_s} {r['unit']}, uses {usage_s}/day); deliveries usually take {horizon} days. Reorder now."
             if en else
-            f"{r['name']}: stok habis dalam ±{days:g} hari, pengiriman berikutnya biasanya {horizon} hari lagi ({r['stock']:g} {r['unit']} @ {r['daily_usage']:g}/hari). Pesan sekarang."
+            f"{r['name']}: sisa ±{days_s} hari ({stock_s} {r['unit']}, pakai {usage_s}/hari); kiriman biasa {horizon} hari. Pesan ulang sekarang."
         )
         found.append(RuleAlert(
             type="stockout_risk", rule_key=f"stock:{r['item_id']}:{local_day(business, moment)}", metric="days_remaining",
@@ -186,10 +206,11 @@ async def rule_void_rate(session: AsyncSession, business: Business, now: datetim
         others_rate = (others_voids / others_orders) if others_orders else 0.0
         if rate < VOID_RATE_MIN or (others_rate > 0 and rate < VOID_RATE_MULTIPLE * others_rate):
             continue
+        others_s = "<1%" if 0 < others_rate < 0.005 else f"{others_rate:.0%}"
         msg = (
-            f"{name} voided {n_voids} of {n_orders} orders in the last 30 days ({rate:.0%}); other cashiers {others_rate:.0%}. Worth checking."
+            f"{name} voided {n_voids} of {n_orders} orders in 30 days ({rate:.0%}; other cashiers {others_s}). Review void reasons in Sales."
             if en else
-            f"{name} membatalkan {n_voids} dari {n_orders} transaksi 30 hari terakhir ({rate:.0%}); kasir lain {others_rate:.0%}. Perlu dicek."
+            f"{name} membatalkan {n_voids} dari {n_orders} transaksi dalam 30 hari ({rate:.0%}; kasir lain {others_s}). Cek alasan batal di halaman Penjualan."
         )
         found.append(RuleAlert(
             type="void_rate", rule_key=f"void_rate:{staff_id}:{local_day(business, moment)}", metric="void_rate",
@@ -213,12 +234,15 @@ async def rule_supplier_price(session: AsyncSession, business: Business, now: da
             continue
         if abs(r["change_pct"]) < PRICE_MOVE_PCT:
             continue
+        pct_s = _num(abs(r["change_pct"]), lang)
         if en:
             direction = "up" if r["change_pct"] > 0 else "down"
-            msg = f"{r['item']} price from {r['supplier'] or 'supplier'} {direction} {abs(r['change_pct']):g}%: {_rp(r['previous_price'], 'en')} → {_rp(r['last_price'], 'en')} per {r['unit']}."
+            action = "Compare suppliers or review menu margins." if r["change_pct"] > 0 else "Confirm the lower price holds on your next order."
+            msg = f"{r['item']} price from {r['supplier'] or 'supplier'} {direction} {pct_s}%: {_rp(r['previous_price'], 'en')} → {_rp(r['last_price'], 'en')}/{r['unit']}. {action}"
         else:
             direction = "naik" if r["change_pct"] > 0 else "turun"
-            msg = f"Harga {r['item']} dari {r['supplier'] or 'supplier'} {direction} {abs(r['change_pct']):g}%: {_rp(r['previous_price'])} → {_rp(r['last_price'])} per {r['unit']}."
+            action = "Bandingkan supplier lain atau cek margin menu." if r["change_pct"] > 0 else "Pastikan harga baru berlaku untuk pesanan berikutnya."
+            msg = f"Harga {r['item']} dari {r['supplier'] or 'supplier'} {direction} {pct_s}%: {_rp(r['previous_price'])} → {_rp(r['last_price'])}/{r['unit']}. {action}"
         found.append(RuleAlert(
             type="supplier_price", rule_key=f"supplier_price:{r['item_id']}:{r['supplier_id']}:{local_day(business, moment)}", metric="supplier_price",
             related_item_id=r["item_id"], severity="medium",
@@ -260,10 +284,18 @@ async def rule_takings_anomaly(session: AsyncSession, business: Business, now: d
             continue
         if en:
             direction = "above" if z > 0 else "below"
-            msg = f"{label_en} on {day_name} {_rp(today, 'en')} — well {direction} normal (30-day avg {_rp(mean, 'en')})"
+            if metric_name == "daily_revenue":
+                action = "Check top sellers and restock for tomorrow." if z > 0 else "Check ended promos, weather, or till issues."
+            else:
+                action = "Review expense receipts in Finances." if z > 0 else "Confirm all purchase receipts were logged."
+            msg = f"{label_en} on {day_name} {_rp(today, 'en')} — well {direction} normal (30-day average {_rp(mean, 'en')}/day). {action}"
         else:
             direction = "di atas" if z > 0 else "di bawah"
-            msg = f"{label_id} {day_name} {_rp(today)} — jauh {direction} normal (rata-rata 30 hari {_rp(mean)})"
+            if metric_name == "daily_revenue":
+                action = "Cek menu terlaris dan stok untuk besok." if z > 0 else "Cek promo berakhir atau kendala di kasir."
+            else:
+                action = "Cek nota belanja di halaman Keuangan." if z > 0 else "Pastikan semua nota belanja sudah tercatat."
+            msg = f"{label_id} {day_name} {_rp(today)} — jauh {direction} normal (rata-rata 30 hari {_rp(mean)}/hari). {action}"
         found.append(RuleAlert(
             type="anomaly", rule_key=f"anomaly:{metric_name}:{local_day(business, moment)}", metric=metric_name,
             severity="high" if abs(z) > 4 else "medium",

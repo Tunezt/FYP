@@ -470,17 +470,36 @@ export function BrowserPrintSheet({
     }
   }
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !asked) onDone();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [asked, onDone]);
+
   const previewTitle = meta?.kind ? printKindLabel(meta.kind, lang) : meta?.kind_label ?? t("Lihat slip", "View slip");
+  const orderSub = meta?.order_label ? localizeOrderLabel(meta.order_label, lang) : null;
 
   return (
-    <div className="sheet-scrim z-[65] items-center p-4 print:bg-transparent" onClick={() => !asked && onDone()}>
-      <style>{`@media print { body * { visibility: hidden; } #browser-slip, #browser-slip * { visibility: visible; } #browser-slip { position: absolute; left: 0; top: 0; width: 80mm; } }`}</style>
-      <div className="sheet-panel max-h-[92dvh] w-full overflow-y-auto sm:max-w-md print:shadow-none" onClick={(e) => e.stopPropagation()}>
-        <div className="px-5 pt-4 print:hidden">
-          <p className="flex items-center gap-2 text-[17px] font-semibold">
-            <IconPrinter className="h-5 w-5" /> {previewOnly ? previewTitle : t("Cetak manual lewat browser", "Manual browser print")}
+    <div className="sheet-scrim z-[65] items-center p-4 print:bg-transparent print:p-0 print:backdrop-blur-none" onClick={() => !asked && onDone()}>
+      <style>{`@media print { body * { visibility: hidden; } #browser-slip, #browser-slip * { visibility: visible; } #browser-slip { position: absolute; left: 0; top: 0; width: 80mm; } .slip-print-panel, .slip-print-tray { max-height: none !important; overflow: visible !important; } }`}</style>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="browser-print-title"
+        className="slip-print-panel sheet-panel w-full sm:max-w-md print:shadow-none"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-5 pb-3.5 pt-4 print:hidden">
+          <p id="browser-print-title" className="flex items-center gap-2 text-[17px] font-semibold tracking-[-0.015em]">
+            <IconPrinter className="h-5 w-5 shrink-0" />
+            <span>
+              {previewOnly ? previewTitle : t("Cetak manual lewat browser", "Manual browser print")}
+              {previewOnly && orderSub ? <span className="ink-soft font-normal"> · {orderSub}</span> : null}
+            </span>
           </p>
-          <p className="ink-soft text-[13px]">
+          <p className="ink-soft mt-0.5 text-[13px]">
             {previewOnly
               ? t(
                   `Seperti yang keluar di ${meta?.printer === "kitchen" ? "printer dapur" : "printer depan"}, kertas 80 mm.`,
@@ -497,23 +516,25 @@ export function BrowserPrintSheet({
                   )}
           </p>
         </div>
-        {error && <p className="notice notice-bad mx-5 mt-3 print:hidden">{error}</p>}
+        {error && <p className="notice notice-bad mx-5 mb-3 print:hidden">{error}</p>}
         {doc && (
-          <div className="flex justify-center bg-[color:var(--surface-inset)] px-3 py-4 print:bg-white print:p-0">
-            <PrintDocument doc={doc} id="browser-slip" />
+          <div className="slip-print-tray hairline-t hairline-b min-h-0 flex-1 overflow-y-auto bg-[color:var(--surface-inset)] px-4 py-5 print:border-0 print:bg-white print:p-0">
+            <div className="mx-auto w-fit shadow-[0_6px_22px_-8px_rgba(36,36,38,0.22)] print:m-0 print:shadow-none">
+              <PrintDocument doc={doc} id="browser-slip" />
+            </div>
           </div>
         )}
-        <div className="px-5 pb-5 pt-3 print:hidden">
+        <div className="px-5 pb-4 pt-3.5 print:hidden">
           {previewOnly ? (
-            <button onClick={onDone} className="btn-quiet w-full py-3">
+            <button type="button" onClick={onDone} className="btn-quiet min-h-12 w-full py-3">
               {t("Tutup", "Close")}
             </button>
           ) : !asked ? (
             <div className="flex gap-2">
-              <button onClick={onDone} className="btn-quiet px-4 py-3" disabled={busy}>
+              <button type="button" onClick={onDone} className="btn-quiet min-h-12 px-4 py-3" disabled={busy}>
                 {t("Tutup", "Close")}
               </button>
-              <button onClick={() => void openDialog()} disabled={!doc || busy} className="btn-accent flex-1 py-3">
+              <button type="button" onClick={() => void openDialog()} disabled={!doc || busy} className="btn-accent min-h-12 flex-1 py-3">
                 {t("Buka dialog cetak", "Open print dialog")}
               </button>
             </div>
@@ -521,10 +542,10 @@ export function BrowserPrintSheet({
             <>
               <p className="text-[15px] font-semibold">{t("Apakah kertasnya keluar dengan benar?", "Did the paper print properly?")}</p>
               <div className="mt-2 flex gap-2">
-                <button onClick={() => answer(false)} disabled={busy} className="btn-quiet flex-1 py-3">
+                <button type="button" onClick={() => answer(false)} disabled={busy} className="btn-quiet min-h-12 flex-1 py-3">
                   {t("Tidak keluar", "Did not print")}
                 </button>
-                <button onClick={() => answer(true)} disabled={busy} className="btn-accent flex-1 py-3">
+                <button type="button" onClick={() => answer(true)} disabled={busy} className="btn-accent min-h-12 flex-1 py-3">
                   {t("Ya, sudah tercetak", "Yes, printed")}
                 </button>
               </div>

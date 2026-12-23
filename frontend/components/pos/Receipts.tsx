@@ -783,173 +783,195 @@ export function TransactionsView({
 
 export function ReceiptSheet({ receipt, onClose }: { receipt: Receipt; onClose: () => void }) {
   const { lang, isEn, t } = useLang();
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
   const when = new Date(receipt.sold_at).toLocaleString(isEn ? "en-GB" : "id-ID", {
     day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
   });
   const contact = [receipt.business_phone, receipt.business_instagram ? `IG ${receipt.business_instagram}` : null].filter(Boolean).join(" · ");
   const head = orderHeading(receipt, lang);
+  const rounding = Number(receipt.rounding);
+  const hasExtras =
+    Number(receipt.discount_total) > 0 ||
+    Number(receipt.promo_total) > 0 ||
+    Number(receipt.voucher_total) > 0 ||
+    Number(receipt.service_charge) > 0 ||
+    Number(receipt.delivery_fee) > 0 ||
+    Number(receipt.tax_total) > 0 ||
+    rounding !== 0;
+
   return (
-    <div className="sheet-scrim z-[60] items-center p-6 print:bg-transparent print:backdrop-blur-none" onClick={onClose}>
-      <style>{`@media print { body * { visibility: hidden; } #receipt, #receipt * { visibility: visible; } #receipt { position: absolute; left: 0; top: 0; width: 80mm; box-shadow: none; border-radius: 0; } }`}</style>
+    <div className="sheet-scrim z-[60] items-center p-4 print:bg-transparent print:p-0 print:backdrop-blur-none" onClick={onClose}>
+      <style>{`@media print { body * { visibility: hidden; } #receipt, #receipt * { visibility: visible; } #receipt { position: absolute; left: 0; top: 0; width: 80mm; max-width: none; box-shadow: none; border-radius: 0; margin: 0; } .receipt-print-panel, .receipt-print-tray { max-height: none !important; overflow: visible !important; } }`}</style>
       <div
-        id="receipt"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="receipt-sheet-title"
         onClick={(e) => e.stopPropagation()}
-        className="w-[320px] rounded-2xl bg-white px-5 py-6 font-mono text-[12px] leading-5 text-black shadow-pop"
+        className="receipt-print-panel sheet-panel w-full sm:max-w-md print:shadow-none"
       >
-        {/* till-12: laid out like the paper — logo, details, number between double rules */}
-        {receipt.business_logo ? (
-          <Wordmark className="mx-auto w-[68%]" title={receipt.business_name} />
-        ) : (
-          <p className="text-center text-sm font-bold uppercase">{receipt.business_name}</p>
-        )}
-        {receipt.business_address && <p className="mt-1 text-center">{receipt.business_address}</p>}
-        {contact && <p className="text-center">{contact}</p>}
-        <hr className="my-2 h-[5px] border-x-0 border-y border-solid border-black" />
-        <p className="text-center text-2xl font-bold">{head.main}</p>
-        {head.sub && <p className="text-center font-bold">{head.sub}</p>}
-        <hr className="my-2 h-[5px] border-x-0 border-y border-solid border-black" />
-        <Kv label={t("Tanggal", "Date")} value={when} />
-        <Kv label={t("Jenis", "Type")} value={orderTypeLabel(receipt.order_type as OrderType, lang)} />
-        {receipt.staff_name && <Kv label={t("Kasir", "Cashier")} value={receipt.staff_name} />}
-        {receipt.customer_name && <Kv label={t("Pelanggan", "Customer")} value={receipt.customer_name} />}
-        {receipt.delivery_address && <p>{receipt.delivery_address}</p>}
-        {receipt.status !== "completed" && (
-          <p className="text-center font-bold">{receipt.status === "voided" ? t("DIBATALKAN", "VOIDED") : t("DIKEMBALIKAN", "REFUNDED")}</p>
-        )}
-        <hr className="my-2 border-dashed border-black" />
-        {receipt.lines.map((l, i) => (
-          <div key={i} className="mb-1.5">
-            <p className="font-bold">
-              {l.name}
-              {l.size ? ` (${l.size})` : ""}
-            </p>
-            <div className="flex justify-between gap-2 pl-3">
-              <span>
-                {formatQty(l.quantity)} x @{formatRupiah(l.unit_price).replace(/Rp\s*/g, "").trim()}
-              </span>
-              <span>{formatRupiah(l.line_total).replace(/Rp\s*/g, "").trim()}</span>
-            </div>
-            {l.modifiers.map((m, j) => (
-              <div key={j} className="pl-3 text-[11px]">
-                + {m.name}
-                {Number(m.price_delta) > 0 ? ` +${formatRupiah(m.price_delta)}` : ""}
+        <div className="px-5 pb-3 pt-3.5 print:hidden">
+          <p id="receipt-sheet-title" className="flex items-center gap-2 text-[17px] font-semibold tracking-[-0.015em]">
+            <IconPrinter className="h-5 w-5 shrink-0" />
+            <span>{t("Struk pelanggan", "Customer receipt")}</span>
+          </p>
+          <p className="ink-soft mt-0.5 text-[13px]">
+            {orderLabel(receipt, lang)} · {t("pratinjau kertas 80 mm.", "80 mm paper preview.")}
+          </p>
+        </div>
+
+        <div className="receipt-print-tray hairline-t hairline-b min-h-0 flex-1 overflow-y-auto bg-[color:var(--surface-inset)] px-4 py-3.5 print:border-0 print:bg-white print:p-0">
+          <div
+            id="receipt"
+            className="mx-auto w-[302px] max-w-full bg-white px-4 py-3.5 font-mono text-[12px] leading-[1.34] text-black shadow-[0_6px_22px_-8px_rgba(36,36,38,0.22)]"
+          >
+            {/* till-12: laid out like the paper — logo, details, number between double rules */}
+            {receipt.business_logo ? (
+              <Wordmark className="mx-auto w-[60%]" title={receipt.business_name} />
+            ) : (
+              <p className="text-center text-sm font-bold uppercase tracking-wide">{receipt.business_name}</p>
+            )}
+            {receipt.business_address && <p className="mt-1 text-center">{receipt.business_address}</p>}
+            {contact && <p className="text-center">{contact}</p>}
+            <hr className="my-2 h-[5px] border-x-0 border-y border-solid border-black" />
+            <p className="text-center text-2xl font-bold leading-tight">{head.main}</p>
+            {head.sub && <p className="text-center font-bold">{head.sub}</p>}
+            <hr className="my-2 h-[5px] border-x-0 border-y border-solid border-black" />
+            <Kv label={t("Tanggal", "Date")} value={when} />
+            <Kv label={t("Jenis", "Type")} value={orderTypeLabel(receipt.order_type as OrderType, lang)} />
+            {receipt.staff_name && <Kv label={t("Kasir", "Cashier")} value={receipt.staff_name} />}
+            {receipt.customer_name && <Kv label={t("Pelanggan", "Customer")} value={receipt.customer_name} />}
+            {receipt.delivery_address && <p className="mt-0.5 text-balance">{receipt.delivery_address}</p>}
+            {receipt.status !== "completed" && (
+              <p className="mt-1 text-center font-bold tracking-wider">
+                {receipt.status === "voided" ? t("DIBATALKAN", "VOIDED") : t("DIKEMBALIKAN", "REFUNDED")}
+              </p>
+            )}
+            <hr className="my-2 border-dashed border-black" />
+            {receipt.lines.map((l, i) => (
+              <div key={i} className="mb-1.5">
+                <p className="font-bold leading-snug">
+                  {l.name}
+                  {l.size ? ` (${l.size})` : ""}
+                </p>
+                <div className="flex items-baseline justify-between gap-3 pl-3">
+                  <span className="min-w-0">
+                    {formatQty(l.quantity, lang)} x @{formatRupiah(l.unit_price, lang).replace(/Rp\s*/g, "").trim()}
+                  </span>
+                  <span className="shrink-0 whitespace-nowrap text-right">
+                    {formatRupiah(l.line_total, lang).replace(/Rp\s*/g, "").trim()}
+                  </span>
+                </div>
+                {l.modifiers.map((m, j) => (
+                  <div key={j} className="pl-3 text-[11px] leading-snug">
+                    + {m.name}
+                    {Number(m.price_delta) > 0 ? ` +${formatRupiah(m.price_delta, lang)}` : ""}
+                  </div>
+                ))}
+                {l.notes && <div className="pl-3 text-[11px] leading-snug">* {l.notes}</div>}
               </div>
             ))}
-            {l.notes && <div className="pl-3 text-[11px]">* {l.notes}</div>}
-          </div>
-        ))}
-        <hr className="my-2 border-dashed border-black" />
-        <Kv label={t("Total item", "Total items")} value={formatQty(receipt.lines.reduce((n, l) => n + Math.max(0, Number(l.quantity)), 0))} />
-        {(Number(receipt.discount_total) > 0 ||
-          Number(receipt.promo_total) > 0 ||
-          Number(receipt.voucher_total) > 0 ||
-          Number(receipt.service_charge) > 0 ||
-          Number(receipt.delivery_fee) > 0 ||
-          Number(receipt.tax_total) > 0 ||
-          Number(receipt.rounding) !== 0) && (
-          <div className="space-y-0.5">
-            <div className="flex justify-between">
-              <span>Subtotal</span>
-              <span>{formatRupiah(receipt.subtotal)}</span>
+            <hr className="my-2 border-dashed border-black" />
+            <Kv
+              label={t("Total item", "Total items")}
+              value={formatQty(receipt.lines.reduce((n, l) => n + Math.max(0, Number(l.quantity)), 0), lang)}
+            />
+            {hasExtras && (
+              <div className="mt-0.5 space-y-0.5">
+                <SlipRow label="Subtotal" value={formatRupiah(receipt.subtotal, lang)} />
+                {Number(receipt.discount_total) > 0 && (
+                  <SlipRow label={t("Diskon", "Discount")} value={`-${formatRupiah(receipt.discount_total, lang)}`} />
+                )}
+                {Number(receipt.promo_total) > 0 && (
+                  <SlipRow
+                    label="Promo"
+                    sub={receipt.promo_names.length ? receipt.promo_names.join(", ") : undefined}
+                    value={`-${formatRupiah(receipt.promo_total, lang)}`}
+                  />
+                )}
+                {Number(receipt.voucher_total) > 0 && (
+                  <SlipRow
+                    label="Voucher"
+                    sub={receipt.voucher_code ?? undefined}
+                    value={`-${formatRupiah(receipt.voucher_total, lang)}`}
+                  />
+                )}
+                {Number(receipt.service_charge) > 0 && (
+                  <SlipRow label="Service" value={formatRupiah(receipt.service_charge, lang)} />
+                )}
+                {Number(receipt.delivery_fee) > 0 && (
+                  <SlipRow label={t("Ongkos kirim", "Delivery fee")} value={formatRupiah(receipt.delivery_fee, lang)} />
+                )}
+                {Number(receipt.tax_total) > 0 && (
+                  <SlipRow
+                    label={taxLineLabel(receipt.tax_label, receipt.tax_rate, receipt.tax_inclusive, lang)}
+                    value={formatRupiah(receipt.tax_total, lang)}
+                  />
+                )}
+                {rounding !== 0 && (
+                  <SlipRow
+                    label={t("Pembulatan", "Rounding")}
+                    value={`${rounding > 0 ? "+" : "-"}${formatRupiah(Math.abs(rounding), lang)}`}
+                  />
+                )}
+              </div>
+            )}
+            <hr className="my-2 h-[5px] border-x-0 border-y border-solid border-black" />
+            <div className="flex items-baseline justify-between gap-3 text-[15px] font-bold">
+              <span>TOTAL</span>
+              <span className="shrink-0 whitespace-nowrap text-right">{formatRupiah(receipt.total, lang)}</span>
             </div>
-            {Number(receipt.discount_total) > 0 && (
-              <div className="flex justify-between">
-                <span>{t("Diskon", "Discount")}</span>
-                <span>-{formatRupiah(receipt.discount_total)}</span>
-              </div>
+            <hr className="my-2 h-[5px] border-x-0 border-y border-solid border-black" />
+            {receipt.payments
+              .filter((p) => Number(p.amount) > 0)
+              .map((p, i) => (
+                <div key={i} className="space-y-0.5">
+                  <SlipRow label={paymentLabel(p, lang)} value={formatRupiah(p.amount, lang)} />
+                  {p.method === "cash" && p.tendered && Number(p.tendered) > Number(p.amount) && (
+                    <>
+                      <SlipRow label={t("Diterima", "Tendered")} value={formatRupiah(p.tendered, lang)} />
+                      <SlipRow
+                        label={t("Kembali", "Change")}
+                        value={formatRupiah(Number(p.tendered) - Number(p.amount), lang)}
+                      />
+                    </>
+                  )}
+                </div>
+              ))}
+            {(receipt.points_earned > 0 || receipt.points_redeemed > 0) && (
+              <p className="mt-2 text-center text-[11px]">
+                {receipt.points_redeemed > 0 ? `${t("Poin dipakai", "Points redeemed")}: ${receipt.points_redeemed}` : ""}
+                {receipt.points_redeemed > 0 && receipt.points_earned > 0 ? " · " : ""}
+                {receipt.points_earned > 0 ? `${t("Poin didapat", "Points earned")}: +${receipt.points_earned}` : ""}
+              </p>
             )}
-            {Number(receipt.promo_total) > 0 && (
-              <div className="flex justify-between">
-                <span>Promo{receipt.promo_names.length ? ` (${receipt.promo_names.join(", ")})` : ""}</span>
-                <span>-{formatRupiah(receipt.promo_total)}</span>
-              </div>
+            <hr className="my-3 border-dashed border-black" />
+            {receipt.order_type !== "dine_in" && (
+              <p className="text-balance text-center">
+                {t("Sebutkan nomor pesanan saat mengambil.", "Give your order number at pickup.")}
+              </p>
             )}
-            {Number(receipt.voucher_total) > 0 && (
-              <div className="flex justify-between">
-                <span>Voucher {receipt.voucher_code ?? ""}</span>
-                <span>-{formatRupiah(receipt.voucher_total)}</span>
-              </div>
-            )}
-            {Number(receipt.service_charge) > 0 && (
-              <div className="flex justify-between">
-                <span>Service</span>
-                <span>{formatRupiah(receipt.service_charge)}</span>
-              </div>
-            )}
-            {Number(receipt.delivery_fee) > 0 && (
-              <div className="flex justify-between">
-                <span>{t("Ongkos kirim", "Delivery fee")}</span>
-                <span>{formatRupiah(receipt.delivery_fee)}</span>
-              </div>
-            )}
-            {Number(receipt.tax_total) > 0 && (
-              <div className="flex justify-between">
-                <span>{taxLineLabel(receipt.tax_label, receipt.tax_rate, receipt.tax_inclusive, lang)}</span>
-                <span>{formatRupiah(receipt.tax_total)}</span>
-              </div>
-            )}
-            {Number(receipt.rounding) !== 0 && (
-              <div className="flex justify-between">
-                <span>{t("Pembulatan", "Rounding")}</span>
-                <span>
-                  {Number(receipt.rounding) < 0 ? "-" : ""}
-                  {formatRupiah(Math.abs(Number(receipt.rounding)))}
-                </span>
-              </div>
-            )}
+            {receipt.receipt_footer && <p className="mt-0.5 text-balance text-center">{receipt.receipt_footer}</p>}
+            <p className="mt-1 text-center font-bold">{t("Terima kasih!", "Thank you!")}</p>
+            <p className="text-center text-[11px]">
+              Ref {receipt.number}
+              {receipt.service_date ? ` · ${serviceDateLabel(receipt.service_date, lang)}` : ""}
+            </p>
           </div>
-        )}
-        <hr className="my-2 h-[5px] border-x-0 border-y border-solid border-black" />
-        <div className="flex justify-between text-[15px] font-bold">
-          <span>TOTAL</span>
-          <span>{formatRupiah(receipt.total)}</span>
         </div>
-        <hr className="my-2 h-[5px] border-x-0 border-y border-solid border-black" />
-        {receipt.payments
-          .filter((p) => Number(p.amount) > 0)
-          .map((p, i) => (
-            <div key={i}>
-              <div className="flex justify-between">
-                <span>{paymentLabel(p, lang)}</span>
-                <span>{formatRupiah(p.amount)}</span>
-              </div>
-              {p.method === "cash" && p.tendered && Number(p.tendered) > Number(p.amount) && (
-                <>
-                  <div className="flex justify-between">
-                    <span>{t("Diterima", "Tendered")}</span>
-                    <span>{formatRupiah(p.tendered)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>{t("Kembali", "Change")}</span>
-                    <span>{formatRupiah(Number(p.tendered) - Number(p.amount))}</span>
-                  </div>
-                </>
-              )}
-            </div>
-          ))}
-        {(receipt.points_earned > 0 || receipt.points_redeemed > 0) && (
-          <p className="mt-2 text-center text-[11px]">
-            {receipt.points_redeemed > 0 ? `${t("Poin dipakai", "Points redeemed")}: ${receipt.points_redeemed}` : ""}
-            {receipt.points_redeemed > 0 && receipt.points_earned > 0 ? " · " : ""}
-            {receipt.points_earned > 0 ? `${t("Poin didapat", "Points earned")}: +${receipt.points_earned}` : ""}
-          </p>
-        )}
-        <hr className="my-3 border-dashed border-black" />
-        {receipt.order_type !== "dine_in" && (
-          <p className="text-center">{t("Sebutkan nomor pesanan saat mengambil.", "Give your order number at pickup.")}</p>
-        )}
-        {receipt.receipt_footer && <p className="text-center">{receipt.receipt_footer}</p>}
-        <p className="text-center font-bold">{t("Terima kasih!", "Thank you!")}</p>
-        <p className="text-center text-[11px]">
-          Ref {receipt.number}
-          {receipt.service_date ? ` · ${serviceDateLabel(receipt.service_date, lang)}` : ""}
-        </p>
-        <div className="mt-4 flex gap-2 print:hidden">
-          <button onClick={() => window.print()} className="btn-accent flex-1 py-2 text-sm">
-            {t("Cetak", "Print")}
-          </button>
-          <button onClick={onClose} className="btn-quiet flex-1 py-2 text-sm">
+
+        <div className="flex gap-2 px-5 pb-3.5 pt-3 print:hidden">
+          <button type="button" onClick={onClose} className="btn-quiet min-h-12 flex-1 py-3">
             {t("Tutup", "Close")}
+          </button>
+          <button type="button" onClick={() => window.print()} className="btn-accent min-h-12 flex-1 py-3">
+            {t("Cetak", "Print")}
           </button>
         </div>
       </div>
@@ -957,11 +979,23 @@ export function ReceiptSheet({ receipt, onClose }: { receipt: Receipt; onClose: 
   );
 }
 
+function SlipRow({ label, sub, value }: { label: string; sub?: string; value: string }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3">
+      <span className="min-w-0 leading-snug">
+        {label}
+        {sub && <span className="block text-[10.5px] leading-snug text-neutral-600">{sub}</span>}
+      </span>
+      <span className="shrink-0 whitespace-nowrap text-right">{value}</span>
+    </div>
+  );
+}
+
 function Kv({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex justify-between gap-2">
-      <span>{label}</span>
-      <span className="text-right">{value}</span>
+    <div className="flex items-baseline justify-between gap-3">
+      <span className="shrink-0">{label}</span>
+      <span className="min-w-0 text-right">{value}</span>
     </div>
   );
 }

@@ -54,6 +54,17 @@ async def compute_item_velocity(session: AsyncSession, item: Item) -> VelocityRe
     )
 
 
+def _fmt_num(value, lang: str = "id", decimals: int = 1) -> str:
+    d = Decimal(str(value))
+    if d and abs(d) < 1:
+        # Below 1, keep two significant digits so 0.03 kg never reads as "0".
+        decimals = min(6, max(decimals, 1 - d.adjusted()))
+    text = f"{d:.{decimals}f}".rstrip("0").rstrip(".")
+    if text in ("", "-0"):
+        text = "0"
+    return text if lang == "en" else text.replace(".", ",")
+
+
 def _severity(days_remaining: Decimal) -> str:
     if days_remaining <= 1:
         return "high"
@@ -103,10 +114,15 @@ async def check_low_stock_for_item(
     start_hour = business.day_start_hour if business is not None else 0
     en = business is not None and getattr(business, "language_preference", "id") == "en"
     local_day = business_day(datetime.now(timezone.utc), tz, start_hour).isoformat()
+    lang = "en" if en else "id"
+    days_s = _fmt_num(reading.days_remaining, lang)
+    stock_s = _fmt_num(item.current_stock, lang)
+    usage_s = _fmt_num(reading.average_daily_usage, lang)
+    day_word = "day" if days_s == "1" else "days"
     msg = (
-        f"{item.name}: ~{reading.days_remaining} days remaining ({float(item.current_stock):g} {item.unit} @ {float(reading.average_daily_usage):.1f}/day)"
+        f"{item.name}: ~{days_s} {day_word} left ({stock_s} {item.unit} on hand, {usage_s}/day). Plan a reorder."
         if en else
-        f"{item.name}: ±{reading.days_remaining} hari tersisa ({item.current_stock} {item.unit} @ {reading.average_daily_usage}/hari)"
+        f"{item.name}: sisa ±{days_s} hari ({stock_s} {item.unit}, pakai {usage_s}/hari). Siapkan pesanan ulang."
     )
     alert = Alert(
         business_id=business_id,
