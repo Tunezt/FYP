@@ -1,0 +1,1759 @@
+/* Scoped styles for /kitchen/[businessToken].
+ * Reads exclusively from Poernama's "Porcelain & ink" tokens in globals.css
+ * (under data-theme="pos-light") so no raw colour values exist here and zero
+ * shared stylesheets are modified. */
+
+.doorShell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+.doorTop {
+  height: 4rem;
+  padding-inline: 1.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--shell-bg);
+  color: var(--shell-ink);
+}
+
+.doorBrand {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.shellDivider {
+  width: 1px;
+  height: 1.375rem;
+  background: var(--shell-divider);
+  flex-shrink: 0;
+}
+
+.stationTag {
+  display: inline-flex;
+  align-items: center;
+  height: 1.625rem;
+  padding-inline: 0.625rem;
+  border-radius: 999px;
+  background: var(--shell-active);
+  color: var(--shell-ink);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+}
+
+.doorClock {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--shell-ink);
+  letter-spacing: -0.01em;
+}
+
+.doorMain {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem 1.5rem;
+}
+
+.staffCard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.875rem;
+  min-height: 12.25rem;
+  padding: 1.75rem 1rem;
+  border-radius: 1rem;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-bottom-width: 3px;
+  border-bottom-color: var(--hairline-strong);
+  text-align: center;
+  cursor: pointer;
+  transition:
+    transform 90ms var(--ease-out),
+    border-color 140ms ease-out,
+    background-color 140ms ease-out;
+}
+
+.staffCard:hover {
+  border-color: var(--ink-soft);
+  border-bottom-color: var(--ink);
+}
+
+.staffCard:active {
+  transform: translateY(2px);
+  border-bottom-width: 1px;
+  background: var(--surface-inset);
+}
+
+.staffAvatar {
+  width: 4.5rem;
+  height: 4.5rem;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--fill);
+  color: var(--ink);
+  font-size: 1.375rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  flex-shrink: 0;
+}
+
+.staffAvatarOwner {
+  background: var(--ink);
+  color: var(--on-accent);
+}
+
+.staffRoleSlot {
+  height: 1.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ownerRolePill {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  border-radius: 999px;
+  padding: 0.125rem 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1rem;
+  background: var(--good-bg);
+  color: color-mix(in srgb, var(--good) 80%, var(--ink));
+  border: 1px solid color-mix(in srgb, var(--good) 28%, transparent);
+}
+
+.pinDot {
+  width: 1.0625rem;
+  height: 1.0625rem;
+  border-radius: 999px;
+  border: 2px solid var(--hairline-strong);
+  background: transparent;
+  transition:
+    background-color 130ms ease-out,
+    border-color 130ms ease-out,
+    transform 180ms var(--ease-out);
+}
+
+.pinDot[data-filled="true"] {
+  border-color: var(--ink);
+  background: var(--ink);
+  transform: scale(1.12);
+}
+
+.pinFeedback {
+  margin: 0.625rem auto 0.25rem;
+  min-height: 2.375rem;
+  max-width: 21rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pinError {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.75rem;
+  padding: 0.375rem 0.875rem;
+  background: var(--bad-bg);
+  color: color-mix(in srgb, var(--bad) 86%, var(--ink));
+  border: 1px solid color-mix(in srgb, var(--bad) 26%, transparent);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.3;
+  animation: arrival-pop 180ms var(--ease-out) backwards;
+}
+
+.pinKey {
+  height: 4.75rem;
+  border-radius: 1rem;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-bottom-width: 3px;
+  border-bottom-color: var(--hairline-strong);
+  font-size: 1.75rem;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    transform 80ms var(--ease-out),
+    background-color 110ms ease-out,
+    border-color 110ms ease-out;
+}
+
+.pinKey:hover {
+  background: var(--surface-inset);
+  border-color: var(--hairline-strong);
+}
+
+.pinKey:active {
+  transform: translateY(2px);
+  border-bottom-width: 1px;
+  background: var(--fill);
+}
+
+.pinKeyUtil {
+  height: 4.75rem;
+  border-radius: 1rem;
+  background: var(--fill);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-bottom-width: 3px;
+  border-bottom-color: var(--hairline-strong);
+  font-size: 1rem;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    transform 80ms var(--ease-out),
+    background-color 110ms ease-out;
+}
+
+.pinKeyUtil:hover {
+  background: color-mix(in srgb, var(--fill) 78%, var(--ink) 8%);
+}
+
+.pinKeyUtil:active {
+  transform: translateY(2px);
+  border-bottom-width: 1px;
+}
+
+.bootCard {
+  width: 100%;
+  max-width: 28rem;
+  border-radius: 1rem;
+  padding: 2.25rem 2rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  text-align: center;
+}
+
+/* ── Board shell & charcoal header ─────────────────────────────────────────── */
+
+.boardShell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+@media (min-width: 1024px) {
+  .boardShell {
+    height: 100dvh;
+    overflow: hidden;
+  }
+}
+
+/* Wall screen (1080p monitor read from 1-2 m): scale the whole kitchen up so
+   cards, meta and the keypad grow with the screen instead of floating at
+   tablet size. zoom multiplies lengths set on the element, so the viewport
+   heights are divided back. */
+@media (min-width: 1800px) and (min-height: 1000px) {
+  .boardShell,
+  .doorShell {
+    zoom: 1.2;
+    min-height: calc(100dvh / 1.2);
+  }
+
+  .boardShell {
+    height: calc(100dvh / 1.2);
+  }
+}
+
+.shellBar {
+  height: 4rem;
+  flex-shrink: 0;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--shell-bg);
+  color: var(--shell-ink);
+  border-bottom: 1px solid var(--shell-divider);
+}
+
+.shellBar :focus-visible {
+  outline: 2px solid var(--shell-ink);
+  outline-offset: 2px;
+}
+
+.shellSeg {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--shell-active);
+  border: 1px solid var(--shell-divider);
+}
+
+.shellSegThumb {
+  border-radius: 999px;
+  background: var(--shell-ink);
+}
+
+.shellSegBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 2.75rem;
+  padding-inline: 0.8rem;
+  border-radius: 999px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--shell-ink-soft);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 150ms ease-out;
+}
+
+@media (min-width: 1280px) {
+  .shellSegBtn {
+    padding-inline: 1.05rem;
+    font-size: 0.9375rem;
+  }
+}
+
+.shellSegBtn:hover {
+  color: var(--shell-ink);
+}
+
+.shellSegBtn[aria-selected="true"] {
+  color: var(--shell-bg);
+}
+
+.shellSegCount {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.375rem;
+  height: 1.375rem;
+  padding-inline: 0.375rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--shell-ink) 14%, transparent);
+  color: inherit;
+}
+
+.shellSegBtn[aria-selected="true"] .shellSegCount {
+  background: color-mix(in srgb, var(--shell-bg) 12%, transparent);
+  color: var(--shell-bg);
+}
+
+.arrivalChip {
+  display: inline-flex;
+  align-items: center;
+  height: 2.75rem;
+  gap: 0.35rem;
+  cursor: pointer;
+  padding-inline: 0.9rem;
+  border-radius: 999px;
+  background: var(--shell-ink);
+  color: var(--shell-bg);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  white-space: nowrap;
+  animation: arrival-pop 220ms var(--ease-out) backwards;
+}
+
+.shellIconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--shell-ink);
+  border: 1px solid var(--shell-divider);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease-out,
+    color 140ms ease-out,
+    transform 80ms var(--ease-out);
+}
+
+.shellIconBtn:hover {
+  background: var(--shell-active);
+}
+
+.shellIconBtn:active {
+  transform: scale(0.96);
+}
+
+.shellIconBtnMuted {
+  width: auto;
+  gap: 0.4rem;
+  padding-inline: 0.8rem;
+  color: var(--shell-ink);
+  background: color-mix(in srgb, var(--warn) 48%, var(--shell-bg));
+  border-color: color-mix(in srgb, var(--warn) 74%, var(--shell-ink));
+  font-size: 0.8125rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.shellIconBtnMuted:hover {
+  background: color-mix(in srgb, var(--warn) 62%, var(--shell-bg));
+}
+
+.statusPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  height: 2.25rem;
+  padding-inline: 0.75rem;
+  border-radius: 999px;
+  background: var(--shell-active);
+  color: var(--shell-ink);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.statusPillStale {
+  background: color-mix(in srgb, var(--warn) 38%, var(--shell-bg));
+  border: 1px solid color-mix(in srgb, var(--warn) 65%, var(--shell-ink));
+}
+
+.statusDot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--good) 58%, var(--shell-ink));
+}
+
+.statusDotStale {
+  background: color-mix(in srgb, var(--warn) 55%, var(--shell-ink));
+}
+
+.statusDotInit {
+  background: var(--shell-ink-soft);
+}
+
+.shellLockBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  height: 2.75rem;
+  padding-inline: 0.85rem;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--shell-ink);
+  border: 1px solid var(--shell-divider);
+  font-size: 0.875rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease-out,
+    transform 80ms var(--ease-out);
+}
+
+.shellLockBtn:hover {
+  background: var(--shell-active);
+}
+
+.shellLockBtn:active {
+  transform: scale(0.97);
+}
+
+/* ── All-Day Prep Strip ────────────────────────────────────────────────────── */
+
+.allDayRail {
+  height: 3.375rem;
+  flex-shrink: 0;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.railCount {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.5rem;
+  height: 1.5rem;
+  padding-inline: 0.4rem;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--ink);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.railDivider {
+  width: 1px;
+  height: 1.375rem;
+  background: var(--hairline);
+  flex-shrink: 0;
+}
+
+.allDayChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 2.75rem;
+  height: 2.75rem;
+  max-width: 19rem;
+  padding: 0 0.75rem 0 0.35rem;
+  border-radius: 999px;
+  background: var(--surface-inset);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+  cursor: pointer;
+  transition:
+    background-color 130ms ease-out,
+    border-color 130ms ease-out,
+    color 130ms ease-out,
+    transform 80ms var(--ease-out);
+}
+
+@media (min-width: 1280px) {
+  .allDayChip {
+    max-width: 21.5rem;
+  }
+}
+
+.allDayChip:hover {
+  border-color: var(--ink-soft);
+}
+
+.allDayChip:active {
+  transform: scale(0.98);
+}
+
+.allDayChipActive {
+  background: var(--ink);
+  color: var(--on-accent);
+  border-color: var(--ink);
+}
+
+.allDayChipActive:hover {
+  border-color: var(--ink);
+}
+
+.allDayQty {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.875rem;
+  height: 1.875rem;
+  padding-inline: 0.4rem;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  font-size: 0.875rem;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.allDayQtyMulti {
+  background: var(--ink);
+  color: var(--on-accent);
+  border-color: var(--ink);
+}
+
+.allDayQtyActive {
+  background: var(--on-accent);
+  color: var(--ink);
+  border-color: var(--on-accent);
+}
+
+/* Kept outside the truncating name span so sizes never get cut off. */
+.allDaySize {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.08rem 0.42rem;
+  border-radius: 0.3125rem;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.allDaySizeActive {
+  background: color-mix(in srgb, var(--on-accent) 16%, transparent);
+  color: var(--on-accent);
+  border-color: color-mix(in srgb, var(--on-accent) 32%, transparent);
+}
+
+/* Same note icon the ticket uses for a cook's note, so it needs no legend. */
+.allDayNoteIcon {
+  width: 1rem;
+  height: 1rem;
+  color: color-mix(in srgb, var(--warn) 88%, var(--ink));
+  flex-shrink: 0;
+}
+
+.allDayNoteIconActive {
+  color: var(--on-accent);
+}
+
+.railClear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-height: 2.75rem;
+  height: 2.75rem;
+  padding-inline: 0.85rem;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  font-size: 0.875rem;
+  font-weight: 600;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 130ms ease-out;
+}
+
+.railClear:hover {
+  background: color-mix(in srgb, var(--fill) 78%, var(--ink) 10%);
+}
+
+/* ── 3-column recessed lanes ───────────────────────────────────────────────── */
+
+.lane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--fill) 52%, var(--canvas));
+  border: 1px solid var(--hairline);
+}
+
+.laneHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.35rem 0.75rem 0.3rem;
+  flex-shrink: 0;
+}
+
+@media (min-width: 1280px) {
+  .laneHead {
+    padding: 0.45rem 0.75rem 0.4rem;
+  }
+}
+
+.laneHint {
+  margin-top: 0.125rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--ink-soft);
+}
+
+.laneDot {
+  width: 0.5625rem;
+  height: 0.5625rem;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.laneDotNew {
+  background: var(--ink);
+}
+
+.laneDotPrep {
+  background: var(--warn);
+}
+
+.laneDotReady {
+  background: var(--good);
+}
+
+.laneCount {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.625rem;
+  height: 1.625rem;
+  padding-inline: 0.45rem;
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+}
+
+.laneCountNew {
+  background: var(--ink);
+  color: var(--on-accent);
+  border-color: var(--ink);
+}
+
+.laneCountReady {
+  background: var(--good-bg);
+  color: color-mix(in srgb, var(--good) 78%, var(--ink));
+  border-color: color-mix(in srgb, var(--good) 28%, transparent);
+}
+
+.laneCountEmpty {
+  background: transparent;
+  color: var(--ink-soft);
+  border-color: var(--border);
+}
+
+.laneEmpty {
+  border-radius: 0.875rem;
+  border: 1px dashed var(--hairline-strong);
+  padding: 1.75rem 1rem;
+  text-align: center;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--ink-soft);
+}
+
+/* ── Ticket card (2m legibility) ───────────────────────────────────────────── */
+
+.ticket {
+  border-radius: 1rem;
+  overflow: hidden;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  transition:
+    opacity 160ms ease-out,
+    border-color 160ms ease-out;
+}
+
+.ticketLong {
+  border-color: color-mix(in srgb, var(--warn) 48%, var(--border));
+}
+
+.ticketJustIn {
+  border-color: var(--ink);
+  animation: ticket-enter 240ms var(--ease-out) backwards;
+}
+
+.ticketFocused {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 1px var(--ink);
+}
+
+.ticketDimmed {
+  opacity: 0.34;
+}
+
+/* Stage edge: a thick top border follows the card's own radius, so the
+   colour reads as part of the card, not a strip laid over it. Declared after
+   the state borders above so the side borders can escalate (long wait, just
+   in, focused) while the top keeps the lane's colour. */
+.edgeNew,
+.edgePrep,
+.edgeReady,
+.edgeWarm,
+.edgeLong {
+  border-top-width: 4px;
+}
+
+.edgeNew {
+  border-top-color: var(--ink);
+}
+
+.edgePrep {
+  border-top-color: var(--warn);
+}
+
+.edgeReady {
+  border-top-color: var(--good);
+}
+
+.edgeWarm {
+  border-top-color: color-mix(in srgb, var(--warn) 65%, var(--canvas));
+}
+
+.edgeLong {
+  border-top-color: var(--warn);
+}
+
+/* Order and table names in the brand sans (Outfit), like every other heading;
+   the global .tabular-nums would swap them to Inter. */
+.brandNum {
+  font-family: var(--font-display), var(--font-inter), sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Card meta (paid time, order number, guest, who marked it ready): read from
+   1-2 m, so no smaller than 15px and in the soft ink, never the faint one. */
+.cardMeta {
+  font-family: var(--font-display), var(--font-inter), sans-serif;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink-soft);
+}
+
+.ticketHead {
+  padding: 0.4rem 0.75rem;
+  background: color-mix(in srgb, var(--surface-inset) 55%, var(--surface));
+}
+
+@media (min-width: 1280px) {
+  .ticketHead {
+    padding: 0.45rem 0.85rem 0.425rem;
+  }
+}
+
+.ageBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  height: 1.75rem;
+  padding-inline: 0.55rem;
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@media (min-width: 1280px) {
+  .ageBadge {
+    font-size: 0.875rem;
+    padding-inline: 0.625rem;
+  }
+}
+
+.ageFresh {
+  background: var(--fill);
+  color: var(--ink);
+}
+
+.ageJustIn {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1.5px solid var(--ink);
+  font-weight: 700;
+}
+
+.ageWarm {
+  background: var(--warn-bg);
+  color: color-mix(in srgb, var(--warn) 88%, var(--ink));
+  border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
+}
+
+.ageLong {
+  background: var(--warn);
+  color: var(--on-accent);
+}
+
+.ageReady {
+  background: var(--good-bg);
+  color: color-mix(in srgb, var(--good) 78%, var(--ink));
+  border: 1px solid color-mix(in srgb, var(--good) 28%, transparent);
+}
+
+.serviceBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  height: 1.75rem;
+  padding-inline: 0.55rem;
+  border-radius: 0.375rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.serviceBadgeDine {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+}
+
+.serviceBadgePack {
+  background: var(--ink);
+  color: var(--on-accent);
+}
+
+.addonTag {
+  display: inline-flex;
+  align-items: center;
+  height: 1.75rem;
+  padding-inline: 0.5rem;
+  border-radius: 0.375rem;
+  background: var(--warn-bg);
+  color: color-mix(in srgb, var(--warn) 88%, var(--ink));
+  border: 1px solid color-mix(in srgb, var(--warn) 28%, transparent);
+  font-size: 0.84375rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.sourceTag {
+  display: inline-flex;
+  align-items: center;
+  height: 1.75rem;
+  padding-inline: 0.45rem;
+  border-radius: 0.375rem;
+  background: var(--fill);
+  color: var(--ink-soft);
+  font-size: 0.84375rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.lineRowDone {
+  background: color-mix(in srgb, var(--surface-inset) 78%, var(--surface));
+}
+
+.lineRowMatch {
+  background: color-mix(in srgb, var(--warn-bg) 52%, var(--surface));
+}
+
+.lineBtn,
+.lineStatic {
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding: 0.35rem 0.75rem;
+  text-align: left;
+}
+
+.lineCentered {
+  align-items: center;
+}
+
+@media (min-width: 1280px) {
+  .lineBtn,
+  .lineStatic {
+    gap: 0.7rem;
+    padding: 0.375rem 0.85rem;
+  }
+}
+
+.lineBtn {
+  min-height: 3rem;
+  cursor: pointer;
+  transition: background-color 120ms ease-out;
+}
+
+.lineBtn:hover {
+  background: var(--row-hover);
+}
+
+.lineBtn:active {
+  background: var(--row-press);
+}
+
+.lineBtn:disabled {
+  cursor: wait;
+}
+
+.qtyTile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.35rem;
+  height: 2.125rem;
+  padding-inline: 0.35rem;
+  border-radius: 0.5rem;
+  background: var(--surface-inset);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  font-size: 1.0625rem;
+  font-weight: 700;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+@media (min-width: 1280px) {
+  .qtyTile {
+    min-width: 2.5rem;
+    height: 2.25rem;
+    font-size: 1.125rem;
+  }
+}
+
+.qtyTileMulti {
+  background: var(--ink);
+  color: var(--on-accent);
+  border-color: var(--ink);
+}
+
+.qtyTileDone {
+  background: var(--fill);
+  color: color-mix(in srgb, var(--ink-soft) 88%, var(--ink));
+  border-color: var(--hairline);
+}
+
+.lineTextDone {
+  color: var(--ink-faint);
+}
+
+.sizeTag {
+  display: inline-block;
+  margin-left: 0.4rem;
+  padding: 0.08rem 0.4rem;
+  border-radius: 0.3125rem;
+  background: var(--surface-inset);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  font-size: 0.875rem;
+  font-weight: 600;
+  vertical-align: 0.1em;
+}
+
+.sizeTagInline {
+  margin-left: 0;
+  vertical-align: baseline;
+}
+
+.sizeTagDone {
+  background: transparent;
+  color: var(--ink-faint);
+  border-color: var(--hairline);
+}
+
+/* Modifiers stay at 16px in full body ink so cooks read Oat milk / Less ice /
+   Warmed from 1-2 m; greying applies only after the row is ticked off. */
+.itemModifiers {
+  margin-top: 0.15rem;
+  display: block;
+  font-size: 1rem;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ink);
+}
+
+@media (min-width: 1280px) {
+  .itemModifiers {
+    font-size: 1.03125rem;
+  }
+}
+
+.lineTextDone .itemModifiers {
+  color: inherit;
+}
+
+.itemNote {
+  margin-top: 0.25rem;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.375rem;
+  border-radius: 0.4375rem;
+  padding: 0.24rem 0.55rem;
+  background: var(--warn-bg);
+  color: color-mix(in srgb, var(--warn) 88%, var(--ink));
+  border: 1px solid color-mix(in srgb, var(--warn) 32%, transparent);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.28;
+}
+
+@media (min-width: 1280px) {
+  .itemNote {
+    font-size: 0.96875rem;
+  }
+}
+
+.itemNoteDone {
+  background: var(--fill);
+  color: color-mix(in srgb, var(--ink-soft) 88%, var(--ink));
+  border-color: var(--hairline);
+  font-weight: 500;
+}
+
+.checkBox {
+  margin-top: 0.1rem;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition:
+    background-color 130ms ease-out,
+    border-color 130ms ease-out,
+    transform 100ms var(--ease-out);
+}
+
+@media (min-width: 1280px) {
+  .checkBox {
+    width: 2.125rem;
+    height: 2.125rem;
+  }
+}
+
+.checkBoxActive {
+  background: var(--surface);
+  border: 2px solid var(--ink-soft);
+}
+
+.checkBoxQuiet {
+  background: transparent;
+  border: 1.5px solid var(--hairline-strong);
+}
+
+.checkBoxDone {
+  background: var(--good);
+  border: 2px solid var(--good);
+  color: var(--on-accent);
+}
+
+.orderNote {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4rem;
+  padding: 0.32rem 0.75rem;
+  background: var(--warn-bg);
+  border-top: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
+  color: color-mix(in srgb, var(--warn) 88%, var(--ink));
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.28;
+}
+
+@media (min-width: 1280px) {
+  .orderNote {
+    padding: 0.34rem 0.85rem;
+    font-size: 0.96875rem;
+  }
+}
+
+.cardNotice {
+  margin-bottom: 0.5rem;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  border-radius: 0.625rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--warn-bg);
+  color: color-mix(in srgb, var(--warn) 88%, var(--ink));
+  border: 1px solid color-mix(in srgb, var(--warn) 36%, transparent);
+  font-size: 0.96875rem;
+  font-weight: 600;
+  line-height: 1.35;
+  animation: arrival-pop 180ms var(--ease-out) backwards;
+}
+
+.ticketFoot {
+  padding: 0.375rem 0.7rem 0.425rem;
+  background: var(--surface);
+}
+
+@media (min-width: 1280px) {
+  .ticketFoot {
+    padding: 0.425rem 0.8rem 0.475rem;
+  }
+}
+
+.ctaPrimary,
+.ctaReady,
+.ctaProgress {
+  width: 100%;
+  min-height: 2.9375rem;
+  border-radius: 0.75rem;
+  padding-inline: 0.9rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  font-size: 0.96875rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+@media (min-width: 1280px) {
+  .ctaPrimary,
+  .ctaReady,
+  .ctaProgress {
+    min-height: 3.125rem;
+    font-size: 1rem;
+  }
+}
+
+.ctaPrimary {
+  background: var(--accent-fill);
+  color: var(--on-accent);
+  cursor: pointer;
+  transition:
+    background-color 130ms ease-out,
+    transform 90ms var(--ease-out),
+    opacity 130ms ease-out;
+}
+
+.ctaPrimary:hover:not(:disabled) {
+  background: var(--accent-fill-hover);
+}
+
+.ctaPrimary:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.ctaPrimary:disabled {
+  cursor: wait;
+  opacity: 0.72;
+}
+
+.ctaReady {
+  background: var(--good);
+  color: var(--on-accent);
+  cursor: pointer;
+  transition:
+    background-color 130ms ease-out,
+    transform 90ms var(--ease-out),
+    opacity 130ms ease-out;
+}
+
+.ctaReady:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--good) 86%, var(--ink));
+}
+
+.ctaReady:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.ctaReady:disabled {
+  cursor: wait;
+  opacity: 0.72;
+}
+
+.ctaProgress {
+  position: relative;
+  overflow: hidden;
+  background: var(--surface-inset);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  cursor: not-allowed;
+}
+
+.ctaProgressFill {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  background: color-mix(in srgb, var(--good) 18%, var(--surface-inset));
+  transition: width 220ms var(--ease-out);
+}
+
+.ctaProgressInner {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ctaProgressRatio {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 1.5rem;
+  padding-inline: 0.45rem;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
+/* ── Offline / stale strip, cancellation STOP banner, empty state ──────────── */
+
+.offlineBar {
+  flex-shrink: 0;
+  background: var(--warn);
+  color: var(--on-accent);
+  border-bottom: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);
+}
+
+.offlineIconWell {
+  width: 2.375rem;
+  height: 2.375rem;
+  border-radius: 0.625rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--on-accent) 16%, transparent);
+  color: var(--on-accent);
+}
+
+.offlineSub {
+  font-size: 0.84375rem;
+  font-weight: 500;
+  color: color-mix(in srgb, var(--on-accent) 90%, transparent);
+}
+
+.offlineRetry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 2.75rem;
+  padding-inline: 1.15rem;
+  border-radius: 0.75rem;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.9375rem;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition:
+    background-color 130ms ease-out,
+    transform 80ms var(--ease-out);
+}
+
+.offlineRetry:hover {
+  background: var(--surface-inset);
+}
+
+.offlineRetry:active {
+  transform: scale(0.98);
+}
+
+.cancelBanner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.85rem 1.1rem;
+  border-radius: 1rem;
+  padding: 0.85rem 1rem;
+  background: var(--bad);
+  color: var(--on-accent);
+  animation: arrival-pop 220ms var(--ease-out) backwards;
+}
+
+@media (min-width: 1280px) {
+  .cancelBanner {
+    padding: 1rem 1.25rem;
+  }
+}
+
+/* Non-button warning placard directly on the red banner, so only Got it
+   reads as a tappable white button. */
+.cancelStopTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--on-accent);
+  font-size: 0.9375rem;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+@media (min-width: 640px) {
+  .cancelStopTag {
+    padding-right: 0.95rem;
+    border-right: 1px solid color-mix(in srgb, var(--on-accent) 32%, transparent);
+  }
+}
+
+.cancelMeta {
+  margin-top: 0.15rem;
+  font-size: 0.84375rem;
+  font-weight: 500;
+  color: color-mix(in srgb, var(--on-accent) 90%, transparent);
+}
+
+.cancelScope {
+  margin-top: 0.3rem;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--on-accent);
+}
+
+.cancelNotice {
+  margin-top: 0.45rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  border-radius: 0.5rem;
+  padding: 0.3rem 0.65rem;
+  background: color-mix(in srgb, var(--ink) 28%, var(--bad));
+  color: var(--on-accent);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.cancelAck {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 3.125rem;
+  padding-inline: 1.35rem;
+  border-radius: 0.75rem;
+  background: var(--surface);
+  color: var(--bad);
+  font-size: 1rem;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition:
+    background-color 130ms ease-out,
+    transform 80ms var(--ease-out),
+    opacity 130ms ease-out;
+}
+
+.cancelAck:hover:not(:disabled) {
+  background: var(--surface-inset);
+}
+
+.cancelAck:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.cancelAck:disabled {
+  cursor: wait;
+  opacity: 0.72;
+}
+
+.emptyMetaPill {
+  margin-top: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.125rem;
+  padding-inline: 0.85rem;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-soft);
+  border: 1px solid var(--border);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.emptyMetaPillWarn {
+  background: var(--warn-bg);
+  color: color-mix(in srgb, var(--warn) 88%, var(--ink));
+  border-color: color-mix(in srgb, var(--warn) 32%, transparent);
+  font-weight: 600;
+}
+
+.emptyLiveDot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 999px;
+  background: var(--good);
+  flex-shrink: 0;
+}
+
+.emptyLiveDotWarn {
+  background: var(--warn);
+}
+
+.lastRecallBtn {
+  margin-top: 1.75rem;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+  border-radius: 1rem;
+  padding: 0.875rem 1rem;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease-out,
+    background-color 140ms ease-out,
+    transform 80ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lastRecallBtn:hover {
+    border-color: var(--hairline-strong);
+    background: color-mix(in srgb, var(--surface) 60%, var(--surface-inset));
+  }
+}
+
+.lastRecallBtn:active {
+  transform: scale(0.99);
+}
+
+/* ── Handed-over history (12h recall ledger) ───────────────────────────────── */
+
+.historyEmptyDisc {
+  width: 4rem;
+  height: 4rem;
+  border-radius: 999px;
+  margin-inline: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--fill);
+  color: var(--ink-soft);
+  border: 1px solid var(--border);
+}
+
+.historySearchWrap {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.875rem;
+  height: 2.875rem;
+  width: 18rem;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  transition: border-color 140ms ease-out;
+}
+
+.historySearchWrap:focus-within {
+  border-color: var(--ink);
+}
+
+.historySearchLabel {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  height: 100%;
+  align-items: center;
+  gap: 0.5rem;
+  padding-left: 0.85rem;
+  cursor: text;
+}
+
+.historySearchInput {
+  min-width: 0;
+  flex: 1;
+  height: 100%;
+  min-height: 2.75rem;
+  background: transparent;
+  color: var(--ink);
+  font-size: 0.875rem;
+  outline: none;
+}
+
+.historySearchInput::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.historySearchInput::placeholder {
+  color: var(--ink-faint);
+}
+
+.historySearchClear {
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--ink-soft);
+  background: transparent;
+  cursor: pointer;
+}
+
+.historySearchClear:hover {
+  background: var(--fill);
+  color: var(--ink);
+}
+
+.historySearchClear:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+
+.historyLedger {
+  border-radius: 1rem;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.historyColHead {
+  display: none;
+  background: var(--surface-inset);
+  color: var(--ink-faint);
+  font-size: 0.78125rem;
+  font-weight: 600;
+  padding: 0.625rem 1.25rem;
+}
+
+.historyRow {
+  display: grid;
+  grid-template-columns: 1fr;
+  align-items: start;
+  gap: 0.75rem;
+  padding: 0.9rem 1rem;
+}
+
+@media (min-width: 640px) {
+  .historyColHead,
+  .historyRow {
+    display: grid;
+    grid-template-columns: 12.5rem 1fr 13.5rem;
+    gap: 1.25rem;
+  }
+
+  .historyRow {
+    padding: 1rem 1.25rem;
+  }
+}
+
+@media (min-width: 1024px) {
+  .historyColHead,
+  .historyRow {
+    grid-template-columns: 13.5rem 1fr 15rem;
+  }
+}
+
+.historyQty {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2rem;
+  height: 1.625rem;
+  padding-inline: 0.3rem;
+  border-radius: 0.375rem;
+  background: var(--surface-inset);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  font-size: 0.875rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.historyQtyMulti {
+  background: var(--ink);
+  color: var(--on-accent);
+  border-color: var(--ink);
+}
+
+.historyNote {
+  margin-top: 0.25rem;
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 0.35rem;
+  border-radius: 0.4375rem;
+  padding: 0.2rem 0.5rem;
+  background: var(--warn-bg);
+  color: color-mix(in srgb, var(--warn) 88%, var(--ink));
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.historyReversedNote {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--bad);
+}
+
+.turnaroundPill {
+  display: inline-flex;
+  align-items: center;
+  height: 1.5rem;
+  padding-inline: 0.5rem;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--ink-soft);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+@keyframes ticket-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@keyframes arrival-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.96);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .staffCard,
+  .pinDot,
+  .pinKey,
+  .pinKeyUtil,
+  .shellSegBtn,
+  .shellIconBtn,
+  .shellLockBtn,
+  .allDayChip,
+  .railClear,
+  .ticket,
+  .lineBtn,
+  .checkBox,
+  .ctaPrimary,
+  .ctaReady,
+  .ctaProgressFill,
+  .offlineRetry,
+  .cancelAck,
+  .lastRecallBtn,
+  .historySearchWrap {
+    transition: none;
+  }
+
+  .staffCard:active,
+  .pinKey:active,
+  .pinKeyUtil:active,
+  .shellIconBtn:active,
+  .shellLockBtn:active,
+  .allDayChip:active,
+  .ctaPrimary:active:not(:disabled),
+  .ctaReady:active:not(:disabled),
+  .offlineRetry:active,
+  .cancelAck:active:not(:disabled),
+  .lastRecallBtn:active {
+    transform: none;
+  }
+
+  .arrivalChip,
+  .ticketJustIn,
+  .cancelBanner,
+  .cardNotice,
+  .pinError {
+    animation: none;
+  }
+}

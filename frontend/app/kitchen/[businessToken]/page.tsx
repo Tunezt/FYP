@@ -3,11 +3,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
-import { PinPad, StaffPicker, type PosBusiness, type StaffLite } from "@/components/pos/StaffDoor";
-import { IconAlert, IconCheck, IconLock, IconNote, IconPlugOff } from "@/components/icons";
+import type { PosBusiness, StaffLite } from "@/components/pos/StaffDoor";
+import { KitchenBootError, KitchenLoading, KitchenPinPad, KitchenStaffPicker } from "./KitchenDoor";
+import { IconAlert, IconChevronRight, IconLock, IconPlugOff } from "@/components/icons";
+import { SlideIndicator } from "@/components/motion";
+import { BrandMark } from "@/components/ui";
 import { formatQty } from "@/lib/format";
 import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
-import { clockTime, minutesSince, orderHeading, orderLabel, serviceLabel, waitLabel, type KitchenBoard, type KitchenLine, type KitchenTicket, type PrepState } from "@/lib/pos";
+import { clockTime, orderHeading, orderLabel, type KitchenBoard, type KitchenLine, type KitchenTicket, type PrepState } from "@/lib/pos";
+import { AllDayRail, allDayKey, byOldest } from "./AllDayRail";
+import { KitchenHistory } from "./KitchenHistory";
+import { IconRefresh, IconStop, IconVolumeOff, IconVolumeOn } from "./KitchenIcons";
+import { playCancelChime, playNewOrderChime, unlockAudio } from "./sound";
+import { TicketCard } from "./TicketCard";
+import styles from "./kitchen.module.css";
 
 // Kitchen display (M11-T2, svc-4/7). Same pairing link as the till, a
 // different page. Paid orders only, oldest first, in the order the work
@@ -17,6 +26,8 @@ import { clockTime, minutesSince, orderHeading, orderLabel, serviceLabel, waitLa
 // with a socket, and a failed refresh keeps the last board on screen.
 
 const KITCHEN_TOKEN_KEY = "wp_kitchen_token";
+const KITCHEN_SOUND_KEY = "wp_kitchen_sound";
+const HISTORY_LIMIT = 30;
 
 export default function KitchenPage() {
   const { syncLang, t } = useLang();
@@ -27,10 +38,31 @@ export default function KitchenPage() {
   const [staff, setStaff] = useState<StaffLite | null>(null);
   const [pin, setPin] = useState("");
   const [shake, setShake] = useState(false);
-  // Why the last try failed when it was not simply the wrong PIN (a cooldown).
   const [loginNotice, setLoginNotice] = useState<string | undefined>(undefined);
+  const loginNoticeSticky = useRef(false);
+  const loginNoticeTimer = useRef<number | undefined>(undefined);
+  const shakeTimer = useRef<number | undefined>(undefined);
+  const loginInFlight = useRef(false);
   const [token, setToken] = useState<string | null>(null);
   const [staffName, setStaffName] = useState("");
+
+  function clearLoginNotice() {
+    window.clearTimeout(loginNoticeTimer.current);
+    loginNoticeSticky.current = false;
+    setLoginNotice(undefined);
+  }
+
+  function showLoginNotice(message: string, autoClearMs?: number) {
+    window.clearTimeout(loginNoticeTimer.current);
+    loginNoticeSticky.current = !autoClearMs;
+    setLoginNotice(message);
+    if (autoClearMs) {
+      loginNoticeTimer.current = window.setTimeout(() => {
+        loginNoticeSticky.current = false;
+        setLoginNotice((cur) => (cur === message ? undefined : cur));
+      }, autoClearMs);
+    }
+  }
 
   useEffect(() => {
     try {
@@ -62,9 +94,15 @@ export default function KitchenPage() {
               : "Tidak bisa terhubung ke server."
         )
       );
+    return () => {
+      window.clearTimeout(loginNoticeTimer.current);
+      window.clearTimeout(shakeTimer.current);
+    };
   }, [pairingToken, syncLang]);
 
   async function login(who: StaffLite, entered: string) {
+    if (loginInFlight.current) return;
+    loginInFlight.current = true;
     try {
       const res = await api<{ token: string; staff_name: string; business_name: string }>("/pos/login", {
         body: { pairing_token: pairingToken, staff_id: who.id, pin: entered },
@@ -74,7 +112,7 @@ export default function KitchenPage() {
       setToken(res.token);
       setStaffName(res.staff_name);
       setPin("");
-      setLoginNotice(undefined);
+      clearLoginNotice();
     } catch (e: unknown) {
       if (e instanceof ApiError && e.status === 401 && /^(Perangkat ini|This device)/i.test(e.detail)) {
         // Re-paired while open: no PIN will work here again (as on the till).
@@ -82,13 +120,23 @@ export default function KitchenPage() {
         return;
       }
       if (!(e instanceof ApiError)) {
-        setLoginNotice(t("Tidak bisa terhubung ke server — periksa Wi-Fi, lalu coba lagi.", "Could not connect to the server — check Wi-Fi and try again."));
+        showLoginNotice(t("Tidak bisa terhubung ke server — periksa Wi-Fi, lalu coba lagi.", "Could not connect to the server — check Wi-Fi and try again."));
+      } else if (e.status === 401) {
+        const detail = e.detail.trim();
+        if (!detail || /^(unauthorized|pin salah|incorrect pin)/i.test(detail)) {
+          showLoginNotice(t("PIN salah, coba lagi.", "Wrong PIN, try again."), 4500);
+        } else {
+          showLoginNotice(detail);
+        }
       } else {
-        setLoginNotice(e.status === 429 ? e.detail : undefined);
+        showLoginNotice(e.detail || t("Tidak bisa masuk — coba lagi.", "Could not sign in — try again."));
       }
       setPin("");
       setShake(true);
-      window.setTimeout(() => setShake(false), 500);
+      window.clearTimeout(shakeTimer.current);
+      shakeTimer.current = window.setTimeout(() => setShake(false), 500);
+    } finally {
+      loginInFlight.current = false;
     }
   }
 
@@ -102,15 +150,10 @@ export default function KitchenPage() {
 
   if (bootError) {
     return (
-      <main className="flex min-h-screen items-center justify-center px-6 text-center">
-        <div className="glass-card px-6 py-8">
-          <span className="surface-inset ink-faint mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl" style={{ boxShadow: "inset 0 0 0 1px var(--hairline)" }}>
-            <IconPlugOff className="h-6 w-6" />
-          </span>
-          <p className="text-lg font-semibold tracking-[-0.015em]">{t("Layar dapur tidak bisa dibuka", "Kitchen display unavailable")}</p>
-          <p className="ink-soft mt-2 text-sm">{bootError}</p>
-        </div>
-      </main>
+      <KitchenBootError
+        detail={bootError}
+        onRetry={() => window.location.reload()}
+      />
     );
   }
 
@@ -119,31 +162,26 @@ export default function KitchenPage() {
   }
 
   if (!business) {
-    return (
-      <main className="flex min-h-screen items-center justify-center">
-        <p className="ink-soft animate-pulse text-lg">{t("Menyiapkan layar dapur…", "Preparing kitchen display…")}</p>
-      </main>
-    );
+    return <KitchenLoading />;
   }
 
   // The same door as the till: who is on, then their PIN on the pad.
   if (!staff) {
     return (
-      <StaffPicker
+      <KitchenStaffPicker
         business={business}
-        title={t("Siapa yang jaga dapur?", "Who's in the kitchen?")}
-        note={t("Layar dapur · masuk dengan PIN kasir", "Kitchen display · sign in with your staff PIN")}
         onPick={(s) => {
           setStaff(s);
           setPin("");
-          setLoginNotice(undefined);
+          clearLoginNotice();
         }}
       />
     );
   }
 
   return (
-    <PinPad
+    <KitchenPinPad
+      businessName={business.business_name}
       staff={staff}
       pin={pin}
       shake={shake}
@@ -151,10 +189,11 @@ export default function KitchenPage() {
       onBack={() => {
         setStaff(null);
         setPin("");
-        setLoginNotice(undefined);
+        clearLoginNotice();
       }}
       onDigit={(d) => {
-        if (pin.length >= 4) return;
+        if (pin.length >= 4 || loginInFlight.current) return;
+        if (!loginNoticeSticky.current) clearLoginNotice();
         const next = pin + d;
         setPin(next);
         if (next.length === 4) void login(staff, next);
@@ -182,15 +221,56 @@ function Board({
   const [tab, setTab] = useState<"queue" | "history">("queue");
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [notices, setNotices] = useState<Record<string, string>>({});
-  // A refused move can take its card off the board (another screen handed it
-  // over), so the explanation also lives above the columns for a while.
-  const [banner, setBanner] = useState<string | null>(null);
+  // Shown above the columns only if the refreshed board removes the affected
+  // ticket (e.g. another tablet handed it over); otherwise the inline card notice suffices.
+  const [banner, setBanner] = useState<{ orderId: string; message: string } | null>(null);
   const bannerTimer = useRef<number | undefined>(undefined);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [lastOk, setLastOk] = useState<number | null>(null);
   const [offset, setOffset] = useState(0); // server clock − this tablet's clock
   const [, setTick] = useState(0);
+  const [mounted, setMounted] = useState(false);
+  const [soundOn, setSoundOn] = useState(true);
+  const soundOnRef = useRef(true);
+  const [focusItemKey, setFocusItemKey] = useState<string | null>(null);
+  const [recentNewCount, setRecentNewCount] = useState(0);
+  const recentNewTimer = useRef<number | undefined>(undefined);
+  const [freshIds, setFreshIds] = useState<Record<string, boolean>>({});
+  const seenTicketIds = useRef<Set<string> | null>(null);
+  const seenCancelIds = useRef<Set<string> | null>(null);
   const inFlight = useRef(false);
+
+  useEffect(() => {
+    setMounted(true);
+    try {
+      const saved = localStorage.getItem(KITCHEN_SOUND_KEY);
+      if (saved === "off") {
+        setSoundOn(false);
+        soundOnRef.current = false;
+      }
+    } catch {
+      /* ignore storage errors */
+    }
+    return () => {
+      window.clearTimeout(bannerTimer.current);
+      window.clearTimeout(recentNewTimer.current);
+    };
+  }, []);
+
+  function toggleSound() {
+    unlockAudio();
+    setSoundOn((prev) => {
+      const next = !prev;
+      soundOnRef.current = next;
+      try {
+        localStorage.setItem(KITCHEN_SOUND_KEY, next ? "on" : "off");
+      } catch {
+        /* ignore */
+      }
+      if (next) playNewOrderChime();
+      return next;
+    });
+  }
 
   const load = useCallback(async () => {
     if (inFlight.current) return;
@@ -198,6 +278,41 @@ function Board({
     try {
       const data = await api<KitchenBoard>("/pos/kitchen/board", { token });
       syncLang(data.language_preference);
+
+      // Detect newly arrived paid orders & cancellations after the first board load.
+      const nextTicketIds = new Set(data.tickets.map((tk) => tk.order_id));
+      const nextCancelIds = new Set(data.cancellations.map((tk) => tk.order_id));
+      if (seenTicketIds.current !== null) {
+        const added = data.tickets.filter((tk) => !seenTicketIds.current!.has(tk.order_id));
+        if (added.length > 0) {
+          setFreshIds((prev) => {
+            const copy = { ...prev };
+            for (const tk of added) copy[tk.order_id] = true;
+            return copy;
+          });
+          const addedIds = added.map((tk) => tk.order_id);
+          window.setTimeout(() => {
+            setFreshIds((prev) => {
+              const copy = { ...prev };
+              for (const id of addedIds) delete copy[id];
+              return copy;
+            });
+          }, 18000);
+          setRecentNewCount((c) => c + added.length);
+          window.clearTimeout(recentNewTimer.current);
+          recentNewTimer.current = window.setTimeout(() => setRecentNewCount(0), 6000);
+          if (soundOnRef.current) playNewOrderChime();
+        }
+      }
+      if (seenCancelIds.current !== null) {
+        const addedCancels = data.cancellations.filter((tk) => !seenCancelIds.current!.has(tk.order_id));
+        if (addedCancels.length > 0 && soundOnRef.current) {
+          playCancelChime();
+        }
+      }
+      seenTicketIds.current = nextTicketIds;
+      seenCancelIds.current = nextCancelIds;
+
       setBoard(data);
       setOffset(new Date(data.server_time).getTime() - Date.now());
       setLastOk(Date.now());
@@ -245,18 +360,35 @@ function Board({
       );
   }
 
-  function announce(message: string) {
-    setBanner(message);
+  function announce(orderId: string, message: string) {
+    setBanner({ orderId, message });
     window.clearTimeout(bannerTimer.current);
-    bannerTimer.current = window.setTimeout(() => setBanner(null), 8000);
+    bannerTimer.current = window.setTimeout(() => setBanner((cur) => (cur?.orderId === orderId && cur.message === message ? null : cur)), 8000);
   }
 
   function replaceTicket(updated: KitchenTicket) {
+    setBanner((cur) => (cur?.orderId === updated.order_id ? null : cur));
     setBoard((b) => {
       if (!b) return b;
-      const tickets =
-        updated.state === "done" ? b.tickets.filter((t) => t.order_id !== updated.order_id) : b.tickets.map((t) => (t.order_id === updated.order_id ? updated : t));
-      return { ...b, tickets, cancellations: b.cancellations.filter((t) => t.order_id !== updated.order_id) };
+      const isDone = updated.state === "done";
+      const tickets = isDone
+        ? b.tickets.filter((tk) => tk.order_id !== updated.order_id)
+        : b.tickets.map((tk) => (tk.order_id === updated.order_id ? updated : tk));
+      const prevCancel = b.cancellations.find((tk) => tk.order_id === updated.order_id);
+      const cancellations = b.cancellations.filter((tk) => tk.order_id !== updated.order_id);
+      let history = b.history;
+      if (isDone) {
+        const entry: KitchenTicket = prevCancel
+          ? {
+              ...updated,
+              reversal_reason: updated.reversal_reason ?? prevCancel.reversal_reason,
+              reversed_by: updated.reversed_by ?? prevCancel.reversed_by,
+              reversed_at: updated.reversed_at ?? prevCancel.reversed_at,
+            }
+          : updated;
+        history = [entry, ...b.history.filter((tk) => tk.order_id !== updated.order_id)].slice(0, HISTORY_LIMIT);
+      }
+      return { ...b, tickets, cancellations, history };
     });
   }
 
@@ -264,8 +396,10 @@ function Board({
    *  second tablet that already moved the ticket wins and this one is told. */
   async function move(ticket: KitchenTicket, state: PrepState) {
     if (busy[ticket.order_id]) return;
+    unlockAudio();
     setBusy((b) => ({ ...b, [ticket.order_id]: true }));
     notify(ticket.order_id, null);
+    setBanner((cur) => (cur?.orderId === ticket.order_id ? null : cur));
     try {
       const updated = await api<KitchenTicket>(`/pos/kitchen/${ticket.order_id}/state`, {
         token,
@@ -275,7 +409,7 @@ function Board({
     } catch (e: unknown) {
       const message = e instanceof ApiError ? e.detail : t("Belum tersimpan — periksa koneksi, lalu coba lagi.", "Not saved — check connection and try again.");
       notify(ticket.order_id, message);
-      announce(`${orderLabel(ticket, lang)}: ${message}`);
+      announce(ticket.order_id, `${orderLabel(ticket, lang)}: ${message}`);
       void load();
     } finally {
       setBusy((b) => ({ ...b, [ticket.order_id]: false }));
@@ -284,382 +418,468 @@ function Board({
 
   async function toggleLine(ticket: KitchenTicket, line: KitchenLine) {
     if (!line.line_id || busy[ticket.order_id] || ticket.state === "ready") return;
+    unlockAudio();
     setBusy((b) => ({ ...b, [ticket.order_id]: true }));
     notify(ticket.order_id, null);
+    setBanner((cur) => (cur?.orderId === ticket.order_id ? null : cur));
     try {
       const updated = await api<KitchenTicket>(`/pos/kitchen/${ticket.order_id}/lines/${line.line_id}`, { token, body: { done: !line.done } });
       replaceTicket(updated);
     } catch (e: unknown) {
       const message = e instanceof ApiError ? e.detail : t("Belum tersimpan — coba lagi.", "Not saved — try again.");
       notify(ticket.order_id, message);
-      announce(`${orderLabel(ticket, lang)}: ${message}`);
+      announce(ticket.order_id, `${orderLabel(ticket, lang)}: ${message}`);
       void load();
     } finally {
       setBusy((b) => ({ ...b, [ticket.order_id]: false }));
     }
   }
 
-  const columns: { state: PrepState; title: string; hint: string }[] = [
-    { state: "new", title: t("Baru", "New"), hint: t("Sudah dibayar, belum dimulai", "Paid, not started yet") },
-    { state: "preparing", title: t("Disiapkan", "Preparing"), hint: t("Centang item yang sudah jadi", "Check off completed items") },
-    { state: "ready", title: t("Siap diambil", "Ready"), hint: t("Tunggu sampai diserahkan", "Waiting for handover") },
+  const columns: { state: PrepState; title: string; hint: string; empty: string }[] = [
+    { state: "new", title: t("Baru", "New"), hint: t("Sudah dibayar, belum dimulai", "Paid, not started yet"), empty: t("Tidak ada pesanan baru", "No new orders") },
+    { state: "preparing", title: t("Disiapkan", "Preparing"), hint: t("Centang item jika ada beberapa menu", "Tick items on multi-item orders"), empty: t("Belum ada yang dimasak", "Nothing preparing") },
+    { state: "ready", title: t("Siap diambil", "Ready"), hint: t("Tunggu sampai diserahkan", "Waiting for handover"), empty: t("Belum ada yang siap", "Nothing ready") },
   ];
   const tickets = board?.tickets ?? [];
+  const bannerTicketVisible =
+    banner !== null &&
+    (tickets.some((tk) => tk.order_id === banner.orderId) ||
+      (board?.cancellations.some((tk) => tk.order_id === banner.orderId) ?? false));
+  const showBanner = banner !== null && !bannerTicketVisible;
+  const activeFocusKey =
+    focusItemKey &&
+    tickets.some(
+      (tk) => tk.state !== "ready" && tk.lines.some((l) => !l.done && allDayKey(l) === focusItemKey)
+    )
+      ? focusItemKey
+      : null;
+  const historyCount = board?.history.length ?? 0;
+  const isPoernama = !businessName || businessName.trim().toLowerCase() === "poernama";
+  const wallClock = mounted ? clockTime(new Date(now).toISOString(), lang) : "";
+
+  function portionCount(list: KitchenTicket[], includeDone: boolean): number {
+    let sum = 0;
+    for (const tk of list) {
+      for (const l of tk.lines) {
+        if (!includeDone && l.done) continue;
+        const q = Number(l.quantity);
+        if (Number.isFinite(q) && q > 0) sum += q;
+      }
+    }
+    return Math.round(sum * 1000) / 1000;
+  }
 
   return (
-    <main className="min-h-[100dvh]">
-      <header className="hairline-b sticky-bar sticky top-0 z-20">
-        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-x-5 gap-y-2 px-4 py-2.5 sm:px-6">
-          <div className="min-w-0">
-            <p className="ink-faint truncate text-[12px] font-medium">{businessName}</p>
-            <p className="truncate text-[17px] font-semibold tracking-[-0.015em]">{t("Dapur", "Kitchen")} · {staffName}</p>
+    <main className={styles.boardShell}>
+      <header className={styles.shellBar}>
+        <div className="mx-auto flex h-full max-w-[1720px] items-center gap-2.5 px-3 sm:px-4 xl:gap-5 xl:px-5">
+          <div className="flex min-w-0 items-center gap-2 xl:gap-3">
+            {businessName ? (
+              <BrandMark
+                name={businessName}
+                showWordmark={isPoernama}
+                size="sm"
+                className={
+                  isPoernama
+                    ? "!w-[98px] shrink-0 text-[color:var(--shell-ink)] xl:!w-[122px]"
+                    : "max-w-[9rem] shrink-0 !text-[1.0625rem] text-[color:var(--shell-ink)] xl:max-w-[12rem] xl:!text-[1.2rem]"
+                }
+              />
+            ) : null}
+            <span className={styles.shellDivider} aria-hidden />
+            <p className="min-w-0 max-w-[9.5rem] truncate text-[14px] text-[color:var(--shell-ink-soft)] xl:max-w-[14rem] xl:text-[15px]">
+              {t("Dapur", "Kitchen")} · <span className="font-semibold text-[color:var(--shell-ink)]">{staffName}</span>
+            </p>
           </div>
-          <div className="segmented" role="tablist" aria-label={t("Tampilan dapur", "Kitchen view")}>
-            <button role="tab" aria-selected={tab === "queue"} onClick={() => setTab("queue")} className="segmented-item min-h-[2.75rem] px-4">
-              {t("Antrean", "Queue")} <span className="tabular-nums">{tickets.length}</span>
+
+          <div
+            className={`${styles.shellSeg} has-slide shrink-0`}
+            role="tablist"
+            aria-label={t("Tampilan dapur", "Kitchen view")}
+          >
+            <SlideIndicator className={styles.shellSegThumb} watch={tab} />
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "queue"}
+              data-slide-active={tab === "queue"}
+              onClick={() => setTab("queue")}
+              className={styles.shellSegBtn}
+            >
+              <span>{t("Antrean", "Queue")}</span>
+              <span className={`${styles.shellSegCount} tabular-nums`}>{tickets.length}</span>
             </button>
-            <button role="tab" aria-selected={tab === "history"} onClick={() => setTab("history")} className="segmented-item min-h-[2.75rem] px-4">
-              {t("Sudah diserahkan", "Handed over")}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "history"}
+              data-slide-active={tab === "history"}
+              onClick={() => setTab("history")}
+              className={styles.shellSegBtn}
+            >
+              <span>{t("Sudah diserahkan", "Handed over")}</span>
+              {board !== null ? (
+                <span className={`${styles.shellSegCount} tabular-nums`}>{historyCount}</span>
+              ) : null}
             </button>
           </div>
-          <div className="ml-auto flex items-center gap-3">
-            <p className="flex items-center gap-2 text-[13px] font-medium" role="status" style={{ color: stale ? "var(--warn)" : "var(--ink-faint)" }}>
-              <span className="h-2 w-2 rounded-full" style={{ background: stale ? "var(--warn)" : "var(--good)" }} />
+
+          <div className="ml-auto flex shrink-0 items-center gap-2 xl:gap-2.5">
+            {recentNewCount > 0 && tab === "queue" ? (
+              // Lanes run oldest first, so a new order lands at the bottom of New:
+              // one tap brings it into view.
+              <button
+                type="button"
+                className={`${styles.arrivalChip} tabular-nums`}
+                aria-live="polite"
+                onClick={() => {
+                  const ids = Object.keys(freshIds);
+                  const el = ids.length
+                    ? document.querySelector(`[data-order="${ids[ids.length - 1]}"]`)
+                    : null;
+                  el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+                }}
+              >
+                +{recentNewCount} {t("baru", "new")}
+                <IconChevronRight className="h-4 w-4 rotate-90" />
+              </button>
+            ) : null}
+            {wallClock ? (
+              <p
+                className="hidden px-1 text-[17px] font-semibold tracking-[-0.01em] text-[color:var(--shell-ink)] tabular-nums sm:block xl:text-[18px]"
+                aria-label={t("Jam dapur", "Kitchen clock")}
+              >
+                {wallClock}
+              </p>
+            ) : null}
+            <button
+              type="button"
+              onClick={toggleSound}
+              aria-pressed={soundOn}
+              aria-label={soundOn ? t("Suara pesanan aktif — ketuk untuk bisukan", "Order chime on — tap to mute") : t("Suara mati — ketuk untuk aktifkan suara pesanan", "Sound off — tap to enable order chime")}
+              title={soundOn ? t("Suara aktif", "Chime on") : t("Suara mati — ketuk untuk aktifkan", "Sound off — tap to enable")}
+              className={`${styles.shellIconBtn} ${soundOn ? "" : styles.shellIconBtnMuted}`}
+            >
+              {soundOn ? (
+                <IconVolumeOn className="h-[19px] w-[19px] shrink-0" />
+              ) : (
+                <>
+                  <IconVolumeOff className="h-[18px] w-[18px] shrink-0" />
+                  <span>{t("Suara mati", "Sound off")}</span>
+                </>
+              )}
+            </button>
+            <p
+              className={`${styles.statusPill} ${stale ? styles.statusPillStale : ""}`}
+              role="status"
+            >
+              <span
+                className={`${styles.statusDot} ${
+                  board === null && !fetchError
+                    ? styles.statusDotInit
+                    : stale
+                      ? styles.statusDotStale
+                      : ""
+                }`}
+              />
               {board === null && !fetchError
                 ? t("Menghubungkan…", "Connecting…")
                 : stale
-                  ? `${t("Koneksi terputus", "Connection lost")}${lastOk ? ` · ${t("data dari", "as of")} ${clockTime(new Date(lastOk + offset).toISOString(), lang)}` : ""}`
+                  ? t("Terputus", "Offline")
                   : t("Tersambung", "Connected")}
             </p>
-            {stale && (
-              <button onClick={() => void load()} className="btn-quiet px-3 py-2 text-sm">
-                {t("Coba lagi", "Retry")}
-              </button>
-            )}
-            <button onClick={onLock} className="icon-btn ink-soft h-11 w-auto gap-1.5 rounded-xl px-3 text-sm" title={t("Kunci layar dapur", "Lock kitchen screen")}>
-              <IconLock className="h-[18px] w-[18px]" /> {t("Kunci", "Lock")}
+            <button
+              type="button"
+              onClick={onLock}
+              className={styles.shellLockBtn}
+              title={t("Kunci layar dapur", "Lock kitchen screen")}
+            >
+              <IconLock className="h-[17px] w-[17px]" />
+              <span>{t("Kunci", "Lock")}</span>
             </button>
           </div>
         </div>
       </header>
 
-      <div className="mx-auto max-w-[1600px] px-4 pb-10 pt-4 sm:px-6">
+      {stale && board !== null ? (
+        <div className={styles.offlineBar} role="alert">
+          <div className="mx-auto flex max-w-[1720px] flex-wrap items-center gap-3 px-3 py-2.5 sm:px-4 xl:px-5">
+            <span className={styles.offlineIconWell}>
+              <IconPlugOff className="h-5 w-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-[15.5px] font-bold leading-snug tracking-[-0.01em] xl:text-[16.5px]">
+                {t("Koneksi terputus — pesanan baru mungkin belum masuk", "Connection lost — new orders may not appear")}
+              </p>
+              <p className={`${styles.offlineSub} tabular-nums`}>
+                {lastOk
+                  ? t(
+                      `Menampilkan data terakhir pukul ${clockTime(new Date(lastOk + offset).toISOString(), lang)} · mencoba lagi otomatis`,
+                      `Showing last update at ${clockTime(new Date(lastOk + offset).toISOString(), lang)} · retrying automatically`
+                    )
+                  : t("Mencoba menyambung kembali otomatis", "Retrying connection automatically")}
+              </p>
+            </div>
+            <button type="button" onClick={() => void load()} className={styles.offlineRetry}>
+              <IconRefresh className="h-[18px] w-[18px]" />
+              <span>{t("Coba lagi", "Retry")}</span>
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {board !== null && tab === "queue" && tickets.length > 0 ? (
+        <AllDayRail
+          tickets={tickets}
+          selectedKey={activeFocusKey}
+          onSelect={setFocusItemKey}
+        />
+      ) : null}
+
+      <div className="mx-auto flex min-h-0 w-full max-w-[1720px] flex-1 flex-col px-3 py-1.5 sm:px-4 xl:px-5 xl:py-2">
         {board === null ? (
           fetchError ? (
-            <div className="glass-card mx-auto mt-10 max-w-md px-6 py-10 text-center">
-              <span className="surface-inset ink-faint mx-auto flex h-12 w-12 items-center justify-center rounded-2xl">
-                <IconPlugOff className="h-6 w-6" />
-              </span>
-              <p className="mt-4 text-lg font-semibold">{t("Antrean belum bisa dimuat", "Could not load queue")}</p>
-              <p className="ink-soft mt-1 text-sm">
-                {fetchError}. {t("Pesanan tidak hilang — layar akan mencoba lagi otomatis.", "Orders are safe — the display will retry automatically.")}
-              </p>
-              <button onClick={() => void load()} className="btn-accent mt-5 px-6 py-3">
-                {t("Coba sekarang", "Try now")}
-              </button>
+            <div className="flex flex-1 items-center justify-center py-8">
+              <div className={styles.bootCard} role="alert">
+                <span className="surface-inset ink-soft mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-2xl border border-[color:var(--border)]">
+                  <IconPlugOff className="h-7 w-7" />
+                </span>
+                <h1 className="text-[1.375rem] font-semibold tracking-[-0.02em]">
+                  {t("Antrean belum bisa dimuat", "Could not load queue")}
+                </h1>
+                <p className="ink-soft mt-2 text-base leading-relaxed">
+                  {fetchError}. {t("Pesanan tidak hilang — layar akan mencoba lagi otomatis.", "Orders are safe — the display will retry automatically.")}
+                </p>
+                <button type="button" onClick={() => void load()} className="btn-accent mt-6 min-h-[3.25rem] px-6 text-base">
+                  <IconRefresh className="h-5 w-5" />
+                  <span>{t("Coba sekarang", "Try now")}</span>
+                </button>
+              </div>
             </div>
           ) : (
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:gap-4" aria-busy="true" role="status">
               {[0, 1, 2].map((i) => (
-                <div key={i} className="glass-card h-64 animate-pulse" />
+                <div key={i} className={`${styles.lane} p-3`}>
+                  <div className="skeleton mb-3 h-7 w-28" />
+                  <div className="skeleton mb-3 h-48 w-full" />
+                  <div className="skeleton h-36 w-full" />
+                </div>
               ))}
             </div>
           )
         ) : tab === "history" ? (
-          <History tickets={board.history} now={now} />
+          <div className="min-h-0 flex-1 overflow-y-auto pb-6">
+            <KitchenHistory tickets={board.history} now={now} onBackToQueue={() => setTab("queue")} />
+          </div>
         ) : (
-          <>
-            {banner && (
-              <p role="alert" className="notice notice-warn mb-4 flex items-center justify-between gap-3 text-[15px]">
-                {banner}
-                <button onClick={() => setBanner(null)} className="rounded-lg px-2 py-1 text-sm underline underline-offset-2">
+          <div className="flex min-h-0 flex-1 flex-col">
+            {showBanner && banner ? (
+              <div role="alert" className="notice notice-warn mb-3 flex shrink-0 items-center justify-between gap-3 text-[15.5px] font-semibold">
+                <p className="flex min-w-0 items-center gap-2.5">
+                  <IconAlert className="h-5 w-5 shrink-0" />
+                  <span className="min-w-0">{banner.message}</span>
+                </p>
+                <button type="button" onClick={() => setBanner(null)} className="min-h-[2.75rem] shrink-0 rounded-xl px-3.5 text-[15px] font-semibold underline underline-offset-2">
                   {t("Tutup", "Close")}
                 </button>
-              </p>
-            )}
+              </div>
+            ) : null}
             {board.cancellations.length > 0 && (
-              <section aria-label={t("Pesanan dibatalkan", "Cancelled orders")} className="mb-4 space-y-2">
-                {board.cancellations.map((tk) => (
-                  <div key={tk.order_id} role="alert" className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl px-4 py-3" style={{ background: "var(--bad-bg)", color: "var(--bad)" }}>
-                    <IconAlert className="h-5 w-5 shrink-0" />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[17px] font-semibold">
-                        {orderHeading(tk, lang).main}
-                        {orderHeading(tk, lang).sub ? ` · ${orderHeading(tk, lang).sub}` : ""}{" "}
-                        {tk.status === "refunded" ? t("dikembalikan", "refunded") : t("dibatalkan", "voided")} — {t("hentikan pembuatan", "stop making")}
-                      </p>
-                      <p className="text-sm">
-                        {lineText(tk.lines)}
-                        {tk.reversed_by ? ` · ${t("disetujui", "approved by")} ${tk.reversed_by}` : ""}
-                        {tk.reversal_reason ? ` · ${t("alasan:", "reason:")} ${tk.reversal_reason}` : ""}
-                      </p>
-                      {notices[tk.order_id] && <p className="text-sm font-medium">{notices[tk.order_id]}</p>}
+              <section aria-label={t("Pesanan dibatalkan", "Cancelled orders")} className="mb-3 shrink-0 space-y-2">
+                {board.cancellations.map((tk) => {
+                  const head = orderHeading(tk, lang);
+                  return (
+                    <div key={tk.order_id} role="alert" className={styles.cancelBanner}>
+                      <span className={styles.cancelStopTag}>
+                        <IconStop className="h-6 w-6 shrink-0" />
+                        <span>{t("Hentikan", "Stop")}</span>
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className={`${styles.brandNum} text-[1.1875rem] font-bold leading-tight tracking-[-0.015em] xl:text-[1.3125rem]`}>
+                          {head.main}
+                          {head.sub ? ` · ${head.sub}` : ""}{" "}
+                          {tk.status === "refunded" ? t("dikembalikan", "refunded") : t("dibatalkan", "voided")}
+                        </p>
+                        <p className="mt-0.5 text-[15.5px] font-semibold leading-snug xl:text-[16.5px]">
+                          {lineText(tk.lines)}
+                        </p>
+                        {/* A voided order never stays on the board, so say which cards are NOT affected:
+                            the cook must not throw away another order from the same table. */}
+                        <p className={styles.cancelScope}>
+                          {(() => {
+                            const table = tableOf(tk);
+                            const others = table
+                              ? tickets.filter((o) => o.order_id !== tk.order_id && tableOf(o)?.toLowerCase() === table.toLowerCase())
+                              : [];
+                            const removed = t("Sudah dihapus dari antrean — jangan buat item ini.", "Removed from the queue — do not make these items.");
+                            if (others.length === 0) return removed;
+                            const nos = others.map((o) => o.order_no).join(", ");
+                            return `${removed} ${t(`Pesanan lain Meja ${table} (${nos}) tetap berjalan.`, `Other Table ${table} orders (${nos}) carry on.`)}`;
+                          })()}
+                        </p>
+                        {(tk.reversed_by || tk.reversal_reason) ? (
+                          <p className={styles.cancelMeta}>
+                            {[
+                              tk.reversed_by ? `${t("Disetujui", "Approved by")} ${tk.reversed_by}` : null,
+                              tk.reversal_reason ? `${t("Alasan:", "Reason:")} ${tk.reversal_reason}` : null,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </p>
+                        ) : null}
+                        {notices[tk.order_id] ? (
+                          <p role="alert" className={styles.cancelNotice}>
+                            <IconAlert className="h-4 w-4 shrink-0" />
+                            <span>{notices[tk.order_id]}</span>
+                          </p>
+                        ) : null}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => move(tk, "done")}
+                        disabled={busy[tk.order_id]}
+                        className={styles.cancelAck}
+                      >
+                        {busy[tk.order_id] ? t("Menyimpan…", "Saving…") : t("Oke, mengerti", "Got it")}
+                      </button>
                     </div>
-                    <button onClick={() => move(tk, "done")} disabled={busy[tk.order_id]} className="btn-quiet min-h-[2.75rem] px-4 text-sm" style={{ color: "var(--bad)" }}>
-                      {t("Oke, mengerti", "Got it")}
-                    </button>
-                  </div>
-                ))}
+                  );
+                })}
               </section>
             )}
 
             {tickets.length === 0 && board.cancellations.length === 0 ? (
-              <div className="mx-auto mt-16 max-w-md text-center">
-                <p className="text-[22px] font-semibold tracking-[-0.02em]">{t("Antrean kosong", "Queue is empty")}</p>
-                <p className="ink-soft mt-1">
-                  {t("Pesanan yang sudah dibayar muncul di sini otomatis, yang terlama di atas.", "Paid orders appear here automatically, oldest first.")}
-                </p>
-                {stale && (
-                  <p className="mt-3 text-sm font-medium" style={{ color: "var(--warn)" }}>
-                    {t("Koneksi sedang terputus — bisa jadi ada pesanan yang belum tampil.", "Connection lost — newer orders may not be shown yet.")}
+              <div className="flex flex-1 items-center justify-center px-4 py-8">
+                <div className="w-full max-w-[30rem] text-center">
+                  {/* Live status leads (it is the point of an idle kitchen screen), then the quiet title. */}
+                  {stale ? (
+                    <p className={`${styles.emptyMetaPill} ${styles.emptyMetaPillWarn}`} role="status">
+                      <IconPlugOff className="h-4 w-4 shrink-0" />
+                      <span>
+                        {t(
+                          "Koneksi terputus — pesanan baru mungkin belum tampil",
+                          "Connection lost — newer orders may not be shown yet"
+                        )}
+                      </span>
+                    </p>
+                  ) : (
+                    <p className={`${styles.emptyMetaPill} ${soundOn ? "" : styles.emptyMetaPillWarn}`} role="status">
+                      <span className={`${styles.emptyLiveDot} ${soundOn ? "" : styles.emptyLiveDotWarn}`} aria-hidden />
+                      <span>
+                        {t("Siap menerima pesanan", "Listening for paid orders")}
+                        {" · "}
+                        {soundOn ? t("Suara aktif", "Chime on") : t("Suara mati", "Sound off")}
+                      </span>
+                    </p>
+                  )}
+                  <h1 className="display-voice mt-4 text-[2.25rem] font-normal leading-tight tracking-[-0.02em] xl:text-[2.625rem]">
+                    {t("Antrean kosong", "Queue is empty")}
+                  </h1>
+                  <p className="ink-soft mt-2 text-balance text-base leading-relaxed">
+                    {t(
+                      "Pesanan yang sudah dibayar muncul di sini otomatis, yang terlama di atas.",
+                      "Paid orders appear here automatically, oldest first."
+                    )}
                   </p>
-                )}
+                  {board.history.length > 0 ? (() => {
+                    const last = board.history[0];
+                    const lastHead = orderHeading(last, lang);
+                    return (
+                      <button type="button" onClick={() => setTab("history")} className={styles.lastRecallBtn}>
+                        <div className="min-w-0 flex-1">
+                          <p className="flex items-center gap-2 text-[15px] font-semibold tabular-nums">
+                            <span className={`${styles.brandNum} truncate font-bold`}>{lastHead.main}</span>
+                            <span className="ink-faint shrink-0 text-xs font-medium">
+                              {t("Terakhir diserahkan", "Last handed over")}
+                            </span>
+                          </p>
+                          <p className="ink-soft mt-0.5 truncate text-sm">{lineText(last.lines)}</p>
+                        </div>
+                        <span className="ink-soft shrink-0 text-sm font-semibold tabular-nums">
+                          {last.state_since ? clockTime(last.state_since, lang) : ""}
+                        </span>
+                        <IconChevronRight className="ink-faint h-5 w-5 shrink-0" />
+                      </button>
+                    );
+                  })() : null}
+                </div>
               </div>
             ) : (
-              <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
+              <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:gap-4">
                 {columns.map((col) => {
-                  const inCol = tickets.filter((tk) => tk.state === col.state);
+                  const inCol = byOldest(tickets.filter((tk) => tk.state === col.state));
+                  const portions = portionCount(inCol, col.state === "ready");
+                  const dotClass =
+                    col.state === "new"
+                      ? styles.laneDotNew
+                      : col.state === "preparing"
+                        ? styles.laneDotPrep
+                        : styles.laneDotReady;
+                  const countClass =
+                    inCol.length === 0
+                      ? styles.laneCountEmpty
+                      : col.state === "new"
+                        ? styles.laneCountNew
+                        : col.state === "ready"
+                          ? styles.laneCountReady
+                          : "";
                   return (
-                    <section key={col.state} aria-label={col.title} className="min-w-0">
-                      <div className="mb-2.5 flex items-baseline justify-between px-1">
-                        <h2 className="text-[17px] font-semibold">
-                          {col.title} <span className="ink-faint font-normal tabular-nums">{inCol.length}</span>
-                        </h2>
-                        <p className="ink-faint hidden text-xs lg:block">{col.hint}</p>
+                    <section key={col.state} aria-label={col.title} className={styles.lane}>
+                      <div className={styles.laneHead}>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className={`${styles.laneDot} ${dotClass}`} aria-hidden />
+                            <h2 className="text-[17px] font-semibold tracking-[-0.015em] xl:text-[18px]">{col.title}</h2>
+                            <span className={`${styles.laneCount} ${countClass} tabular-nums`}>{inCol.length}</span>
+                          </div>
+                          <p className={styles.laneHint}>{col.hint}</p>
+                        </div>
+                        {portions > 0 ? (
+                          <p className="ink-soft mt-0.5 shrink-0 text-[14.5px] font-semibold tabular-nums">
+                            {formatQty(portions, lang)} {portions === 1 ? t("item", "item") : t("item", "items")}
+                          </p>
+                        ) : null}
                       </div>
-                      {inCol.length === 0 ? (
-                        <p className="ink-faint rounded-2xl px-4 py-6 text-center text-sm" style={{ boxShadow: "inset 0 0 0 1px var(--hairline)" }}>
-                          {t("Tidak ada", "None")}
-                        </p>
-                      ) : (
-                        <ul className="space-y-3">
-                          {inCol.map((tk) => (
-                            <li key={tk.order_id}>
-                              <TicketCard ticket={tk} now={now} busy={!!busy[tk.order_id]} notice={notices[tk.order_id]} onMove={move} onToggle={toggleLine} />
-                            </li>
-                          ))}
-                        </ul>
-                      )}
+                      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-1.5 xl:px-2.5 xl:pb-2">
+                        {inCol.length === 0 ? (
+                          <p className={styles.laneEmpty}>{col.empty}</p>
+                        ) : (
+                          <ul className="space-y-2 xl:space-y-2.5">
+                            {inCol.map((tk) => (
+                              <li key={tk.order_id}>
+                                <TicketCard
+                                  ticket={tk}
+                                  now={now}
+                                  busy={!!busy[tk.order_id]}
+                                  notice={notices[tk.order_id]}
+                                  isFresh={Boolean(freshIds[tk.order_id])}
+                                  focusItemKey={activeFocusKey}
+                                  onMove={move}
+                                  onToggle={toggleLine}
+                                />
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
                     </section>
                   );
                 })}
               </div>
             )}
-          </>
+          </div>
         )}
       </div>
     </main>
   );
 }
 
+/** Dine-in table label without its "Meja"/"Table" prefix, or null. */
+function tableOf(tk: KitchenTicket): string | null {
+  if (tk.order_type !== "dine_in") return null;
+  return (tk.table_label ?? "").trim().replace(/^(meja|table)\s*/i, "") || null;
+}
+
 function lineText(lines: KitchenLine[]) {
   return lines.map((l) => `${formatQty(l.quantity)}× ${l.size ? `${l.item_name} ${l.size}` : l.item_name || l.name}`).join(", ");
-}
-
-function TicketCard({
-  ticket: tk,
-  now,
-  busy,
-  notice,
-  onMove,
-  onToggle,
-}: {
-  ticket: KitchenTicket;
-  now: number;
-  busy: boolean;
-  notice?: string;
-  onMove: (t: KitchenTicket, s: PrepState) => void;
-  onToggle: (t: KitchenTicket, l: KitchenLine) => void;
-}) {
-  const { lang, isEn, t } = useLang();
-  const waited = minutesSince(tk.sold_at, now);
-  // Relative, never a promised time: the longest-waiting tickets are marked,
-  // the rest stay quiet.
-  const level = waited >= 20 ? "long" : waited >= 10 ? "warm" : "fresh";
-  const pending = tk.lines.filter((l) => !l.done).length;
-  const multi = tk.lines.length > 1;
-  const takeaway = tk.order_type !== "dine_in";
-  const head = orderHeading(tk, lang);
-
-  return (
-    <article
-      className="glass-card overflow-hidden p-0"
-      style={level === "long" && tk.state !== "ready" ? { boxShadow: "0 0 0 1.5px var(--warn), var(--shadow-card)" } : undefined}
-      aria-label={orderLabel(tk, lang)}
-    >
-      <div className="flex items-start justify-between gap-3 px-4 pb-2 pt-3.5">
-        <div className="min-w-0">
-          <p className="text-[30px] font-semibold leading-none tabular-nums tracking-[-0.025em]">{head.main}</p>
-          {head.sub && <p className="mt-1 text-[17px] font-semibold tabular-nums">{head.sub}</p>}
-          <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            <span
-              className="rounded-md px-2 py-0.5 text-[13px] font-semibold"
-              style={takeaway ? { background: "var(--ink)", color: "var(--surface)" } : { background: "var(--fill)", color: "var(--ink)" }}
-            >
-              {tk.order_type === "dine_in" ? tk.table_label || t("Makan di sini", "Dine-in") : serviceLabel(tk.order_type, lang)}
-            </span>
-            {tk.batch_no > 0 && <span className="pill-warn text-[13px]">{t("TAMBAHAN", "ADD-ON")}</span>}
-            {tk.guest_name && <span className="ink-soft truncate text-sm">{tk.guest_name}</span>}
-          </div>
-          {tk.delivery_address && <p className="ink-soft mt-1 text-sm">{tk.delivery_address}</p>}
-        </div>
-        <div className="shrink-0 text-right">
-          <p
-            className={`text-[17px] tabular-nums ${level === "fresh" ? "font-medium" : "font-semibold"}`}
-            style={level === "fresh" ? undefined : { color: "var(--warn)" }}
-          >
-            {waitLabel(waited, lang)}
-          </p>
-          <p className="ink-faint text-xs tabular-nums">{t("bayar", "paid")} {clockTime(tk.sold_at, lang)}</p>
-        </div>
-      </div>
-
-      <ul className="hairline-t">
-        {tk.lines.map((l, i) => {
-          const tickable = tk.state !== "ready" && !!l.line_id && multi;
-          const body = (
-            <>
-              <span className="w-9 shrink-0 text-[22px] font-semibold leading-tight tabular-nums">{formatQty(l.quantity)}×</span>
-              <span className="min-w-0 flex-1">
-                <span className={`block text-[19px] font-semibold leading-tight ${l.done && tk.state === "preparing" ? "ink-faint line-through decoration-2" : ""}`}>
-                  {l.item_name || l.name}
-                  {l.size && <span className="font-medium"> · {l.size}</span>}
-                </span>
-                {l.modifiers.length > 0 && <span className="mt-0.5 block text-[16px] leading-snug">{l.modifiers.join(" · ")}</span>}
-                {l.notes && (
-                  <span className="mt-1 flex items-start gap-1.5 rounded-lg px-2 py-1 text-[15px] font-semibold leading-snug" style={{ background: "var(--warn-bg)", color: "var(--warn)" }}>
-                    <IconNote className="mt-0.5 h-4 w-4 shrink-0" /> {l.notes}
-                  </span>
-                )}
-              </span>
-              {multi && tk.state !== "ready" && (
-                <span
-                  aria-hidden
-                  className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
-                  style={l.done ? { background: "var(--good)", color: "#fff" } : { boxShadow: "inset 0 0 0 2px var(--hairline-strong)" }}
-                >
-                  {l.done && <IconCheck className="h-4 w-4" />}
-                </span>
-              )}
-            </>
-          );
-          return (
-            <li key={l.line_id ?? i} className={i > 0 ? "hairline-t" : ""}>
-              {tickable ? (
-                <button
-                  role="checkbox"
-                  aria-checked={l.done}
-                  disabled={busy}
-                  onClick={() => onToggle(tk, l)}
-                  className="flex min-h-[3.5rem] w-full items-start gap-3 px-4 py-2.5 text-left transition-colors hover:bg-[color:var(--row-hover)] active:bg-[color:var(--row-press)] disabled:cursor-wait"
-                >
-                  {body}
-                </button>
-              ) : (
-                <div className="flex items-start gap-3 px-4 py-2.5">{body}</div>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      {tk.note && (
-        <p className="hairline-t px-4 py-2 text-[15px] font-semibold" style={{ color: "var(--warn)" }}>
-          {t("Catatan pesanan:", "Order note:")} {tk.note}
-        </p>
-      )}
-
-      <div className="hairline-t px-4 pb-4 pt-3">
-        {notice && (
-          <p role="alert" className="notice notice-warn mb-2 text-sm">
-            {notice}
-          </p>
-        )}
-        {tk.state === "new" && (
-          <button onClick={() => onMove(tk, "preparing")} disabled={busy} className="btn-accent min-h-[3.25rem] w-full text-base">
-            {busy ? t("Menyimpan…", "Saving…") : t("Mulai siapkan", "Start preparing")}
-          </button>
-        )}
-        {tk.state === "preparing" && (
-          <>
-            <button
-              onClick={() => onMove(tk, "ready")}
-              disabled={busy || (multi && pending > 0)}
-              className="btn-accent min-h-[3.25rem] w-full text-base"
-            >
-              {busy
-                ? t("Menyimpan…", "Saving…")
-                : multi && pending > 0
-                  ? isEn
-                    ? `${pending} ${pending === 1 ? "item" : "items"} remaining`
-                    : `${pending} item belum selesai`
-                  : t("Siap diambil", "Ready for pickup")}
-            </button>
-            {multi && pending > 0 && (
-              <p className="ink-faint mt-1.5 text-center text-xs">{t("Ketuk tiap item yang sudah jadi", "Tap each item as it finishes")}</p>
-            )}
-          </>
-        )}
-        {tk.state === "ready" && (
-          <>
-            <button onClick={() => onMove(tk, "done")} disabled={busy} className="btn-quiet min-h-[3.25rem] w-full text-base font-semibold" style={{ boxShadow: "0 0 0 1.5px var(--good)" }}>
-              {busy ? t("Menyimpan…", "Saving…") : t("Sudah diserahkan", "Handed over")}
-            </button>
-            <p className="ink-faint mt-1.5 text-center text-xs">
-              {t("Siap sejak", "Ready since")} {tk.state_since ? clockTime(tk.state_since, lang) : t("tadi", "earlier")}
-              {tk.state_by ? ` · ${tk.state_by}` : ""}
-            </p>
-          </>
-        )}
-      </div>
-    </article>
-  );
-}
-
-function History({ tickets, now }: { tickets: KitchenTicket[]; now: number }) {
-  const { lang, t } = useLang();
-  if (tickets.length === 0) {
-    return (
-      <div className="mx-auto mt-16 max-w-md text-center">
-        <p className="text-[22px] font-semibold tracking-[-0.02em]">{t("Belum ada yang diserahkan", "Nothing handed over yet")}</p>
-        <p className="ink-soft mt-1">{t("Pesanan yang sudah diserahkan dalam 12 jam terakhir tercatat di sini.", "Orders handed over in the last 12 hours appear here.")}</p>
-      </div>
-    );
-  }
-  return (
-    <ul className="glass-card mx-auto max-w-3xl overflow-hidden p-0">
-      {tickets.map((tk, i) => {
-        const head = orderHeading(tk, lang);
-        return (
-        <li key={tk.order_id} className={`flex items-start gap-4 px-5 py-3.5 ${i > 0 ? "hairline-t" : ""}`}>
-          <p className="w-28 shrink-0 text-[17px] font-semibold leading-tight tabular-nums">
-            {head.main}
-            {head.sub && <span className="ink-soft block text-[13px] font-medium">{head.sub}</span>}
-          </p>
-          <div className="min-w-0 flex-1">
-            <p className="text-[15px] leading-snug">{lineText(tk.lines)}</p>
-            <p className="ink-soft text-[13px]">
-              {tk.order_type === "dine_in" ? tk.table_label || t("Makan di sini", "Dine-in") : serviceLabel(tk.order_type, lang)}
-              {tk.guest_name ? ` · ${tk.guest_name}` : ""}
-            </p>
-          </div>
-          <div className="shrink-0 text-right">
-            {tk.status !== "completed" ? (
-              <span className="pill-bad">{tk.status === "refunded" ? t("Dikembalikan", "Refunded") : t("Dibatalkan", "Voided")}</span>
-            ) : (
-              <p className="text-sm font-medium tabular-nums">{tk.state_since ? clockTime(tk.state_since, lang) : ""}</p>
-            )}
-            <p className="ink-faint text-xs">
-              {tk.state_since
-                ? minutesSince(tk.state_since, now) < 1
-                  ? t("baru saja", "just now")
-                  : `${waitLabel(minutesSince(tk.state_since, now), lang)}${t(" lalu", " ago")}`
-                : ""}
-              {tk.state_by ? ` · ${tk.state_by}` : ""}
-            </p>
-          </div>
-        </li>
-        );
-      })}
-    </ul>
-  );
 }
