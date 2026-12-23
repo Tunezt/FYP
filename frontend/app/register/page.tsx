@@ -104,7 +104,7 @@ export default function RegisterPage() {
                   type="button"
                   onClick={() => setLang("id")}
                   aria-pressed={!isEn}
-                  className="segmented-item px-2.5 py-1 text-xs"
+                  className="segmented-item lang-pick"
                 >
                   ID
                 </button>
@@ -112,7 +112,7 @@ export default function RegisterPage() {
                   type="button"
                   onClick={() => setLang("en")}
                   aria-pressed={isEn}
-                  className="segmented-item px-2.5 py-1 text-xs"
+                  className="segmented-item lang-pick"
                 >
                   EN
                 </button>
@@ -370,7 +370,7 @@ export default function RegisterPage() {
                   placeholder="••••"
                   aria-invalid={attemptedStep1 && missingPin ? true : undefined}
                 />
-                <span className="ink-faint mt-1 block text-xs">
+                <span className="ink-faint mt-1 block text-[13px]">
                   {t("Dipakai untuk masuk dashboard & kasir.", "Used to sign in to dashboard & POS.")}
                 </span>
               </label>
@@ -396,7 +396,7 @@ export default function RegisterPage() {
                   </button>
                 ))}
               </div>
-              <p className="ink-faint mt-1.5 text-xs">
+              <p className="ink-faint mt-1.5 text-[13px]">
                 {t("Campur-campur juga dimengerti kok.", "Mixed languages are understood too.")}
               </p>
             </div>
@@ -517,7 +517,7 @@ export default function RegisterPage() {
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-semibold">{t("Layar kasir", "POS terminal")}</p>
-                  <p className="ink-soft mt-0.5 text-xs leading-relaxed">
+                  <p className="ink-soft mt-0.5 text-[13px] leading-relaxed">
                     {t(
                       "Buka tautan ini sekali di tablet atau HP kasir — selanjutnya otomatis masuk ke usaha ini.",
                       "Open this link once on the cashier tablet or phone — it stays paired automatically."
@@ -547,7 +547,7 @@ export default function RegisterPage() {
             <button type="button" onClick={() => setStep(3)} className="btn-accent w-full py-3.5">
               {t("Lanjut", "Continue")}
             </button>
-            <p className="ink-faint text-center text-xs">{t("Staf & tautan kasir bisa ditambah kapan saja di Pengaturan.", "Staff and POS links can be added anytime in Settings.")}</p>
+            <p className="ink-faint text-center text-[13px]">{t("Staf & tautan kasir bisa ditambah kapan saja di Pengaturan.", "Staff and POS links can be added anytime in Settings.")}</p>
           </div>
         </div>
       )}
@@ -582,7 +582,7 @@ export default function RegisterPage() {
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block font-semibold">{t("Foto buku stok", "Stock-sheet photo")}</span>
-                <span className="ink-soft block text-xs leading-relaxed">{t("Dibaca otomatis, kamu tinggal konfirmasi.", "Read automatically — just confirm the items.")}</span>
+                <span className="ink-soft block text-[13px] leading-relaxed">{t("Dibaca otomatis, kamu tinggal konfirmasi.", "Read automatically — just confirm the items.")}</span>
               </span>
             </li>
             <li className="flex items-start gap-3 px-4 py-3.5">
@@ -591,7 +591,7 @@ export default function RegisterPage() {
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block font-semibold">{t("File Excel katalog", "Catalog Excel file")}</span>
-                <span className="ink-soft block text-xs leading-relaxed">{t("Template bisa diunduh di halaman Pengaturan.", "Download the template anytime in Settings.")}</span>
+                <span className="ink-soft block text-[13px] leading-relaxed">{t("Template bisa diunduh di halaman Pengaturan.", "Download the template anytime in Settings.")}</span>
               </span>
             </li>
             <li className="flex items-start gap-3 px-4 py-3.5">
@@ -600,7 +600,7 @@ export default function RegisterPage() {
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block font-semibold">{t("Atau tanya apa saja", "Or ask anything")}</span>
-                <span className="ink-soft block text-xs leading-relaxed">{t('Cth. "stok arabica berapa?" atau "omzet hari ini".', 'E.g. "how much arabica left?" or "today\'s sales".')}</span>
+                <span className="ink-soft block text-[13px] leading-relaxed">{t('Cth. "stok arabica berapa?" atau "omzet hari ini".', 'E.g. "how much arabica left?" or "today\'s sales".')}</span>
               </span>
             </li>
           </ul>

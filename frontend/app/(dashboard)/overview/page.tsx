@@ -194,7 +194,14 @@ export default function OverviewPage() {
 
       <header className="page-head ov-head mb-[var(--g)]">
         <div className="min-w-0">
-          <PageTitle>{`${greeting(lang)}${ownerName ? `, ${ownerName}` : ""}`}</PageTitle>
+          {/* Greets once, by name: the letters wait for it instead of running twice. */}
+          {staff.data || !staff.loading ? (
+            <PageTitle>{`${greeting(lang)}${ownerName ? `, ${ownerName}` : ""}`}</PageTitle>
+          ) : (
+            <p className="page-title" aria-hidden>
+              {"\u00A0"}
+            </p>
+          )}
           <OperationalSummary
             loading={items.loading || alerts.loading}
             firstRun={isFirstRun}
@@ -202,6 +209,8 @@ export default function OverviewPage() {
             openAlerts={unacked.length}
             alertSeverity={alertSeverity}
             alertsCapped={(alerts.data?.length ?? 0) >= 100}
+            stockKnown={items.data !== null}
+            alertsKnown={alerts.data !== null}
           />
         </div>
         <div className="ov-status">
@@ -254,7 +263,7 @@ export default function OverviewPage() {
               </HelpTip>
             }
             value={
-              items.loading && !items.data ? (
+              !items.data ? (
                 "…"
               ) : (
                 <>
@@ -287,7 +296,15 @@ export default function OverviewPage() {
           />
         </section>
       ) : (
-        <Skeleton className="h-[132px] !rounded-3xl" />
+        <section className="ov-metrics" aria-busy="true">
+          {[0, 1, 2].map((n) => (
+            <div key={n} className="glass-card ov-metric" data-wide={n === 0}>
+              <Skeleton className="h-4 w-32 max-w-full rounded-lg" />
+              <Skeleton className="h-8 w-36 max-w-full rounded-xl" />
+              <Skeleton className="h-3.5 w-24 max-w-full rounded-lg" />
+            </div>
+          ))}
+        </section>
       )}
 
       <div className="ov-primary" ref={row}>
@@ -314,7 +331,7 @@ export default function OverviewPage() {
               )}
             </div>
           ) : (
-            <Skeleton className="mt-2 h-10 w-52" />
+            <Skeleton className="mt-2 h-14 w-52 md:h-[37px]" />
           )}
           {!trend.data ? (
             trend.error && !trend.loading ? (
@@ -367,6 +384,8 @@ export default function OverviewPage() {
           </div>
           {items.loading && !items.data ? (
             <Skeleton className="h-36" />
+          ) : !items.data ? (
+            <ErrorState onRetry={items.reload} />
           ) : atRisk.length === 0 ? (
             <div className="flex flex-1 items-center justify-center">
               <EmptyState icon={<IconLeaf className="h-5 w-5" />} title={t("Stok aman semua", "All stock healthy")} tone="good">
@@ -422,6 +441,8 @@ export default function OverviewPage() {
           </div>
           {alerts.loading && !alerts.data ? (
             <Skeleton className="mt-2 h-40" />
+          ) : !alerts.data ? (
+            <ErrorState onRetry={alerts.reload} />
           ) : unacked.length === 0 ? (
             <div className="flex flex-1 items-center justify-center">
               <EmptyState icon={<IconBell className="h-5 w-5" />} title={t("Tidak ada peringatan", "No open alerts")} tone="good">
@@ -490,7 +511,9 @@ export default function OverviewPage() {
             hint={
               unacked.length > 0
                 ? t(`${unacked.length} perlu ditindak`, `${unacked.length} unread`)
-                : t("Semua aman", "All clear")
+                : alerts.data
+                  ? t("Semua aman", "All clear")
+                  : "…"
             }
           />
         </nav>
@@ -531,6 +554,8 @@ function OperationalSummary({
   openAlerts,
   alertSeverity,
   alertsCapped,
+  stockKnown,
+  alertsKnown,
 }: {
   loading: boolean;
   firstRun: boolean;
@@ -538,9 +563,12 @@ function OperationalSummary({
   openAlerts: number;
   alertSeverity: "high" | "medium" | "low" | "none";
   alertsCapped: boolean;
+  /** "All fine" is only ever said about data that has arrived. */
+  stockKnown: boolean;
+  alertsKnown: boolean;
 }) {
   const { t } = useLang();
-  if (loading) return <Skeleton className="mt-3 h-5 w-72 rounded-lg" />;
+  if (loading) return <Skeleton className="mt-[7px] h-[17.5px] w-72 rounded-lg md:h-[19px]" />;
 
   if (firstRun) {
     return (
@@ -575,8 +603,8 @@ function OperationalSummary({
         </Link>
       ) : (
         <span className="calm">
-          {dot("var(--good)")}
-          {t("Stok aman", "Stock healthy")}
+          {dot(stockKnown ? "var(--good)" : "var(--ink-faint)")}
+          {stockKnown ? t("Stok aman", "Stock healthy") : t("Stok …", "Stock …")}
         </span>
       )}
       <span aria-hidden>·</span>
@@ -589,8 +617,8 @@ function OperationalSummary({
         </Link>
       ) : (
         <span className="calm">
-          {dot(alertDot)}
-          {t("Tidak ada peringatan baru", "No new alerts")}
+          {dot(alertsKnown ? alertDot : "var(--ink-faint)")}
+          {alertsKnown ? t("Tidak ada peringatan baru", "No new alerts") : t("Peringatan …", "Alerts …")}
         </span>
       )}
     </div>

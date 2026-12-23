@@ -6,7 +6,7 @@ import { useMinWidth, useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { formatQty, formatRupiah } from "@/lib/format";
 import { useLang, type Lang } from "@/lib/i18n";
 import { PREP_STATION_LABEL, prepStationLabel, runsOutBeforeDelivery, type InventoryItem, type PrepStation } from "@/lib/types";
-import { EmptyState, ErrorState, Glass, ItemIcon, ListSkeleton, MoneyInput, RowChevron, Sheet, Skeleton } from "@/components/ui";
+import { EmptyState, ErrorState, Glass, ItemIcon, ListSkeleton, MoneyInput, PaneHead, RowChevron, Sheet, Skeleton } from "@/components/ui";
 import { HelpTip } from "@/components/HelpTip";
 import { FormHint } from "@/components/FormHint";
 import { menuCategorySuggestionsFor } from "@/lib/pos";
@@ -218,11 +218,11 @@ export default function InventoryPage() {
       : null;
 
   return (
-    <div className="animate-fade-up space-y-6">
+    <div className="animate-fade-up space-y-[var(--g)]">
       <header className="page-head">
         <div className="min-w-0">
           <PageTitle>{t("Stok", "Inventory")}</PageTitle>
-          <p className="ink-soft mt-1.5 text-sm leading-relaxed">
+          <p className="sky-note mt-1.5">
             {t(
               "Perkiraan hari tersisa dihitung dari penjualan 14 hari terakhir",
               "Estimated days remaining based on the last 14 days of sales"
@@ -248,10 +248,10 @@ export default function InventoryPage() {
       </header>
 
       {items.loading && !items.data ? (
-        <div className="space-y-6" aria-busy="true">
+        <div className="space-y-[var(--g)]" aria-busy="true">
           <div className="glass-card grid divide-y divide-[color:var(--hairline)] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
             {[0, 1, 2].map((i) => (
-              <div key={i} className="space-y-2.5 px-5 py-4 md:px-6 md:py-5">
+              <div key={i} className="space-y-2.5 px-5 py-4 md:px-5 md:py-5">
                 <Skeleton className="h-3.5 w-28 rounded-lg" />
                 <Skeleton className="h-8 w-36 rounded-xl" />
               </div>
@@ -289,7 +289,7 @@ export default function InventoryPage() {
       ) : (
         <>
           <Glass className="grid grid-cols-2 overflow-hidden sm:grid-cols-3">
-            <div className="border-r border-[color:var(--hairline)] px-4 py-3.5 md:px-6 md:py-5">
+            <div className="border-r border-[color:var(--hairline)] px-4 py-3.5 md:px-5 md:py-5">
               <p className="ink-soft text-[13px] font-medium sm:text-sm">{t("Barang tercatat", "Items tracked")}</p>
               <p className="figure mt-1.5 text-[1.625rem] sm:mt-2 sm:text-[1.875rem]">
                 {items.data.length}
@@ -305,7 +305,7 @@ export default function InventoryPage() {
               type="button"
               onClick={() => setScope((s) => (s === "risky" ? "all" : "risky"))}
               aria-pressed={scope === "risky"}
-              className={`flex flex-col items-start px-4 py-3.5 text-left transition-colors hover:bg-[color:var(--row-hover)] sm:border-r sm:border-[color:var(--hairline)] md:px-6 md:py-5 ${
+              className={`flex flex-col items-start px-4 py-3.5 text-left transition-colors hover:bg-[color:var(--row-hover)] sm:border-r sm:border-[color:var(--hairline)] md:px-5 md:py-5 ${
                 scope === "risky" ? "bg-[color:var(--accent-soft)]" : ""
               }`}
             >
@@ -319,7 +319,7 @@ export default function InventoryPage() {
                 )}
               </p>
             </button>
-            <div className="col-span-2 border-t border-[color:var(--hairline)] px-4 py-3.5 sm:col-span-1 sm:border-t-0 md:px-6 md:py-5">
+            <div className="col-span-2 border-t border-[color:var(--hairline)] px-4 py-3.5 sm:col-span-1 sm:border-t-0 md:px-5 md:py-5">
               <p className="ink-soft text-[13px] font-medium sm:text-sm">{t("Nilai stok (harga modal)", "Stock value (at cost)")}</p>
               <p className="figure mt-1.5 text-[1.625rem] sm:mt-2 sm:text-[1.875rem]">
                 <Figure value={stockValue} />
@@ -339,7 +339,7 @@ export default function InventoryPage() {
                 onChange={(e) => setQuery(e.target.value)}
               />
             </div>
-            <div className="chip-row flex items-center gap-1.5 overflow-x-auto py-0.5" role="group" aria-label={t("Filter jenis barang", "Filter item type")}>
+            <div className="chip-row flex items-center gap-1.5 overflow-x-auto px-px" role="group" aria-label={t("Filter jenis barang", "Filter item type")}>
               {(
                 [
                   { id: "all", label: t("Semua", "All"), count: items.data.length },
@@ -384,24 +384,24 @@ export default function InventoryPage() {
               </EmptyState>
             </Glass>
           ) : (
-            <div className="space-y-7">
+            <div className="space-y-[var(--g)]">
               {filteredRisky.length > 0 && (
-                <section className="min-w-0">
-                  <div className="mb-3 flex items-center gap-2">
+                <section className="group-card min-w-0">
+                  <PaneHead className="!justify-start !gap-x-2">
                     <h2 className="section-title">{t("Perlu perhatian", "Needs attention")}</h2>
                     <span className="pill-warn tabular-nums">{filteredRisky.length}</span>
-                  </div>
+                  </PaneHead>
                   <ItemRows items={filteredRisky} onEdit={openEdit} splitMin={2} />
                 </section>
               )}
               {filteredSafe.length > 0 && (
-                <section className="min-w-0">
-                  <div className="mb-3 flex items-center gap-2">
+                <section className="group-card !mt-[var(--g)] min-w-0">
+                  <PaneHead className="!justify-start !gap-x-2">
                     <h2 className="section-title">
                       {filteredRisky.length > 0 ? t("Aman", "In stock") : t("Semua barang", "All items")}
                     </h2>
                     <span className="pill-quiet tabular-nums">{filteredSafe.length}</span>
-                  </div>
+                  </PaneHead>
                   <ItemRows items={filteredSafe} onEdit={openEdit} splitMin={6} />
                 </section>
               )}
@@ -421,11 +421,16 @@ export default function InventoryPage() {
         footer={
           <div>
             {editing && Number(draft.sell_price) > 0 && (
-              <p className="ink-faint mb-2 text-center text-xs">
+              <p className="ink-faint mb-2.5 text-center text-[13px] leading-snug [text-wrap:balance]">
                 {t(
                   "Setelah disimpan, perubahan langsung tampil di kasir dan menu QR.",
                   "Once saved, changes appear on your POS and QR menu right away."
                 )}
+              </p>
+            )}
+            {error && (
+              <p className="notice notice-bad mb-3" role="alert">
+                {error}
               </p>
             )}
             <button
@@ -601,18 +606,13 @@ export default function InventoryPage() {
               )}
             </div>
           )}
-          {error && (
-            <p className="notice notice-bad">
-              {error}
-            </p>
-          )}
         </div>
       </Sheet>
     </div>
   );
 }
 
-/** Lays a list out as two balanced cards side by side on wide screens so a
+/** Lays a list out as two balanced columns of one pane on wide screens so a
  * row is never a name on the far left and a number a metre away. */
 function ItemRows({
   items,
@@ -631,14 +631,14 @@ function ItemRows({
     const half = Math.ceil(items.length / 2);
     const singleRow = items.length === 2;
     return (
-      <div className={`grid grid-cols-2 gap-5 [&>.group-card]:!mt-0 ${singleRow ? "items-stretch" : "items-start"}`}>
+      <div className="split-rows grid grid-cols-2">
         <ItemRows items={items.slice(0, half)} onEdit={onEdit} stretch={singleRow} />
         <ItemRows items={items.slice(half)} onEdit={onEdit} stretch={singleRow} />
       </div>
     );
   }
   return (
-    <ul className={`group-card group-body ${stretch ? "flex h-full flex-col" : ""}`}>
+    <ul className={`group-body ${stretch ? "flex h-full flex-col" : ""}`}>
       {items.map((item) => {
         const pill = riskPill(item, lang);
         const meter = stockMeter(item);

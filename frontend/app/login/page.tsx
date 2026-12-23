@@ -124,7 +124,7 @@ export default function LoginPage() {
                 type="button"
                 onClick={() => setLang("id")}
                 aria-pressed={!isEn}
-                className="segmented-item px-2.5 py-1 text-xs"
+                className="segmented-item lang-pick"
               >
                 ID
               </button>
@@ -132,7 +132,7 @@ export default function LoginPage() {
                 type="button"
                 onClick={() => setLang("en")}
                 aria-pressed={isEn}
-                className="segmented-item px-2.5 py-1 text-xs"
+                className="segmented-item lang-pick"
               >
                 EN
               </button>
@@ -200,14 +200,6 @@ export default function LoginPage() {
               </button>
             </div>
           </div>
-          {error === null && (
-            <p className="ink-faint mt-2 text-xs leading-relaxed">
-              {t(
-                "PIN yang sama seperti di layar kasir. Salah beberapa kali, harus tunggu sebentar.",
-                "Same PIN used on the POS terminal. Multiple wrong attempts trigger a short cooldown."
-              )}
-            </p>
-          )}
           <button
             type="button"
             onClick={loginWithPin}
@@ -222,36 +214,47 @@ export default function LoginPage() {
               t("Masuk", "Sign in")
             )}
           </button>
-          {!busy && (
-            <FormHint
-              missing={missingText(
-                t("Isi", "Enter"),
-                [phone.replace(/\D/g, "").length < 8 && t("nomor HP", "phone number"), pin.length < 4 && t("PIN (4 angka)", "4-digit PIN")],
-                lang
-              )}
-            />
-          )}
-
-          {error && (
-            <div className="notice notice-bad mt-4 flex items-start gap-2.5" role="alert" aria-live="assertive">
-              {error.kind === "network" ? (
-                <IconPlugOff className="mt-0.5 h-[18px] w-[18px] shrink-0" />
-              ) : (
-                <IconAlert className="mt-0.5 h-[18px] w-[18px] shrink-0" />
-              )}
-              <div className="min-w-0 flex-1">
-                <p className="leading-snug">{error.message}</p>
-                {error.kind === "auth" && (
-                  <p className="mt-1 text-xs font-normal opacity-90">
-                    {t(
-                      "Pastikan nomor HP pemilik benar dan gunakan PIN 4 angka yang dipakai di kasir.",
-                      "Check your owner phone number and use the same 4-digit PIN as the POS till."
-                    )}
-                  </p>
+          {/* The refusal takes the place of the help text, in room kept for it
+              from the start, so nothing on the card moves when it arrives. */}
+          <div className="min-h-[6rem] max-[374px]:min-h-[7rem]">
+            {error === null && (
+              <p className="ink-faint mt-3 text-center text-[13px] leading-snug [text-wrap:balance]">
+                {t(
+                  "PIN yang sama seperti di layar kasir. Salah beberapa kali, harus tunggu sebentar.",
+                  "Same PIN used on the POS terminal. Multiple wrong attempts trigger a short cooldown."
                 )}
+              </p>
+            )}
+            {!busy && (
+              <FormHint
+                missing={missingText(
+                  t("Isi", "Enter"),
+                  [phone.replace(/\D/g, "").length < 8 && t("nomor HP", "phone number"), pin.length < 4 && t("PIN (4 angka)", "4-digit PIN")],
+                  lang
+                )}
+              />
+            )}
+            {error && (
+              <div className="notice notice-bad mt-4 flex items-start gap-2.5" role="alert" aria-live="assertive">
+                {error.kind === "network" ? (
+                  <IconPlugOff className="mt-0.5 h-[18px] w-[18px] shrink-0" />
+                ) : (
+                  <IconAlert className="mt-0.5 h-[18px] w-[18px] shrink-0" />
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="leading-snug">{error.message}</p>
+                  {error.kind === "auth" && (
+                    <p className="mt-1 text-xs font-normal opacity-90">
+                      {t(
+                        "Pastikan nomor HP pemilik benar dan gunakan PIN 4 angka yang dipakai di kasir.",
+                        "Check your owner phone number and use the same 4-digit PIN as the POS till."
+                      )}
+                    </p>
+                  )}
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
 
           {showDemo && (
             <div className="hairline-t mt-5 pt-5">
@@ -267,7 +270,7 @@ export default function LoginPage() {
             </div>
           )}
 
-          <p className="ink-faint mt-6 text-center text-[13px] leading-relaxed">
+          <p className="ink-faint mt-6 text-center text-[13px] leading-relaxed [text-wrap:balance]">
             {t(
               "Belum punya akun? Hubungi Poernama untuk didaftarkan.",
               "Need an account? Contact your administrator to get registered."

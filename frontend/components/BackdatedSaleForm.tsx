@@ -132,35 +132,17 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
   }
 
   return (
-    <Plate className="p-5">
-      <div className="flex items-start justify-between gap-3">
-        <h2 className="section-title min-w-0 leading-snug">
-          {t("Catat penjualan dari nota", "Record sale from paper")}{" "}
-          <span className="whitespace-nowrap">
-            {t("kertas", "slip")}
-            <span className="ml-1.5 inline-flex align-middle">
-              <HelpTip title={t("Kalau tablet mati", "When the tablet goes offline")}>
-                {t(
-                  "Kalau kasir sempat jualan pakai kertas — tablet mati, layar pecah, atau internet putus lama — catat tiap nota di sini dengan tanggal dan jamnya yang asli. Stok, pembukuan dan poin ikut bergerak persis seperti kalau dulu dicatat di kasir, dan barisnya ditandai “dari nota kertas” supaya kelihatan bedanya di daftar transaksi.",
-                  "If staff had to ring up orders on paper during a tablet outage, record each slip here with its original date and time. Stock, ledger, and loyalty points update just like a live POS sale, marked 'from paper slip' in transaction history."
-                )}
-              </HelpTip>
-            </span>
-          </span>
-        </h2>
-        <button
-          onClick={() => {
-            reset();
-            setDone(null);
-            setStaffId(staffId || active[0]?.id || "");
-            setOpen(true);
-          }}
-          className="btn-quiet shrink-0 px-3.5 py-2 text-sm"
-        >
-          <IconPlus className="h-4 w-4" /> {t("Catat nota", "Add slip")}
-        </button>
-      </div>
-      <p className="ink-soft mt-1 max-w-2xl text-sm">
+    <Plate className="p-4 md:p-5">
+      <h2 className="section-title flex items-center gap-1.5 leading-snug [text-wrap:balance]">
+        {t("Catat penjualan dari nota kertas", "Record sale from paper slip")}
+        <HelpTip title={t("Kalau tablet mati", "When the tablet goes offline")}>
+          {t(
+            "Kalau kasir sempat jualan pakai kertas — tablet mati, layar pecah, atau internet putus lama — catat tiap nota di sini dengan tanggal dan jamnya yang asli. Stok, pembukuan dan poin ikut bergerak persis seperti kalau dulu dicatat di kasir, dan barisnya ditandai “dari nota kertas” supaya kelihatan bedanya di daftar transaksi.",
+            "If staff had to ring up orders on paper during a tablet outage, record each slip here with its original date and time. Stock, ledger, and loyalty points update just like a live POS sale, marked 'from paper slip' in transaction history."
+          )}
+        </HelpTip>
+      </h2>
+      <p className="ink-soft mt-1 text-sm">
         {t(
           "Untuk penjualan yang sempat dicatat di kertas. Masuk ke pembukuan dengan tanggal dan jam aslinya, dan ditandai ",
           "For sales written on paper. Posted to the books with their original timestamp and labeled "
@@ -168,6 +150,17 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
         <span className="font-medium text-[color:var(--ink)]">{t("dari nota kertas", "from paper slip")}</span>
         {t(" di daftar transaksi.", " in transaction history.")}
       </p>
+      <button
+        onClick={() => {
+          reset();
+          setDone(null);
+          setStaffId(staffId || active[0]?.id || "");
+          setOpen(true);
+        }}
+        className="btn-quiet mt-3.5 px-3.5 py-2 text-sm"
+      >
+        <IconPlus className="h-4 w-4" /> {t("Catat nota", "Add slip")}
+      </button>
 
       {done && <p className="notice notice-good mt-3">{done}</p>}
 
@@ -185,6 +178,11 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
                 </span>
                 <span className="text-base font-semibold tabular-nums">{formatRupiah(estimate, lang)}</span>
               </div>
+              {error && (
+                <p className="notice notice-bad" role="alert">
+                  {error}
+                </p>
+              )}
               <button
                 onClick={save}
                 disabled={busy}
@@ -348,7 +346,6 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
               />
             </label>
 
-            {error && <p className="notice notice-bad">{error}</p>}
           </div>
         )}
       </Sheet>

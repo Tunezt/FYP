@@ -171,6 +171,11 @@ export function AddExpenseSheet({
       title={t("Tambah pengeluaran", "Add expense")}
       footer={
         <div>
+          {error && (
+            <p className="notice notice-bad mb-3" role="alert">
+              {error}
+            </p>
+          )}
           <button
             onClick={save}
             disabled={busy}
@@ -216,7 +221,7 @@ export function AddExpenseSheet({
                 type="button"
                 onClick={() => setCategory(c.value)}
                 aria-pressed={category === c.value}
-                className="choice-chip min-h-[2.75rem]"
+                className="choice-chip"
               >
                 {category === c.value && <IconCheck className="h-3.5 w-3.5" />}
                 {c.label}
@@ -255,7 +260,6 @@ export function AddExpenseSheet({
           onPhoto={setPhoto}
           label={t("Lampirkan foto nota (opsional)", "Attach receipt photo (optional)")}
         />
-        {error && <p className="notice notice-bad">{error}</p>}
       </div>
     </Sheet>
   );
@@ -483,7 +487,26 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
         </div>
       </Sheet>
 
-      <Sheet open={phase === "check" && scan !== null} onClose={close} title={t("Periksa nota", "Review receipt")}>
+      <Sheet
+        open={phase === "check" && scan !== null}
+        onClose={close}
+        title={t("Periksa nota", "Review receipt")}
+        footer={
+          scan ? (
+            <div>
+              {error && (
+                <p className="notice notice-bad mb-3" role="alert">
+                  {error}
+                </p>
+              )}
+              <button onClick={confirm} disabled={!!missing || busy} className="btn-accent w-full py-3.5">
+                {busy ? t("Menyimpan…", "Saving…") : t("Simpan nota", "Save receipt")}
+              </button>
+              <FormHint missing={missing} />
+            </div>
+          ) : undefined
+        }
+      >
         {scan && (
           <div className="space-y-4">
             <div className="flex items-start gap-3">
@@ -538,11 +561,11 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
               </label>
             </div>
 
-            <ul className="space-y-3">
+            <ul>
               {lines.map((l) => {
                 const toStock = !!l.target && l.target !== SKIP;
                 return (
-                  <li key={l.key} className="surface-inset rounded-2xl p-3">
+                  <li key={l.key} className="hairline-t py-4">
                     <div className="grid grid-cols-[minmax(0,1fr)_5rem_4.5rem] gap-2">
                       <input className="field py-2 text-sm font-medium" aria-label={t("Nama barang", "Item name")} value={l.name} onChange={(e) => set(l.key, { name: e.target.value })} />
                       <input className="field py-2 text-sm tabular-nums" aria-label={t("Jumlah", "Quantity")} inputMode="decimal" value={l.quantity} onChange={(e) => set(l.key, { quantity: e.target.value.replace(/[^0-9.,]/g, "") })} />
@@ -550,16 +573,16 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
                     </div>
                     <div className="mt-2 grid grid-cols-2 gap-2">
                       <label className="block">
-                        <span className="ink-faint text-xs">{t("Harga satuan", "Unit price")}</span>
+                        <span className="ink-soft mb-1 block text-[13px]">{t("Harga satuan", "Unit price")}</span>
                         <MoneyInput className="field py-2 text-sm" value={l.unitPrice} onValue={(v) => set(l.key, { unitPrice: v })} />
                       </label>
                       <label className="block">
-                        <span className="ink-faint text-xs">{t("Total baris", "Line total")}</span>
+                        <span className="ink-soft mb-1 block text-[13px]">{t("Total baris", "Line total")}</span>
                         <MoneyInput className="field py-2 text-sm" value={l.lineTotal} onValue={(v) => set(l.key, { lineTotal: v })} />
                       </label>
                     </div>
                     <div className="mt-2">
-                      <span className="ink-faint text-xs">{t("Masuk stok sebagai", "Receive into stock as")}</span>
+                      <span className="ink-soft mb-1 block text-[13px]">{t("Masuk stok sebagai", "Receive into stock as")}</span>
                       <Select
                         variant="field"
                         allowEmpty={false}
@@ -569,12 +592,12 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
                         onChange={(v) => set(l.key, { target: v, reason: null })}
                       />
                       {l.reason && !toStock && (
-                        <p className="mt-1 text-xs" style={{ color: "var(--warn)" }}>
+                        <p className="mt-1.5 text-[13px]" style={{ color: "var(--warn)" }}>
                           {t("Tidak cocok otomatis", "Not matched automatically")}: {l.reason}
                         </p>
                       )}
                       {l.reason && toStock && (
-                        <p className="mt-1 text-xs" style={{ color: "var(--warn)" }}>
+                        <p className="mt-1.5 text-[13px]" style={{ color: "var(--warn)" }}>
                           {t("Perlu dicek", "Needs review")}: {l.reason}
                         </p>
                       )}
@@ -595,13 +618,6 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
               {formatRupiah(Math.max(0, totalValue - stockedValue), lang)}{" "}
               {t("dicatat sebagai biaya lain", "booked as other expense")}
             </p>
-            {error && <p className="notice notice-bad">{error}</p>}
-            <div>
-              <button onClick={confirm} disabled={!!missing || busy} className="btn-accent w-full py-3.5">
-                {busy ? t("Menyimpan…", "Saving…") : t("Simpan nota", "Save receipt")}
-              </button>
-              <FormHint missing={missing} />
-            </div>
           </div>
         )}
       </Sheet>

@@ -5,7 +5,7 @@ import { useOwnerData } from "@/lib/hooks";
 import { formatCompactRupiah, formatQty, formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import type { Business, OrdersPage, StaffMember, TrendPoint } from "@/lib/types";
-import { EmptyState, ErrorState, Glass, Segmented, Skeleton } from "@/components/ui";
+import { EmptyState, ErrorState, Glass, PaneHead, Segmented, Skeleton } from "@/components/ui";
 import { IconChart, IconChevronLeft, IconChevronRight } from "@/components/icons";
 import { TransactionHistory } from "@/components/TransactionHistory";
 import { HistoryFilters } from "@/components/HistoryFilters";
@@ -60,14 +60,14 @@ export default function SalesPage() {
   const salesAvg = completedAverage(points);
 
   return (
-    <div className="animate-fade-up space-y-7">
+    <div className="animate-fade-up space-y-[var(--g)]">
       <header className="page-head">
         <PageTitle>{t("Penjualan", "Sales")}</PageTitle>
         <Segmented options={[...ranges]} value={range} onChange={setRange} className="w-full sm:w-auto" />
       </header>
 
       <div className="grid gap-[var(--g)] xl:grid-cols-12">
-        <section className="glass-card flex flex-col p-5 md:p-6 xl:order-2 xl:col-span-4">
+        <section className="glass-card flex flex-col p-4 md:p-5 xl:order-2 xl:col-span-4">
           <h2 className="ink-soft text-sm font-medium">
             {t(`Total ${daysShown} hari terakhir`, `Last ${daysShown} days total`)}
             <span className="ink-faint font-normal"> · {t("sebelum pajak", "before tax")}</span>
@@ -121,11 +121,11 @@ export default function SalesPage() {
           )}
         </section>
 
-        <Glass className="flex flex-col pt-5 xl:order-1 xl:col-span-8">
-          <div className="flex flex-wrap items-center justify-between gap-2 px-5 pb-1 md:px-6">
+        <Glass className="flex flex-col pt-4 md:pt-5 xl:order-1 xl:col-span-8">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-1 md:px-5">
             <h2 className="section-title">{t("Penjualan harian", "Daily sales")}</h2>
             {trend.data && trend.data.length >= 2 && (
-              <p className="ink-faint flex items-center gap-3.5 text-xs">
+              <p className="ink-soft flex items-center gap-3.5 text-[13px]">
                 {salesAvg !== null && salesAvg > 0 && (
                   <span className="inline-flex items-center gap-1.5 tabular-nums">
                     <span className="inline-block w-3.5 border-t border-dashed border-[color:var(--ink-faint)]" aria-hidden />
@@ -178,10 +178,9 @@ export default function SalesPage() {
         </Glass>
       </div>
 
-      <div className="grid items-start gap-x-8 gap-y-8 min-[1440px]:grid-cols-12">
-        <section className="min-w-0 min-[1440px]:col-span-7">
-          <Glass className="px-5 pb-5 pt-5 md:px-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="grid items-start gap-[var(--g)] xl:grid-cols-12">
+        <section className="group-card min-w-0 xl:col-span-8">
+          <PaneHead className="!block">
               <h2 className="flex items-center gap-2 section-title">
                 {t("Riwayat transaksi", "Transaction history")}
                 {filtered && sales.data && (
@@ -190,8 +189,7 @@ export default function SalesPage() {
                   </span>
                 )}
               </h2>
-            </div>
-            <p className="ink-faint mt-1 text-[13px]">
+            <p className="ink-soft mt-1 text-[13px]">
               {t(
                 "Total tiap struk dan tiap hari di bawah ini adalah yang dibayar pelanggan, sudah termasuk pajak.",
                 "Receipt and daily totals below reflect customer-paid amounts, including tax."
@@ -217,7 +215,7 @@ export default function SalesPage() {
                 setUntil("");
               }}
             />
-          </Glass>
+          </PaneHead>
           <TransactionHistory
             orders={sales.data?.rows ?? []}
             days={sales.data?.days}
@@ -235,7 +233,7 @@ export default function SalesPage() {
             dayStart={dayStart}
           />
           {totalPages > 1 && (
-            <div className="mt-5 flex items-center justify-between">
+            <div className="list-foot !justify-between">
               <button
                 className="btn-quiet gap-1 px-3.5 py-2 text-sm"
                 disabled={page <= 1}
@@ -257,7 +255,7 @@ export default function SalesPage() {
           )}
         </section>
 
-        <div className="min-w-0 space-y-8 min-[1440px]:sticky min-[1440px]:top-8 min-[1440px]:col-span-5">
+        <div className="min-w-0 space-y-[var(--g)] xl:sticky xl:top-6 xl:col-span-4">
           <BackdatedSaleForm
             onRecorded={() => {
               trend.reload();

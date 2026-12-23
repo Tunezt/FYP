@@ -7,7 +7,7 @@ import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { formatQty, formatRupiah } from "@/lib/format";
 import { useLang, type Lang } from "@/lib/i18n";
 import type { InventoryItem, PromoCondition, PromoRow, VoucherRow } from "@/lib/types";
-import { EmptyState, ErrorState, Glass, MoneyInput, Plate, Sheet, Skeleton, TimeField } from "@/components/ui";
+import { EmptyState, ErrorState, Glass, MoneyInput, PaneHead, Plate, Sheet, Skeleton, TimeField } from "@/components/ui";
 import { HelpTip } from "@/components/HelpTip";
 import { PageTitle } from "@/components/motion";
 import { FormHint } from "@/components/FormHint";
@@ -291,7 +291,7 @@ export default function PromosPage() {
   ).length;
 
   return (
-    <div className="animate-fade-up space-y-6">
+    <div className="animate-fade-up space-y-[var(--g)]">
       <header className="page-head">
         <div>
           <div className="flex items-center gap-1.5">
@@ -304,7 +304,7 @@ export default function PromosPage() {
             </HelpTip>
           </div>
           {allPromos.length > 0 && (
-            <p className="ink-soft mt-[7px] text-sm tabular-nums">
+            <p className="sky-note mt-[7px] tabular-nums">
               {activePromos.length} {t("aktif", "active")}
               {inactivePromos.length > 0 ? ` · ${inactivePromos.length} ${t("nonaktif", "inactive")}` : ""}
               {" · "}
@@ -319,9 +319,9 @@ export default function PromosPage() {
       </header>
 
       {promos.loading && !promos.data ? (
-        <ul className="grid gap-4 md:grid-cols-2 min-[1500px]:grid-cols-3" aria-busy="true">
+        <ul className="grid gap-[var(--g)] md:grid-cols-2 min-[1500px]:grid-cols-3" aria-busy="true">
           {[0, 1, 2].map((i) => (
-            <li key={i} className="glass-card space-y-3 px-5 py-4">
+            <li key={i} className="glass-card space-y-3 px-4 py-4 md:px-5">
               <Skeleton className="h-4 w-36 rounded-lg" />
               <Skeleton className="h-3.5 w-48 rounded-lg" />
               <div className="hairline-t grid grid-cols-2 gap-3 pt-3">
@@ -355,7 +355,8 @@ export default function PromosPage() {
         </Plate>
       ) : (
         <>
-          <div className="chip-row flex items-center gap-1.5 overflow-x-auto py-0.5" role="group" aria-label={t("Filter status promo", "Filter promo status")}>
+          <div>
+          <div className="chip-row -my-1.5 flex items-center gap-1.5 overflow-x-auto px-px" role="group" aria-label={t("Filter status promo", "Filter promo status")}>
             {(
               [
                 { id: "all", label: t("Semua", "All"), count: allPromos.length },
@@ -375,16 +376,17 @@ export default function PromosPage() {
               </button>
             ))}
           </div>
+          </div>
           {visiblePromos.length === 0 ? (
             <Plate>
               <EmptyState icon={<IconSpark className="h-5 w-5" />} title={t("Tidak ada promo di kategori ini", "No promos in this filter")} />
             </Plate>
           ) : (
-            <ul className="grid gap-4 md:grid-cols-2 min-[1500px]:grid-cols-3">
+            <ul className="grid gap-[var(--g)] md:grid-cols-2 min-[1500px]:grid-cols-3">
               {visiblePromos.map((p) => (
                 <li key={p.id} className="min-w-0">
-                  <Glass className={`flex h-full flex-col px-5 py-4 transition-opacity ${p.is_active ? "" : "opacity-[.88]"}`}>
-                    <div className="flex min-w-0 items-start justify-between gap-3">
+                  <Glass className={`flex h-full flex-col px-4 py-4 transition-opacity md:px-5 ${p.is_active ? "" : "opacity-[.88]"}`}>
+                    <div className="flex min-w-0 items-center justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         <p className={`flex min-w-0 flex-wrap items-center gap-2 text-[15px] font-semibold leading-snug ${p.is_active ? "" : "ink-soft"}`}>
                           <span className="line-clamp-2 [overflow-wrap:anywhere]">{p.name}</span>
@@ -397,19 +399,6 @@ export default function PromosPage() {
                             <span className="pill-quiet shrink-0">{t("mati", "off")}</span>
                           )}
                         </p>
-                        <p className="ink-soft mt-1 text-[13px] leading-snug">
-                          {kindLabel[p.kind]}
-                          {p.kind === "percent_off" ? ` · ${Math.round(Number(p.value) * 10000) / 100}%` : ""}
-                          {p.kind === "amount_off" ? ` · ${formatRupiah(p.value, lang)}` : ""}
-                          {p.item_id ? ` · ${itemName(p.item_id)}` : p.kind !== "bonus_item" ? t(" · seluruh struk", " · whole bill") : ""}
-                          {p.kind === "bonus_item"
-                            ? t(
-                                ` → gratis ${Number(p.bonus_quantity)} ${p.bonus_item_id ? itemName(p.bonus_item_id) : "barang yang sama"}`,
-                                ` → free ${Number(p.bonus_quantity)} ${p.bonus_item_id ? itemName(p.bonus_item_id) : "same item"}`
-                              )
-                            : ""}
-                          {p.max_per_order ? t(` · maks ${p.max_per_order}×/struk`, ` · max ${p.max_per_order}×/bill`) : ""}
-                        </p>
                       </div>
                       <div className="flex shrink-0 gap-1.5">
                         <button onClick={() => open(p)} className="chip-btn">{t("Ubah", "Edit")}</button>
@@ -421,7 +410,20 @@ export default function PromosPage() {
                         </button>
                       </div>
                     </div>
-                    <p className="ink-faint mb-3 mt-2 text-xs">{describeConditions(p.conditions, lang).join(" · ")}</p>
+                    <p className="ink-soft mt-1.5 text-[13px] leading-snug">
+                      {kindLabel[p.kind]}
+                      {p.kind === "percent_off" ? ` · ${Math.round(Number(p.value) * 10000) / 100}%` : ""}
+                      {p.kind === "amount_off" ? ` · ${formatRupiah(p.value, lang)}` : ""}
+                      {p.item_id ? ` · ${itemName(p.item_id)}` : p.kind !== "bonus_item" ? t(" · seluruh struk", " · whole bill") : ""}
+                      {p.kind === "bonus_item"
+                        ? t(
+                            ` → gratis ${Number(p.bonus_quantity)} ${p.bonus_item_id ? itemName(p.bonus_item_id) : "barang yang sama"}`,
+                            ` → free ${Number(p.bonus_quantity)} ${p.bonus_item_id ? itemName(p.bonus_item_id) : "same item"}`
+                          )
+                        : ""}
+                      {p.max_per_order ? t(` · maks ${p.max_per_order}×/struk`, ` · max ${p.max_per_order}×/bill`) : ""}
+                    </p>
+                    <p className="ink-faint mb-3 mt-1 text-[13px]">{describeConditions(p.conditions, lang).join(" · ")}</p>
                     <dl className="hairline-t mt-auto grid grid-cols-2 gap-2 pt-3 text-xs">
                       <div>
                         <dt className="ink-faint">{t("Dipakai", "Used")}</dt>
@@ -441,8 +443,8 @@ export default function PromosPage() {
       )}
 
       {/* Vouchers (M8-T4) */}
-      <section className="space-y-3 pt-4">
-        <div className="flex flex-wrap items-end justify-between gap-3">
+      <section className="group-card">
+        <PaneHead>
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="flex items-center gap-2 section-title">
               {t("Voucher", "Vouchers")}
@@ -478,14 +480,14 @@ export default function PromosPage() {
                 setVsubmitted(false);
                 setVoucherSheet(true);
               }}
-              className="btn-quiet min-h-[44px] shrink-0 px-3.5 py-2 text-sm xl:min-h-0"
+              className="btn-quiet h-10 shrink-0 px-3.5 py-0 text-sm"
             >
               <IconPlus className="h-4 w-4" /> {t("Buat voucher", "Create voucher")}
             </button>
           </div>
-        </div>
+        </PaneHead>
         {made && made.length > 0 && (
-          <Glass className="px-5 py-4">
+          <div className="px-[var(--hair-x)] pb-3 pt-1">
             <div className="flex items-start justify-between gap-3">
               <p className="flex items-center gap-1.5 text-sm font-semibold text-[color:var(--good)]">
                 <IconCheck className="h-4 w-4" />
@@ -495,11 +497,11 @@ export default function PromosPage() {
               </p>
               <button onClick={() => setMade(null)} className="chip-btn">{t("tutup", "close")}</button>
             </div>
-            <p className="surface-inset mt-3 break-words rounded-xl px-3 py-2 font-mono text-xs leading-relaxed">{made.map((m) => m.code).join("  ")}</p>
-          </Glass>
+            <p className="surface-inset mt-3 break-words rounded-xl px-3 py-2 text-[13px] font-semibold leading-relaxed tracking-[0.04em]">{made.map((m) => m.code).join("  ")}</p>
+          </div>
         )}
         {vouchers.loading && !vouchers.data ? (
-          <div className="group-card" aria-busy="true">
+          <div aria-busy="true">
             {[0, 1, 2].map((i) => (
               <div key={i} className={`list-row px-5 ${i > 0 ? "hairline-t" : ""}`}>
                 <Skeleton className="h-4 w-24 rounded-lg" />
@@ -508,8 +510,9 @@ export default function PromosPage() {
               </div>
             ))}
           </div>
+        ) : vouchers.error && !vouchers.data ? (
+          <ErrorState onRetry={vouchers.reload} />
         ) : !vouchers.data || vouchers.data.length === 0 ? (
-          <Plate>
             <EmptyState
               icon={<IconTicket className="h-5 w-5" />}
               title={
@@ -544,10 +547,9 @@ export default function PromosPage() {
                     "Create a single code or generate a batch of codes to hand out to customers."
                   )}
             </EmptyState>
-          </Plate>
         ) : (
           <>
-          <ul className="group-card group-body md:hidden">
+          <ul className="group-body md:hidden">
             {vouchers.data.map((v) => {
               const spent = v.uses >= v.max_uses;
               const expired = v.expires_at ? new Date(v.expires_at) <= now : false;
@@ -557,7 +559,7 @@ export default function PromosPage() {
                 <li key={v.id} className="list-row items-start">
                   <div className={`min-w-0 flex-1 ${dead ? "ink-faint" : ""}`}>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className={`whitespace-nowrap font-mono text-[13px] font-semibold ${spent ? "line-through" : ""}`}>
+                      <span className={`whitespace-nowrap text-[14px] font-semibold tracking-[0.04em] ${spent ? "line-through" : ""}`}>
                         {v.code}
                       </span>
                       {!dead && (
@@ -606,16 +608,16 @@ export default function PromosPage() {
               );
             })}
           </ul>
-          <Glass className="hidden overflow-x-auto md:block">
+          <div className="hidden overflow-x-auto px-5 pb-2 md:block">
             <table className="w-full min-w-[660px] text-sm">
               <thead className="table-head text-left">
                 <tr>
-                  <th className="px-5 pb-2 pt-3.5 font-medium">{t("Kode", "Code")}</th>
-                  <th className="px-4 pb-2 pt-3.5 font-medium">{t("Potongan", "Discount")}</th>
-                  <th className="px-4 pb-2 pt-3.5 text-right font-medium">{t("Dipakai", "Used")}</th>
-                  <th className="px-4 pb-2 pt-3.5 font-medium">{t("Berlaku sampai", "Expires")}</th>
-                  <th className="px-4 pb-2 pt-3.5 font-medium">{t("Batch", "Batch")}</th>
-                  <th className="px-5 pb-2 pt-3.5" />
+                  <th className="pb-2 pr-4 pt-2 font-medium">{t("Kode", "Code")}</th>
+                  <th className="px-4 pb-2 pt-2 font-medium">{t("Potongan", "Discount")}</th>
+                  <th className="px-4 pb-2 pt-2 text-right font-medium">{t("Dipakai", "Used")}</th>
+                  <th className="px-4 pb-2 pt-2 font-medium">{t("Berlaku sampai", "Expires")}</th>
+                  <th className="px-4 pb-2 pt-2 font-medium">{t("Batch", "Batch")}</th>
+                  <th className="pb-2 pl-4 pt-2" />
                 </tr>
               </thead>
               <tbody>
@@ -626,9 +628,9 @@ export default function PromosPage() {
                   const copied = copiedCode === v.code;
                   return (
                     <tr key={v.id} className={`hairline-t transition-colors hover:bg-[color:var(--row-hover)] ${dead ? "ink-faint" : ""}`}>
-                      <td className="whitespace-nowrap px-5 py-3">
+                      <td className="whitespace-nowrap py-3 pr-4">
                         <div className="flex items-center gap-2">
-                          <span className={`font-mono text-[13px] font-semibold ${spent ? "line-through" : ""}`}>{v.code}</span>
+                          <span className={`text-[14px] font-semibold tracking-[0.04em] ${spent ? "line-through" : ""}`}>{v.code}</span>
                           {!dead && (
                             <button
                               type="button"
@@ -668,10 +670,10 @@ export default function PromosPage() {
                         {v.expires_at ? formatShortDate(v.expires_at, lang) : "—"}
                       </td>
                       <td className="px-4 py-3">{v.batch_name ?? "—"}</td>
-                      <td className="px-5 py-3 text-right">
+                      <td className="py-3 pl-4 text-right">
                         <button
                           onClick={() => toggleVoucher(v)}
-                          className={`chip-btn ${dead ? "opacity-65" : ""} ${v.is_active ? "hover:!text-[color:var(--bad)]" : ""}`}
+                          className={`chip-btn ${dead ? "opacity-80" : ""} ${v.is_active ? "hover:!text-[color:var(--bad)]" : ""}`}
                         >
                           {v.is_active ? t("Matikan", "Turn off") : t("Nyalakan", "Turn on")}
                         </button>
@@ -681,7 +683,7 @@ export default function PromosPage() {
                 })}
               </tbody>
             </table>
-          </Glass>
+          </div>
           </>
         )}
       </section>
@@ -693,6 +695,11 @@ export default function PromosPage() {
         footer={
           voucherSheet ? (
             <div>
+              {verror && (
+                <p className="notice notice-bad mb-3" role="alert">
+                  {verror}
+                </p>
+              )}
               <button
                 onClick={saveVoucher}
                 disabled={vbusy}
@@ -728,7 +735,7 @@ export default function PromosPage() {
               <label className="block">
                 <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Kode", "Code")}</span>
                 <input
-                  className="field font-mono"
+                  className="field tracking-[0.04em]"
                   placeholder={t("HEMAT5", "SAVE5")}
                   aria-invalid={vsubmitted && vdraft.code.trim().length < 3 ? true : undefined}
                   required
@@ -745,7 +752,7 @@ export default function PromosPage() {
                 </label>
                 <label className="block">
                   <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Awalan", "Prefix")}</span>
-                  <input className="field font-mono" placeholder={t("PRNM", "CAFE")} value={vdraft.prefix} onChange={(e) => setVdraft({ ...vdraft, prefix: e.target.value.toUpperCase() })} />
+                  <input className="field tracking-[0.04em]" placeholder={t("PRNM", "CAFE")} value={vdraft.prefix} onChange={(e) => setVdraft({ ...vdraft, prefix: e.target.value.toUpperCase() })} />
                 </label>
                 <label className="block">
                   <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nama batch", "Batch name")}</span>
@@ -817,7 +824,6 @@ export default function PromosPage() {
                 <input className="field" inputMode="numeric" value={vdraft.max_uses} onChange={(e) => setVdraft({ ...vdraft, max_uses: e.target.value.replace(/[^0-9]/g, "") })} />
               </label>
             </div>
-            {verror && <p className="notice notice-bad">{verror}</p>}
           </div>
         )}
       </Sheet>
@@ -829,6 +835,11 @@ export default function PromosPage() {
         footer={
           editing ? (
             <div>
+              {error && (
+                <p className="notice notice-bad mb-3" role="alert">
+                  {error}
+                </p>
+              )}
               <button
                 onClick={save}
                 disabled={busy}
@@ -960,7 +971,7 @@ export default function PromosPage() {
             </div>
             <div>
               <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Hari", "Days")}</span>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="grid grid-cols-7 gap-1.5 sm:flex">
                 {days.map((d, i) => {
                   const on = draft.days.includes(i);
                   return (
@@ -969,7 +980,7 @@ export default function PromosPage() {
                       type="button"
                       onClick={() => setDraft({ ...draft, days: on ? draft.days.filter((x) => x !== i) : [...draft.days, i] })}
                       aria-pressed={on}
-                      className="choice-chip min-w-[3rem] justify-center"
+                      className="choice-chip justify-center max-sm:!px-0 sm:min-w-[3rem]"
                     >
                       {d}
                     </button>
@@ -977,7 +988,7 @@ export default function PromosPage() {
                 })}
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 items-end gap-2">
               <label className="block">
                 <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Jam mulai", "Start time")}</span>
                 <TimeField value={draft.time_start} onChange={(v) => setDraft({ ...draft, time_start: v })} />
@@ -1013,7 +1024,6 @@ export default function PromosPage() {
               <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Minimal belanja (Rp)", "Minimum spend (Rp)")}</span>
               <MoneyInput className="field" placeholder="0" value={draft.min_spend} onValue={(v) => setDraft({ ...draft, min_spend: v })} />
             </label>
-            {error && <p className="notice notice-bad">{error}</p>}
           </div>
         )}
       </Sheet>

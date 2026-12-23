@@ -132,7 +132,7 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
   );
 
   return (
-    <Glass className="px-5 pb-2 pt-5 md:px-6">
+    <Glass className="px-4 pb-2 pt-4 md:px-5 md:pt-5">
       <h2 className="section-title">{t("Batalkan atau kembalikan transaksi", "Void or refund a sale")}</h2>
       <p className="ink-soft mt-1 text-sm">
         {t(

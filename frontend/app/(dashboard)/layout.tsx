@@ -340,6 +340,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         {children}
       </main>
 
+      <div className="landscape landscape-front" data-top={inSettings} aria-hidden />
+
       <nav className="phone-bar rail-pane has-slide !fixed" aria-label={t("Menu utama", "Main menu")} data-tour="nav">
         <SlideIndicator className="phone-here" watch={`${pathname}:${secondaryActive}`} />
         {PRIMARY_MOBILE.map(({ href, label, labelEn, Icon }) => {
@@ -386,7 +388,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                           `${openAlerts} peringatan perlu ditindak`,
                           `${openAlerts} ${openAlerts === 1 ? "alert needs" : "alerts need"} attention`
                         )
-                      : t("Semua aman, tidak ada yang baru", "All clear, no open alerts")
+                      : alerts.data
+                        ? t("Semua aman, tidak ada yang baru", "All clear, no open alerts")
+                        : "…"
                     : t("Pajak, staf, kasir & menu QR", "Tax, staff, POS & QR menu");
             return (
               <li key={href}>

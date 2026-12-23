@@ -76,7 +76,7 @@ export function DateRangePicker({
     const width = narrow ? Math.min(344, vw - 24) : PANEL_W;
     const below = vh - r.bottom;
     const above = below < PANEL_H + 16 && r.top > below;
-    const rawTop = above ? r.top - PANEL_H - 8 : r.bottom + 8;
+    const rawTop = above ? r.top - PANEL_H - 6 : r.bottom + 6;
     setPos({
       left: narrow ? Math.round((vw - width) / 2) : Math.max(12, Math.min(r.left, vw - width - 12)),
       top: Math.max(12, Math.min(rawTop, vh - PANEL_H - 12)),
@@ -222,14 +222,14 @@ export function DateRangePicker({
             </button>
           </div>
           {!single && pending && (
-            <p className="ink-faint mb-2 text-center text-[11px] font-medium">
+            <p className="ink-soft mb-2 text-center text-[12px] font-medium">
               {t("Pilih tanggal akhir", "Pick an end date")}
             </p>
           )}
 
           <div className="grid grid-cols-7 gap-y-0.5">
             {dayNames.map((d) => (
-              <span key={d} className="ink-faint pb-1 text-center text-[0.68rem] font-semibold">
+              <span key={d} className="ink-faint pb-1 text-center text-[12px] font-semibold">
                 {d}
               </span>
             ))}

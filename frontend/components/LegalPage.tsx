@@ -18,7 +18,7 @@ export const OPERATOR_LEGAL_NAME = "FIRAZ WIANDA FARIC OSCAR";
 /** The quiet "who runs this" line under the public pages. */
 export function OperatorLine({ className = "" }: { className?: string }) {
   return (
-    <p className={`ink-faint text-center text-xs leading-relaxed ${className}`}>
+    <p className={`ink-soft text-center text-[13px] leading-relaxed [text-wrap:balance] ${className}`}>
       Poernama dikelola oleh <span className="tracking-wide">{OPERATOR_LEGAL_NAME}</span>
     </p>
   );

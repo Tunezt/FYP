@@ -135,8 +135,16 @@ export function OnboardingTour({ enabled }: { enabled: boolean }) {
       width: `${r.width + 12}px`,
       height: `${r.height + 12}px`,
     });
+    // A tall column at the left (the side menu) is explained from beside it.
+    const beside = r.height > h / 2 && r.right + box.offsetWidth + 34 < w;
+    if (beside) {
+      box.dataset.side = "right";
+      box.style.top = `${Math.max(10, r.top)}px`;
+      box.style.left = `${r.right + 24}px`;
+      return;
+    }
     const above = r.bottom + box.offsetHeight + 22 > h && r.top > box.offsetHeight + 22;
-    box.dataset.above = String(above);
+    box.dataset.side = above ? "above" : "below";
     box.style.top = `${Math.max(10, Math.min(h - box.offsetHeight - 10, above ? r.top - box.offsetHeight - 15 : r.bottom + 15))}px`;
     box.style.left = `${Math.max(10, Math.min(w - box.offsetWidth - 10, r.left - 5))}px`;
   }, [step, steps]);

@@ -16,7 +16,7 @@ import type {
   ReceiptRow,
   ShiftRow,
 } from "@/lib/types";
-import { DayGroup, EmptyState, ErrorState, Glass, ListSkeleton, Plate, Skeleton } from "@/components/ui";
+import { DayGroup, DayList, EmptyState, ErrorState, Glass, ListSkeleton, PaneHead, Skeleton } from "@/components/ui";
 import { HistoryFilters } from "@/components/HistoryFilters";
 import { HelpTip } from "@/components/HelpTip";
 import { IconCamera, IconChart, IconChevronLeft, IconChevronRight, IconNote, IconPlus, IconReceipt, IconShield } from "@/components/icons";
@@ -62,13 +62,14 @@ export default function MoneyPage() {
   const [shiftFilter, setShiftFilter] = useState<"all" | "variance">("all");
   const [showAllShifts, setShowAllShifts] = useState(false);
   const [showAllApprovals, setShowAllApprovals] = useState(false);
+  const [showAllExpenseDays, setShowAllExpenseDays] = useState(false);
   // till-1: recording an expense here, with or without a photo of the nota.
   const [addOpen, setAddOpen] = useState(false);
   const [addPhoto, setAddPhoto] = useState<Photo | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const pnl = useOwnerData<PnlMonth[]>("/api/pnl?months=6");
   const expenses = useOwnerData<Page<ExpenseRow>>(
-    `/api/expenses?page=${expensePage}&page_size=20${expenseQuery}`
+    `/api/expenses?page=${expensePage}&page_size=100${expenseQuery}`
   );
   const receipts = useOwnerData<Page<ReceiptRow>>("/api/receipts?page=1&page_size=6");
   const shifts = useOwnerData<ShiftRow[]>("/api/shifts?limit=12");
@@ -105,6 +106,12 @@ export default function MoneyPage() {
     ? Math.max(1, Math.ceil(expenses.data.total / expenses.data.page_size))
     : 1;
   const expenseGroups = groupByDay(expenses.data?.rows ?? [], (e) => new Date(e.occurred_at), tz, dayStart, lang);
+  // A week of days first; the figure in the pane's head always covers them all.
+  const INITIAL_EXPENSE_DAYS = 7;
+  const visibleExpenseGroups = showAllExpenseDays ? expenseGroups : expenseGroups.slice(0, INITIAL_EXPENSE_DAYS);
+  const moreExpenseDays = expenseGroups.length - INITIAL_EXPENSE_DAYS;
+  const allExpensesLoaded = expenses.data !== null && expenses.data.rows.length >= expenses.data.total;
+  const expenseSum = (expenses.data?.rows ?? []).reduce((s, r) => s + Number(r.amount), 0);
   const openByDefault = (label: string) => isRecentDayLabel(label);
   const expenseDayOpen = (key: string, label: string) => openExpenseDays[key] ?? openByDefault(label);
   const toggleExpenseDay = (key: string, label: string) =>
@@ -114,7 +121,7 @@ export default function MoneyPage() {
   const roleLabel = isEn ? ROLE_LABEL_EN : ROLE_LABEL;
 
   return (
-    <div className="animate-fade-up space-y-7">
+    <div className="animate-fade-up space-y-[var(--g)]">
       <header className="page-head">
         <PageTitle>{t("Keuangan", "Finances")}</PageTitle>
         <div className="flex flex-wrap gap-2">
@@ -145,7 +152,7 @@ export default function MoneyPage() {
 
       <div className="grid gap-[var(--g)] xl:grid-cols-12">
       {/* This month */}
-      <section className="glass-card flex flex-col p-5 md:p-6 xl:col-span-4">
+      <section className="glass-card flex flex-col p-4 md:p-5 xl:col-span-4">
         <div className="flex items-center justify-between gap-2">
           <h2 className="ink-soft text-sm font-medium">{t("Untung bulan ini", "Profit this month")}</h2>
           {marginPct !== null && (
@@ -164,14 +171,14 @@ export default function MoneyPage() {
               {current.net < 0 ? "− " : ""}
               <Figure value={Math.abs(current.net)} />
             </p>
-            <div className="mt-auto pt-8">
+            <div className="flex flex-1 flex-col pt-6">
               {(current.revenue > 0 || current.expenses > 0) && (() => {
                 const total = Math.max(current.revenue, current.expenses, 1);
                 const expPct = Math.min(100, Math.round((current.expenses / total) * 100));
                 const loss = current.net < 0;
                 return (
-                  <div className="mb-3">
-                    <p className="ink-soft mb-2 text-[13px]">
+                  <div>
+                    <p className="mb-2.5 text-sm font-medium">
                       {loss
                         ? t("Pengeluaran melebihi pemasukan", "Expenses exceed revenue")
                         : t(
@@ -179,34 +186,28 @@ export default function MoneyPage() {
                             `Expenses take ${current.revenue > 0 ? Math.round((current.expenses / current.revenue) * 100) : 0}% of revenue`
                           )}
                     </p>
-                    <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-[color:var(--fill)]" aria-hidden>
-                      {loss ? (
-                        <span className="h-full w-full rounded-full" style={{ background: "var(--bad)" }} />
-                      ) : (
-                        <>
-                          <span
-                            className="h-full rounded-l-full"
-                            style={{ width: `${100 - expPct}%`, background: "var(--chart-1)" }}
-                          />
-                          <span
-                            className="h-full rounded-r-full"
-                            style={{ width: `${expPct}%`, background: "var(--chart-2)" }}
-                          />
-                        </>
-                      )}
+                    {/* The filled part is what the sentence names: the share that was spent. */}
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-[color:var(--fill)]" aria-hidden>
+                      <span
+                        className="block h-full rounded-full"
+                        style={{
+                          width: loss ? "100%" : `${expPct}%`,
+                          background: loss ? "var(--bad)" : "var(--chart-out-strong)",
+                        }}
+                      />
                     </div>
                   </div>
                 );
               })()}
-              <dl className="space-y-0 text-sm">
-                <div className="flex items-baseline justify-between gap-3 py-2.5">
+              <dl className="mt-auto pt-4 text-sm">
+                <div className="flex items-baseline justify-between gap-3 py-3.5">
                   <dt className="ink-soft flex items-center gap-2">
                     <span className="h-2 w-2 rounded-full" style={{ background: "var(--chart-1)" }} aria-hidden />
                     {t("Masuk", "Revenue")}
                   </dt>
                   <dd className="font-semibold tabular-nums">{formatRupiah(current.revenue, lang)}</dd>
                 </div>
-                <div className="hairline-t flex items-baseline justify-between gap-3 py-2.5">
+                <div className="hairline-t flex items-baseline justify-between gap-3 pb-0 pt-3.5">
                   <dt className="ink-soft flex items-center gap-2">
                     <span className="h-2 w-2 rounded-full" style={{ background: "var(--chart-2)" }} aria-hidden />
                     {t("Keluar", "Expenses")}
@@ -216,6 +217,10 @@ export default function MoneyPage() {
               </dl>
             </div>
           </>
+        ) : pnl.error && !pnl.loading ? (
+          <div className="flex flex-1 items-center justify-center">
+            <ErrorState onRetry={pnl.reload} />
+          </div>
         ) : (
           <div className="mt-4 flex flex-1 flex-col gap-4">
             <Skeleton className="h-11 w-56 max-w-full" />
@@ -225,7 +230,7 @@ export default function MoneyPage() {
       </section>
 
       {/* P&L */}
-      <Glass className="px-5 pb-5 pt-5 md:px-6 md:pt-6 xl:col-span-8">
+      <Glass className="p-4 md:p-5 xl:col-span-8">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <h2 className="flex items-center gap-2 section-title">
             {t("Untung / rugi 6 bulan", "6-month profit & loss")}
@@ -248,8 +253,12 @@ export default function MoneyPage() {
             </span>
           </div>
         </div>
-        <div className="mt-3 h-64 w-full md:h-72">
-          {pnl.data ? (
+        <div className={`mt-3 w-full ${pnl.error && !pnl.data && !pnl.loading ? "min-h-64" : "h-64"}`}>
+          {pnl.error && !pnl.data && !pnl.loading ? (
+            <div className="flex h-full items-center justify-center">
+              <ErrorState onRetry={pnl.reload} />
+            </div>
+          ) : pnl.data ? (
             pnl.data.every((m) => m.revenue === 0 && m.expenses === 0) ? (
               <div className="flex h-full items-center justify-center">
                 <EmptyState
@@ -288,8 +297,8 @@ export default function MoneyPage() {
 
       {/* Till report (M7-T3) — every closed shift with the sum its count was
           checked against, and the cash that moved through it. */}
-      <section>
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <section className="group-card">
+        <PaneHead>
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="flex items-center gap-2 section-title">
               {t("Shift & kas laci", "Shifts & cash drawer")}
@@ -333,15 +342,12 @@ export default function MoneyPage() {
               </button>
             </div>
           )}
-        </div>
+        </PaneHead>
         {shifts.loading && !shifts.data ? (
-          <ListSkeleton rows={3} className="mt-3" />
+          <ListSkeleton rows={3} bare />
         ) : shifts.error && !shifts.data ? (
-          <Plate className="mt-3">
-            <ErrorState onRetry={shifts.reload} />
-          </Plate>
+          <ErrorState onRetry={shifts.reload} />
         ) : !shifts.data || shifts.data.length === 0 ? (
-          <Plate className="mt-3">
             <EmptyState
               icon={<IconReceipt className="h-5 w-5" />}
               title={t("Belum ada shift", "No shifts yet")}
@@ -356,20 +362,16 @@ export default function MoneyPage() {
                 "Cashiers open a shift on the POS tablet with an opening float and count the drawer at close. Results appear here."
               )}
             </EmptyState>
-          </Plate>
         ) : (
           <>
-          <div className="mt-3 grid items-stretch gap-4 md:grid-cols-2 xl:grid-cols-3 min-[1640px]:grid-cols-4">
+          <div className="cells md:grid-cols-2 xl:grid-cols-3">
             {visibleShifts.map((shift) => {
               const variance = Number(shift.variance ?? 0);
               const open = shift.status === "open";
               const movements = (cash.data ?? []).filter((m) => m.shift_id === shift.id);
               const hasFooter = Boolean(shift.notes) || movements.length > 0;
               return (
-                <Glass
-                  key={shift.id}
-                  className="flex h-full flex-col px-5 py-4"
-                >
+                <article key={shift.id} className="flex flex-col">
                   <div className="flex items-baseline justify-between gap-3">
                     <p className="truncate text-sm font-semibold">{shift.staff_name}</p>
                     <p className="ink-faint shrink-0 text-xs tabular-nums">
@@ -435,39 +437,33 @@ export default function MoneyPage() {
                       </>
                     )}
                   </dl>
-                  {hasFooter && (
-                    <div className="mt-auto pt-3">
-                      <div className="surface-inset space-y-1 rounded-xl px-3 py-2 text-xs">
-                        {shift.notes && <p className="ink-soft italic">“{shift.notes}”</p>}
-                        {movements.map((m) => (
-                          <div key={m.id} className="flex justify-between gap-2">
-                            <span className="ink-soft truncate">
-                              {cashKindLabel[m.kind]}
-                              {m.supplier_name ? ` · ${m.supplier_name}` : ""} — {m.reason}
-                            </span>
-                            <span className="shrink-0 text-right font-medium tabular-nums">
-                              {m.direction === "in" ? "+ " : "− "}
-                              {formatRupiah(m.amount, lang)}
-                            </span>
-                          </div>
-                        ))}
+                  {/* The till's own words and cash moves, as plain lines under the sum. */}
+                  <div className="mt-auto space-y-1 pt-3 text-[13px]">
+                    {shift.notes && <p className="ink-soft italic">“{shift.notes}”</p>}
+                    {movements.map((m) => (
+                      <div key={m.id} className="flex justify-between gap-3">
+                        <span className="ink-soft min-w-0 truncate">
+                          {cashKindLabel[m.kind]}
+                          {m.supplier_name ? ` · ${m.supplier_name}` : ""} — {m.reason}
+                        </span>
+                        <span className="shrink-0 text-right font-medium tabular-nums">
+                          {m.direction === "in" ? "+ " : "− "}
+                          {formatRupiah(m.amount, lang)}
+                        </span>
                       </div>
-                    </div>
-                  )}
-                  {/* Same slot as a note, so equal-height cards never show a blank band. */}
-                  {!hasFooter && (
-                    <div className="mt-auto pt-3">
-                      <p className="ink-soft rounded-xl border border-dashed border-[color:var(--hairline)] px-3 py-2 text-xs">
+                    ))}
+                    {!hasFooter && (
+                      <p className="ink-faint text-xs">
                         {open ? t("Shift masih berjalan", "Shift still open") : t("Tanpa catatan kasir", "No cashier note")}
                       </p>
-                    </div>
-                  )}
-                </Glass>
+                    )}
+                  </div>
+                </article>
               );
             })}
           </div>
           {shiftFilter === "all" && filteredShifts.length > INITIAL_SHIFTS && (
-            <div className="mt-3 text-center">
+            <div className="list-foot">
               <button
                 type="button"
                 onClick={() => setShowAllShifts((s) => !s)}
@@ -484,8 +480,8 @@ export default function MoneyPage() {
       </section>
 
       {/* Manager overrides (M15-T7) — who authorised what, and for how much */}
-      <section>
-        <div className="flex flex-wrap items-center gap-2">
+      <section className="group-card !mt-[var(--g)]">
+        <PaneHead className="!justify-start !gap-x-2">
           <h2 className="flex items-center gap-2 section-title">
             {t("Otorisasi manajer", "Manager overrides")}
             <HelpTip title={t("Kenapa ini dicatat", "Why this is logged")}>
@@ -498,30 +494,30 @@ export default function MoneyPage() {
           {approvalRows.length > 0 && (
             <>
               <span className="pill-quiet tabular-nums">{approvalRows.length}</span>
-              <span className="ink-faint text-xs tabular-nums">
+              <span className="ink-soft text-[13px] font-medium tabular-nums">
                 {Object.entries(approvalCounts)
                   .map(([k, n]) => `${n} ${approvalLabel[k] ?? k}`)
                   .join(" · ")}
               </span>
             </>
           )}
-        </div>
+        </PaneHead>
         {approvals.loading && !approvals.data ? (
-          <Skeleton className="mt-3 h-32" />
+          <ListSkeleton rows={3} bare />
+        ) : approvals.error && !approvals.data ? (
+          <ErrorState onRetry={approvals.reload} />
         ) : approvalRows.length === 0 ? (
-          <Plate className="mt-3">
             <EmptyState tone="good" icon={<IconShield className="h-5 w-5" />} title={t("Belum ada otorisasi", "No overrides yet")}>
               {t(
                 "Belum ada transaksi yang dibatalkan, direfund, atau didiskon dengan PIN. Kalau nanti ada, semuanya muncul di sini.",
                 "No transactions have been voided, refunded, or discounted with a PIN yet. Any future approvals will appear here."
               )}
             </EmptyState>
-          </Plate>
         ) : (
-          <div className="group-card mt-3">
-            <ul className="group-body !border-t-0">
+          <>
+            <ul className="group-body">
               {visibleApprovals.map((a) => (
-                <li key={a.id} className="list-row" style={{ ["--row-inset" as string]: "5.25rem" }}>
+                <li key={a.id} className="list-row" style={{ ["--row-inset" as string]: "5.75rem" }}>
                   <span
                     className={`w-16 shrink-0 justify-center ${a.action === "discount" ? "pill-warn" : "pill-bad"}`}
                   >
@@ -532,7 +528,7 @@ export default function MoneyPage() {
                       {a.approver_name}
                       <span className="ink-faint font-normal"> ({roleLabel[a.approver_role] ?? a.approver_role})</span>
                     </p>
-                    <p className="ink-faint truncate text-xs">
+                    <p className="ink-soft truncate text-xs">
                       {a.requested_by_name ? t(`diminta ${a.requested_by_name} · `, `requested by ${a.requested_by_name} · `) : ""}
                       {dayLabel(new Date(a.created_at), tz, dayStart, new Date(), lang)} {timeLabel(new Date(a.created_at), tz, lang)}
                       {a.note ? ` · “${a.note}”` : ""}
@@ -545,7 +541,7 @@ export default function MoneyPage() {
               ))}
             </ul>
             {approvalRows.length > INITIAL_APPROVALS && (
-              <div className="hairline-t px-4 py-2.5 text-center md:px-5">
+              <div className="list-foot">
                 <button
                   type="button"
                   onClick={() => setShowAllApprovals((s) => !s)}
@@ -557,13 +553,14 @@ export default function MoneyPage() {
                 </button>
               </div>
             )}
-          </div>
+          </>
         )}
       </section>
 
-      <div className="grid items-start gap-8 lg:grid-cols-5">
+      <div className="grid items-start gap-[var(--g)] lg:grid-cols-12">
         {/* Expenses — day-grouped open rows */}
-        <section className="lg:col-span-3">
+        <section className="group-card min-w-0 lg:col-span-7">
+          <PaneHead>
           <h2 className="section-title">
             {t("Pengeluaran", "Expenses")}
             {expensesFiltered && expenses.data && (
@@ -572,8 +569,14 @@ export default function MoneyPage() {
               </span>
             )}
           </h2>
+          {expenses.data && expenses.data.rows.length > 0 && allExpensesLoaded && (
+            <p className="ink-soft text-[13px] font-medium tabular-nums">
+              {t(`Total ${expenseGroups.length} hari`, `${expenseGroups.length} ${expenseGroups.length === 1 ? "day" : "days"} total`)}
+              <span className="ml-2 text-sm font-semibold text-[color:var(--ink)]">− {formatRupiah(expenseSum, lang)}</span>
+            </p>
+          )}
           <HistoryFilters
-            className="mt-3"
+            className="w-full"
             optionLabel={t("Jenis", "Category")}
             options={expenseCategoriesFor(lang)}
             value={category}
@@ -592,14 +595,12 @@ export default function MoneyPage() {
               setUntil("");
             }}
           />
+          </PaneHead>
           {expenses.loading && !expenses.data ? (
-            <ListSkeleton rows={4} withHeader className="mt-3" />
+            <ListSkeleton rows={4} bare />
           ) : expenses.error && !expenses.data ? (
-            <Plate className="mt-3">
               <ErrorState onRetry={expenses.reload} />
-            </Plate>
           ) : !expenses.data || expenses.data.rows.length === 0 ? (
-            <Plate className="mt-3">
               <EmptyState
                 icon={<IconNote className="h-5 w-5" />}
                 title={
@@ -645,10 +646,10 @@ export default function MoneyPage() {
                   )
                 )}
               </EmptyState>
-            </Plate>
           ) : (
-            <div className="mt-4">
-              {expenseGroups.map((group) => {
+            <>
+              <DayList>
+              {visibleExpenseGroups.map((group) => {
                 const dayTotal = group.rows.reduce((s, r) => s + Number(r.amount), 0);
                 return (
                   <DayGroup
@@ -661,7 +662,7 @@ export default function MoneyPage() {
                     count={group.rows.length}
                   >
                       {group.rows.map((expense) => (
-                        <li key={expense.id} className="list-row">
+                        <li key={expense.id} className="list-row row-plain">
                           <div className="min-w-0 flex-1">
                             <p className="truncate text-sm font-medium">
                               {expense.description || expenseCategoryLabel(expense.category, lang) || t("Pengeluaran", "Expense")}
@@ -683,8 +684,21 @@ export default function MoneyPage() {
                   </DayGroup>
                 );
               })}
+              </DayList>
+              {moreExpenseDays > 0 && (
+                <div className="list-foot">
+                  <button type="button" className="chip-btn" onClick={() => setShowAllExpenseDays((v) => !v)}>
+                    {showAllExpenseDays
+                      ? t("Tampilkan 7 hari saja", "Show 7 days only")
+                      : t(
+                          `Masih ada ${moreExpenseDays} hari lagi, lihat semua`,
+                          `${moreExpenseDays} more ${moreExpenseDays === 1 ? "day" : "days"}, show all`
+                        )}
+                  </button>
+                </div>
+              )}
               {expenseTotalPages > 1 && (
-                <div className="mt-4 flex items-center justify-between">
+                <div className="list-foot !justify-between">
                   <button
                     className="btn-quiet gap-1 px-3 py-1.5 text-sm"
                     disabled={expensePage <= 1}
@@ -704,26 +718,23 @@ export default function MoneyPage() {
                   </button>
                 </div>
               )}
-            </div>
+            </>
           )}
         </section>
 
         {/* Receipts */}
-        <section className="lg:sticky lg:top-6 lg:col-span-2">
-          <div className="flex items-center gap-2">
+        <section className="group-card !mt-0 min-w-0 lg:sticky lg:top-6 lg:col-span-5">
+          <PaneHead className="!justify-start !gap-x-2">
             <h2 className="section-title">{t("Nota terakhir", "Recent receipts")}</h2>
             {receipts.data && receipts.data.total > 0 && (
               <span className="pill-quiet tabular-nums">{receipts.data.total}</span>
             )}
-          </div>
+          </PaneHead>
           {receipts.loading && !receipts.data ? (
-            <ListSkeleton rows={4} className="mt-3" />
+            <ListSkeleton rows={4} bare />
           ) : receipts.error && !receipts.data ? (
-            <Plate className="mt-3">
               <ErrorState onRetry={receipts.reload} />
-            </Plate>
           ) : !receipts.data || receipts.data.rows.length === 0 ? (
-            <Plate className="mt-3">
               <EmptyState
                 icon={<IconCamera className="h-5 w-5" />}
                 title={t("Belum ada nota", "No receipts yet")}
@@ -746,9 +757,8 @@ export default function MoneyPage() {
                   "Supplier bills photographed here or sent via WhatsApp appear here with their extracted details."
                 )}
               </EmptyState>
-            </Plate>
           ) : (
-            <ul className="group-card group-body mt-4">
+            <ul className="group-body pb-1.5">
               {receipts.data.rows.map((receipt) => (
                 <li key={receipt.id} className="list-row" style={{ ["--row-inset" as string]: "4.25rem" }}>
                   <ReceiptThumb src={receipt.image_signed_url} />

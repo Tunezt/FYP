@@ -3,10 +3,10 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
-import { daySubLabel, groupByDay, isRecentDayLabel } from "@/lib/dates";
+import { daySubLabel, groupByDay } from "@/lib/dates";
 import { useLang } from "@/lib/i18n";
 import type { AlertRow, Business } from "@/lib/types";
-import { AlertIcon, DayGroup, EmptyState, ErrorState, Glass, ListSkeleton, SeverityBadge } from "@/components/ui";
+import { AlertIcon, DayGroup, DayList, EmptyState, ErrorState, Glass, ListSkeleton, PaneHead, SeverityBadge } from "@/components/ui";
 import { HistoryFilters } from "@/components/HistoryFilters";
 import { HelpTip } from "@/components/HelpTip";
 import { PageTitle } from "@/components/motion";
@@ -114,12 +114,12 @@ export default function AlertsPage() {
     { key: "low", count: open.filter((a) => a.severity === "low").length, label: t("info", "info") },
   ].filter((s) => s.count > 0);
   const openGroups = groupByDay(open, (a) => new Date(a.created_at), tz, dayStart, lang);
-  const dayOpen = (key: string, label: string) => openDays[key] ?? isRecentDayLabel(label);
-  const toggleDay = (key: string, label: string) =>
-    setOpenDays((o) => ({ ...o, [key]: !(o[key] ?? isRecentDayLabel(label)) }));
+  // What still needs doing is never folded away, however old it is.
+  const dayOpen = (key: string) => openDays[key] ?? true;
+  const toggleDay = (key: string) => setOpenDays((o) => ({ ...o, [key]: !(o[key] ?? true) }));
 
   return (
-    <div className="animate-fade-up space-y-7">
+    <div className="animate-fade-up space-y-[var(--g)]">
       <header className="page-head !block">
         <div className="flex items-center gap-1.5">
           <PageTitle>{t("Peringatan", "Alerts")}</PageTitle>
@@ -130,7 +130,7 @@ export default function AlertsPage() {
             )}
           </HelpTip>
         </div>
-        <p className="ink-soft mt-[7px] text-sm">
+        <p className="sky-note mt-[7px]">
           {t(
             "Dihitung otomatis tiap malam — murni dari data kasir & nota, bukan tebakan AI.",
             "Calculated automatically every night — straight from POS and receipt data, never AI guesswork."
@@ -207,29 +207,30 @@ export default function AlertsPage() {
         <div
           className={
             open.length > 0 && done.length > 0
-              ? "grid items-start gap-x-6 gap-y-7 min-[1440px]:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]"
-              : "max-w-5xl"
+              ? "grid items-start gap-[var(--g)] lg:grid-cols-12"
+              : ""
           }
         >
           {open.length > 0 && (
-            <section className="min-w-0">
-              <div className="mb-3 flex flex-wrap items-center gap-2">
+            <section className="group-card min-w-0 lg:col-span-7">
+              <PaneHead className="!justify-start !gap-x-2">
                 <h2 className="section-title">{t("Perlu ditindak", "Needs attention")}</h2>
                 <span className={`tabular-nums ${hasHigh ? "pill-bad" : "pill-warn"}`}>{open.length}</span>
                 {sevCounts.length > 1 && (
-                  <span className="ink-faint text-xs tabular-nums">
+                  <span className="ink-soft text-[13px] font-medium tabular-nums">
                     {sevCounts.map((s) => `${s.count} ${s.label}`).join(" · ")}
                   </span>
                 )}
-              </div>
+              </PaneHead>
+              <DayList>
               {openGroups.map((group) => (
                 <DayGroup
                   key={group.key}
                   label={group.label}
                   sub={daySubLabel(group.date, tz, dayStart, new Date(), lang)}
                   meta={`${group.rows.length} ${t("peringatan", group.rows.length === 1 ? "alert" : "alerts")}`}
-                  open={dayOpen(group.key, group.label)}
-                  onToggle={() => toggleDay(group.key, group.label)}
+                  open={dayOpen(group.key)}
+                  onToggle={() => toggleDay(group.key)}
                   count={group.rows.length}
                 >
                   {group.rows.map((alert) => {
@@ -237,21 +238,21 @@ export default function AlertsPage() {
                     return (
                       <li
                         key={alert.id}
-                        className="list-row flex-wrap sm:flex-nowrap"
+                        className="list-row flex-wrap max-sm:gap-y-1 sm:flex-nowrap"
                         data-leaving={leaving.has(alert.id) || undefined}
                         style={{ ["--row-inset" as string]: "4.25rem" }}
                       >
                         <AlertIcon type={alert.type} />
                         <div className="min-w-0 flex-1">
                           <p className="text-sm font-medium leading-snug">{formatAlertText(alert.message, isEn)}</p>
-                          <p className="ink-faint mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                          <p className="ink-faint mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px]">
                             <span>{alertLabels[alert.type] ?? alert.type}</span>
                             {action && (
                               <>
                                 <span aria-hidden>·</span>
                                 <Link
                                   href={action.href}
-                                  className="inline-flex min-h-[44px] -my-3 -mx-1.5 items-center gap-0.5 px-1.5 font-semibold text-[color:var(--accent)] hover:underline xl:my-0 xl:mx-0 xl:min-h-0 xl:px-0"
+                                  className="inline-flex min-h-[44px] -my-[13px] -mx-1.5 items-center gap-0.5 px-1.5 font-semibold text-[color:var(--accent)] hover:underline xl:my-0 xl:mx-0 xl:min-h-0 xl:px-0"
                                 >
                                   {action.label}
                                   <IconChevronRight className="h-3 w-3" aria-hidden />
@@ -265,7 +266,7 @@ export default function AlertsPage() {
                           <button
                             onClick={() => acknowledge(alert.id)}
                             disabled={leaving.has(alert.id)}
-                            className="btn-quiet min-h-[44px] shrink-0 px-3.5 py-2 text-xs font-semibold xl:min-h-[34px] xl:px-3"
+                            className="chip-btn shrink-0"
                             title={t("Tandai sudah dibaca", "Mark as resolved")}
                           >
                             <IconCheck className="h-4 w-4" /> {t("beres", "done")}
@@ -276,16 +277,17 @@ export default function AlertsPage() {
                   })}
                 </DayGroup>
               ))}
+              </DayList>
             </section>
           )}
 
           {done.length > 0 && (
-            <section className="min-w-0">
-              <div className="mb-3 flex items-center gap-2">
+            <section className="group-card !mt-0 min-w-0 lg:col-span-5">
+              <PaneHead className="!justify-start !gap-x-2">
                 <h2 className="section-title">{t("Sudah dibaca", "Acknowledged")}</h2>
                 <span className="pill-quiet tabular-nums">{done.length}</span>
-              </div>
-              <ul className="group-card group-body">
+              </PaneHead>
+              <ul className="group-body pb-1.5">
                 {done.slice(0, 20).map((alert) => {
                   const expanded = expandedDone.has(alert.id);
                   return (
@@ -306,7 +308,7 @@ export default function AlertsPage() {
                       >
                         <IconCheck className="ink-faint mt-0.5 h-4 w-4 shrink-0" />
                         <div className="min-w-0 flex-1">
-                          <p className={`ink-soft text-sm leading-snug ${expanded ? "" : "truncate"}`}>
+                          <p className={`ink-soft text-sm leading-snug ${expanded ? "" : "line-clamp-2"}`}>
                             {formatAlertText(alert.message, isEn)}
                           </p>
                           {expanded && (

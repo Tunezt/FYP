@@ -62,7 +62,7 @@ export function Select({
     const above = below < panelHeight + 16 && r.top > below;
     setPos({
       left: r.left,
-      top: above ? r.top - panelHeight - 8 : r.bottom + 8,
+      top: above ? r.top - panelHeight - 6 : r.bottom + 6,
       width: r.width,
       above,
     });

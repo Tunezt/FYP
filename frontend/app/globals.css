@@ -609,8 +609,8 @@ table {
 
   /* The line a page opens with: its title, then what can be done here. */
   .page-head {
-    @apply flex flex-wrap items-center justify-between gap-x-4 gap-y-3;
-    padding: 4px 5px 2px;
+    @apply flex flex-wrap items-start justify-between gap-x-4 gap-y-3;
+    padding: 6px 0 2px;
     min-height: 82px;
   }
 
@@ -1408,11 +1408,6 @@ table {
     animation: popover-in 160ms var(--ease-out);
   }
 
-  /* One step lighter than the pane it opens over. The till has its own. */
-  :root[data-theme="dark"]:not([data-surface]) .popover-panel {
-    background: #303030f7;
-  }
-
   @keyframes popover-in {
     from {
       opacity: 0;
@@ -1495,6 +1490,269 @@ table {
     to {
       opacity: 0;
       transform: translateY(6px) scale(0.985);
+    }
+  }
+
+  /* ── The owner's side only ───────────────────────────────────────────────
+     Calmer sizes and clearer layers for the dashboard, login, register and
+     privacy pages. The counter (till, kitchen, guest menu, receipt) keeps the
+     shapes above, so every rule here starts from "no counter surface". */
+  :root:not([data-surface], [data-theme="pos-light"]) {
+    --placeholder: #667674; /* 4.7:1 on a field, and plainly not an answer */
+    --picked: #ffffff; /* the chosen filter: raised paper, never teal */
+    --picked-ink: #122423;
+    --picked-shadow: 0 0 0 1px #12242326, 0 1px 3px #12242324;
+    --off-ink: #566765; /* a control that is not ready: quiet, still readable */
+    --hair-x: 1rem; /* where a hairline inside a pane starts and stops */
+    --chart-out-strong: #6f8682; /* money out, where it is the subject */
+  }
+
+  :root[data-theme="dark"]:not([data-surface]) {
+    --placeholder: #9a9a9a;
+    --picked: #4a4a4a;
+    --picked-ink: #f6f6f6;
+    --picked-shadow: inset 0 1px #ffffff1f, 0 1px 3px #0005;
+    --off-ink: #a8a8a8;
+    --chart-out-strong: #a6a6a6;
+  }
+
+  @media (min-width: 768px) {
+    :root:not([data-surface], [data-theme="pos-light"]) {
+      --hair-x: 1.25rem;
+    }
+  }
+
+  /* One glass for every pane. */
+  :root:not([data-surface], [data-theme="pos-light"]) .plate {
+    background: var(--glass);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    box-shadow: var(--shadow-card);
+  }
+
+  /* A choice list stands clearly in front of the pane it opens over. */
+  :root:not([data-surface], [data-theme="pos-light"]) .popover-panel {
+    background: #fffffffa;
+    box-shadow: 0 0 0 1px #0d1f1e1a, 0 2px 6px #0d1f1e1f, 0 18px 48px #0d1f1e33;
+  }
+
+  :root[data-theme="dark"]:not([data-surface]) .popover-panel {
+    background: #3a3a3afa;
+    box-shadow: 0 0 0 1px #ffffff24, 0 2px 6px #0007, 0 20px 52px #000c;
+  }
+
+  /* Example answers must not look like answers. */
+  :root:not([data-surface], [data-theme="pos-light"]) .field:not([aria-invalid="true"])::placeholder,
+  :root:not([data-surface], [data-theme="pos-light"]) .field[aria-required="true"]:placeholder-shown:not([aria-invalid="true"])::placeholder,
+  :root:not([data-surface], [data-theme="pos-light"]) .control-field::placeholder {
+    color: var(--placeholder);
+  }
+
+  /* Not ready yet: one plain look, no dashes. */
+  :root:not([data-surface], [data-theme="pos-light"]) :is(.btn-accent, .btn-danger)[data-incomplete="true"],
+  :root:not([data-surface], [data-theme="pos-light"]) :is(.btn-accent, .btn-danger):disabled,
+  :root:not([data-surface], [data-theme="pos-light"]) :is(.btn-quiet, .chip-btn):disabled {
+    border: 0;
+    background: var(--fill);
+    color: var(--off-ink);
+    box-shadow: none;
+    opacity: 1;
+  }
+
+  /* Small buttons look small and are still easy to hit: 32px to the eye,
+     44px to the finger. */
+  :root:not([data-surface], [data-theme="pos-light"]) :is(.chip-btn, .choice-chip) {
+    position: relative;
+    min-height: 32px;
+    padding: 5px 12px;
+    font-size: 12.5px;
+    line-height: 1.3;
+  }
+
+  :root:not([data-surface], [data-theme="pos-light"]) :is(.chip-btn, .choice-chip)::after {
+    content: "";
+    position: absolute;
+    inset: -6px 0;
+  }
+
+  :root:not([data-surface], [data-theme="pos-light"]) :is(.chip-row) {
+    padding-block: 6px;
+  }
+
+  /* The chosen filter wears the same raised paper as the 7 / 30 / 90 days
+     switch. Teal is left for the one main button of a page. */
+  :root:not([data-surface], [data-theme="pos-light"]) .choice-chip[aria-pressed="true"] {
+    background: var(--picked);
+    color: var(--picked-ink);
+    box-shadow: var(--picked-shadow);
+    font-weight: var(--w-bold);
+  }
+
+  :root:not([data-surface], [data-theme="pos-light"]) .choice-chip[aria-pressed="true"] .chip-count {
+    color: inherit;
+    opacity: 1;
+  }
+
+  @media (max-width: 1279px) {
+    :root:not([data-surface], [data-theme="pos-light"]) .segmented-item {
+      position: relative;
+      min-height: 34px;
+    }
+
+    :root:not([data-surface], [data-theme="pos-light"]) .segmented-item::after {
+      content: "";
+      position: absolute;
+      inset: -5px 0;
+    }
+  }
+
+  /* ID / EN: 64 by 36, with the finger's room around it. */
+  :root:not([data-surface], [data-theme="pos-light"]) .segmented-item.lang-pick {
+    position: relative;
+    min-height: 30px;
+    width: 29px;
+    padding: 0;
+    font-size: 12.5px;
+  }
+
+  :root:not([data-surface], [data-theme="pos-light"]) .segmented-item.lang-pick::after {
+    content: "";
+    position: absolute;
+    inset: -7px 0;
+  }
+
+  :root:not([data-surface], [data-theme="pos-light"]) .index-chip {
+    min-height: 34px;
+    padding: 6px 13px;
+    background: transparent;
+    box-shadow: none;
+    color: var(--ink);
+  }
+
+  :root:not([data-surface], [data-theme="pos-light"]) .index-chip::after {
+    content: "";
+    position: absolute;
+    inset: -5px 0;
+  }
+
+  :root:not([data-surface], [data-theme="pos-light"]) .index-chip[aria-current="location"] {
+    color: var(--picked-ink);
+  }
+
+  :root:not([data-surface], [data-theme="pos-light"]) .index-chip-mark {
+    background: var(--picked);
+    box-shadow: var(--picked-shadow);
+  }
+
+  :root:not([data-surface], [data-theme="pos-light"]) :is(.pill-good, .pill-warn, .pill-bad, .pill-quiet) {
+    font-size: 12px;
+    font-weight: var(--w-semibold);
+  }
+
+  /* The head of a pane: its title, what belongs beside it, and its filters. */
+  .pane-head {
+    @apply flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5;
+    padding: 14px var(--hair-x, 1.25rem) 10px;
+  }
+
+  /* A long history as one pane: a day is a row, not a box of its own. */
+  .day-list > .day + .day::before,
+  .pane-head + .day-list > .day:first-child::before,
+  .pane-head + .group-body::before {
+    content: "";
+    display: block;
+    margin-inline: var(--hair-x, 1.25rem);
+    border-top: 1px solid var(--hairline);
+  }
+
+  .day-list .day-header {
+    min-height: 48px;
+    padding-block: 6px;
+  }
+
+  .group-card .day-list .group-body,
+  .group-card .pane-head + .group-body {
+    border-top: 0;
+  }
+
+  .day-list .fold[data-open="true"] > .group-body {
+    padding-bottom: 6px;
+  }
+
+  /* Rows under a header that ends in a chevron line their figure up with the
+     header's figure, not with its chevron. */
+  .day-list .row-plain {
+    padding-right: calc(var(--hair-x, 1.25rem) + 28px);
+  }
+
+  /* A pane divided into cells (one per shift) by hairlines that stop short of
+     the edges. The first column's and the pane's own edge lines fall outside. */
+  .cells {
+    display: grid;
+  }
+
+  .cells > * {
+    position: relative;
+    padding: 16px var(--hair-x, 1.25rem) 14px;
+    min-width: 0;
+  }
+
+  .cells > *::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: var(--hair-x, 1.25rem);
+    right: var(--hair-x, 1.25rem);
+    border-top: 1px solid var(--hairline);
+  }
+
+  .cells > *::after {
+    content: "";
+    position: absolute;
+    left: -1px;
+    top: 16px;
+    bottom: 16px;
+    border-left: 1px solid var(--hairline);
+  }
+
+  .split-rows > .group-body::before {
+    content: "";
+    display: block;
+    margin-inline: var(--hair-x, 1.25rem);
+    border-top: 1px solid var(--hairline);
+  }
+
+  .split-rows > .group-body {
+    padding-bottom: 6px;
+  }
+
+  .group-card .split-rows > .group-body {
+    border-top: 0;
+  }
+
+  .split-rows > * + * {
+    background: linear-gradient(var(--hairline), var(--hairline)) 0 14px / 1px calc(100% - 28px) no-repeat;
+  }
+
+  .list-foot {
+    @apply flex items-center justify-center gap-3;
+    margin-inline: var(--hair-x, 1.25rem);
+    padding-block: 10px 12px;
+    border-top: 1px solid var(--hairline);
+  }
+
+  /* Hairlines between rows are inset at both ends, everywhere. */
+  :root:not([data-surface], [data-theme="pos-light"]) .group-body > li + li > .list-row::before,
+  :root:not([data-surface], [data-theme="pos-light"]) .group-body > .list-row + .list-row::before {
+    left: var(--row-inset, var(--hair-x));
+    right: var(--hair-x);
+  }
+
+  /* From a tablet up the rows sit 4px further in, and so does their text. */
+  @media (min-width: 768px) {
+    :root:not([data-surface], [data-theme="pos-light"]) .group-body > li + li > .list-row::before,
+    :root:not([data-surface], [data-theme="pos-light"]) .group-body > .list-row + .list-row::before {
+      left: calc(var(--row-inset, 1rem) + 0.25rem);
     }
   }
 
@@ -1900,12 +2158,6 @@ table {
   fill: var(--ink-soft);
 }
 
-@media (max-width: 767px) {
-  .chart-tick {
-    font-size: 11px;
-  }
-}
-
 .chart-line {
   fill: none;
   stroke: currentColor;
@@ -2228,22 +2480,100 @@ table {
 
 /* A long page's contents (components/SectionIndex.tsx). Sections land a
    little below the top edge, clear of the sticky chip row on a phone. */
+/* Pengaturan: every section is one pane, its title inside. On a wide screen
+   the title stands in a column of its own at the left, so the page is as wide
+   as the others and the form keeps a readable measure. */
 .settings-flow {
-  padding-bottom: 58vh;
+  padding-bottom: 96px;
 }
 
 .settings-flow > * {
-  margin-bottom: 2.25rem;
+  margin-bottom: var(--g);
   scroll-margin-top: 4.75rem;
 }
 
-@media (min-width: 1280px) {
-  .settings-flow {
-    padding-bottom: 68vh;
-  }
+.settings-flow section:not(.plate) {
+  position: relative;
+  isolation: isolate;
+  padding: 16px 16px 18px;
+  border: var(--pane-border);
+  border-radius: var(--pane-radius);
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--shadow-card);
+}
 
+/* What used to be a box in the section is now simply its content. */
+.settings-flow section:not(.plate) > :is(.plate, .group-card) {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  overflow: visible;
+}
+
+.settings-flow section:not(.plate) > :first-child {
+  margin-bottom: 12px;
+}
+
+.settings-flow .group-body .list-row {
+  padding-inline: 0;
+}
+
+:root:not([data-surface], [data-theme="pos-light"]) .settings-flow .group-body > .list-row + .list-row::before {
+  left: calc(var(--row-inset, 1rem) - 1rem);
+  right: 0;
+}
+
+.settings-flow .group-body > .list-row:first-child {
+  padding-top: 0;
+}
+
+.settings-flow .group-body > .list-row:last-child {
+  padding-bottom: 0;
+}
+
+/* The "?" follows the last word of a title, also when the title wraps. */
+.settings-flow h2.section-title {
+  display: block;
+}
+
+.settings-flow h2.section-title .help-mark {
+  margin-left: 4px;
+  vertical-align: -5px;
+}
+
+.settings-flow :is(.text-xs, .text-\[11px\]) {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+@media (min-width: 1280px) {
   .settings-flow > * {
     scroll-margin-top: 2rem;
+  }
+
+  .settings-flow section:not(.plate) {
+    display: grid;
+    grid-template-columns: 216px minmax(0, 1fr);
+    column-gap: 32px;
+    align-items: start;
+    padding: 22px 24px 24px;
+  }
+
+  .settings-flow section:not(.plate) > * {
+    grid-column: 2;
+    min-width: 0;
+  }
+
+  .settings-flow section:not(.plate) > :first-child {
+    grid-column: 1;
+    grid-row: 1 / span 9;
+    margin: 0;
   }
 }
 

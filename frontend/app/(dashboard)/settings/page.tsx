@@ -406,7 +406,7 @@ export default function SettingsPage() {
       <div className="index-chips settings-chips">
         <SectionIndex entries={settingsIndexFor(lang)} />
       </div>
-      <div className="settings-flow mt-4 min-w-0 max-w-4xl">
+      <div className="settings-flow min-w-0">
 
       {/* Business profile */}
       <section id="profil">
@@ -936,7 +936,7 @@ export default function SettingsPage() {
               setStaffError(null);
               setStaffSheet(true);
             }}
-            className="btn-quiet min-h-[44px] px-3.5 py-2 text-sm xl:min-h-0"
+            className="btn-quiet h-9 px-3.5 py-0 text-sm"
           >
             <IconPlus className="h-4 w-4" /> {t("Tambah staf", "Add staff")}
           </button>
@@ -989,7 +989,7 @@ export default function SettingsPage() {
                   </button>
                 )}
                 {member.role !== "owner" && member.is_active && (
-                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5 max-sm:w-full max-sm:justify-start max-sm:pl-[3.25rem]">
+                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5 max-sm:w-full max-sm:justify-start">
                     <button
                       onClick={async () => {
                         await mutate(
@@ -1170,7 +1170,7 @@ export default function SettingsPage() {
             ) : (
               <button
                 onClick={() => setConfirmRepair(true)}
-                className="ink-soft inline-flex min-h-[44px] items-center text-xs font-medium underline decoration-[color:var(--hairline-strong)] underline-offset-[3px] transition-colors hover:text-[color:var(--bad)] hover:decoration-current xl:min-h-0"
+                className="ink-soft inline-flex min-h-[44px] items-center text-left text-xs font-medium underline [text-wrap:balance] decoration-[color:var(--hairline-strong)] underline-offset-[3px] transition-colors hover:text-[color:var(--bad)] hover:decoration-current xl:min-h-0"
               >
                 {t("Tablet hilang? Putuskan perangkat lama & buat tautan baru", "Lost tablet? Disconnect old devices & create a new link")}
               </button>
@@ -1425,6 +1425,11 @@ export default function SettingsPage() {
         footer={
           staffSheet ? (
             <div>
+              {staffError && (
+                <p className="notice notice-bad mb-3" role="alert">
+                  {staffError}
+                </p>
+              )}
               <button
                 onClick={createStaff}
                 disabled={staffBusy}
@@ -1480,11 +1485,6 @@ export default function SettingsPage() {
               onChange={(value) => setStaffDraft({ ...staffDraft, role: value as "staff" | "manager" })}
             />
           </label>
-          {staffError && (
-            <p className="notice notice-bad">
-              {staffError}
-            </p>
-          )}
         </div>
       </Sheet>
     </div>
@@ -1610,7 +1610,7 @@ function AssistantNumbers({
             ))}
           </ul>
           <form
-            className="space-y-3 px-4 py-4 md:px-5"
+            className="mt-4 space-y-3 pt-4"
             style={{ borderTop: "1px solid var(--hairline)" }}
             onSubmit={(e) => {
               e.preventDefault();
@@ -1664,7 +1664,7 @@ function AssistantNumbers({
               </button>
             </div>
           </form>
-          {error && <p className="px-5 pb-4 text-xs text-[color:var(--bad)]" role="alert">{error}</p>}
+          {error && <p className="mt-3 text-xs text-[color:var(--bad)]" role="alert">{error}</p>}
         </div>
       )}
     </section>

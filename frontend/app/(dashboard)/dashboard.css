@@ -35,7 +35,7 @@
   --bad: #a52f25;
 }
 
-.owner-main :is(.glass-card, .plate, .tile-link, .group-card) {
+.owner-main :is(.glass-card, .plate, .tile-link, .group-card, .settings-flow section) {
   --ink-soft: #3d514f;
   --ink-faint: #435755;
   --quiet-bg: var(--soft);
@@ -61,7 +61,7 @@
   text-shadow: 0 0 3px #000c, 0 0 14px #000d;
 }
 
-:root[data-theme="dark"] .owner-main :is(.glass-card, .plate, .tile-link, .group-card) {
+:root[data-theme="dark"] .owner-main :is(.glass-card, .plate, .tile-link, .group-card, .settings-flow section) {
   --ink-soft: #d1d1d1;
   --ink-faint: #c2c2c2;
   --quiet-bg: var(--soft);
@@ -78,6 +78,16 @@
 
 :root[data-theme="dark"] .owner-main :is(.btn-accent, .choice-chip[aria-pressed="true"], .settings-chips *) {
   text-shadow: none;
+}
+
+/* A line of help straight on the sky: big and dark enough not to be missed. */
+.sky-note {
+  text-wrap: balance;
+  max-width: 68ch;
+  font-size: 14px;
+  font-weight: var(--w-medium);
+  line-height: 1.45;
+  color: var(--ink);
 }
 
 /* ── Side: sign, menu, account ─────────────────────────────────────────── */
@@ -431,7 +441,7 @@
 }
 
 .subnav-label {
-  padding: 8px 12px 3px;
+  padding: 6px 12px 2px;
   font-size: 12px;
   font-weight: var(--w-semibold);
   color: var(--ink-soft);
@@ -439,10 +449,10 @@
 
 .subnav-link {
   display: block;
-  padding: 5px 12px;
-  border-radius: 10px;
+  padding: 3px 12px;
+  border-radius: 8px;
   font-size: 13px;
-  line-height: 1.35;
+  line-height: 18px;
   color: var(--ink);
   transition: background-color 150ms;
 }
@@ -511,11 +521,44 @@
     gap: 2px;
     padding: 6px;
     /* Pages slide under this one, so its glass is thicker. */
-    background: linear-gradient(124deg, #fff3, transparent 42%, #ffffff08), rgba(240, 245, 242, 0.86);
+    background: linear-gradient(124deg, #fff3, transparent 42%, #ffffff08), rgba(240, 245, 242, 0.96);
   }
 
   :root[data-theme="dark"] .phone-bar {
     background: linear-gradient(124deg, #ffffff0f, transparent 42%, #ffffff04), rgba(28, 28, 28, 0.94);
+  }
+}
+
+/* The sky once more, in front of the page: what scrolls under the menu (and,
+   on Pengaturan, over the row of sections) melts into it instead of showing in
+   the gap. The same picture in the same place, so there is no seam. */
+.landscape-front {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .landscape-front {
+    display: block;
+    z-index: 25;
+    -webkit-mask-image: linear-gradient(to top, #000 40px, transparent 96px);
+    mask-image: linear-gradient(to top, #000 40px, transparent 96px);
+  }
+
+  .landscape-front[data-top="true"] {
+    -webkit-mask-image: linear-gradient(to top, #000 40px, transparent 96px),
+      linear-gradient(to bottom, #000 60px, transparent 84px);
+    mask-image: linear-gradient(to top, #000 40px, transparent 96px),
+      linear-gradient(to bottom, #000 60px, transparent 84px);
+  }
+
+  .phone-top,
+  .owner .settings-chips {
+    position: relative;
+    z-index: 26;
+  }
+
+  .owner .settings-chips {
+    position: sticky;
   }
 }
 
@@ -528,7 +571,7 @@
   gap: 3px;
   min-height: 52px;
   border-radius: 18px;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: var(--w-medium);
   color: var(--ink-soft);
   transition: scale 200ms var(--ease-out), color 160ms;
@@ -547,6 +590,11 @@
   border-radius: 18px;
   background: var(--select);
   box-shadow: inset 0 1px var(--shine), 0 4px 10px #2221;
+}
+
+/* The greeting has the day at its right, centred on both of its lines. */
+.page-head.ov-head {
+  align-items: center;
 }
 
 /* ── Overview ──────────────────────────────────────────────────────────── */
@@ -1262,6 +1310,20 @@
     padding: 11px;
   }
 
+  /* Two figures side by side stand on one line, whatever is under them. */
+  .ov-metric:not([data-wide="true"]) {
+    justify-content: flex-start;
+    gap: 5px;
+  }
+
+  .ov-metric:not([data-wide="true"]) > :last-child {
+    margin-top: auto;
+  }
+
+  .ov-metrics[aria-busy="true"] .ov-metric:not([data-wide="true"]) {
+    min-height: 122px;
+  }
+
   .ov-metric[data-spark="wide"] .ov-spark {
     display: none;
   }
@@ -1279,7 +1341,7 @@
 
   .ov-periods > button {
     flex: 1;
-    min-height: 40px;
+    min-height: 34px;
     padding-inline: 0;
     font-size: 12.5px;
   }
@@ -1295,9 +1357,9 @@
 
   .ov-alert {
     display: grid;
-    grid-template-columns: 28px minmax(0, 1fr);
+    grid-template-columns: 28px minmax(0, 1fr) auto;
     align-items: start;
-    gap: 7px 9px;
+    gap: 3px 9px;
     padding: 11px 0;
     font-size: 13px;
   }
@@ -1312,9 +1374,27 @@
     height: 16px;
   }
 
-  .ov-alert .badge {
+  /* The level shares the date's line. */
+  .ov-alert > span:not(.alert-mark, .badge) {
+    display: contents;
+  }
+
+  .ov-alert .alert-mark {
+    grid-row: 1 / span 2;
+  }
+
+  .ov-alert .text {
+    grid-column: 2 / -1;
+  }
+
+  .ov-alert small {
     grid-column: 2;
-    justify-self: start;
+    align-self: center;
+  }
+
+  .ov-alert .badge {
+    grid-column: 3;
+    grid-row: 2;
     margin: 0;
   }
 
@@ -1358,8 +1438,8 @@
 
 .tour-spot {
   position: fixed;
-  border: 6px solid #fffa;
-  border-radius: 23px;
+  border: 1.5px solid #ffffffd9;
+  border-radius: 21px;
   box-shadow: 0 0 0 500vmax #10101099;
   pointer-events: none;
   transition: all 320ms var(--ease-out);
@@ -1396,8 +1476,13 @@
   rotate: 45deg;
 }
 
-.tour-note[data-above="true"]::before {
+.tour-note[data-side="above"]::before {
   top: calc(100% - 6px);
+}
+
+.tour-note[data-side="right"]::before {
+  top: 38px;
+  left: -6px;
 }
 
 .tour-note p {
@@ -1464,6 +1549,12 @@
   color: var(--on-accent);
 }
 
+/* The button holds the focus from the start; one ring inside it is enough. */
+.tour-controls .go:focus-visible {
+  outline: 1.5px solid color-mix(in srgb, var(--on-accent) 62%, transparent);
+  outline-offset: -4px;
+}
+
 @media (max-width: 767px) {
   .tour-controls button {
     min-height: 44px;
@@ -1478,7 +1569,8 @@
   position: sticky;
   top: 8px;
   z-index: 20;
-  padding: 7px;
+  margin-bottom: var(--g);
+  padding: 2px 7px;
   border: 1px solid var(--rim);
   border-radius: 28px;
 }

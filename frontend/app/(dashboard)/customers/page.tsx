@@ -152,7 +152,7 @@ export default function CustomersPage() {
     : { earn: "dapat", redeem: "dipakai", adjust: "penyesuaian", reversal: "dibatalkan", expire: "kedaluwarsa" };
 
   return (
-    <div className="animate-fade-up space-y-6">
+    <div className="animate-fade-up space-y-[var(--g)]">
       <header className="page-head">
         <div>
           <div className="flex items-center gap-1.5">
@@ -211,16 +211,16 @@ export default function CustomersPage() {
             { value: "recent", label: t("Terakhir datang", "Most recent") },
           ]}
         />
-        <label className="ink-soft flex min-h-[44px] cursor-pointer items-center gap-2 text-sm xl:min-h-0">
+        <label className="flex min-h-[44px] cursor-pointer items-center gap-2 text-sm font-medium xl:min-h-0">
           <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
           {t("Tampilkan yang nonaktif", "Show inactive")}
         </label>
       </div>
 
       {customers.loading && !customers.data ? (
-        <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-3 min-[1640px]:grid-cols-4" aria-busy="true">
+        <ul className="grid gap-[var(--g)] md:grid-cols-2 xl:grid-cols-3 min-[1640px]:grid-cols-4" aria-busy="true">
           {[0, 1, 2, 3, 4, 5].map((i) => (
-            <li key={i} className="glass-card space-y-4 px-5 py-4">
+            <li key={i} className="glass-card space-y-4 px-4 py-4 md:px-5">
               <div className="flex items-center gap-3">
                 <Skeleton className="h-10 w-10 rounded-full" />
                 <div className="min-w-0 flex-1 space-y-2">
@@ -274,10 +274,10 @@ export default function CustomersPage() {
         </Glass>
       ) : (
         <>
-          <ul className="grid gap-3.5 md:grid-cols-2 xl:grid-cols-3 min-[1640px]:grid-cols-4">
+          <ul className="grid gap-[var(--g)] md:grid-cols-2 xl:grid-cols-3 min-[1640px]:grid-cols-4">
             {sortedRows.map((c) => (
-              <li key={c.id}>
-                <Glass className={`flex h-full flex-col px-5 py-3.5 ${c.is_active ? "" : "opacity-70"}`}>
+              <li key={c.id} className="min-w-0">
+                <Glass className={`flex h-full flex-col px-4 py-3.5 md:px-5 ${c.is_active ? "" : "opacity-70"}`}>
                   <div className="flex items-start gap-3">
                     <span
                       className="surface-inset ink-soft flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[13px] font-semibold"
@@ -302,7 +302,7 @@ export default function CustomersPage() {
                       <dd className="mt-0.5 text-sm font-semibold tabular-nums">
                         {formatRupiah(c.total_spent, lang)}
                         {c.visits > 0 && Number(c.total_spent) > 0 && (
-                          <span className="ink-faint ml-1 text-[11px] font-normal">
+                          <span className="ink-faint ml-1 text-[12px] font-normal">
                             · ~{formatCompactRupiah(Math.round(Number(c.total_spent) / c.visits), lang)}/{t("dtg", "visit")}
                           </span>
                         )}
@@ -366,6 +366,11 @@ export default function CustomersPage() {
         footer={
           editing ? (
             <div>
+              {error && (
+                <p className="notice notice-bad mb-3" role="alert">
+                  {error}
+                </p>
+              )}
               <div className="flex flex-col-reverse gap-2 sm:flex-row">
                 <button
                   onClick={save}
@@ -397,15 +402,15 @@ export default function CustomersPage() {
             {liveEditing && liveEditing !== "new" && (
               <dl className="surface-inset grid grid-cols-3 gap-2 rounded-2xl px-3.5 py-2.5 text-center">
                 <div>
-                  <dt className="ink-faint text-[11px] font-medium">{t("Belanja", "Spent")}</dt>
+                  <dt className="ink-faint text-[12px] font-medium">{t("Belanja", "Spent")}</dt>
                   <dd className="mt-0.5 text-sm font-semibold tabular-nums">{formatCompactRupiah(Number(liveEditing.total_spent), lang)}</dd>
                 </div>
                 <div className="border-x border-[color:var(--hairline)] px-1">
-                  <dt className="ink-faint text-[11px] font-medium">{t("Kunjungan", "Visits")}</dt>
+                  <dt className="ink-faint text-[12px] font-medium">{t("Kunjungan", "Visits")}</dt>
                   <dd className="mt-0.5 text-sm font-semibold tabular-nums">{formatQty(liveEditing.visits, lang)}×</dd>
                 </div>
                 <div>
-                  <dt className="ink-faint text-[11px] font-medium">{t("Poin", "Points")}</dt>
+                  <dt className="ink-faint text-[12px] font-medium">{t("Poin", "Points")}</dt>
                   <dd className="mt-0.5 text-sm font-semibold tabular-nums">{formatQty(liveEditing.points_balance, lang)}</dd>
                 </div>
               </dl>
@@ -505,7 +510,7 @@ export default function CustomersPage() {
                   missing={!Number(adjust.delta) ? t("Pilih cepat atau isi jumlah poin, mis. +10 atau -5", "Tap a preset or enter points, e.g. +10 or -5") : null}
                 />
                 {history.data && history.data.length > 0 && (
-                  <ul className="surface-inset mt-3 max-h-40 space-y-1 overflow-auto rounded-xl px-3 py-2 text-xs">
+                  <ul className="surface-inset mt-3 space-y-1.5 rounded-xl px-3 py-2.5 text-[13px]">
                     {history.data.map((m) => (
                       <li key={m.id} className="flex justify-between gap-2">
                         <span className="ink-soft truncate">
@@ -526,7 +531,6 @@ export default function CustomersPage() {
                 )}
               </div>
             )}
-            {error && <p className="notice notice-bad">{error}</p>}
           </div>
         )}
       </Sheet>

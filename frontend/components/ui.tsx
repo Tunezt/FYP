@@ -133,7 +133,18 @@ export function DayHeaderToggle({
   );
 }
 
-/** A day (or any group) as one card: its header row, then its rows. */
+/** The rows of a long history, inside one pane. The days are rows of that
+ * pane, never a stack of boxes. */
+export function DayList({ children, className = "" }: { children: React.ReactNode; className?: string }) {
+  return <div className={`day-list ${className}`}>{children}</div>;
+}
+
+/** A pane's own title line, with whatever belongs beside it. */
+export function PaneHead({ children, className = "" }: { children: React.ReactNode; className?: string }) {
+  return <div className={`pane-head ${className}`}>{children}</div>;
+}
+
+/** A day (or any group) inside a DayList: its header row, then its rows. */
 export function DayGroup({
   label,
   sub,
@@ -153,7 +164,7 @@ export function DayGroup({
 }) {
   const id = useId();
   return (
-    <div className="group-card">
+    <div className="day">
       <DayHeaderToggle
         label={label}
         sub={sub}
@@ -263,22 +274,25 @@ export function Skeleton({ className = "" }: { className?: string }) {
 export function ListSkeleton({
   rows = 5,
   withHeader = false,
+  bare = false,
   className = "",
 }: {
   rows?: number;
   withHeader?: boolean;
+  /** Already inside a pane: draw the rows only. */
+  bare?: boolean;
   className?: string;
 }) {
   const widths = ["w-36", "w-44", "w-32", "w-40", "w-28", "w-36"];
   return (
-    <div className={`group-card ${className}`} aria-busy="true">
+    <div className={`${bare ? "" : "group-card"} ${className}`} aria-busy="true">
       {withHeader && (
         <div className="day-header">
           <Skeleton className="h-4 w-28 rounded-lg" />
           <Skeleton className="ml-auto h-3.5 w-24 rounded-lg" />
         </div>
       )}
-      <ul className={withHeader ? "group-body" : ""}>
+      <ul className={withHeader || bare ? "group-body" : ""}>
         {Array.from({ length: rows }).map((_, i) => (
           <li key={i} className="list-row px-4 md:px-5">
             <Skeleton className="h-10 w-10 shrink-0 rounded-xl" />

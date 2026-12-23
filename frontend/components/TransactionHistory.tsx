@@ -7,7 +7,7 @@ import { daySubLabel, groupByDay, isRecentDayLabel, timeLabel } from "@/lib/date
 import { formatQty, formatRupiah } from "@/lib/format";
 import { useLang, type Lang } from "@/lib/i18n";
 import type { OrderRow, OrdersPage, Receipt } from "@/lib/types";
-import { DayGroup, EmptyState, ErrorState, Glass, ItemIcon, ListSkeleton, Skeleton } from "@/components/ui";
+import { DayGroup, DayList, EmptyState, ErrorState, ItemIcon, ListSkeleton, Skeleton } from "@/components/ui";
 import { IconChevronDown, IconReceipt } from "@/components/icons";
 
 function statusChip(order: OrderRow, lang: Lang) {
@@ -240,17 +240,12 @@ export function TransactionHistory({
   const toggle = (key: string, label: string) =>
     setOpenDays((o) => ({ ...o, [key]: !(o[key] ?? isRecentDayLabel(label)) }));
 
-  if (loading) return <ListSkeleton rows={5} withHeader className="mt-4" />;
+  if (loading) return <ListSkeleton rows={5} bare />;
   if (error && orders.length === 0) {
-    return (
-      <Glass className="mt-3">
-        <ErrorState onRetry={onRetry} />
-      </Glass>
-    );
+    return <ErrorState onRetry={onRetry} />;
   }
   if (orders.length === 0) {
     return (
-      <Glass className="mt-3">
         <EmptyState
           icon={<IconReceipt className="h-5 w-5" />}
           title={
@@ -277,12 +272,11 @@ export function TransactionHistory({
                 "Sales from the POS till will appear here as soon as staff ring up the first order."
               )}
         </EmptyState>
-      </Glass>
     );
   }
 
   return (
-    <div className="mt-4">
+    <DayList>
       {groups.map((group) => {
         const whole = days?.[group.key];
         const dayCount = whole?.count ?? group.rows.length;
@@ -314,6 +308,6 @@ export function TransactionHistory({
           </DayGroup>
         );
       })}
-    </div>
+    </DayList>
   );
 }

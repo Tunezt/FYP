@@ -39,6 +39,8 @@ export function useSectionSpy(entries: IndexEntry[]) {
         const el = document.getElementById(e.id);
         if (el && el.getBoundingClientRect().top <= line) next = e.id;
       }
+      // At the foot of the page the last sections cannot climb to the line.
+      if (y > 0 && y + window.innerHeight >= scroller.scrollHeight - 4) next = entries[entries.length - 1]?.id ?? next;
       setCurrent(next);
     };
     const schedule = (ev?: Event) => {

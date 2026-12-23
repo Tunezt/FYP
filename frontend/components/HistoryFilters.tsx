@@ -38,7 +38,7 @@ export function HistoryFilters({
     >
       {hasOption && options && onValue && (
         <label className="flex min-w-0 flex-col gap-1.5">
-          <span className="ink-faint text-xs font-semibold">{optionLabel}</span>
+          <span className="text-[13px] font-medium">{optionLabel}</span>
           <Select
             options={options}
             value={value ?? ""}
@@ -51,7 +51,7 @@ export function HistoryFilters({
       )}
 
       <label className={`flex min-w-0 flex-col gap-1.5 ${hasOption ? "" : "w-full sm:w-auto"}`}>
-        <span className="ink-faint text-xs font-semibold">{t("Tanggal", "Date")}</span>
+        <span className="text-[13px] font-medium">{t("Tanggal", "Date")}</span>
         <DateRangePicker
           since={since}
           until={until}
