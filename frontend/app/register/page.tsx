@@ -7,8 +7,8 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api, ApiError, OWNER_TOKEN_KEY } from "@/lib/api";
-import { BrandMark, CopyField } from "@/components/ui";
-import { GlassLight, MoonSpinner } from "@/components/motion";
+import { BrandMark, CopyField, Landscape } from "@/components/ui";
+import { MoonSpinner } from "@/components/motion";
 import {
   IconAlert,
   IconCamera,
@@ -94,7 +94,7 @@ export default function RegisterPage() {
   if (regToken === "missing" && step === 1) {
     return (
       <main className="flex min-h-screen items-center justify-center px-4 py-10">
-        <GlassLight />
+        <Landscape />
         <div className="w-full max-w-md animate-fade-up">
           <div className="glass-card px-6 py-7 sm:px-8 sm:py-9">
             <div className="flex items-center justify-between gap-3">
@@ -119,7 +119,7 @@ export default function RegisterPage() {
               </div>
             </div>
 
-            <h1 className="page-title mt-6 !text-[1.625rem]">
+            <h1 className="page-title after:hidden mt-6 !text-[1.625rem]">
               {t("Daftar ke Poernama", "Register your business")}
             </h1>
             {/* Sign-up by WhatsApp code waits on Meta's business verification;
@@ -252,7 +252,7 @@ export default function RegisterPage() {
 
   return (
     <main className="mx-auto flex min-h-screen max-w-xl flex-col justify-center px-4 py-8 sm:py-10">
-      <GlassLight />
+      <Landscape />
       <div className="mb-5 flex justify-center">
         <BrandMark size="sm" showWordmark={!isEn} name={isEn ? "Cafe Hub" : "Poernama"} className={isEn ? "" : "!w-[144px]"} />
       </div>
@@ -301,7 +301,7 @@ export default function RegisterPage() {
       {step === 1 && (
         <div className="glass-card animate-fade-up px-6 py-7 sm:px-8">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h1 className="page-title !text-[1.5rem]">{t("Cerita dikit soal usahamu", "Tell us about your business")}</h1>
+            <h1 className="page-title after:hidden !text-[1.5rem]">{t("Cerita dikit soal usahamu", "Tell us about your business")}</h1>
             <span
               className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold"
               style={{ background: "var(--good-bg)", color: "var(--good)" }}
@@ -434,7 +434,7 @@ export default function RegisterPage() {
 
       {step === 2 && (
         <div className="glass-card animate-fade-up px-6 py-7 sm:px-8">
-          <h1 className="page-title !text-[1.5rem]">{t("Siapa yang jaga kasir?", "Who runs the counter?")}</h1>
+          <h1 className="page-title after:hidden !text-[1.5rem]">{t("Siapa yang jaga kasir?", "Who runs the counter?")}</h1>
           <p className="ink-soft mt-1.5 text-sm leading-relaxed">
             {t(
               "Staf masuk ke layar kasir pakai nama + PIN — tanpa akun, tanpa email.",
@@ -566,7 +566,7 @@ export default function RegisterPage() {
           <span className="mx-auto mt-5 flex h-14 w-14 items-center justify-center rounded-2xl text-[color:var(--accent)]" style={{ background: "var(--accent-soft)" }}>
             <IconChat className="h-7 w-7" />
           </span>
-          <h1 className="page-title mt-4 !text-[1.5rem]">
+          <h1 className="page-title after:hidden mx-auto mt-4 !text-[1.5rem]">
             {t("Terakhir: isi stok lewat WhatsApp", "Last step: add stock via WhatsApp")}
           </h1>
           <p className="ink-soft mx-auto mt-2 max-w-sm text-sm leading-relaxed">

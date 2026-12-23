@@ -2,219 +2,389 @@
 @tailwind components;
 @tailwind utilities;
 
-/* ── Poernama design system — A1 "Porcelain & ink" ─────────────────────────────
-   The approved palette, unchanged: ink on porcelain, an ink shell, status
-   colours kept apart from the brand. Everything visual in the app reads from
-   the tokens in this block; components never hard-code a colour.
+/* ── Poernama design system ───────────────────────────────────────────────────
+   Black, white and one deep teal (#1f5753 and its family #060a0b, #194240,
+   #3b6d66, #5f8787). Everything visual reads from the tokens in this block;
+   components never hard-code a colour.
 
-   Materials, in order of height:
-     canvas   porcelain ground with one warm source: a soft wash near the top of
-              the sidebar, as if the lit sign were hanging there.
-     card     porcelain surface with a hairline border and the faintest lift.
-     inset    a neutral fill inside a card (receipt lines, segmented track).
-     shell    the sidebar and phone tab bar, and the one ink card a page may
-              have: solid ink, floating and rounded.
-     float    popovers and sheets: opaque, above everything.
+   Two rooms share these component classes:
+     the owner's side   panes of glass over a sky (dawn by day, stars by night),
+                        set in Urbanist. This block and the dark block below.
+     the counter        till, kitchen, guest menu, receipt: flat, opaque and
+                        set in Figtree. Their colours live in the "pos-light"
+                        block and the till's own dark block; their shapes in
+                        "counter geometry".
 
-   Colour carries meaning, not mood. Brand is ink on porcelain; green, amber
-   and red appear only as status. There is no accent hue: what marks "now" in
-   data (today's bar, the live point) is the strongest tone of its surface.
-
-   What the 2026-10 pass changed is shape and type, not colour: full-width
-   responsive layouts, pill controls, larger radii, Outfit as the typeface.
-
-   The POS, kitchen and menu routes force light via data-theme="pos-light"
-   on <html>: a counter in daylight. */
+   Status means the same on every screen: red = important, out, failed;
+   amber = medium, running low, waiting; grey = information; teal = safe,
+   done, paid. */
 
 :root {
-  /* Brand — light */
-  --canvas: #f0f0ed; /* page background */
-  --surface: #fcfcfa; /* cards and content */
-  --surface-float: rgba(252, 252, 250, 0.84);
-  --fill: #e3e3df; /* subtle neutral fill */
-  --surface-inset: #f3f3f0; /* recessed area inside a card (fill → surface) */
-  --border: #d9dad5; /* card edges, fields, dividers */
-  --hairline: #e6e6e2; /* row separators inside a card (quieter than --border) */
-  --hairline-strong: #c9cac4; /* field borders on hover */
+  --font-display: var(--font-urbanist);
+  --font-inter: var(--font-urbanist);
 
-  --ink: #242426; /* main text */
-  --ink-soft: #636462; /* secondary text — 5.2:1 on canvas */
-  --ink-faint: #696a67; /* tertiary/meta — 4.8:1 on canvas, 5.3:1 on surface */
-  --disabled-ink: #4a4b48; /* 6.8:1 on --fill — AA+ disabled label */
+  /* Rhythm */
+  --g: clamp(12px, 1.06vw, 18px);
+  --pad: clamp(15px, 1.25vw, 23px);
+  --edge: clamp(14px, 1.25vw, 24px);
 
-  --accent: #242426; /* links, selection marks, focus ring */
-  --accent-fill: #29292b; /* primary action */
-  --accent-fill-hover: #3b3b3e;
-  --on-accent: #fcfcfa; /* 14:1 on the primary action */
-  --accent-soft: rgba(36, 36, 38, 0.06); /* selected-state wash */
-  --accent-ring: rgba(36, 36, 38, 0.16);
+  /* Glass */
+  --pane: rgba(252, 253, 251, 0.79);
+  --glass2: #ffffff16;
+  --rim: #ffffff6e;
+  --shine: #ffffffad;
+  --line: #1942401c;
+  --soft: #193f3d0e;
+  --chip: #ffffffcf;
+  --select: #ffffff91;
+  --hover: #ffffff54;
+  --glass: linear-gradient(130deg, var(--glass2), transparent 76%), var(--pane);
+  --glass-flat: linear-gradient(130deg, var(--glass2), transparent 76%), rgba(252, 253, 251, 0.62);
+  --glass-blur: blur(24px) saturate(132%);
+  --float-blur: blur(24px) saturate(132%);
+  --pane-border: 1px solid var(--rim);
+  --pane-radius: 15px;
+  --sheet-radius: 21px;
+  --shadow-card: inset 0 1px 0 var(--shine), 0 7px 22px #192b2612, 0 2px 4px #22170505;
+  --shadow-plate: inset 0 1px 0 var(--shine);
+  --shadow-raised: inset 0 0 0 1px var(--line);
+  --shadow-float: 0 0 0 1px var(--line), 0 13px 42px #0002;
 
-  --row-hover: rgba(36, 36, 38, 0.035);
-  --row-press: rgba(36, 36, 38, 0.07);
+  --canvas: #cbd9db; /* what shows before the sky has loaded */
+  --surface: #f8fbf7; /* opaque layers: popovers, a chart point's ring */
+  --surface-float: rgba(248, 251, 247, 0.93);
+  --fill: #193f3d14; /* neutral fill */
+  --surface-inset: var(--soft);
+  --border: #1942402e;
+  --hairline: var(--line);
+  --hairline-strong: #19424052;
+  --field-bg: var(--chip);
 
-  /* Shell (sidebar, tab bar) */
-  --shell-bg: #242426;
-  --shell-ink: #f5f5ef;
-  --shell-ink-soft: #babbb5; /* 8.0:1 on the shell, 6.0:1 on the active fill */
-  --shell-active: #39393b;
-  --shell-active-ink: #f4f4ed;
-  --shell-hover: rgba(245, 245, 239, 0.06);
-  --shell-divider: rgba(245, 245, 239, 0.1);
-  --shell-shadow: 0 1px 2px rgba(20, 20, 22, 0.12), 0 18px 40px -20px rgba(20, 20, 22, 0.45);
+  --ink: #122423;
+  --ink-soft: #3d514f; /* 6.6:1 on the glass at its darkest */
+  --ink-faint: #435755;
+  --disabled-ink: #3d514f;
+
+  --accent: #194240; /* links, selection marks */
+  --accent-fill: #194240; /* primary action */
+  --accent-fill-hover: #1f5753;
+  --on-accent: #ffffff;
+  --accent-soft: #19424017;
+  --accent-ring: rgba(53, 105, 97, 0.26);
+  --focus-ring: #356961;
+
+  --row-hover: #ffffff54;
+  --row-press: #19424012;
 
   /* Data */
-  --chart-1: #29292b; /* money in */
-  --chart-2: #8c8d87; /* money out — 3.3:1 on surface */
-  --chart-grid: #e6e6e2;
+  --chart-1: #356961; /* money in, the line */
+  --chart-2: #8fa39f; /* money out */
+  --chart-grid: var(--line);
+  --chart-dot: #f5ffff;
 
-  /* Status — separate from the brand */
-  --good: #266b45;
-  --good-bg: rgba(44, 122, 79, 0.1);
-  --warn: #8a560b;
-  --warn-bg: rgba(186, 120, 24, 0.13);
-  --bad: #b0382f;
-  --bad-bg: rgba(176, 56, 47, 0.09);
+  /* Status */
+  --good: #23544f;
+  --good-bg: #1942401a;
+  --warn: #855018;
+  --warn-bg: #b776211c;
+  --bad: #b1382d;
+  --bad-bg: #b1382d1c;
+  --up: #23544f; /* a figure that rose */
+  --down: #b1382d;
 
-  --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 0 0 1px rgba(255, 255, 255, 0.55),
-    0 0 0 1px rgba(36, 36, 38, 0.05), 0 1px 2px rgba(36, 36, 38, 0.04), 0 18px 36px -24px rgba(36, 36, 38, 0.26);
-  --shadow-raised: 0 0 0 1px var(--border), 0 1px 2px rgba(36, 36, 38, 0.05);
+  /* The dark note: tooltips, a chart's reading */
+  --note: #112423f2;
 
-  /* Atmosphere: one warm source near the upper sidebar, a faint cool floor. */
-  --ambient-warm: rgba(232, 188, 128, 0.16);
-  --ambient-warm-far: rgba(240, 214, 176, 0.09);
-  --ambient-top: #f3f2ee;
-  --ambient-bottom: #ecece9;
+  --glow: var(--accent);
+  --glow-deep: var(--accent);
+  --glow-soft: rgba(53, 105, 97, 0.22);
+  --on-glow: #ffffff;
+  --ambient-top: var(--canvas);
+  --ambient-bottom: var(--canvas);
+  --ambient-warm: transparent;
+  --ambient-warm-far: transparent;
 
-  /* The illuminated wordmark: warm ivory letters, a tight amber halo and a
-     wider, fainter spill onto the charcoal shell. */
-  --lit-ink: #fff4de;
-  --lit-core: rgba(255, 226, 170, 0.75);
-  --lit-halo: rgba(255, 170, 72, 0.5);
-  --lit-halo-far: rgba(255, 150, 52, 0.26);
-  --shell-spill: rgba(255, 170, 80, 0.085);
-  --shell-edge: rgba(255, 222, 176, 0.07);
-  --ink-light: rgba(255, 196, 128, 0.1); /* pointer light on an ink pane */
-  --shadow-float: 0 0 0 1px var(--border), 0 4px 12px rgba(36, 36, 38, 0.06),
-    0 24px 48px -16px rgba(36, 36, 38, 0.2);
-  --scrim: rgba(25, 25, 27, 0.32);
+  --scrim: #10202140;
+  --scrim-blur: blur(8px);
 
-  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  /* Controls */
+  --quiet-bg: var(--soft);
+  --quiet-hover: var(--chip);
+  --quiet-shadow: inset 0 0 0 1px var(--line);
+  --primary-shadow: none;
+  --press: 0.965;
+  --track: var(--soft);
+  --track-shadow: inset 0 0 0 1px var(--line);
+  --thumb: var(--chip);
+  --thumb-shadow: 0 2px 5px #0001, inset 0 1px var(--shine);
+  --field-radius: 14px;
+
+  /* Type */
+  --w-normal: 510;
+  --w-medium: 565;
+  --w-semibold: 635;
+  --w-bold: 685;
+  --w-title: 600;
+  --w-figure: 595;
+  --w-section: 635;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.18, 0.88, 0.21, 1);
+  --arrive: 310ms;
+  --arrive-rise: 16px;
+  --slide: 320ms;
   color-scheme: light;
 
-  /* Added with the 2026-10 layout pass (same palette, new components) */
-  --field-bg: rgba(255, 255, 255, 0.7);
-  --glass: linear-gradient(180deg, rgba(253, 253, 251, 0.74) 0%, rgba(253, 253, 251, 0.5) 100%);
-  --glass-flat: rgba(253, 253, 251, 0.42);
-  --glass-blur: blur(26px) saturate(1.5);
-  --float-blur: blur(28px) saturate(1.7);
-  --shadow-plate: inset 0 0 0 1px rgba(255, 255, 255, 0.6), 0 0 0 1px rgba(36, 36, 38, 0.06);
-  --shell-glass: #242426;
-  --glow: var(--ink); /* the "now" mark: today's bar, the live point, a count */
-  --glow-deep: var(--ink);
-  --glow-soft: rgba(36, 36, 38, 0.12);
-  --on-glow: var(--on-accent);
-  --chart-hi: var(--chart-1);
-  --light-fill: rgba(255, 255, 255, 0.95); /* pointer light on glass */
-  --scrim-blur: blur(8px) saturate(1.2); /* the page steps back behind a sheet */
-  --light-rim: rgba(36, 36, 38, 0.34);
+  /* The ink shell: only the counter still draws it. */
+  --shell-bg: #0c1011;
+  --shell-ink: #ffffff;
+  --shell-ink-soft: #b9bdbf;
+  --shell-active: #26292b;
+  --shell-active-ink: #ffffff;
+  --shell-hover: rgba(255, 255, 255, 0.07);
+  --shell-divider: rgba(255, 255, 255, 0.16);
+  --shell-shadow: none;
+  --shell-spill: transparent;
+  --shell-edge: transparent;
+  --ink-light: transparent;
 }
 
-/* Dark is opt-in (the theme toggle writes data-theme="dark"). */
+/* Dark is opt-in (the theme toggle writes data-theme="dark"). Neutral black
+   glass over the stars: teal is kept for links, the primary action and data. */
 :root[data-theme="dark"] {
-  --canvas: #19191b;
-  --surface: #242426;
-  --surface-float: rgba(43, 43, 45, 0.86);
-  --fill: #363638;
-  --surface-inset: #2c2c2e;
-  --border: #414145;
-  --hairline: #333336;
-  --hairline-strong: #55555a;
+  --pane: rgba(9, 9, 9, 0.72);
+  --glass2: #ffffff07;
+  --rim: #ffffff20;
+  --shine: #ffffff15;
+  --line: #ffffff20;
+  --soft: #ffffff10;
+  --chip: #ffffff22;
+  --select: #ffffff27;
+  --hover: #ffffff14;
+  --glass-flat: linear-gradient(130deg, var(--glass2), transparent 76%), rgba(9, 9, 9, 0.56);
+  --pane-radius: 19px;
+  --shadow-card: inset 0 1px var(--shine), 0 9px 27px #0002;
+  --shadow-float: 0 0 0 1px #ffffff20, 0 13px 42px #0008;
 
-  --ink: #f1f1ee;
-  --ink-soft: #b3b4ae; /* 7.4:1 on surface */
-  --ink-faint: #9d9e98; /* 5.7:1 on surface */
-  --disabled-ink: #c2c3bd; /* 7.1:1 on --fill — AA+ disabled label */
+  --canvas: #060a0b;
+  --surface: #181818;
+  --surface-float: #101010ed;
+  --fill: #ffffff1a;
+  --border: #ffffff2b;
+  --hairline-strong: #ffffff52;
+  --field-bg: #ffffff12;
 
-  --accent: #f1f1ee;
-  --accent-fill: #e3e4dc;
-  --accent-fill-hover: #f0f1ea;
-  --on-accent: #202022; /* 12.7:1 on the primary action */
-  --accent-soft: rgba(241, 241, 238, 0.08);
-  --accent-ring: rgba(241, 241, 238, 0.24);
+  --ink: #f6f6f6;
+  --ink-soft: #d1d1d1;
+  --ink-faint: #c2c2c2;
+  --disabled-ink: #d1d1d1;
 
-  --row-hover: rgba(241, 241, 238, 0.04);
-  --row-press: rgba(241, 241, 238, 0.08);
+  --accent: #a0c9c5;
+  --accent-fill: #a0c9c5;
+  --accent-fill-hover: #b9d9d6;
+  --on-accent: #060a0b;
+  --accent-soft: #ffffff17;
+  --accent-ring: rgba(118, 165, 162, 0.36);
+  --focus-ring: #76a5a2;
 
-  --shell-bg: #101012;
-  --shell-ink: #f1f1ee;
-  --shell-ink-soft: #b3b4ae;
-  --shell-active: #262628;
-  --shell-active-ink: #f4f4ed;
-  --shell-hover: rgba(241, 241, 238, 0.05);
-  --shell-divider: rgba(241, 241, 238, 0.08);
-  --shell-shadow: 0 0 0 1px rgba(241, 241, 238, 0.06), 0 20px 44px -16px rgba(0, 0, 0, 0.7);
+  --row-hover: #ffffff0d;
+  --row-press: #ffffff1a;
 
-  --chart-1: #e3e4dc;
-  --chart-2: #85867f; /* 4.2:1 on surface */
-  --chart-grid: #333336;
+  --chart-1: #76a5a2;
+  --chart-2: #7d7d7d;
+  --chart-dot: #111111;
 
-  --good: #72c393;
-  --good-bg: rgba(114, 195, 147, 0.13);
-  --warn: #e3ac62;
-  --warn-bg: rgba(227, 172, 98, 0.14);
-  --bad: #f08c7e;
-  --bad-bg: rgba(240, 140, 126, 0.13);
+  --good: #a0c9c5;
+  --good-bg: #3b6d6640;
+  --warn: #e6b566;
+  --warn-bg: #e6b5661f;
+  --bad: #f0918c;
+  --bad-bg: #e0605c26;
+  --up: #e4e4e4;
+  --down: #eba5a5;
 
-  --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.1), inset 0 0 0 1px rgba(255, 255, 255, 0.06),
-    0 26px 50px -30px rgba(0, 0, 0, 0.9);
-  --shadow-raised: 0 0 0 1px var(--border), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --note: #101010f7;
 
-  --ambient-warm: rgba(255, 164, 72, 0.075);
-  --ambient-warm-far: rgba(255, 190, 120, 0.035);
-  --ambient-top: #1c1c1e;
-  --ambient-bottom: #161618;
+  --glow: #f6f6f6;
+  --glow-deep: #f6f6f6;
+  --glow-soft: rgba(118, 165, 162, 0.3);
+  --on-glow: #060a0b;
 
-  /* Darker room, so the same sign needs less halo to read as lit. */
-  --lit-ink: #fff1d8;
-  --lit-core: rgba(255, 222, 160, 0.62);
-  --lit-halo: rgba(255, 164, 66, 0.4);
-  --lit-halo-far: rgba(255, 146, 48, 0.2);
-  --shell-spill: rgba(255, 160, 70, 0.09);
-  --shell-edge: rgba(255, 222, 176, 0.05);
-  --shadow-float: 0 0 0 1px var(--border), 0 24px 48px -12px rgba(0, 0, 0, 0.65);
-  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim: #0006;
+
+  --w-normal: 470;
+  --w-medium: 525;
+  --w-semibold: 555;
+  --w-bold: 600;
+  --w-title: 550;
+  --w-figure: 550;
+  --w-section: 550;
+
+  --ease-out: cubic-bezier(0.19, 1, 0.22, 1);
+  --arrive: 420ms;
   color-scheme: dark;
-
-  --field-bg: rgba(255, 255, 255, 0.055);
-  --glass: linear-gradient(180deg, rgba(255, 255, 255, 0.085) 0%, rgba(255, 255, 255, 0.045) 100%);
-  --glass-flat: rgba(255, 255, 255, 0.04);
-  --shadow-plate: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
-  --shell-glass: #101012;
-  --glow-soft: rgba(241, 241, 238, 0.14);
-  --light-fill: rgba(255, 255, 255, 0.1);
-  --light-rim: rgba(255, 255, 255, 0.62);
 }
 
 :root[data-theme="pos-light"] {
+  /* The counter: till, kitchen, guest menu, receipt. Black, white and one
+     deep teal; the photos bring the rest of the colour. Flat and opaque, so
+     nothing here blurs or glows on a tablet in daylight. */
+  --canvas: #f5f6f8;
+  --surface: #ffffff;
+  --surface-float: #ffffff;
+  --surface-inset: #f5f6f8;
+  --fill: #edeef2; /* resting button, quiet pill */
+  --border: #dddee3;
+  --hairline: #e3e5e9;
+  --hairline-strong: #96989e; /* field edge: 2.9:1 on white */
+  --field-bg: #ffffff;
+
+  --ink: #18191d;
+  --ink-soft: #53565d; /* 7.3:1 on white, 6.7:1 on canvas */
+  --ink-faint: #64676e; /* 5.6:1 on white, 5.2:1 on canvas */
+  --disabled-ink: #64676e;
+
+  --accent: #1f5753;
+  --accent-fill: #1f5753;
+  --accent-fill-hover: #194240;
+  --on-accent: #ffffff; /* 8.3:1 */
+  --accent-soft: #eaf2f1;
+  --accent-ring: rgba(31, 87, 83, 0.18);
+  --row-hover: rgba(24, 25, 29, 0.035);
+  --row-press: rgba(24, 25, 29, 0.08);
+
+  --shell-bg: #0c1011;
+  --shell-ink: #ffffff;
+  --shell-ink-soft: #b9bdbf;
+  --shell-active: #26292b;
+  --shell-active-ink: #ffffff;
+  --shell-hover: rgba(255, 255, 255, 0.07);
+  --shell-divider: rgba(255, 255, 255, 0.16);
+  --shell-shadow: none;
+
+  /* One status language on every screen: red = important, amber = waiting or
+     running low, grey = information, teal = safe, done, paid. */
+  --good: #1f5753;
+  --good-bg: #d9e9e6;
+  --warn: #8a4700;
+  --warn-bg: #ffefd2;
+  --bad: #b3261e;
+  --bad-bg: #fde6e3;
+
+  --glow: var(--ink);
+  --glow-deep: var(--ink);
+  --glow-soft: rgba(31, 87, 83, 0.18);
+  --on-glow: #ffffff;
+  --ambient-top: #f5f6f8;
+  --ambient-bottom: #f5f6f8;
+  --ambient-warm: transparent;
+  --ambient-warm-far: transparent;
+  --shell-spill: transparent;
+  --shell-edge: transparent;
+
+  --scrim: rgba(12, 14, 17, 0.5);
   --scrim-blur: none;
-  --glass: #fcfcfa;
-  --glass-flat: #fcfcfa;
+  --glass: #ffffff;
+  --glass-flat: #ffffff;
   --glass-blur: none;
   --float-blur: none;
-  --field-bg: #fcfcfa;
-  --surface-float: #fcfcfa;
-  --shadow-card: 0 0 0 1px var(--border), 0 1px 2px rgba(36, 36, 38, 0.04), 0 12px 28px -18px rgba(36, 36, 38, 0.2);
+  --shadow-card: 0 0 0 1px var(--border);
   --shadow-plate: 0 0 0 1px var(--border);
+  --shadow-raised: 0 0 0 1px var(--border);
+  --shadow-float: 0 0 0 1px var(--border), 0 18px 40px -16px rgba(12, 14, 17, 0.28);
+  color-scheme: light;
+}
+
+/* The till after dark: neutral black, never blue. */
+:root[data-surface="pos"][data-theme="dark"] {
+  --canvas: #0c0c0d;
+  --surface: #161617;
+  --surface-float: #161617;
+  --surface-inset: #1f1f21;
+  --fill: #2a2a2c;
+  --border: #303033;
+  --hairline: #29292b;
+  --hairline-strong: #717175;
+  --field-bg: #161617;
+
+  --ink: #f5f5f6;
+  --ink-soft: #b8b8bc; /* 9:1 on surface */
+  --ink-faint: #9c9ca1; /* 6.6:1 on surface */
+  --disabled-ink: #9c9ca1;
+
+  --accent: #8fc0b8;
+  --accent-fill: #2b6e68;
+  --accent-fill-hover: #337d76;
+  --on-accent: #ffffff; /* 5.9:1 */
+  --accent-soft: #182624;
+  --accent-ring: rgba(143, 192, 184, 0.26);
+  --row-hover: rgba(255, 255, 255, 0.045);
+  --row-press: rgba(255, 255, 255, 0.1);
+
+  --good: #92c5bc;
+  --good-bg: #1a2f2c;
+  --warn: #f0b968;
+  --warn-bg: #33270f;
+  --bad: #f7998d;
+  --bad-bg: #3a1c19;
+
+  --glow: var(--ink);
+  --glow-deep: var(--ink);
+  --glow-soft: rgba(143, 192, 184, 0.26);
+  --ambient-top: #0c0c0d;
+  --ambient-bottom: #0c0c0d;
+  --ambient-warm: transparent;
+  --ambient-warm-far: transparent;
+
+  --scrim: rgba(0, 0, 0, 0.66);
+  --scrim-blur: none;
+  --glass: #161617;
+  --glass-flat: #161617;
+  --glass-blur: none;
+  --float-blur: none;
+  --shadow-card: 0 0 0 1px var(--border);
+  --shadow-plate: 0 0 0 1px var(--border);
+  --shadow-raised: 0 0 0 1px var(--border);
+  --shadow-float: 0 0 0 1px var(--border), 0 18px 40px -16px rgba(0, 0, 0, 0.8);
+  color-scheme: dark;
+}
+
+/* Counter geometry: the shapes, weights and type the till, kitchen, guest
+   menu and receipt keep while the owner's side turns to glass. */
+:root[data-theme="pos-light"],
+:root[data-surface="pos"] {
+  --font-display: var(--font-figtree);
+  --font-inter: var(--font-figtree);
+  --pane-border: 0 solid transparent;
+  --pane-radius: 1.5rem;
+  --sheet-radius: 1.75rem;
+  --field-radius: 1rem;
+  --focus-ring: var(--accent);
+
+  --quiet-bg: var(--surface);
+  --quiet-hover: var(--surface);
+  --quiet-shadow: var(--shadow-raised);
+  --primary-shadow: 0 1px 2px rgba(20, 20, 22, 0.16);
+  --press: 0.98;
+  --track: var(--fill);
+  --track-shadow: none;
+  --thumb: var(--surface);
+  --thumb-shadow: 0 0 0 0.5px rgba(36, 36, 38, 0.08), 0 1px 3px rgba(36, 36, 38, 0.14);
+
+  --w-normal: 400;
+  --w-medium: 500;
+  --w-semibold: 600;
+  --w-bold: 660;
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --arrive: 420ms;
+  --arrive-rise: 10px;
+  --slide: 420ms;
 }
 
 :root[data-surface="pos"][data-theme="dark"] {
-  --scrim-blur: none;
-  --glass: #242426;
-  --glass-flat: #242426;
-  --glass-blur: none;
-  --float-blur: none;
-  --field-bg: #242426;
-  --surface-float: #2b2b2d;
+  --thumb: rgba(255, 255, 255, 0.17);
+  --thumb-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
 html,
@@ -230,35 +400,65 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
-  font-optical-sizing: auto;
-  font-feature-settings: "cv11", "ss03";
+  font-weight: var(--w-normal);
 }
 
-/* The warm source is the lit sign, so the wash on the page is attached to
-   the thing that carries the sign, never to a corner of the screen: the
-   sidebar casts it from behind its own wordmark (.shell-aside), and the
-   login's sign lights its own card (.ink-card-lit). Wherever the sidebar
-   sits, at any window width, the light sits with it. */
-.shell-aside::before {
+/* The sky behind the owner's side (<Landscape />). Dawn by day, brighter
+   towards the foot of the screen so the lower panes stay clear; stars by
+   night. Fixed, and one step behind everything. */
+.landscape {
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  background:
+    linear-gradient(
+      176deg,
+      #86b8e885 0%,
+      #f6eee344 16%,
+      #ffc79399 29%,
+      #d3dfc794 45%,
+      #dfe8e2bd 60%,
+      #e6eeead6 76%,
+      #ecf2eee3 100%
+    ),
+    url(/bg/dawn.webp) center 40% / cover;
+}
+
+.landscape::after {
   content: "";
   position: absolute;
-  z-index: -1;
-  pointer-events: none;
-  /* centred on the panel (the aside's left padding shifts it), at the
-     wordmark's height */
-  left: calc(50% + 0.5rem - 8rem);
-  top: -4rem;
-  width: 16rem;
-  height: 14rem;
-  background: radial-gradient(closest-side, var(--ambient-warm), transparent);
+  inset: 0;
+  background: radial-gradient(ellipse 44% 30% at 88% 26%, #fff4bfb8, transparent),
+    linear-gradient(108deg, #31566538, transparent 40%, #fff4dd12);
 }
 
-@media (min-width: 1280px) {
-  .shell-aside::before {
-    left: calc(50% + 0.625rem - 15rem);
-    top: -6rem;
-    width: 30rem;
-    height: 22rem;
+:root[data-theme="dark"] .landscape {
+  background: linear-gradient(160deg, #0000008c, #00000070 47%, #00000080), url(/bg/night.webp) center / cover;
+}
+
+:root[data-theme="dark"] .landscape::after {
+  background: linear-gradient(180deg, #00000026, transparent 42%, #00000040);
+}
+
+@media (max-width: 767px) {
+  .landscape {
+    background-image:
+      linear-gradient(
+        176deg,
+        #86b8e885 0%,
+        #f6eee344 16%,
+        #ffc79399 29%,
+        #d3dfc794 45%,
+        #dfe8e2bd 60%,
+        #e6eeead6 76%,
+        #ecf2eee3 100%
+      ),
+      url(/bg/dawn-sm.webp);
+  }
+
+  :root[data-theme="dark"] .landscape {
+    background-image: linear-gradient(160deg, #0000008c, #00000070 47%, #00000080), url(/bg/night-sm.webp);
   }
 }
 
@@ -269,9 +469,8 @@ body {
 
 /* Keyboard focus: one ring everywhere, only for keyboard (:focus-visible). */
 :focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-  border-radius: 6px;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
 }
 
 input,
@@ -357,22 +556,96 @@ table {
 
 @layer components {
   /* ── Type roles ──────────────────────────────────────────────────────── */
-  /* One voice, Outfit (--font-display): geometric and light, and lighter
-     still as it gets bigger. Inter is kept only for numbers that have to line
-     up in a column (see .tabular-nums above). */
+  /* One voice per side of the counter (--font-display). */
   .page-title {
-    font-family: var(--font-display), var(--font-inter), sans-serif;
-    font-size: clamp(1.75rem, 1.35rem + 1.5vw, 2.625rem);
-    font-weight: 400;
-    line-height: 1.08;
-    letter-spacing: -0.018em;
+    font-family: var(--font-display), sans-serif;
+    position: relative;
+    width: max-content;
+    max-width: 100%;
+    overflow: hidden;
+    padding-bottom: 4px;
+    font-size: clamp(30px, 2.6vw, 42px);
+    font-weight: var(--w-title);
+    line-height: 1.21;
+    letter-spacing: -0.025em;
     text-wrap: balance;
   }
 
+  /* The letters come up one after another; at night a line is drawn under
+     them. Words stay whole, so a long greeting still wraps between words. */
+  .page-title .word {
+    display: inline-block;
+    white-space: nowrap;
+  }
+
+  .page-title .letter {
+    display: inline-block;
+    white-space: pre;
+    animation: letter 360ms var(--ease-out) calc(var(--n) * 26ms) backwards;
+  }
+
+  :root[data-theme="dark"] .page-title .letter {
+    animation-duration: 350ms;
+    animation-delay: calc(var(--n) * 18ms);
+  }
+
+  :root[data-theme="dark"] .page-title::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 5px;
+    border-radius: 0 9px 9px 0;
+    background: #ffffff66;
+    transform-origin: left;
+    animation: draw 450ms cubic-bezier(0.6, 0, 0.21, 1) 310ms backwards;
+  }
+
+  @keyframes letter {
+    from {
+      opacity: 0;
+      transform: translateY(108%);
+    }
+  }
+
+  @keyframes draw {
+    from {
+      transform: scaleX(0);
+    }
+  }
+
+  @media (max-width: 767px) {
+    .page-title {
+      font-size: clamp(21px, 6.5vw, 30px);
+    }
+  }
+
+  /* The line a page opens with: its title, then what can be done here. */
+  .page-head {
+    @apply flex flex-wrap items-center justify-between gap-x-4 gap-y-3;
+    padding: 4px 5px 2px;
+    min-height: 82px;
+  }
+
+  @media (min-width: 1241px) and (max-height: 920px) {
+    .page-head {
+      min-height: 72px;
+    }
+  }
+
+  @media (max-width: 767px) {
+    .page-head {
+      min-height: 0;
+    }
+  }
+
   .section-title {
-    font-family: var(--font-display), var(--font-inter), sans-serif;
-    @apply text-[1.125rem] font-medium leading-snug;
-    letter-spacing: -0.005em;
+    font-family: var(--font-display), sans-serif;
+    font-size: 19px;
+    font-weight: var(--w-section);
+    line-height: 1.35;
+    letter-spacing: -0.018em;
   }
 
   /* The display voice on its own, for a line that is neither a page title
@@ -383,10 +656,10 @@ table {
 
   /* A figure worth stopping on: today's takings, the month's profit. */
   .figure {
-    font-family: var(--font-display), var(--font-inter), sans-serif;
-    font-weight: 300;
-    line-height: 1;
-    letter-spacing: -0.02em;
+    font-family: var(--font-display), sans-serif;
+    font-weight: var(--w-figure);
+    line-height: 1.22;
+    letter-spacing: -0.024em;
     font-variant-numeric: lining-nums;
     white-space: nowrap;
   }
@@ -408,14 +681,32 @@ table {
   }
 
   /* ── Surfaces ────────────────────────────────────────────────────────── */
-  /* The card: a pane of glass in the room's light. The bright upper edge is
-     the lamp catching it; the shadow is warm because the light is. */
+  /* The card: a pane of glass with the sky behind it. */
   .glass-card {
     @apply rounded-3xl;
     background: var(--glass);
+    border: var(--pane-border);
     -webkit-backdrop-filter: var(--glass-blur);
     backdrop-filter: var(--glass-blur);
     box-shadow: var(--shadow-card);
+  }
+
+  /* The deeper glass of the frame: the side's panes, the phone bars, the
+     login's sign. */
+  .rail-pane {
+    border-radius: 24px;
+    border: 1px solid var(--rim);
+    background: linear-gradient(124deg, #fff3, transparent 42%, #ffffff08),
+      color-mix(in srgb, var(--pane) 75%, transparent);
+    box-shadow: inset 1px 2px 1px var(--shine), inset 0 -1px var(--rim), 0 9px 22px #2f1d0f18;
+    -webkit-backdrop-filter: blur(34px) saturate(150%);
+    backdrop-filter: blur(34px) saturate(150%);
+    min-width: 0;
+  }
+
+  :root[data-theme="dark"] .rail-pane {
+    background: linear-gradient(124deg, #ffffff0f, transparent 42%, #ffffff04), rgba(9, 9, 9, 0.64);
+    box-shadow: inset 0 1.5px 1px #ffffff35, 0 8px 22px #00000022;
   }
 
   .glass-strong {
@@ -426,6 +717,7 @@ table {
   .plate {
     @apply rounded-3xl;
     background: var(--glass-flat);
+    border: var(--pane-border);
     box-shadow: var(--shadow-plate);
   }
 
@@ -471,33 +763,31 @@ table {
     color: var(--shell-ink-soft);
   }
 
-  /* A pane that is itself a link (quick actions). It lifts toward the lamp
-     when pointed at and its arrow leans the way it goes. */
+  /* A pane that is itself a link (quick actions). */
   .tile-link {
-    @apply relative flex flex-col justify-between rounded-3xl p-4;
+    @apply relative flex flex-wrap content-between items-center justify-between gap-2.5 rounded-3xl;
+    padding: var(--pad);
+    font-size: 16px;
+    font-weight: var(--w-semibold);
     background: var(--glass);
+    border: var(--pane-border);
     -webkit-backdrop-filter: var(--glass-blur);
     backdrop-filter: var(--glass-blur);
     box-shadow: var(--shadow-card);
-    transition: transform 220ms var(--ease-out), background-color 200ms ease-out;
+    transition: background-color 150ms, scale 200ms var(--ease-out), box-shadow 200ms;
   }
 
   .tile-link:hover {
-    transform: translateY(-2px);
+    background-color: var(--chip);
+    box-shadow: inset 0 1px var(--shine), 0 9px 22px #0002;
+  }
+
+  :root[data-theme="dark"] .tile-link:hover {
+    background-color: #282828df;
   }
 
   .tile-link:active {
-    transform: translateY(0) scale(0.99);
-  }
-
-  .tile-link .tile-arrow {
-    color: var(--ink-faint);
-    transition: transform 220ms var(--ease-out), color 160ms ease-out;
-  }
-
-  .tile-link:hover .tile-arrow {
-    color: var(--ink);
-    transform: translate(2px, -2px);
+    scale: var(--press);
   }
 
   .ink-card :focus-visible {
@@ -536,9 +826,25 @@ table {
   /* A round icon seat: quick actions, list leads. */
   .icon-seat {
     @apply flex h-10 w-10 shrink-0 items-center justify-center rounded-full;
-    background: var(--surface);
-    color: var(--ink);
-    box-shadow: var(--shadow-raised);
+    background: var(--soft);
+    color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+
+  :root[data-theme="dark"] .icon-seat {
+    color: var(--ink-soft);
+  }
+
+  /* An alert's picture: teal, whatever its level. */
+  .alert-mark {
+    @apply grid h-10 w-10 shrink-0 place-items-center rounded-full;
+    background: #1942401a;
+    color: var(--accent);
+  }
+
+  :root[data-theme="dark"] .alert-mark {
+    background: #3b6d6640;
+    color: #a0c9c5;
   }
 
   /* Grouped section (iOS inset-grouped list): a day, a category. The header is
@@ -547,6 +853,7 @@ table {
   .group-card {
     @apply overflow-hidden rounded-3xl;
     background: var(--glass);
+    border: var(--pane-border);
     -webkit-backdrop-filter: var(--glass-blur);
     backdrop-filter: var(--glass-blur);
     box-shadow: var(--shadow-card);
@@ -653,13 +960,13 @@ table {
     @apply inline-flex select-none items-center justify-center gap-2 rounded-full px-5 py-3 text-[15px] font-semibold;
     background: var(--accent-fill);
     color: var(--on-accent);
-    box-shadow: 0 1px 2px rgba(20, 20, 22, 0.16);
+    box-shadow: var(--primary-shadow);
     transition: background-color 150ms ease-out, transform 120ms var(--ease-out), opacity 150ms ease-out,
       box-shadow 200ms ease-out;
   }
 
   .btn-accent:active:not(:disabled):not([data-incomplete="true"]) {
-    transform: scale(0.98);
+    transform: scale(var(--press));
   }
 
   .btn-accent:disabled {
@@ -683,14 +990,14 @@ table {
 
   .btn-quiet {
     @apply inline-flex select-none items-center justify-center gap-2 rounded-full px-5 py-3 text-[15px] font-medium;
-    background: var(--surface);
+    background: var(--quiet-bg);
     color: var(--ink);
-    box-shadow: var(--shadow-raised);
+    box-shadow: var(--quiet-shadow);
     transition: background-color 150ms ease-out, transform 120ms var(--ease-out), opacity 150ms ease-out;
   }
 
   .btn-quiet:active:not(:disabled):not([data-incomplete="true"]) {
-    transform: scale(0.98);
+    transform: scale(var(--press));
   }
 
   .btn-quiet:disabled {
@@ -720,7 +1027,7 @@ table {
   }
 
   .btn-danger:active:not(:disabled):not([data-incomplete="true"]) {
-    transform: scale(0.98);
+    transform: scale(var(--press));
   }
 
   .btn-danger:disabled {
@@ -745,11 +1052,11 @@ table {
   @media (hover: hover) {
     .btn-accent:hover:not(:disabled):not([data-incomplete="true"]) {
       background: var(--accent-fill-hover);
-      box-shadow: 0 1px 2px rgba(20, 20, 22, 0.16), 0 10px 22px -12px rgba(20, 20, 22, 0.55);
     }
 
     .btn-quiet:hover:not(:disabled):not([data-incomplete="true"]) {
-      box-shadow: 0 0 0 1px var(--hairline-strong), 0 1px 2px rgba(50, 36, 10, 0.07);
+      background: var(--quiet-hover);
+      box-shadow: 0 0 0 1px var(--hairline-strong);
     }
 
     .btn-danger:hover:not(:disabled):not([data-incomplete="true"]) {
@@ -758,7 +1065,8 @@ table {
   }
 
   .field {
-    @apply w-full rounded-2xl px-4 py-2.5 text-[15px] outline-none;
+    @apply w-full px-4 py-2.5 text-[15px] outline-none;
+    border-radius: var(--field-radius);
     background: var(--field-bg);
     color: var(--ink);
     border: 1px solid var(--border);
@@ -819,14 +1127,14 @@ table {
   /* Filter-bar size of the same grammar. */
   .control-field {
     @apply h-10 w-full cursor-pointer rounded-full px-4 text-sm;
-    background: var(--surface);
+    background: var(--chip);
     color: var(--ink);
     box-shadow: var(--shadow-raised);
     transition: box-shadow 150ms ease-out, background-color 150ms ease-out;
   }
 
   .control-field:hover {
-    box-shadow: 0 0 0 1px var(--hairline-strong), 0 1px 2px rgba(50, 36, 10, 0.07);
+    box-shadow: 0 0 0 1px var(--hairline-strong);
   }
 
   .control-field:focus-visible {
@@ -935,8 +1243,8 @@ table {
   /* Segmented control: a recessed track, the chosen segment is raised paper. */
   .segmented {
     @apply inline-flex rounded-full p-[3px];
-    background: var(--fill);
-    box-shadow: inset 0 1px 1px rgba(36, 36, 38, 0.05);
+    background: var(--track);
+    box-shadow: var(--track-shadow);
   }
 
   .segmented-item {
@@ -951,15 +1259,10 @@ table {
 
   .segmented-item[aria-selected="true"],
   .segmented-item[aria-pressed="true"] {
-    background: var(--surface);
+    background: var(--thumb);
     color: var(--ink);
-    box-shadow: 0 0 0 0.5px rgba(36, 36, 38, 0.08), 0 1px 3px rgba(50, 36, 10, 0.14);
-  }
-
-  :root[data-theme="dark"] .segmented-item[aria-selected="true"],
-  :root[data-theme="dark"] .segmented-item[aria-pressed="true"] {
-    background: rgba(255, 255, 255, 0.17);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 1px 2px rgba(0, 0, 0, 0.35);
+    box-shadow: var(--thumb-shadow);
+    font-weight: var(--w-bold);
   }
 
   .icon-btn {
@@ -979,9 +1282,9 @@ table {
 
   .chip-btn {
     @apply inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold xl:min-h-[32px] xl:px-3;
-    background: var(--surface);
-    box-shadow: var(--shadow-raised);
-    color: var(--ink-soft);
+    background: var(--quiet-bg);
+    box-shadow: var(--quiet-shadow);
+    color: var(--ink);
     transition: background-color 150ms ease-out, color 150ms ease-out;
   }
 
@@ -995,7 +1298,7 @@ table {
 
   @media (hover: hover) {
     .chip-btn:hover:not(:disabled) {
-      background: var(--fill);
+      background: var(--quiet-hover);
       color: var(--ink);
     }
 
@@ -1040,7 +1343,7 @@ table {
   /* Choice chip (multi-select like "Service charge berlaku untuk"). */
   .choice-chip {
     @apply inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] font-medium xl:min-h-[34px] xl:px-3;
-    background: var(--surface);
+    background: var(--quiet-bg);
     color: var(--ink-soft);
     box-shadow: 0 0 0 1px var(--border);
     transition: background-color 150ms ease-out, color 150ms ease-out, box-shadow 150ms ease-out;
@@ -1071,7 +1374,7 @@ table {
      explanatory line stays readable. */
   .choice-card {
     @apply rounded-2xl px-4 py-3 text-left text-sm font-semibold;
-    background: var(--surface);
+    background: var(--quiet-bg);
     color: var(--ink);
     box-shadow: 0 0 0 1px var(--border);
     transition: box-shadow 150ms ease-out, background-color 150ms ease-out;
@@ -1209,59 +1512,10 @@ table {
     touch-action: none;
   }
 
-  /* The shell: sidebar panel and phone tab bar. Solid ink, rounded, floating
-     a step above the canvas. No blur, no gradient: the contrast does the
-     work. Everything inside reads from the --shell-* tokens. */
-  .shell-panel,
-  .float-bar {
-    --glow: var(--shell-ink);
-    --on-glow: var(--shell-bg);
-    background: var(--shell-bg);
-    color: var(--shell-ink);
-    box-shadow: var(--shell-shadow);
-  }
-
-  /* Light from the sign falls on the panel's upper third and fades before the
-     navigation; the top edge catches a trace of it. */
-  .shell-panel {
-    background:
-      radial-gradient(120% 15rem at 50% 2.75rem, var(--shell-spill), transparent 72%),
-      var(--shell-bg);
-    box-shadow: inset 0 1px 0 var(--shell-edge), var(--shell-shadow);
-  }
-
-  /* The illuminated wordmark. The letters paint crisp in warm ivory; the
-     drop-shadows stack behind them (a near core, an amber halo, a far spill),
-     so fine strokes and the eclipse O keep their edges. */
-  .wordmark-lit {
-    color: var(--lit-ink);
-    filter: drop-shadow(0 0 0.6px var(--lit-core)) drop-shadow(0 0 5px var(--lit-halo))
-      drop-shadow(0 0 16px var(--lit-halo-far));
-  }
-
-  @media (prefers-contrast: more) {
-    .wordmark-lit {
-      filter: none;
-    }
-  }
-
-  .shell-panel :focus-visible,
-  .float-bar :focus-visible {
-    outline-color: var(--shell-ink);
-  }
-
-  .shell-panel .ink-faint,
-  .shell-panel .ink-soft {
-    color: var(--shell-ink-soft);
-  }
-
-  .shell-panel .icon-btn {
-    color: var(--shell-ink-soft);
-  }
-
-  .shell-panel .icon-btn:hover {
-    background: var(--shell-hover);
-    color: var(--shell-ink);
+  /* The wordmark at night catches a little starlight. */
+  :root[data-theme="dark"] .wordmark-lit {
+    color: #ffffff;
+    filter: drop-shadow(0 0 9px #ffffff44);
   }
 
   /* A dock: a floating bar that carries *content* (the POS cart, a sale
@@ -1273,64 +1527,6 @@ table {
     backdrop-filter: var(--float-blur);
     color: var(--ink);
     box-shadow: var(--shadow-float);
-  }
-
-  .shell-divider {
-    background: var(--shell-divider);
-  }
-
-  .nav-item {
-    @apply relative flex h-11 items-center gap-3 rounded-full px-4 text-[15px];
-    color: var(--shell-ink-soft);
-    transition: background-color 160ms ease-out, color 160ms ease-out;
-  }
-
-  .nav-item:hover {
-    background: var(--shell-hover);
-    color: var(--shell-ink);
-  }
-
-  .nav-item[aria-current="page"] {
-    background: var(--shell-active);
-    color: var(--shell-active-ink);
-  }
-
-  .nav-item .nav-icon {
-    color: currentColor;
-    opacity: 0.85;
-  }
-
-  .nav-item[aria-current="page"] .nav-icon {
-    opacity: 1;
-  }
-
-  .nav-count {
-    @apply ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-semibold tabular-nums;
-    background: var(--glow);
-    color: var(--on-glow);
-  }
-
-  /* The contained account area at the foot of the shell. */
-  .shell-well {
-    background: var(--shell-active);
-    color: var(--shell-ink);
-  }
-
-  /* Phone tab bar items */
-  .tab-item {
-    @apply relative flex flex-col items-center gap-1 rounded-[1.125rem] py-1.5 text-[11px] font-medium;
-    color: var(--shell-ink-soft);
-    transition: background-color 160ms ease-out, color 160ms ease-out, transform 140ms var(--ease-out);
-  }
-
-  .tab-item:active {
-    transform: scale(0.95);
-  }
-
-  .tab-item[aria-current="page"],
-  .tab-item[data-active="true"] {
-    background: var(--shell-active);
-    color: var(--shell-active-ink);
   }
 
   /* A header content scrolls beneath (POS, kitchen, menu). */
@@ -1456,15 +1652,6 @@ table {
     background: var(--surface-inset);
   }
 
-  /* A chart's tooltip: a small float pane following the cursor. */
-  .chart-tip {
-    @apply rounded-2xl px-3.5 py-2.5 text-xs;
-    background: var(--surface-float);
-    -webkit-backdrop-filter: var(--float-blur);
-    backdrop-filter: var(--float-blur);
-    box-shadow: var(--shadow-float);
-  }
-
   /* Data table header. */
   .table-head {
     @apply text-[11.5px] font-medium;
@@ -1484,7 +1671,12 @@ table {
      bottom. The stagger is capped at six steps so a long page never makes
      anyone wait. */
   .animate-fade-up > * {
-    animation: rise-in 420ms var(--ease-out) backwards;
+    animation: rise-in var(--arrive) var(--ease-out) backwards;
+  }
+
+  /* A page's own title line brings its letters in; it does not rise as well. */
+  .animate-fade-up > .page-head {
+    animation: none;
   }
 
   .animate-fade-up > *:nth-child(2) {
@@ -1505,14 +1697,14 @@ table {
 
   /* The same arrival for the panes of a bento; each pane sets --i. */
   .pane-in {
-    animation: rise-in 460ms var(--ease-out) backwards;
-    animation-delay: calc(min(var(--i, 0), 7) * 45ms);
+    animation: rise-in var(--arrive) var(--ease-out) backwards;
+    animation-delay: calc(min(var(--i, 0), 9) * 45ms);
   }
 
   @keyframes rise-in {
     from {
       opacity: 0;
-      transform: translateY(10px);
+      transform: translateY(var(--arrive-rise));
     }
   }
 
@@ -1549,9 +1741,9 @@ table {
 
   .slide-indicator[data-settled="true"] {
     transition:
-      transform 420ms var(--ease-out),
-      width 420ms var(--ease-out),
-      height 420ms var(--ease-out),
+      transform var(--slide) var(--ease-out),
+      width var(--slide) var(--ease-out),
+      height var(--slide) var(--ease-out),
       opacity 200ms ease-out;
   }
 
@@ -1561,26 +1753,10 @@ table {
     box-shadow: none !important;
   }
 
-  .nav-pill {
-    @apply rounded-full;
-    background: var(--shell-active);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
-  }
-
-  .tab-pill {
-    @apply rounded-[1.125rem];
-    background: var(--shell-active);
-  }
-
   .segmented-thumb {
     @apply rounded-full;
-    background: var(--surface);
-    box-shadow: 0 0 0 0.5px rgba(36, 36, 38, 0.08), 0 1px 3px rgba(36, 36, 38, 0.14);
-  }
-
-  :root[data-theme="dark"] .segmented-thumb {
-    background: rgba(255, 255, 255, 0.17);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 1px 2px rgba(0, 0, 0, 0.35);
+    background: var(--thumb);
+    box-shadow: var(--thumb-shadow);
   }
 
   /* A group that opens and closes. The grid row animates from 0fr to 1fr,
@@ -1613,61 +1789,12 @@ table {
     border-top-color: transparent;
   }
 
-  /* Glass catches light (see GlassLight in components/motion.tsx). A soft
-     highlight under the content and a brighter rim, both centred on the
-     pointer. They fade in when the pointer arrives and out when it leaves. */
   .glass-card,
   .group-card,
   .tile-link,
   .plate {
     position: relative;
     isolation: isolate;
-  }
-
-  .glass-card::before,
-  .group-card::before,
-  .tile-link::before,
-  .plate::before,
-  .glass-card::after,
-  .group-card::after,
-  .tile-link::after,
-  .plate::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    pointer-events: none;
-    opacity: 0;
-    transition: opacity 500ms ease-out;
-  }
-
-  .glass-card::before,
-  .group-card::before,
-  .tile-link::before,
-  .plate::before {
-    z-index: -1;
-    background: radial-gradient(26rem circle at var(--lx, 50%) var(--ly, 50%), var(--light-fill), transparent 62%);
-  }
-
-  .glass-card::after,
-  .group-card::after,
-  .tile-link::after,
-  .plate::after {
-    padding: 1px;
-    background: radial-gradient(22rem circle at var(--lx, 50%) var(--ly, 50%), var(--light-rim), transparent 70%);
-    -webkit-mask:
-      linear-gradient(#000 0 0) content-box,
-      linear-gradient(#000 0 0);
-    -webkit-mask-composite: xor;
-    mask:
-      linear-gradient(#000 0 0) content-box exclude,
-      linear-gradient(#000 0 0);
-  }
-
-  [data-lit]::before,
-  [data-lit]::after {
-    opacity: 1;
-    transition-duration: 220ms;
   }
 
   /* Loading: a slow sheen across the placeholder instead of a blink. */
@@ -1694,46 +1821,69 @@ table {
     }
   }
 
-  /* The sign switches on: the letters go from unlit porcelain to warm ivory
-     and the halo swells around them. Played once, when the wordmark first
-     appears on an ink surface. */
-  .wordmark-lit {
-    animation: sign-on 1400ms cubic-bezier(0.16, 1, 0.3, 1) 180ms backwards;
-  }
-
-  @keyframes sign-on {
-    0% {
-      color: rgba(245, 245, 239, 0.34);
-      filter: drop-shadow(0 0 0 transparent) drop-shadow(0 0 0 transparent) drop-shadow(0 0 0 transparent);
-    }
-    55% {
-      color: var(--lit-ink);
-    }
-  }
-
-  /* The login's two panes arrive as a pair. */
+  /* The login's panes arrive as a pair. */
   .pair-in > * {
-    animation: rise-in 620ms var(--ease-out) backwards;
+    animation: rise-in var(--arrive) var(--ease-out) backwards;
   }
 
   .pair-in > *:nth-child(n + 3) {
-    animation-delay: 90ms;
+    animation-delay: 60ms;
   }
 }
 
+/* The "?" beside a label, and the dark note it opens. */
+.help-mark {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  color: var(--ink-soft);
+  transition: background-color 150ms;
+}
+
+.help-mark::after {
+  content: "";
+  position: absolute;
+  inset: -11px;
+}
+
+.help-mark:hover,
+.help-mark[data-state="open"] {
+  background: var(--hover);
+}
+
+.help-note {
+  z-index: 60;
+  max-width: min(296px, 86vw);
+  padding: 9px 13px;
+  border-radius: 11px;
+  background: var(--note);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  box-shadow: 0 6px 20px #0002;
+  animation: rise-in 170ms var(--ease-out);
+}
+
 /* ── Charts ────────────────────────────────────────────────────────────────
-   Drawn by components/charts.tsx. One series of ink, a hairline grid, and a
-   reading layer: a cursor and a lit point that glide to the nearest day. The
-   line draws itself once when it arrives; the geometry underneath is always
-   complete, so nothing depends on the animation having run. */
+   Drawn by components/charts.tsx. One teal series, a hairline grid, and a
+   reading layer: a cursor, a point and a dark note on the nearest day. The
+   series is uncovered from left to right when it arrives; the geometry
+   underneath is always complete, so nothing depends on the animation. */
 .chart {
+  color: var(--chart-1);
   outline: none;
   cursor: crosshair;
   -webkit-tap-highlight-color: transparent;
 }
 
 .chart:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 4px;
   border-radius: 12px;
 }
@@ -1754,47 +1904,51 @@ table {
 
 .chart-tick {
   font-family: var(--font-inter), sans-serif;
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  fill: var(--ink-faint);
+  font-size: 12px;
+  font-weight: var(--w-medium);
+  fill: var(--ink-soft);
 }
 
-.chart-tick-lg {
-  font-size: 12px;
+@media (max-width: 767px) {
+  .chart-tick {
+    font-size: 11px;
+  }
 }
 
 .chart-line {
   fill: none;
-  stroke: var(--chart-1);
-  stroke-width: 2;
+  stroke: currentColor;
+  stroke-width: 2.3;
   stroke-linecap: round;
   stroke-linejoin: round;
-  animation: line-draw 1200ms cubic-bezier(0.3, 0.7, 0.2, 1) backwards;
 }
 
-@keyframes line-draw {
-  from {
-    stroke-dasharray: 1;
-    stroke-dashoffset: 1;
-  }
-  to {
-    stroke-dasharray: 1;
-    stroke-dashoffset: 0;
-  }
-}
-
+/* Today is still being written. */
 .chart-line-today {
   fill: none;
-  stroke: var(--chart-1);
-  stroke-width: 2;
+  stroke: currentColor;
+  stroke-width: 2.3;
   stroke-linecap: round;
-  stroke-dasharray: 1 6;
-  opacity: 0.7;
-  animation: fade-in 500ms ease-out 760ms backwards;
+  stroke-dasharray: 1.2 5.8;
+  opacity: 0.78;
 }
 
-.chart-area {
-  animation: fade-in 900ms ease-out 320ms backwards;
+.chart-series {
+  pointer-events: none;
+  animation: uncover 770ms cubic-bezier(0.22, 0.78, 0.29, 1) backwards;
+}
+
+.chart-series[data-first="true"] {
+  animation-delay: 245ms;
+}
+
+@keyframes uncover {
+  from {
+    clip-path: inset(-20px 100% -20px 0);
+  }
+  to {
+    clip-path: inset(-20px -20px -20px 0);
+  }
 }
 
 @keyframes fade-in {
@@ -1803,58 +1957,52 @@ table {
   }
 }
 
-/* Today, the live end of the line: the lamp, and its light going out from it. */
-.chart-now-dot,
-.chart-now-halo {
-  fill: var(--glow);
-  transform-box: fill-box;
-  transform-origin: center;
-}
-
-.chart-now-dot {
-  stroke: var(--surface);
+.chart-dot {
+  fill: currentColor;
+  stroke: var(--chart-dot);
   stroke-width: 2;
-  animation: dot-in 460ms var(--ease-out) 820ms backwards;
 }
 
-@keyframes dot-in {
-  from {
-    transform: scale(0);
-  }
-}
-
-.chart-now-halo {
-  opacity: 0;
-  animation: halo 2800ms cubic-bezier(0.2, 0.6, 0.3, 1) 1400ms infinite;
-}
-
-@keyframes halo {
-  0% {
-    opacity: 0.26;
-    transform: scale(1);
-  }
-  70%,
-  100% {
-    opacity: 0;
-    transform: scale(3.4);
-  }
+.chart-dot-halo {
+  fill: currentColor;
+  opacity: 0.14;
 }
 
 .chart-cursor {
-  stroke: var(--hairline-strong);
-  stroke-width: 1;
-  shape-rendering: crispEdges;
+  stroke: currentColor;
+  stroke-opacity: 0.5;
+  stroke-dasharray: 3 4;
 }
 
-.chart-point {
-  fill: var(--chart-1);
-  stroke: var(--surface);
-  stroke-width: 2.5;
+/* The note beside the cursor: dark on both skies, so the reading stands out. */
+.chart-note {
+  border-radius: 12px;
+  padding: 7px 12px;
+  background: var(--note);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  box-shadow: 0 5px 12px #0001;
+  animation: rise-in 190ms var(--ease-out);
 }
 
-.chart-cursor,
-.chart-point {
-  transition: transform 150ms var(--ease-out);
+.chart-note b {
+  display: block;
+  font-size: 14px;
+  font-weight: 635;
+}
+
+.chart-note .quiet {
+  color: #d5e0de;
+}
+
+.chart-note .chart-key-in {
+  background: #76a5a2;
+}
+
+.chart-note .chart-key-out {
+  background: #b9c4c2;
 }
 
 .chart-tip-float {
@@ -1864,8 +2012,6 @@ table {
   z-index: 5;
   pointer-events: none;
   white-space: nowrap;
-  transition: transform 180ms var(--ease-out);
-  animation: fade-in 140ms ease-out;
 }
 
 .chart-bar {
@@ -1940,10 +2086,17 @@ table {
 .spark path {
   fill: none;
   stroke: var(--chart-1);
-  stroke-width: 1.5;
+  stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
-  animation: fade-in 700ms ease-out 240ms backwards;
+  stroke-dasharray: 1;
+  animation: sketch 850ms var(--ease-out) 250ms backwards;
+}
+
+@keyframes sketch {
+  from {
+    stroke-dashoffset: 1;
+  }
 }
 
 /* ── The moon ──────────────────────────────────────────────────────────────
@@ -2107,54 +2260,10 @@ table {
   outline: none;
 }
 
-/* The Pengaturan sections nested under their sidebar link
-   (components/SettingsSubnav.tsx): a hairline guide, small labels, the
-   section being read lit. Reads from the shell tokens. */
-.shell-scroll {
-  overscroll-behavior: contain;
-}
-
-.subnav {
-  margin: 0.25rem 0 0.5rem 1.5rem;
-  padding-left: 0.5rem;
-  border-left: 1px solid var(--shell-divider);
-}
-
-.subnav-label {
-  padding: 0.45rem 0.75rem 0.2rem;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--shell-ink-soft);
-  opacity: 0.8;
-}
-
-.subnav-link {
-  display: block;
-  border-radius: 0.5rem;
-  padding: 0.24rem 0.75rem;
-  font-size: 12.5px;
-  line-height: 1.35;
-  color: var(--shell-ink-soft);
-  transition: background-color 160ms ease-out, color 160ms ease-out;
-}
-
-.subnav-link:hover {
-  background: var(--shell-hover);
-  color: var(--shell-ink);
-}
-
-.subnav-link[aria-current="location"] {
-  background: var(--shell-active);
-  color: var(--shell-active-ink);
-  font-weight: 600;
-}
-
 .index-chips {
-  background: color-mix(in srgb, var(--canvas) 84%, transparent);
-  -webkit-backdrop-filter: blur(16px) saturate(1.4);
-  backdrop-filter: blur(16px) saturate(1.4);
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  -webkit-backdrop-filter: blur(24px) saturate(132%);
+  backdrop-filter: blur(24px) saturate(132%);
 }
 
 .index-chip {
@@ -2289,46 +2398,18 @@ table {
 }
 
 /* ── Travel ────────────────────────────────────────────────────────────────
-   Logging in walks through the door: the login's ink pane becomes the
-   sidebar and the sign glides to the top of it; logging out plays it back
-   (travel() in components/motion.tsx adds the class for the length of one
-   view transition). The names exist only under that class, so the theme
-   switch's circle still sweeps the whole page as one picture. */
-html.travel .ink-card-lit,
-html.travel .shell-panel {
-  view-transition-name: shell;
-}
-
+   Logging in walks through the door: the sign glides from the login's pane to
+   the top of the sidebar; logging out plays it back (travel() in
+   components/motion.tsx adds the class for the length of one view
+   transition). The name exists only under that class, so the theme switch's
+   circle still sweeps the whole page as one picture. */
 html.travel .travel-sign {
   view-transition-name: sign;
 }
 
-/* The sign is already lit when it travels; it does not switch on again. */
-html.travel .wordmark-lit {
-  animation: none;
-}
-
-html.travel::view-transition-group(shell),
 html.travel::view-transition-group(sign) {
   animation-duration: 760ms;
   animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-/* The pane itself is the ink: it changes shape as one solid piece while what
-   was written on it fades and the new contents come up. */
-html.travel::view-transition-group(shell) {
-  overflow: clip;
-  border-radius: 1.75rem;
-  background: var(--shell-bg);
-  box-shadow: var(--shell-shadow);
-}
-
-html.travel::view-transition-old(shell) {
-  animation: travel-out 180ms ease-out both;
-}
-
-html.travel::view-transition-new(shell) {
-  animation: travel-in 360ms ease-out 400ms both;
 }
 
 html.travel::view-transition-old(sign),
@@ -2343,7 +2424,7 @@ html.travel::view-transition-old(root) {
 }
 
 html.travel::view-transition-new(root) {
-  animation: travel-in 460ms ease-out 220ms both;
+  animation: travel-in 460ms ease-out 120ms both;
 }
 
 @keyframes travel-out {
@@ -2372,7 +2453,7 @@ html.theme-vt::view-transition-old(root) {
 
 html.theme-vt::view-transition-new(root) {
   z-index: 1;
-  animation: theme-reveal 640ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: theme-reveal 465ms cubic-bezier(0.49, 0, 0.22, 1);
 }
 
 @keyframes theme-reveal {
@@ -2382,99 +2463,6 @@ html.theme-vt::view-transition-new(root) {
   to {
     clip-path: circle(var(--vt-r, 150vmax) at var(--vt-x, 50%) var(--vt-y, 50%));
   }
-}
-
-/* driver.js tour popover — opaque surface so background text never bleeds through,
-   using the product's own display and sans voices instead of driver.js's default stack. */
-.driver-popover {
-  background: var(--surface) !important;
-  color: var(--ink) !important;
-  border: none;
-  border-radius: 1.25rem !important;
-  box-shadow: var(--shadow-float) !important;
-  font-family: var(--font-inter), sans-serif !important;
-  padding: 20px 20px 16px !important;
-}
-
-.driver-popover * {
-  font-family: var(--font-inter), sans-serif !important;
-}
-
-.driver-popover .driver-popover-close-btn {
-  width: 44px !important;
-  height: 44px !important;
-  top: 6px !important;
-  right: 6px !important;
-  border-radius: 999px !important;
-  background: var(--row-hover) !important;
-  color: var(--ink-soft) !important;
-  font-size: 18px !important;
-  line-height: 1 !important;
-  display: flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-}
-
-.driver-popover .driver-popover-close-btn:hover {
-  background: var(--row-press) !important;
-  color: var(--ink) !important;
-}
-
-.driver-popover-arrow-side-left.driver-popover-arrow {
-  border-left-color: var(--surface) !important;
-}
-.driver-popover-arrow-side-right.driver-popover-arrow {
-  border-right-color: var(--surface) !important;
-}
-.driver-popover-arrow-side-top.driver-popover-arrow {
-  border-top-color: var(--surface) !important;
-}
-.driver-popover-arrow-side-bottom.driver-popover-arrow {
-  border-bottom-color: var(--surface) !important;
-}
-
-.driver-popover-title {
-  font-family: var(--font-display), var(--font-inter), sans-serif !important;
-  font-weight: 500 !important;
-  font-size: 1.0625rem !important;
-  letter-spacing: -0.012em !important;
-  padding-right: 28px !important;
-}
-
-.driver-popover-description {
-  color: var(--ink-soft) !important;
-  font-size: 0.875rem !important;
-  line-height: 1.55 !important;
-}
-
-.driver-popover-progress-text {
-  color: var(--ink-faint) !important;
-  font-size: 0.75rem !important;
-  font-variant-numeric: tabular-nums !important;
-}
-
-.driver-popover-navigation-btns button {
-  border-radius: 999px !important;
-  min-height: 40px !important;
-  padding: 0.45rem 1rem !important;
-  font-size: 0.8125rem !important;
-  font-weight: 600 !important;
-  text-shadow: none !important;
-  border: none !important;
-  background: var(--surface) !important;
-  box-shadow: var(--shadow-raised);
-  color: var(--ink) !important;
-}
-
-.driver-popover-navigation-btns button.driver-popover-next-btn,
-.driver-popover-navigation-btns button.driver-popover-done-btn {
-  background: var(--accent-fill) !important;
-  color: var(--on-accent) !important;
-  box-shadow: none;
-}
-
-.driver-popover-navigation-btns button.driver-popover-btn-disabled {
-  display: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2493,14 +2481,11 @@ html.theme-vt::view-transition-new(root) {
   .pane-in,
   .animate-fade-up > *,
   .pair-in > *,
-  .wordmark-lit,
+  .page-title .letter,
+  .page-title::after,
   .skeleton,
-  .chart-line,
-  .chart-line-today,
-  .chart-area,
+  .chart-series,
   .chart-bar,
-  .chart-now-dot,
-  .chart-now-halo,
   .spark path,
   .moon-shade,
   .bar-rise,

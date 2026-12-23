@@ -11,7 +11,7 @@ import { HelpTip } from "@/components/HelpTip";
 import { FormHint } from "@/components/FormHint";
 import { menuCategorySuggestionsFor } from "@/lib/pos";
 import { IconBox, IconPlus, IconSearch, IconUpload } from "@/components/icons";
-import { Figure } from "@/components/motion";
+import { Figure, PageTitle } from "@/components/motion";
 
 type Draft = {
   name: string;
@@ -225,9 +225,9 @@ export default function InventoryPage() {
 
   return (
     <div className="animate-fade-up space-y-6">
-      <header className="flex flex-wrap items-end justify-between gap-4">
+      <header className="page-head">
         <div className="min-w-0">
-          <h1 className="page-title">{t("Stok", "Inventory")}</h1>
+          <PageTitle>{t("Stok", "Inventory")}</PageTitle>
           <p className="ink-soft mt-1 text-sm leading-relaxed">
             {t(
               "Perkiraan hari tersisa dihitung dari penjualan 14 hari terakhir",

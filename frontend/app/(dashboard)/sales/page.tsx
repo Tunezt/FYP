@@ -11,7 +11,7 @@ import { TransactionHistory } from "@/components/TransactionHistory";
 import { HistoryFilters } from "@/components/HistoryFilters";
 import { ReversalPanel } from "@/components/ReversalPanel";
 import { BackdatedSaleForm } from "@/components/BackdatedSaleForm";
-import { Figure } from "@/components/motion";
+import { Figure, PageTitle } from "@/components/motion";
 import { completedAverage, TrendChart } from "@/components/charts";
 
 const RANGES_ID = [
@@ -61,13 +61,13 @@ export default function SalesPage() {
 
   return (
     <div className="animate-fade-up space-y-7">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <h1 className="page-title">{t("Penjualan", "Sales")}</h1>
+      <header className="page-head">
+        <PageTitle>{t("Penjualan", "Sales")}</PageTitle>
         <Segmented options={[...ranges]} value={range} onChange={setRange} className="w-full sm:w-auto" />
       </header>
 
-      <div className="grid gap-4 xl:grid-cols-12 xl:gap-5">
-        <section className="ink-card flex flex-col p-5 md:p-6 xl:order-2 xl:col-span-4">
+      <div className="grid gap-[var(--g)] xl:grid-cols-12">
+        <section className="glass-card flex flex-col p-5 md:p-6 xl:order-2 xl:col-span-4">
           <h2 className="ink-soft text-sm font-medium">
             {t(`Total ${daysShown} hari terakhir`, `Last ${daysShown} days total`)}
             <span className="ink-faint font-normal"> · {t("sebelum pajak", "before tax")}</span>
@@ -114,14 +114,14 @@ export default function SalesPage() {
               </dl>
             </>
           ) : (
-            <div className="mt-4 flex flex-1 animate-pulse flex-col gap-4">
-              <span className="h-11 w-52 max-w-full rounded-2xl bg-white/10" />
-              <span className="mt-auto h-28 rounded-2xl bg-white/10" />
+            <div className="mt-4 flex flex-1 flex-col gap-4">
+              <Skeleton className="h-11 w-52 max-w-full" />
+              <Skeleton className="mt-auto h-28" />
             </div>
           )}
         </section>
 
-        <Glass className="flex flex-col overflow-hidden pt-5 xl:order-1 xl:col-span-8">
+        <Glass className="flex flex-col pt-5 xl:order-1 xl:col-span-8">
           <div className="flex flex-wrap items-center justify-between gap-2 px-5 pb-1 md:px-6">
             <h2 className="section-title">{t("Penjualan harian", "Daily sales")}</h2>
             {trend.data && trend.data.length >= 2 && (
@@ -168,7 +168,9 @@ export default function SalesPage() {
                 </EmptyState>
               </div>
             ) : trend.data ? (
-              <TrendChart points={trend.data} axis showAverage />
+              <div className="h-full px-3 pb-4 pt-2 md:px-5">
+                <TrendChart points={trend.data} axis showAverage />
+              </div>
             ) : (
               <Skeleton className="mx-6 h-44" />
             )}

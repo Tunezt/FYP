@@ -1,7 +1,7 @@
 "use client";
 
-import { BrandMark } from "@/components/ui";
-import { GlassLight, MoonSpinner, shake, travel, travelArrived } from "@/components/motion";
+import { BrandMark, Landscape } from "@/components/ui";
+import { MoonSpinner, shake, travel, travelArrived } from "@/components/motion";
 import { FormHint, missingText } from "@/components/FormHint";
 import { OperatorLine } from "@/components/LegalPage";
 import { IconAlert, IconClock, IconEye, IconEyeOff, IconPlugOff } from "@/components/icons";
@@ -92,24 +92,23 @@ export default function LoginPage() {
 
   return (
     <main className="flex min-h-screen items-center justify-center px-4 py-8">
-      <GlassLight />
-      <div className="pair-in grid w-full max-w-[26rem] gap-4 lg:max-w-[60rem] lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-5">
+      <Landscape />
+      <div className="pair-in grid w-full max-w-[26rem] gap-4 lg:max-w-[60rem] lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-[var(--g)]">
         {/* The sign. On a phone it is the wordmark above the form; from a
-            laptop up it gets its own ink pane, lit, the way it hangs in the
+            laptop up it gets its own pane of glass, the way it hangs in the
             café. */}
         <h1 className="sr-only">{t("Masuk ke Poernama", "Sign in")}</h1>
         <div className="flex justify-center pb-2 pt-4 lg:hidden">
-          <BrandMark size="lg" showWordmark={!isEn} name={isEn ? "Cafe Hub" : "Poernama"} className="travel-sign" />
+          <BrandMark size="lg" showWordmark={!isEn} lit name={isEn ? "Cafe Hub" : "Poernama"} className="travel-sign" />
         </div>
         {/* One centred composition: the sign hangs in the middle of the pane
-            with its light pooled on the wall behind it, and the line of copy
-            sits under it on the same axis. */}
-        <section className="ink-card ink-card-lit hidden min-h-[30rem] flex-col items-center px-9 pb-10 pt-9 text-center lg:flex">
+            and the line of copy sits under it on the same axis. */}
+        <section className="rail-pane hidden min-h-[30rem] flex-col items-center px-9 pb-10 pt-9 text-center lg:flex">
           <div className="flex w-full flex-1 items-center justify-center">
             <BrandMark size="lg" lit showWordmark={!isEn} name={isEn ? "Cafe Hub" : "Poernama"} className="travel-sign !w-[17rem] translate-x-[3px]" />
           </div>
-          <div className="shell-divider mb-7 h-px w-10" aria-hidden />
-          <p className="display-voice max-w-[19rem] text-[1.375rem] font-normal leading-[1.3] tracking-[-0.01em] [text-wrap:balance]">
+          <div className="mb-7 h-px w-10 bg-[color:var(--border)]" aria-hidden />
+          <p className="display-voice max-w-[19rem] text-[1.375rem] font-medium leading-[1.3] tracking-[-0.01em] [text-wrap:balance]">
             {t(
               "Kasir, stok dan pembukuan Poernama, di satu tempat.",
               "POS, inventory, and bookkeeping in one place."
@@ -119,7 +118,7 @@ export default function LoginPage() {
 
         <div className="glass-card flex flex-col justify-center px-6 pb-6 pt-6 sm:px-8 sm:py-9">
           <div className="mb-5 flex items-center justify-between gap-2">
-            <h2 className="page-title !text-[1.625rem] lg:!text-[1.75rem]">{t("Masuk", "Sign in")}</h2>
+            <h2 className="page-title after:hidden !text-[1.625rem] lg:!text-[1.75rem]">{t("Masuk", "Sign in")}</h2>
             <div className="segmented ml-auto grid grid-cols-2 gap-[2px]" role="group" aria-label={t("Bahasa", "Language")}>
               <button
                 type="button"

@@ -9,6 +9,7 @@ import { useLang, type Lang } from "@/lib/i18n";
 import type { InventoryItem, PromoCondition, PromoRow, VoucherRow } from "@/lib/types";
 import { EmptyState, ErrorState, Glass, MoneyInput, Plate, Sheet, Skeleton, TimeField } from "@/components/ui";
 import { HelpTip } from "@/components/HelpTip";
+import { PageTitle } from "@/components/motion";
 import { FormHint } from "@/components/FormHint";
 import { IconCheck, IconCopy, IconPlus, IconSearch, IconSpark, IconTicket } from "@/components/icons";
 
@@ -291,17 +292,17 @@ export default function PromosPage() {
 
   return (
     <div className="animate-fade-up space-y-6">
-      <header className="flex flex-wrap items-end justify-between gap-3">
+      <header className="page-head">
         <div>
-          <h1 className="flex items-center gap-2 page-title">
-            {t("Promo", "Promos")}
+          <div className="flex items-center gap-1.5">
+            <PageTitle>{t("Promo", "Promos")}</PageTitle>
             <HelpTip title={t("Promo", "Promos")}>
               {t(
                 'Promo menyala sendiri saat semua syaratnya terpenuhi di kasir — hari, jam, tanggal, minimal belanja — dan berhenti sendiri begitu tidak. Biayanya masuk pembukuan sebagai "Diskon promo", terpisah dari diskon kasir.',
                 'Promos turn on automatically at the till when all conditions match — day, hours, dates, minimum spend — and turn off when they do not. Their cost posts to the ledger as "Promo discount", separate from manual cashier discounts.'
               )}
             </HelpTip>
-          </h1>
+          </div>
           {allPromos.length > 0 && (
             <p className="ink-soft mt-1 text-sm tabular-nums">
               {activePromos.length} {t("aktif", "active")}

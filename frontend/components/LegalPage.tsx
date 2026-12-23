@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BrandMark } from "@/components/ui";
+import { BrandMark, Landscape } from "@/components/ui";
 
 // Public pages Meta requires before the WhatsApp app can be published: a
 // privacy policy and data-deletion instructions. No login, no data fetching.
@@ -50,6 +50,7 @@ export function LegalPage({
 }) {
   return (
     <main className="min-h-screen px-4 py-8 sm:py-14">
+      <Landscape />
       <div className="mx-auto w-full max-w-2xl">
         <header className="mb-7 flex items-center justify-between gap-4">
           <Link href="/login" aria-label="Poernama — ke halaman masuk" className="rounded-lg py-1">

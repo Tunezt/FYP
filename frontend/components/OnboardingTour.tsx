@@ -1,113 +1,204 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-import { driver } from "driver.js";
-import "driver.js/dist/driver.css";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { IconClose } from "@/components/icons";
 import { useOwnerMutation } from "@/lib/hooks";
 import { useLang } from "@/lib/i18n";
 
-/** First-run spotlight tour (driver.js). Fires once, when
+type Step = { target: string; title: string; text: string };
+
+const STEPS_ID: Step[] = [
+  {
+    target: "today",
+    title: "Angka hari ini",
+    text: "Penjualan hari ini, langsung dari layar kasir. Grafiknya menunjukkan 14 hari terakhir — sekali lirik langsung kelihatan tren.",
+  },
+  {
+    target: "month",
+    title: "Untung bulan ini",
+    text: "Semua penjualan dikurangi pengeluaran yang tercatat. Makin rajin foto nota ke WhatsApp, makin akurat angkanya.",
+  },
+  {
+    target: "attention",
+    title: "Perlu perhatian",
+    text: "Sistem menghitung stok yang mau habis dan kejadian tidak biasa — otomatis, tiap malam. Yang penting juga dikirim ke WhatsApp kamu.",
+  },
+  {
+    target: "nav",
+    title: "Menu lainnya",
+    text: "Riwayat penjualan, stok, keuangan, dan pengaturan staf/kasir ada di sini. Untuk cek harian, cukup tanya lewat WhatsApp.",
+  },
+];
+const STEPS_EN: Step[] = [
+  {
+    target: "today",
+    title: "Today's numbers",
+    text: "Today's sales straight from the POS till. The sparkline shows the last 14 days so the trend is visible at a glance.",
+  },
+  {
+    target: "month",
+    title: "Profit this month",
+    text: "Total sales minus recorded expenses. The more supplier receipts you photograph on WhatsApp, the more accurate this figure becomes.",
+  },
+  {
+    target: "attention",
+    title: "Needs attention",
+    text: "The system checks low stock and unusual trends automatically every night, and sends high-priority alerts to your WhatsApp.",
+  },
+  {
+    target: "nav",
+    title: "More sections",
+    text: "Sales history, inventory, finances, and staff/POS settings live here — though day-to-day updates work straight from WhatsApp.",
+  },
+];
+
+/** The marked element that is on screen: the menu exists twice (side and
+ * phone), and only one of them is drawn. */
+function find(target: string): HTMLElement | null {
+  return (
+    Array.from(document.querySelectorAll<HTMLElement>(`[data-tour="${target}"]`)).find(
+      (el) => el.getClientRects().length > 0
+    ) ?? null
+  );
+}
+
+/** First-run spotlight tour. Opens once, when
  * businesses.onboarding_completed_at is null; marks completion server-side when
- * the owner finishes or dismisses it, so it never nags twice. */
+ * the owner finishes or dismisses it, so it never nags twice. Adding #tur to
+ * the address opens it again. */
 export function OnboardingTour({ enabled }: { enabled: boolean }) {
-  const { isEn } = useLang();
+  const { isEn, t } = useLang();
   const mutate = useOwnerMutation();
+  const steps = isEn ? STEPS_EN : STEPS_ID;
+  const [step, setStep] = useState<number | null>(null);
   const started = useRef(false);
+  const first = useRef(false);
+  const spot = useRef<HTMLDivElement>(null);
+  const note = useRef<HTMLElement>(null);
+  const go = useRef<HTMLButtonElement>(null);
+  const open = step !== null;
 
   useEffect(() => {
     if (!enabled || started.current) return;
     started.current = true;
-
-    const complete = () => void mutate("/api/business/complete-onboarding").catch(() => {});
-
-    const tour = driver({
-      showProgress: true,
-      progressText: "{{current}} / {{total}}",
-      nextBtnText: isEn ? "Next" : "Lanjut",
-      prevBtnText: isEn ? "Back" : "Kembali",
-      doneBtnText: isEn ? "Done" : "Selesai",
-      overlayOpacity: 0.48,
-      stagePadding: 10,
-      stageRadius: 24,
-      onDestroyed: complete,
-      steps: isEn
-        ? [
-            {
-              element: "[data-tour='today']",
-              popover: {
-                title: "Today's numbers",
-                description:
-                  "Today's sales straight from the POS till. The sparkline shows the last 14 days so the trend is visible at a glance.",
-              },
-            },
-            {
-              element: "[data-tour='month']",
-              popover: {
-                title: "Profit this month",
-                description:
-                  "Total sales minus recorded expenses. The more supplier receipts you photograph on WhatsApp, the more accurate this figure becomes.",
-              },
-            },
-            {
-              element: "[data-tour='attention']",
-              popover: {
-                title: "Needs attention",
-                description:
-                  "The system checks low stock and unusual trends automatically every night, and sends high-priority alerts to your WhatsApp.",
-              },
-            },
-            {
-              element: "[data-tour='nav']",
-              popover: {
-                title: "More sections",
-                description:
-                  "Sales history, inventory, finances, and staff/POS settings live here — though day-to-day updates work straight from WhatsApp.",
-              },
-            },
-          ]
-        : [
-            {
-              element: "[data-tour='today']",
-              popover: {
-                title: "Angka hari ini",
-                description:
-                  "Penjualan hari ini, langsung dari layar kasir. Grafiknya menunjukkan 14 hari terakhir — sekali lirik langsung kelihatan tren.",
-              },
-            },
-            {
-              element: "[data-tour='month']",
-              popover: {
-                title: "Untung bulan ini",
-                description:
-                  "Semua penjualan dikurangi pengeluaran yang tercatat. Makin rajin foto nota ke WhatsApp, makin akurat angkanya.",
-              },
-            },
-            {
-              element: "[data-tour='attention']",
-              popover: {
-                title: "Perlu perhatian",
-                description:
-                  "Sistem menghitung stok yang mau habis dan kejadian tidak biasa — otomatis, tiap malam. Yang penting juga dikirim ke WhatsApp kamu.",
-              },
-            },
-            {
-              element: "[data-tour='nav']",
-              popover: {
-                title: "Menu lainnya",
-                description:
-                  "Riwayat penjualan, stok, keuangan, dan pengaturan staf/kasir ada di sini. Untuk cek harian, cukup tanya lewat WhatsApp.",
-              },
-            },
-          ],
-    });
-
+    first.current = true;
     // Let the data render first so the highlighted elements have real content.
-    const timer = setTimeout(() => tour.drive(), 600);
-    return () => {
-      clearTimeout(timer);
-      tour.destroy();
-    };
-  }, [enabled, isEn, mutate]);
+    const timer = window.setTimeout(() => setStep(0), 600);
+    return () => window.clearTimeout(timer);
+  }, [enabled]);
 
-  return null;
+  useEffect(() => {
+    let timer = 0;
+    const read = () => {
+      if (window.location.hash === "#tur") timer = window.setTimeout(() => setStep(0), 600);
+    };
+    read();
+    window.addEventListener("hashchange", read);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("hashchange", read);
+    };
+  }, []);
+
+  const end = useCallback(() => {
+    setStep(null);
+    if (first.current) {
+      first.current = false;
+      void mutate("/api/business/complete-onboarding").catch(() => {});
+    }
+    if (window.location.hash === "#tur") history.replaceState(null, "", window.location.pathname);
+  }, [mutate]);
+
+  const place = useCallback(() => {
+    if (step === null || !spot.current || !note.current) return;
+    const el = find(steps[step].target);
+    const box = note.current;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    // Nothing to point at (its data is still loading): the note stands alone.
+    const r = el?.getBoundingClientRect() ?? new DOMRect(w / 2, h / 2 - box.offsetHeight / 2, 0, 0);
+    Object.assign(spot.current.style, {
+      left: `${r.left - 6}px`,
+      top: `${r.top - 6}px`,
+      width: `${r.width + 12}px`,
+      height: `${r.height + 12}px`,
+    });
+    const above = r.bottom + box.offsetHeight + 22 > h && r.top > box.offsetHeight + 22;
+    box.dataset.above = String(above);
+    box.style.top = `${Math.max(10, Math.min(h - box.offsetHeight - 10, above ? r.top - box.offsetHeight - 15 : r.bottom + 15))}px`;
+    box.style.left = `${Math.max(10, Math.min(w - box.offsetWidth - 10, r.left - 5))}px`;
+  }, [step, steps]);
+
+  useLayoutEffect(() => {
+    if (step === null) return;
+    const el = find(steps[step].target);
+    const r = el?.getBoundingClientRect();
+    if (el && r && (r.bottom > window.innerHeight - 16 || r.top < 16) && getComputedStyle(el).position !== "fixed") {
+      el.scrollIntoView({ behavior: "instant", block: step < 2 ? "start" : "center" });
+    }
+    place();
+    go.current?.focus({ preventScroll: true });
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, { passive: true });
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place);
+    };
+  }, [step, steps, place]);
+
+  // The page behind waits, out of reach of Tab and of screen readers.
+  useEffect(() => {
+    if (!open) return;
+    const page = document.querySelector<HTMLElement>(".owner");
+    if (page) page.inert = true;
+    return () => {
+      if (page) page.inert = false;
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (step === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") end();
+      if (e.key === "ArrowLeft") setStep(Math.max(0, step - 1));
+      if (e.key === "ArrowRight") {
+        if (step === steps.length - 1) end();
+        else setStep(step + 1);
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [step, steps.length, end]);
+
+  if (step === null) return null;
+  const last = step === steps.length - 1;
+  return createPortal(
+    <div className="tour" onClick={(e) => e.target === e.currentTarget && end()}>
+        <div className="tour-spot" ref={spot} />
+        <section className="tour-note" ref={note} role="dialog" aria-modal="true" aria-labelledby="tour-title">
+          <div className="flex items-center justify-between gap-2">
+            <h2 id="tour-title" className="section-title">
+              {steps[step].title}
+            </h2>
+            <button type="button" className="tour-close" onClick={end} aria-label={t("Tutup", "Close")}>
+              <IconClose />
+            </button>
+          </div>
+          <p>{steps[step].text}</p>
+          <div className="tour-controls">
+            <small>
+              {step + 1} / {steps.length}
+            </small>
+            <button type="button" onClick={() => setStep(step - 1)} disabled={step === 0}>
+              {t("Kembali", "Back")}
+            </button>
+            <button type="button" className="go" ref={go} onClick={() => (last ? end() : setStep(step + 1))}>
+              {last ? t("Selesai", "Done") : t("Lanjut", "Next")}
+            </button>
+          </div>
+        </section>
+    </div>,
+    document.body
+  );
 }

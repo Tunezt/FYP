@@ -9,6 +9,7 @@ import type { AlertRow, Business } from "@/lib/types";
 import { AlertIcon, DayGroup, EmptyState, ErrorState, Glass, ListSkeleton, SeverityBadge } from "@/components/ui";
 import { HistoryFilters } from "@/components/HistoryFilters";
 import { HelpTip } from "@/components/HelpTip";
+import { PageTitle } from "@/components/motion";
 import { IconBell, IconCheck, IconChevronRight, IconShield } from "@/components/icons";
 
 function alertAction(type: string, isEn: boolean): { href: string; label: string } | null {
@@ -119,16 +120,16 @@ export default function AlertsPage() {
 
   return (
     <div className="animate-fade-up space-y-7">
-      <header>
-        <h1 className="flex items-center gap-2 page-title">
-          {t("Peringatan", "Alerts")}
+      <header className="page-head !block">
+        <div className="flex items-center gap-1.5">
+          <PageTitle>{t("Peringatan", "Alerts")}</PageTitle>
           <HelpTip title={t("Dari mana peringatan ini?", "Where do these alerts come from?")}>
             {t(
               "Tiap malam sistem membandingkan penjualan & pengeluaran hari itu dengan rata-rata 30 hari (anomali), dan mengecek stok yang bakal habis. Yang penting juga dikirim ke WhatsApp.",
               "Every night the system compares daily sales and expenses against a 30-day baseline, checks margin, void rates, supplier prices, and stockout timelines. High-priority alerts are also sent to WhatsApp."
             )}
           </HelpTip>
-        </h1>
+        </div>
         <p className="ink-soft mt-1 text-sm">
           {t(
             "Dihitung otomatis tiap malam — murni dari data kasir & nota, bukan tebakan AI.",
@@ -240,7 +241,7 @@ export default function AlertsPage() {
                         data-leaving={leaving.has(alert.id) || undefined}
                         style={{ ["--row-inset" as string]: "4.25rem" }}
                       >
-                        <AlertIcon type={alert.type} severity={alert.severity} />
+                        <AlertIcon type={alert.type} />
                         <div className="min-w-0 flex-1">
                           <p className="text-sm font-medium leading-snug">{formatAlertText(alert.message, isEn)}</p>
                           <p className="ink-faint mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">

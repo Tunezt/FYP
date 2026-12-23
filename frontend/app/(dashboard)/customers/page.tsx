@@ -11,6 +11,7 @@ import { todayIso } from "@/lib/photo";
 import type { Business, CustomerRow, Page, PointsMovementRow } from "@/lib/types";
 import { EmptyState, ErrorState, Glass, Sheet, Skeleton } from "@/components/ui";
 import { HelpTip } from "@/components/HelpTip";
+import { PageTitle } from "@/components/motion";
 import { FormHint } from "@/components/FormHint";
 import { IconChevronLeft, IconChevronRight, IconPlus, IconSearch, IconUsers } from "@/components/icons";
 
@@ -152,17 +153,17 @@ export default function CustomersPage() {
 
   return (
     <div className="animate-fade-up space-y-6">
-      <header className="flex flex-wrap items-end justify-between gap-3">
+      <header className="page-head">
         <div>
-          <h1 className="flex items-center gap-2 page-title">
-            {t("Pelanggan", "Customers")}
+          <div className="flex items-center gap-1.5">
+            <PageTitle>{t("Pelanggan", "Customers")}</PageTitle>
             <HelpTip title={t("Pelanggan", "Customers")}>
               {t(
                 "Nomor HP adalah kuncinya — satu nomor satu pelanggan, dan nanti jadi tujuan poin dan promo lewat WhatsApp. Kunjungan dan belanja dihitung dari transaksi yang dikaitkan di kasir.",
                 "Phone number is the key — one number per customer, used for loyalty points and WhatsApp promos. Visits and spend come from transactions linked at the till."
               )}
             </HelpTip>
-          </h1>
+          </div>
           {customers.data && (
             <p className="ink-soft mt-1 text-sm tabular-nums">
               {formatQty(customers.data.total, lang)} {isEn ? (customers.data.total === 1 ? "customer" : "customers") : "pelanggan"}

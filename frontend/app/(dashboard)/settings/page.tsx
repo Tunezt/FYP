@@ -12,6 +12,7 @@ import { CopyField, MoneyInput, Plate, Sheet, Skeleton } from "@/components/ui";
 import { SectionIndex, useHashLanding } from "@/components/SectionIndex";
 import { settingsIndexFor } from "@/lib/settings-sections";
 import { HelpTip } from "@/components/HelpTip";
+import { PageTitle } from "@/components/motion";
 import { PinLockouts } from "@/components/PinLockouts";
 import { PrinterTokens } from "@/components/PrinterTokens";
 import { FormHint, missingText } from "@/components/FormHint";
@@ -398,12 +399,14 @@ export default function SettingsPage() {
 
   return (
     <div className="animate-fade-up">
-      <h1 className="page-title mb-5 xl:mb-7">{t("Pengaturan", "Settings")}</h1>
+      <header className="page-head mb-3">
+        <PageTitle>{t("Pengaturan", "Settings")}</PageTitle>
+      </header>
       {/* Sticky to the page itself, so it stays under the thumb all the way down. */}
-      <div className="index-chips sticky top-0 z-20 -mx-4 px-4 py-2.5 md:-mx-6 md:px-6 xl:hidden">
+      <div className="index-chips settings-chips">
         <SectionIndex entries={settingsIndexFor(lang)} />
       </div>
-      <div className="settings-flow mt-4 min-w-0 max-w-4xl xl:mt-0">
+      <div className="settings-flow mt-4 min-w-0 max-w-4xl">
 
       {/* Business profile */}
       <section id="profil">

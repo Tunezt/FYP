@@ -6,7 +6,7 @@ import { useLang, type Lang } from "@/lib/i18n";
 import type { PnlMonth, TrendPoint } from "@/lib/types";
 
 /* The product's charts, drawn here rather than by a charting library: one
- * series of ink on porcelain, hairline grid, and a reading layer that works
+ * teal series, a hairline grid, and a reading layer that works
  * the same with a mouse, a finger and the arrow keys. Every entrance is a CSS
  * animation on real geometry, so a chart is complete the moment it is in the
  * page and only *arrives* animated (see "Charts" in globals.css). */
@@ -38,33 +38,31 @@ function niceScale(max: number, steps = 4): number[] {
   return ticks;
 }
 
-/** A smooth line through the points that never overshoots them (monotone
- * cubic, Fritsch–Butland tangents): a day with no sales touches zero, it does
- * not dip under it. With `splitAt`, the path is returned in two parts joined
- * by "|", the second starting at that point. */
-function monotonePath(pts: [number, number][], splitAt = -1): string {
+/** A smooth line through the points that never overshoots them (Hermite with
+ * limited tangents, flat at every peak and trough): a day with no sales
+ * touches zero, it does not dip under it. With `splitAt`, the path is returned
+ * in two parts joined by "|", the second starting at that point. */
+function smoothPath(pts: [number, number][], splitAt = -1): string {
   const n = pts.length;
   if (n === 0) return "";
   if (n === 1) return `M${pts[0][0]},${pts[0][1]}`;
-  const slope: number[] = [];
-  for (let i = 0; i < n - 1; i++) slope.push((pts[i + 1][1] - pts[i][1]) / (pts[i + 1][0] - pts[i][0]));
-  const tangent: number[] = [slope[0]];
-  for (let i = 1; i < n - 1; i++) {
-    const a = slope[i - 1];
-    const b = slope[i];
-    tangent.push(a * b <= 0 ? 0 : (2 * a * b) / (a + b));
-  }
-  tangent.push(slope[n - 2]);
-  let d = `M${pts[0][0].toFixed(2)},${pts[0][1].toFixed(2)}`;
+  const step = pts.slice(1).map((p, i) => p[1] - pts[i][1]);
+  const lean = pts.map((_, i) => {
+    const a = step[i - 1];
+    const b = step[i];
+    if (i === 0) return b;
+    if (i === n - 1) return a * 0.68;
+    if (a * b <= 0) return 0;
+    return Math.sign(b) * Math.min(Math.abs(a + b) / 2, 2 * Math.abs(a), 2 * Math.abs(b));
+  });
+  const at = (x: number, y: number) => `${x.toFixed(2)},${y.toFixed(2)}`;
+  let d = `M${at(...pts[0])}`;
   for (let i = 0; i < n - 1; i++) {
-    if (i === splitAt && i > 0) d += `|M${pts[i][0].toFixed(2)},${pts[i][1].toFixed(2)}`;
+    if (i === splitAt && i > 0) d += `|M${at(...pts[i])}`;
     const [x0, y0] = pts[i];
     const [x1, y1] = pts[i + 1];
     const third = (x1 - x0) / 3;
-    d += `C${(x0 + third).toFixed(2)},${(y0 + tangent[i] * third).toFixed(2)},${(x1 - third).toFixed(2)},${(
-      y1 -
-      tangent[i + 1] * third
-    ).toFixed(2)},${x1.toFixed(2)},${y1.toFixed(2)}`;
+    d += `C${at(x0 + third, y0 + lean[i] / 3)},${at(x1 - third, y1 - lean[i + 1] / 3)},${at(x1, y1)}`;
   }
   return d;
 }
@@ -87,8 +85,7 @@ export function completedAverage(points: TrendPoint[]): number | null {
 }
 
 /** Sales over time. Point at it (or drag a finger, or use the arrow keys) and
- * a lit point travels the line to the nearest day and says what that day
- * took. The last point is today: it carries the lamp. */
+ * the nearest day says what it took. The last point is today. */
 export function TrendChart({
   points,
   axis = true,
@@ -110,22 +107,22 @@ export function TrendChart({
 
   const geo = useMemo(() => {
     if (w === 0 || h === 0 || n === 0) return null;
-    const left = axis ? 48 : 16;
-    const right = 22;
-    const top = 18;
-    const bottom = 34;
-    const x0 = left + 10;
-    const x1 = w - right - 10;
+    const left = axis ? 39 : 16;
+    const right = 6;
+    const top = 12;
+    const bottom = 27;
+    const x0 = left + 9;
+    const x1 = w - right - 15;
     const yBase = h - bottom;
-    const ticks = niceScale(Math.max(...points.map((p) => p.revenue)));
+    const ticks = niceScale(Math.max(...points.map((p) => p.revenue)), 3);
     const yMax = ticks[ticks.length - 1] || 1;
     const x = (i: number) => (n === 1 ? (x0 + x1) / 2 : x0 + ((x1 - x0) * i) / (n - 1));
     const y = (v: number) => yBase - ((yBase - top) * v) / yMax;
     const xy = points.map((p, i) => [x(i), y(p.revenue)] as [number, number]);
     // Today is still being written: the stretch that leads to it is drawn
     // broken, so a quiet morning never reads as a collapse.
-    const [line, today = ""] = monotonePath(xy, n - 2).split("|");
-    const whole = monotonePath(xy);
+    const [line, today = ""] = smoothPath(xy, n - 2).split("|");
+    const whole = smoothPath(xy);
     const area = `${whole}L${xy[n - 1][0].toFixed(2)},${yBase}L${xy[0][0].toFixed(2)},${yBase}Z`;
     // Average across completed days (excluding the final in-progress day) so an
     // early morning Rp 0 never drags the reference line down.
@@ -136,9 +133,18 @@ export function TrendChart({
     return { left, right, top, yBase, x0, x1, ticks, y, xy, line, today, area, labels, avg };
   }, [w, h, n, points, axis, showAverage]);
 
-  // A new period is a new drawing: forget where the pointer was.
+  // A new period is a new drawing: forget where the pointer was. The first
+  // one waits for its pane to arrive.
   const identity = `${n}:${points[0]?.date ?? ""}`;
+  const opened = useRef(identity);
   useEffect(() => setActive(null), [identity]);
+  // Where the note stands: over its point, or under it near the top edge.
+  const noteRef = useRef<HTMLDivElement>(null);
+  const [note, setNote] = useState({ w: 120, h: 62 });
+  useLayoutEffect(() => {
+    if (active !== null && noteRef.current)
+      setNote({ w: noteRef.current.offsetWidth, h: noteRef.current.offsetHeight });
+  }, [active]);
 
   function nearest(clientX: number): number {
     if (!geo || !ref.current) return 0;
@@ -180,8 +186,8 @@ export function TrendChart({
         <svg width={w} height={h} className="absolute inset-0 overflow-visible" aria-hidden>
           <defs>
             <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="var(--chart-1)" stopOpacity={0.13} />
-              <stop offset="100%" stopColor="var(--chart-1)" stopOpacity={0} />
+              <stop offset="0%" stopColor="currentColor" stopOpacity={0.27} />
+              <stop offset="100%" stopColor="currentColor" stopOpacity={0.01} />
             </linearGradient>
           </defs>
 
@@ -189,7 +195,7 @@ export function TrendChart({
             <g key={tick}>
               <line x1={geo.left} x2={w - geo.right} y1={geo.y(tick)} y2={geo.y(tick)} className="chart-grid" />
               {axis && (
-                <text x={geo.left - 10} y={geo.y(tick)} dy="0.32em" textAnchor="end" className="chart-tick">
+                <text x={geo.left - 9} y={geo.y(tick)} dy="0.32em" textAnchor="end" className="chart-tick">
                   {formatCompactRupiah(tick, lang)}
                 </text>
               )}
@@ -199,35 +205,23 @@ export function TrendChart({
             <line x1={geo.left} x2={w - geo.right} y1={geo.y(geo.avg)} y2={geo.y(geo.avg)} className="chart-avg" />
           )}
           {geo.labels.map((i) => (
-            <text key={points[i].date} x={geo.xy[i][0]} y={geo.yBase + 22} textAnchor="middle" className="chart-tick">
+            <text key={points[i].date} x={geo.xy[i][0]} y={h - 4} textAnchor="middle" className="chart-tick">
               {dayShort(points[i].date, lang)}
             </text>
           ))}
 
           {/* Keyed on the period, so choosing another one draws a new line. */}
-          <g key={identity}>
-            {n > 1 && <path d={geo.area} fill={`url(#${gradient})`} className="chart-area" />}
-            {n > 1 && <path d={geo.line} pathLength={1} className="chart-line" />}
+          <g key={identity} className="chart-series" data-first={identity === opened.current}>
+            {n > 1 && <path d={geo.area} fill={`url(#${gradient})`} />}
+            {n > 1 && <path d={geo.line} className="chart-line" />}
             {geo.today && <path d={geo.today} className="chart-line-today" />}
-            {last && (
-              <g className="chart-now" style={{ transform: `translate(${last[0]}px, ${last[1]}px)` }}>
-                <circle r={5} className="chart-now-halo" />
-                <circle r={5} className="chart-now-dot" />
-              </g>
-            )}
+            {last && <Dot x={last[0]} y={last[1]} />}
           </g>
 
           {at && (
             <>
-              <line
-                x1={0}
-                x2={0}
-                y1={geo.top - 6}
-                y2={geo.yBase}
-                className="chart-cursor"
-                style={{ transform: `translateX(${at[0]}px)` }}
-              />
-              <circle r={4.5} className="chart-point" style={{ transform: `translate(${at[0]}px, ${at[1]}px)` }} />
+              <path d={`M${at[0]} 10V${geo.yBase}`} className="chart-cursor" />
+              <Dot x={at[0]} y={at[1]} />
             </>
           )}
         </svg>
@@ -235,20 +229,32 @@ export function TrendChart({
 
       {geo && point && at && (
         <div
-          className="chart-tip chart-tip-float"
+          ref={noteRef}
+          className="chart-note chart-tip-float"
           role="status"
           style={{
-            transform: `translate(${clamp(at[0], 76, Math.max(76, w - 76))}px, ${Math.max(at[1] - 18, 66)}px) translate(-50%, -100%)`,
+            left: clamp(at[0] - note.w / 2, 0, Math.max(0, w - note.w)),
+            top: at[1] < note.h + 16 ? at[1] + 15 : at[1] - note.h - 15,
           }}
         >
-          <p className="ink-soft">{dayFull(point.date, lang)}</p>
-          <p className="text-sm font-semibold tabular-nums">{formatRupiah(point.revenue, lang)}</p>
-          <p className="ink-faint">
+          {dayFull(point.date, lang)}
+          <b>{formatRupiah(point.revenue, lang)}</b>
+          <span className="quiet">
             {point.transactions} {t("transaksi", point.transactions === 1 ? "transaction" : "transactions")}
-          </p>
+          </span>
         </div>
       )}
     </div>
+  );
+}
+
+/** A day on the line: a solid point in a soft ring. */
+function Dot({ x, y }: { x: number; y: number }) {
+  return (
+    <g transform={`translate(${x} ${y})`}>
+      <circle r={12} className="chart-dot-halo" />
+      <circle r={5} className="chart-dot" />
+    </g>
   );
 }
 
@@ -401,7 +407,7 @@ export function PnlBars({ months, axis = true }: { months: PnlMonth[]; axis?: bo
 
       {geo && month && active !== null && (
         <div
-          className="chart-tip chart-tip-float min-w-[11.5rem]"
+          className="chart-note chart-tip-float min-w-[11.5rem]"
           role="status"
           // Beside the month it describes, clamped so it never leaves the card on narrow phones.
           style={{
@@ -414,26 +420,26 @@ export function PnlBars({ months, axis = true }: { months: PnlMonth[]; axis?: bo
             )}px, ${geo.top}px)`,
           }}
         >
-          <p className="ink-soft">
+          <p className="quiet">
             {monthsLong[monthIndex(month.month)] ?? month.month} {month.month.slice(0, 4)}
           </p>
           <dl className="mt-1 space-y-0.5">
             <div className="flex items-center justify-between gap-4">
-              <dt className="ink-soft flex items-center gap-1.5">
+              <dt className="quiet flex items-center gap-1.5">
                 <span className="chart-key chart-key-in" aria-hidden />
                 {t("Masuk", "Revenue")}
               </dt>
               <dd className="font-semibold tabular-nums">{formatRupiah(month.revenue, lang)}</dd>
             </div>
             <div className="flex items-center justify-between gap-4">
-              <dt className="ink-soft flex items-center gap-1.5">
+              <dt className="quiet flex items-center gap-1.5">
                 <span className="chart-key chart-key-out" aria-hidden />
                 {t("Keluar", "Expenses")}
               </dt>
               <dd className="font-semibold tabular-nums">{formatRupiah(month.expenses, lang)}</dd>
             </div>
-            <div className="hairline-t mt-1 flex items-center justify-between gap-4 pt-1">
-              <dt className="ink-soft">{month.net >= 0 ? t("Untung", "Profit") : t("Rugi", "Loss")}</dt>
+            <div className="mt-1 border-t border-white/20 flex items-center justify-between gap-4 pt-1">
+              <dt className="quiet">{month.net >= 0 ? t("Untung", "Profit") : t("Rugi", "Loss")}</dt>
               <dd className="text-sm font-semibold tabular-nums">{formatRupiah(Math.abs(month.net), lang)}</dd>
             </div>
           </dl>
@@ -453,11 +459,9 @@ export function Spark({ values }: { values: number[] }) {
   const xy = values.map(
     (v, i) => [3 + ((W - 8) * i) / (values.length - 1), H - 4 - ((H - 8) * (v - lo)) / span] as [number, number]
   );
-  const last = xy[xy.length - 1];
   return (
     <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMaxYMid meet" className="spark h-full w-full" aria-hidden>
-      <path d={monotonePath(xy)} vectorEffect="non-scaling-stroke" />
-      {last && <circle cx={last[0]} cy={last[1]} r={2.25} fill="var(--chart-1)" />}
+      <path d={smoothPath(xy)} pathLength={1} />
     </svg>
   );
 }

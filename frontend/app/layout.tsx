@@ -1,13 +1,14 @@
 import type { Metadata, Viewport } from "next";
-import { Inter, Outfit } from "next/font/google";
+import { Figtree, Urbanist } from "next/font/google";
 import { LangProvider } from "@/lib/i18n";
 import "./globals.css";
 
-// Outfit is the voice of the product: geometric and light, lighter still as
-// it gets bigger. Inter stays loaded for one job only: numbers that must line
-// up in a column (Outfit has no tabular figures).
-const outfit = Outfit({ subsets: ["latin"], variable: "--font-display", display: "swap" });
-const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap", axes: ["opsz"] });
+// Two voices, one per side of the counter. Urbanist is the owner's dashboard;
+// Figtree is the till, the kitchen, the guest menu and the receipt, where
+// figures have to line up. globals.css decides which one a screen speaks with
+// (--font-display / --font-inter), so components never name a typeface.
+const urbanist = Urbanist({ subsets: ["latin"], variable: "--font-urbanist", display: "swap" });
+const figtree = Figtree({ subsets: ["latin"], variable: "--font-figtree", display: "swap" });
 
 export const metadata: Metadata = {
   title: "Poernama",
@@ -26,8 +27,8 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f0f0ed" },
-    { media: "(prefers-color-scheme: dark)", color: "#19191b" },
+    { media: "(prefers-color-scheme: light)", color: "#cbd9db" },
+    { media: "(prefers-color-scheme: dark)", color: "#060a0b" },
   ],
 };
 
@@ -39,7 +40,7 @@ const themeInitScript = `(function(){try{if(localStorage.getItem("theme")==="dar
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="id" className={`${inter.variable} ${outfit.variable}`} suppressHydrationWarning>
+    <html lang="id" className={`${urbanist.variable} ${figtree.variable}`} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>

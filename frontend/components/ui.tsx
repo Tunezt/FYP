@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { categorize, type ItemCategory } from "@/lib/itemCategory";
+import { DishPhoto } from "@/components/DishPhoto";
 import { useLang } from "@/lib/i18n";
 import { Wordmark } from "@/components/Wordmark";
 import { SlideIndicator } from "@/components/motion";
@@ -21,31 +21,14 @@ import {
   IconChevronDown,
   IconChevronRight,
   IconClose,
-  IconCatBakery,
-  IconCatCigarette,
-  IconCatCleaning,
-  IconCatCoffee,
-  IconCatEgg,
-  IconCatFlour,
-  IconCatGas,
-  IconCatMilk,
-  IconCatNoodle,
-  IconCatOil,
-  IconCatProduce,
-  IconCatRice,
-  IconCatSauce,
-  IconCatSnack,
-  IconCatSugar,
-  IconCatTea,
-  IconCatWater,
 } from "@/components/icons";
 
-/* Shared primitives. One material system (see globals.css): porcelain cards on
- * a porcelain ground, an ink shell for navigation, opaque floating layers. */
+/* Shared primitives. One set of classes, two materials (see globals.css): panes
+ * of glass over a sky on the owner's side, flat paper at the counter. */
 
 type SurfaceProps = React.HTMLAttributes<HTMLElement> & { children: React.ReactNode };
 
-/** The standard card — paper with a soft lift. */
+/** The standard card. */
 export function Glass({ children, className = "", ...rest }: SurfaceProps) {
   return (
     <section className={`glass-card ${className}`} {...rest}>
@@ -54,7 +37,12 @@ export function Glass({ children, className = "", ...rest }: SurfaceProps) {
   );
 }
 
-/** A quieter card — the same paper, ringed, without the lift. */
+/** The sky behind the owner's side. */
+export function Landscape() {
+  return <div className="landscape" aria-hidden />;
+}
+
+/** A quieter card: thinner glass, without the lift. */
 export function Plate({ children, className = "", ...rest }: SurfaceProps) {
   return (
     <section className={`plate ${className}`} {...rest}>
@@ -186,91 +174,13 @@ export function DayGroup({
   );
 }
 
-/** Identity tile for item rows with no photo: initials on the inset material.
- * Deliberately monochrome — a list's colour belongs to status, not decoration. */
-export function Tile({ label, className = "" }: { label: string; className?: string }) {
-  const initials = label
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((w) => w[0]?.toUpperCase() ?? "")
-    .join("");
-  return (
-    <span
-      className={`surface-inset ink-soft flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xs font-semibold tracking-wide ${className}`}
-      style={{ boxShadow: "inset 0 0 0 1px var(--hairline)" }}
-      aria-hidden
-    >
-      {initials}
-    </span>
-  );
+/** Item identity mark: the food photo on its own colour, or a drawn icon when no photo truly shows
+ * the item. */
+export function ItemIcon({ name, className = "h-10 w-10 rounded-xl" }: { name: string; className?: string }) {
+  return <DishPhoto name={name} className={className} />;
 }
 
-const CATEGORY_ICONS: Record<ItemCategory, (p: { className?: string }) => React.ReactNode> = {
-  oil: IconCatOil,
-  rice: IconCatRice,
-  noodle: IconCatNoodle,
-  sugar: IconCatSugar,
-  milk: IconCatMilk,
-  coffee: IconCatCoffee,
-  tea: IconCatTea,
-  egg: IconCatEgg,
-  gas: IconCatGas,
-  cleaning: IconCatCleaning,
-  cigarette: IconCatCigarette,
-  flour: IconCatFlour,
-  water: IconCatWater,
-  sauce: IconCatSauce,
-  snack: IconCatSnack,
-  produce: IconCatProduce,
-  bakery: IconCatBakery,
-};
-
-/** Item identity mark. Three-tier fallback so a row is never blank:
- *  1. matched category  → product photo (public/items/<category>.png)
- *  2. photo failed load  → the drawn category icon on the inset material
- *  3. no category match   → initials Tile. */
-export function ItemIcon({ name, className = "" }: { name: string; className?: string }) {
-  const category = categorize(name);
-  const [photoFailed, setPhotoFailed] = useState(false);
-
-  if (!category) return <Tile label={name} className={className} />;
-
-  if (photoFailed) {
-    const Icon = CATEGORY_ICONS[category];
-    return (
-      <span
-        className={`surface-inset ink-soft flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${className}`}
-        style={{ boxShadow: "inset 0 0 0 1px var(--hairline)" }}
-        aria-hidden
-      >
-        <Icon className="h-5 w-5" />
-      </span>
-    );
-  }
-
-  return (
-    <span
-      className={`surface-inset relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl ${className}`}
-      aria-hidden
-    >
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src={`/items/${category}.png`}
-        alt=""
-        loading="lazy"
-        className="h-full w-full object-cover"
-        onError={() => setPhotoFailed(true)}
-      />
-      <span
-        className="pointer-events-none absolute inset-0 rounded-[inherit]"
-        style={{ boxShadow: "inset 0 0 0 1px var(--hairline)" }}
-      />
-    </span>
-  );
-}
-
-/** An alert's mark: what it is about, drawn in its severity's colour. The
- * picture follows the kind of alert (a box for stock, a receipt for voids), so
+/** An alert's mark. The picture follows the kind of alert (a box for stock, a receipt for voids), so
  * a sales dip is never drawn as a rising arrow. */
 const ALERT_ICONS: Record<string, (p: { className?: string }) => React.ReactNode> = {
   low_stock: IconBox,
@@ -281,19 +191,12 @@ const ALERT_ICONS: Record<string, (p: { className?: string }) => React.ReactNode
   supplier_price: IconTag,
 };
 
-export function AlertIcon({ type, severity }: { type: string; severity: string }) {
+/** What the alert is about, always in teal: how serious it is belongs to the
+ * badge beside it, so the two never compete. */
+export function AlertIcon({ type }: { type: string }) {
   const Icon = ALERT_ICONS[type] ?? IconAlert;
-  const high = severity === "high";
-  const low = severity === "low";
   return (
-    <span
-      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full"
-      style={{
-        background: high ? "var(--bad-bg)" : low ? "var(--fill)" : "var(--warn-bg)",
-        color: high ? "var(--bad)" : low ? "var(--ink-soft)" : "var(--warn)",
-      }}
-      aria-hidden
-    >
+    <span className="alert-mark" aria-hidden>
       <Icon className="h-5 w-5" />
     </span>
   );
@@ -759,7 +662,7 @@ export function BrandMark({
   showWordmark,
 }: {
   size?: "sm" | "md" | "lg";
-  /** The illuminated sign treatment — only on the charcoal shell. */
+  /** At night the sign catches a little starlight. */
   lit?: boolean;
   className?: string;
   name?: string | null;

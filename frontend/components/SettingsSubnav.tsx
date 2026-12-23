@@ -26,7 +26,7 @@ export function SettingsSubnav() {
     <nav
       ref={ref}
       aria-label={t("Bagian Pengaturan", "Settings sections")}
-      className="subnav shell-scroll hidden min-h-0 flex-1 overflow-y-auto pb-3 xl:block"
+      className="subnav shell-scroll min-h-0 flex-1 overflow-y-auto pb-3"
     >
       {groups.map((g) => (
         <div key={g.label} role="group" aria-labelledby={`subnav-${g.label}`}>

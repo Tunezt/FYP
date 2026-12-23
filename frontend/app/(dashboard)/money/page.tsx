@@ -22,7 +22,7 @@ import { HelpTip } from "@/components/HelpTip";
 import { IconCamera, IconChart, IconChevronLeft, IconChevronRight, IconNote, IconPlus, IconReceipt, IconShield } from "@/components/icons";
 import { AddExpenseSheet, expenseCategoriesFor, expenseCategoryLabel, NotaScanButton } from "@/components/ExpenseSheets";
 import type { Photo } from "@/lib/photo";
-import { Figure } from "@/components/motion";
+import { Figure, PageTitle } from "@/components/motion";
 import { PnlBars } from "@/components/charts";
 
 const CASH_KIND_LABEL: Record<CashMovementRow["kind"], string> = {
@@ -115,8 +115,8 @@ export default function MoneyPage() {
 
   return (
     <div className="animate-fade-up space-y-7">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <h1 className="page-title">{t("Keuangan", "Finances")}</h1>
+      <header className="page-head">
+        <PageTitle>{t("Keuangan", "Finances")}</PageTitle>
         <div className="flex flex-wrap gap-2">
           <button
             onClick={() => {
@@ -143,15 +143,14 @@ export default function MoneyPage() {
       )}
       <AddExpenseSheet open={addOpen} initialPhoto={addPhoto} onClose={() => setAddOpen(false)} onSaved={afterSave} />
 
-      <div className="grid gap-4 xl:grid-cols-12 xl:gap-5">
-      {/* This month, on the page's one ink pane */}
-      <section className="ink-card flex flex-col p-5 md:p-6 xl:col-span-4">
+      <div className="grid gap-[var(--g)] xl:grid-cols-12">
+      {/* This month */}
+      <section className="glass-card flex flex-col p-5 md:p-6 xl:col-span-4">
         <div className="flex items-center justify-between gap-2">
           <h2 className="ink-soft text-sm font-medium">{t("Untung bulan ini", "Profit this month")}</h2>
           {marginPct !== null && (
             <span
-              className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11.5px] font-semibold tabular-nums"
-              style={{ color: marginPct >= 0 ? "var(--good)" : "var(--bad)" }}
+              className={`${marginPct >= 0 ? "pill-good" : "pill-bad"} tabular-nums`}
             >
               {t("Margin", "Margin")}{" "}
               {marginPct < 0 ? "−" : ""}
@@ -180,18 +179,18 @@ export default function MoneyPage() {
                             `Expenses take ${current.revenue > 0 ? Math.round((current.expenses / current.revenue) * 100) : 0}% of revenue`
                           )}
                     </p>
-                    <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-white/15" aria-hidden>
+                    <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-[color:var(--fill)]" aria-hidden>
                       {loss ? (
                         <span className="h-full w-full rounded-full" style={{ background: "var(--bad)" }} />
                       ) : (
                         <>
                           <span
                             className="h-full rounded-l-full"
-                            style={{ width: `${100 - expPct}%`, background: "var(--shell-ink)" }}
+                            style={{ width: `${100 - expPct}%`, background: "var(--chart-1)" }}
                           />
                           <span
-                            className="h-full rounded-r-full bg-white/35"
-                            style={{ width: `${expPct}%` }}
+                            className="h-full rounded-r-full"
+                            style={{ width: `${expPct}%`, background: "var(--chart-2)" }}
                           />
                         </>
                       )}
@@ -202,14 +201,14 @@ export default function MoneyPage() {
               <dl className="space-y-0 text-sm">
                 <div className="flex items-baseline justify-between gap-3 py-2.5">
                   <dt className="ink-soft flex items-center gap-2">
-                    <span className="h-2 w-2 rounded-full" style={{ background: "var(--glow)" }} aria-hidden />
+                    <span className="h-2 w-2 rounded-full" style={{ background: "var(--chart-1)" }} aria-hidden />
                     {t("Masuk", "Revenue")}
                   </dt>
                   <dd className="font-semibold tabular-nums">{formatRupiah(current.revenue, lang)}</dd>
                 </div>
                 <div className="hairline-t flex items-baseline justify-between gap-3 py-2.5">
                   <dt className="ink-soft flex items-center gap-2">
-                    <span className="h-2 w-2 rounded-full bg-white/40" aria-hidden />
+                    <span className="h-2 w-2 rounded-full" style={{ background: "var(--chart-2)" }} aria-hidden />
                     {t("Keluar", "Expenses")}
                   </dt>
                   <dd className="font-semibold tabular-nums">{formatRupiah(current.expenses, lang)}</dd>
@@ -218,9 +217,9 @@ export default function MoneyPage() {
             </div>
           </>
         ) : (
-          <div className="mt-4 flex flex-1 animate-pulse flex-col gap-4">
-            <span className="h-11 w-56 max-w-full rounded-2xl bg-white/10" />
-            <span className="mt-auto h-16 rounded-2xl bg-white/10" />
+          <div className="mt-4 flex flex-1 flex-col gap-4">
+            <Skeleton className="h-11 w-56 max-w-full" />
+            <Skeleton className="mt-auto h-16" />
           </div>
         )}
       </section>
@@ -232,8 +231,8 @@ export default function MoneyPage() {
             {t("Untung / rugi 6 bulan", "6-month profit & loss")}
             <HelpTip title={t("Untung / rugi per bulan", "Monthly profit & loss")}>
               {t(
-                "Batang gelap = penjualan; abu-abu = pengeluaran tercatat (manual + hasil foto nota). Angka di bawah tiap bulan = selisihnya. Makin lengkap nota difoto, makin akurat.",
-                "Dark bars = sales; grey = recorded expenses (manual + receipt photos). Numbers below each month = net difference. The more receipts you scan, the sharper the picture."
+                "Batang hijau = penjualan; abu-abu = pengeluaran tercatat (manual + hasil foto nota). Angka di bawah tiap bulan = selisihnya. Makin lengkap nota difoto, makin akurat.",
+                "Green bars = sales; grey = recorded expenses (manual + receipt photos). Numbers below each month = net difference. The more receipts you scan, the sharper the picture."
               )}
             </HelpTip>
           </h2>

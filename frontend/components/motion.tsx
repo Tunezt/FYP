@@ -1,14 +1,15 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import NumberFlow from "@number-flow/react";
+import { formatQty, formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 
 /* Motion primitives. The product's motion says four things and nothing else:
+ *   - here is the page           (PageTitle: its letters come up in turn)
  *   - where you are moved        (SlideIndicator: one pill that travels)
- *   - this number just changed   (Figure: digits roll to their new value)
- *   - this surface is lit        (GlassLight: a pane catches the pointer's light)
- *   - you went through a door    (travel: the sign and its ink pane move with you)
+ *   - this number just changed   (Figure: it counts to its new value)
+ *   - you went through a door    (travel: the sign moves with you)
  * Everything honours prefers-reduced-motion: the state still changes, it just
  * arrives instead of travelling. */
 
@@ -18,17 +19,14 @@ function reducedMotion(): boolean {
 
 const RUPIAH = { style: "currency", currency: "IDR", maximumFractionDigits: 0 } as const;
 const PLAIN = { maximumFractionDigits: 0 } as const;
-const ROLL = { duration: 850, easing: "cubic-bezier(0.16, 1, 0.3, 1)" };
-const FADE = { duration: 380, easing: "ease-out" };
 // At a counter the number has to read true at a glance: a short turn, no more.
 const ROLL_QUICK = { duration: 320, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
 const FADE_QUICK = { duration: 180, easing: "ease-out" };
 
-/** A figure whose digits roll, like the counter on a till. On first
- * appearance it rolls up from zero; when the data behind it changes (another
- * period, a reload) each digit turns from the old figure to the new one, so
- * the eye sees which way it went. Screen readers get the final value only
- * (the element labels itself). */
+/** A figure that moves to its value. `quick` (the till, the order bar) turns its
+ * digits like a counter and settles almost at once; anywhere else the figure
+ * counts up from most of the way there, and from the old value to the new one
+ * when the data behind it changes. */
 export function Figure({
   value,
   kind = "rupiah",
@@ -36,27 +34,94 @@ export function Figure({
 }: {
   value: number;
   kind?: "rupiah" | "plain";
-  /** For the till and the order bar: the figure settles almost at once. */
   quick?: boolean;
 }) {
+  const safe = Number.isFinite(value) ? value : 0;
+  return quick ? <Digits value={safe} kind={kind} /> : <Count value={safe} kind={kind} />;
+}
+
+function Digits({ value, kind }: { value: number; kind: "rupiah" | "plain" }) {
   const { isEn } = useLang();
-  // A quick figure is simply there when it mounts; only changes turn.
-  const [shown, setShown] = useState(quick && Number.isFinite(value) ? value : 0);
-  useEffect(() => {
-    setShown(Number.isFinite(value) ? value : 0);
-  }, [value]);
-  const isNegEnRp = isEn && kind === "rupiah" && shown < 0;
+  const isNegEnRp = isEn && kind === "rupiah" && value < 0;
   return (
     <NumberFlow
-      value={isNegEnRp ? Math.abs(shown) : shown}
+      value={isNegEnRp ? Math.abs(value) : value}
       locales={isEn ? "en-US" : "id-ID"}
       prefix={isEn && kind === "rupiah" ? (isNegEnRp ? "-Rp\u00A0" : "Rp\u00A0") : undefined}
       format={kind === "rupiah" && !isEn ? RUPIAH : PLAIN}
-      transformTiming={quick ? ROLL_QUICK : ROLL}
-      spinTiming={quick ? ROLL_QUICK : ROLL}
-      opacityTiming={quick ? FADE_QUICK : FADE}
+      transformTiming={ROLL_QUICK}
+      spinTiming={ROLL_QUICK}
+      opacityTiming={FADE_QUICK}
       willChange
     />
+  );
+}
+
+/** Written straight to the text node, a frame at a time, so a counting figure
+ * never re-renders the page around it. The value in the markup is always the
+ * final one; screen readers read that. */
+function Count({ value, kind }: { value: number; kind: "rupiah" | "plain" }) {
+  const { lang } = useLang();
+  const ref = useRef<HTMLSpanElement>(null);
+  const shown = useRef<number | null>(null);
+  const write = (n: number) =>
+    kind === "rupiah" ? formatRupiah(Math.round(n), lang) : formatQty(Math.round(n), lang);
+  const final = write(value);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const first = shown.current === null;
+    const from = first ? value * 0.78 : (shown.current ?? value);
+    shown.current = value;
+    if (kind === "plain" || from === value || reducedMotion()) return;
+    const span = first ? 770 : 430;
+    const started = performance.now();
+    let raf = 0;
+    const step = (now: number) => {
+      const x = Math.min(1, Math.max(0, (now - started) / span));
+      const at = value - (value - from) * (1 - x) ** 4;
+      shown.current = at;
+      el.textContent = x < 1 ? write(at) : write(value);
+      if (x < 1) raf = requestAnimationFrame(step);
+      else shown.current = value;
+    };
+    step(started);
+    return () => cancelAnimationFrame(raf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value, kind, lang]);
+
+  return (
+    <>
+      <span ref={ref} aria-hidden key={lang}>
+        {final}
+      </span>
+      <span className="sr-only">{final}</span>
+    </>
+  );
+}
+
+/** A page's title. Its letters come up one after another; assistive tech reads
+ * the line whole. */
+export function PageTitle({ children, className = "" }: { children: string; className?: string }) {
+  let n = 0;
+  return (
+    <h1 className={`page-title ${className}`} aria-label={children}>
+      <span aria-hidden key={children}>
+        {children.split(" ").map((word, w) => (
+          <Fragment key={w}>
+            {w > 0 && " "}
+            <span className="word">
+              {Array.from(word).map((letter, i) => (
+                <span key={i} className="letter" style={{ ["--n" as string]: n++ }}>
+                  {letter}
+                </span>
+              ))}
+            </span>
+          </Fragment>
+        ))}
+      </span>
+    </h1>
   );
 }
 
@@ -111,54 +176,6 @@ export function SlideIndicator({ className = "", watch }: { className?: string; 
   );
 }
 
-/** Surfaces catch light. While the pointer is over a pane, the pane gets a
- * soft highlight and a brighter rim that follow it (--lx / --ly, read by
- * globals.css). One listener for the whole page, throttled to a frame, and
- * only on devices that actually have a hovering pointer. */
-export function GlassLight() {
-  useEffect(() => {
-    if (!window.matchMedia("(hover: hover) and (pointer: fine)").matches || reducedMotion()) return;
-    const SELECTOR = ".glass-card, .group-card, .tile-link, .plate, .ink-card";
-    let raf = 0;
-    let lit: HTMLElement | null = null;
-    let x = 0;
-    let y = 0;
-    let target: Element | null = null;
-
-    const paint = () => {
-      raf = 0;
-      const pane = target?.closest<HTMLElement>(SELECTOR) ?? null;
-      if (lit && lit !== pane) lit.removeAttribute("data-lit");
-      if (pane) {
-        const rect = pane.getBoundingClientRect();
-        pane.style.setProperty("--lx", `${x - rect.left}px`);
-        pane.style.setProperty("--ly", `${y - rect.top}px`);
-        pane.setAttribute("data-lit", "");
-      }
-      lit = pane;
-    };
-    const onMove = (e: PointerEvent) => {
-      x = e.clientX;
-      y = e.clientY;
-      target = e.target as Element | null;
-      if (!raf) raf = requestAnimationFrame(paint);
-    };
-    const onLeave = () => {
-      lit?.removeAttribute("data-lit");
-      lit = null;
-    };
-    document.addEventListener("pointermove", onMove, { passive: true });
-    document.documentElement.addEventListener("pointerleave", onLeave);
-    return () => {
-      document.removeEventListener("pointermove", onMove);
-      document.documentElement.removeEventListener("pointerleave", onLeave);
-      if (raf) cancelAnimationFrame(raf);
-      onLeave();
-    };
-  }, []);
-  return null;
-}
-
 /** A refusal: the element shakes its head once. Safe to call repeatedly. */
 export function shake(el: HTMLElement | null) {
   if (!el || reducedMotion()) return;
@@ -168,11 +185,11 @@ export function shake(el: HTMLElement | null) {
 }
 
 /* ── Travel ─────────────────────────────────────────────────────────────────
- * Logging in is walking through the café's door: the ink pane that carries
- * the sign on the login page becomes the sidebar, and the sign glides to its
- * place at the top of it (see the `travel` rules in globals.css). Logging out
- * plays it back. Built on View Transitions: where the browser has none, or
- * the visitor asked for less motion, the page simply changes. */
+ * Logging in is walking through the café's door: the sign glides from the
+ * login's pane to its place at the top of the sidebar (see the `travel` rules
+ * in globals.css). Logging out plays it back. Built on View Transitions: where
+ * the browser has none, or the visitor asked for less motion, the page simply
+ * changes. */
 
 let arrive: (() => void) | null = null;
 

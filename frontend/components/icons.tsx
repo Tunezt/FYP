@@ -1,4 +1,4 @@
-/** Hand-drawn inline icon set — one consistent 24px grid, 1.7px strokes,
+/** Hand-drawn inline icon set — one consistent 24px grid, 1.75px strokes,
  * rounded caps. Deliberately not an icon library. */
 
 type IconProps = { className?: string };
@@ -9,7 +9,7 @@ function Svg({ children, className }: IconProps & { children: React.ReactNode })
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.7"
+      strokeWidth="1.75"
       strokeLinecap="round"
       strokeLinejoin="round"
       className={className ?? "h-5 w-5"}
@@ -22,49 +22,37 @@ function Svg({ children, className }: IconProps & { children: React.ReactNode })
 
 export const IconHome = (p: IconProps) => (
   <Svg {...p}>
-    <path d="M4 11.5 12 4l8 7.5" />
-    <path d="M6.5 10.5V20h11v-9.5" />
-    <path d="M10 20v-5h4v5" />
+    <path d="M3 10 12 2l9 8v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z" />
   </Svg>
 );
 
 export const IconChart = (p: IconProps) => (
   <Svg {...p}>
-    <path d="M4 19.5h16" />
-    <path d="M6.5 19.5v-6" />
-    <path d="M11 19.5V8.5" />
-    <path d="M15.5 19.5v-8" />
-    <path d="M20 19.5v-13" />
+    <path d="M2 20h20M5 20v-8 M10 20V5 M15 20V9 M20 20V3" />
   </Svg>
 );
 
 export const IconBox = (p: IconProps) => (
   <Svg {...p}>
-    <path d="M12 3.5 20 7.5v9l-8 4-8-4v-9l8-4Z" />
-    <path d="M4 7.5l8 4 8-4" />
-    <path d="M12 11.5v9" />
+    <path d="m12 2 9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10 M8 5l9 4.4" />
   </Svg>
 );
 
 export const IconWallet = (p: IconProps) => (
   <Svg {...p}>
-    <path d="M4 7.5A2.5 2.5 0 0 1 6.5 5h11A2.5 2.5 0 0 1 20 7.5v9A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5v-9Z" />
-    <path d="M15 12h5" />
-    <circle cx="15.5" cy="12" r="0.5" fill="currentColor" />
+    <path d="M20 8V5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3h13a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2H6a2 2 0 0 1-2-2 M21 12h-5a2 2 0 0 0 0 4h5" />
   </Svg>
 );
 
 export const IconBell = (p: IconProps) => (
   <Svg {...p}>
-    <path d="M6 10a6 6 0 0 1 12 0c0 4 1.5 5.5 1.5 5.5h-15S6 14 6 10Z" />
-    <path d="M10 18.5a2 2 0 0 0 4 0" />
+    <path d="M3 18q2-3 2-8a7 7 0 1 1 14 0q0 5 2 8z M10 21q2 3 4 0" />
   </Svg>
 );
 
 export const IconGear = (p: IconProps) => (
   <Svg {...p}>
-    <circle cx="12" cy="12" r="3" />
-    <path d="M12 3.5v2.2M12 18.3v2.2M20.5 12h-2.2M5.7 12H3.5M18 6l-1.6 1.6M7.6 16.4 6 18M18 18l-1.6-1.6M7.6 7.6 6 6" />
+    <path d="M16 12a4 4 0 1 0-8 0 4 4 0 1 0 8 0 M12 1v2 M12 21v2 M1 12h2 M21 12h2 M4 4l1.5 1.5 M18.5 18.5L20 20 M4 20l1.5-1.5 M20 4l-1.5 1.5" />
   </Svg>
 );
 
@@ -77,13 +65,20 @@ export const IconSun = (p: IconProps) => (
 
 export const IconMoon = (p: IconProps) => (
   <Svg {...p}>
-    <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" />
+    <path d="M9 3A9 9 0 1 0 21 15 9 9 0 0 1 9 3Z" />
+  </Svg>
+);
+
+export const IconHelp = (p: IconProps) => (
+  <Svg {...p}>
+    <circle cx="12" cy="12" r="10" />
+    <path d="M9 9a3 3 0 1 1 4 3l-1 1v1M12 17v.2" />
   </Svg>
 );
 
 export const IconPlus = (p: IconProps) => (
   <Svg {...p}>
-    <path d="M12 5v14M5 12h14" />
+    <path d="M4 12h16 M12 4v16" />
   </Svg>
 );
 
@@ -109,8 +104,7 @@ export const IconChat = (p: IconProps) => (
 
 export const IconArrowUpRight = (p: IconProps) => (
   <Svg {...p}>
-    <path d="M7 17 17 7" />
-    <path d="M8.5 7H17v8.5" />
+    <path d="M5 19 19 5 M6 5h13v13" />
   </Svg>
 );
 
@@ -128,8 +122,7 @@ export const IconArrowDown = (p: IconProps) => (
 
 export const IconReceipt = (p: IconProps) => (
   <Svg {...p}>
-    <path d="M6 3.5h12V20l-2-1.3L14 20l-2-1.3L10 20l-2-1.3L6 20V3.5Z" />
-    <path d="M9 8h6M9 11.5h6M9 15h3.5" />
+    <path d="M5 22V2l3 2 4-2 4 2 3-2v20l-3-2-4 2-4-2z M8 8h8 M8 12h8 M8 16h5" />
   </Svg>
 );
 
@@ -142,7 +135,7 @@ export const IconLock = (p: IconProps) => (
 
 export const IconSpark = (p: IconProps) => (
   <Svg {...p}>
-    <path d="M12 3.5 13.8 9l5.7.2-4.5 3.5 1.6 5.5L12 14.8 7.4 18.2 9 12.7 4.5 9.2 10.2 9 12 3.5Z" />
+    <path d="M12 2l3 6.3 7 1-5 5 1.2 7-6.2-3.4-6.2 3.4 1.2-7-5-5 7-1z" />
   </Svg>
 );
 
@@ -157,21 +150,19 @@ export const IconShop = (p: IconProps) => (
 
 export const IconLogout = (p: IconProps) => (
   <Svg {...p}>
-    <path d="M13.5 4.5H7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h6.5" />
-    <path d="M16 8.5 19.5 12 16 15.5" />
-    <path d="M9.5 12h10" />
+    <path d="M11 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h5 M16 7l5 5-5 5 M10 12h11" />
   </Svg>
 );
 
 export const IconChevronRight = (p: IconProps) => (
   <Svg {...p}>
-    <path d="m9.5 5.5 6.5 6.5-6.5 6.5" />
+    <path d="M9 5l7 7-7 7" />
   </Svg>
 );
 
 export const IconChevronLeft = (p: IconProps) => (
   <Svg {...p}>
-    <path d="m14.5 5.5-6.5 6.5 6.5 6.5" />
+    <path d="M15 5l-7 7 7 7" />
   </Svg>
 );
 
@@ -285,8 +276,7 @@ export const IconShield = (p: IconProps) => (
 
 export const IconClock = (p: IconProps) => (
   <Svg {...p}>
-    <circle cx="12" cy="12" r="8" />
-    <path d="M12 7.5V12l3 2" />
+    <path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M12 6v6l4 2" />
   </Svg>
 );
 
@@ -299,8 +289,7 @@ export const IconNote = (p: IconProps) => (
 
 export const IconTag = (p: IconProps) => (
   <Svg {...p}>
-    <path d="M4 12.4V5.5A1.5 1.5 0 0 1 5.5 4h6.9a1.5 1.5 0 0 1 1.06.44l6.6 6.6a1.5 1.5 0 0 1 0 2.12l-6.9 6.9a1.5 1.5 0 0 1-2.12 0l-6.6-6.6A1.5 1.5 0 0 1 4 12.4Z" />
-    <circle cx="8.6" cy="8.6" r="1.3" />
+    <path d="M3 4a1 1 0 0 1 1-1h8l10 10-9 9L3 12z M9 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0" />
   </Svg>
 );
 
@@ -478,10 +467,7 @@ export const IconCatBakery = (p: IconProps) => (
 );
 
 export const IconUsers = (p: IconProps) => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" {...p}>
-    <circle cx="9" cy="8" r="3.2" />
-    <path d="M3.5 19a5.5 5.5 0 0 1 11 0" />
-    <circle cx="16.5" cy="9.5" r="2.4" />
-    <path d="M15 14.6a4.6 4.6 0 0 1 5.5 4.4" />
-  </svg>
+  <Svg {...p}>
+    <path d="M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M2 21q0-6 7-6t7 6 M16 4q5 4 0 8 M18 15q4 1 4 6" />
+  </Svg>
 );

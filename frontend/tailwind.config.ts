@@ -8,53 +8,44 @@ const config: Config = {
   theme: {
     extend: {
       fontFamily: {
-        sans: [
-          "var(--font-display)",
-          "var(--font-inter)",
-          "-apple-system",
-          "BlinkMacSystemFont",
-          "SF Pro Text",
-          "Segoe UI",
-          "sans-serif",
-        ],
+        sans: ["var(--font-display)", "-apple-system", "BlinkMacSystemFont", "Segoe UI", "sans-serif"],
         // Titles and the big figures (see .page-title / .figure in globals.css).
-        display: ["var(--font-display)", "var(--font-inter)", "-apple-system", "sans-serif"],
+        display: ["var(--font-display)", "-apple-system", "sans-serif"],
       },
-      // Inter is variable: "bold" sits a little under 700 so headings and
-      // figures stay firm without turning heavy.
+      // Weights belong to the typeface: Urbanist on the owner's side runs a
+      // little heavier by day and lighter by night, Figtree at the counter
+      // keeps the ordinary steps (--w-* in globals.css).
       fontWeight: {
-        bold: "660",
+        normal: "var(--w-normal)",
+        medium: "var(--w-medium)",
+        semibold: "var(--w-semibold)",
+        bold: "var(--w-bold)",
       },
       colors: {
-        // Forest-green ramp (owner-approved identity). Prefer the CSS tokens
-        // (--accent, --accent-fill) in components: they follow the theme.
+        // The teal family. Prefer the CSS tokens (--accent, --accent-fill) in
+        // components: they follow the theme.
         accent: {
-          50: "#f0f6f2",
-          100: "#dcebe2",
-          200: "#b9d6c5",
-          300: "#8cbba1",
-          400: "#5c9c79",
-          500: "#3a805b",
-          600: "#2a6b48",
-          700: "#225a3c",
-          800: "#1d4a33",
-          900: "#193d2b",
-        },
-        terra: {
-          400: "#d99a6c",
-          500: "#b8663a",
-          600: "#9d5530",
+          50: "#eef5f4",
+          100: "#d9e9e6",
+          200: "#bcd6d2",
+          300: "#a0c9c5",
+          400: "#76a5a2",
+          500: "#5f8787",
+          600: "#3b6d66",
+          700: "#1f5753",
+          800: "#194240",
+          900: "#060a0b",
         },
       },
-      // One radius scale for the whole product: panes 24, sheets 28,
-      // fields and inner blocks 16, tiles 12. Buttons, chips and segmented
-      // controls are full pills.
+      // One radius scale. Panes and sheets take theirs from the side of the
+      // counter they are on (--pane-radius, --sheet-radius); fields and inner
+      // blocks 16, tiles 12. Buttons, chips and segmented controls are pills.
       borderRadius: {
         lg: "0.625rem",
         xl: "0.75rem",
         "2xl": "1rem",
-        "3xl": "1.5rem",
-        "4xl": "1.75rem",
+        "3xl": "var(--pane-radius)",
+        "4xl": "var(--sheet-radius)",
       },
       boxShadow: {
         glass: "var(--shadow-card)",
