@@ -5,18 +5,18 @@ import { Portal } from "@/components/ui";
 import { IconClose } from "@/components/icons";
 import { useLang } from "@/lib/i18n";
 
-/** Guest-menu bottom sheet (phone) / centered panel (sm+):
+/** A page that comes up from the bottom of the phone (a centred panel on wider
+ *  screens): one dish, the bag, the table number.
  *  - Portaled to body so transformed ancestors never trap it
- *  - Real swipe-down grab handle on touch devices
- *  - Smooth data-closing exit animation and body scroll lock
- *  - Optional pinned footer & header trailing control (unlike shared ui.tsx Sheet,
- *    which stays untouched so dashboard/POS sheets keep their exact layout). */
+ *  - Pulled down by its header or its picture, it closes
+ *  - Exit animation, body scroll lock, focus put back where it was
+ *  - `hero` replaces the plain header with a picture; `title` then only names
+ *    the dialog, and the page writes its own heading. */
 export function GuestSheet({
   open,
   onClose,
   title,
-  subtitle,
-  headerExtra,
+  hero,
   footer,
   busy = false,
   closeLabel,
@@ -27,8 +27,7 @@ export function GuestSheet({
   open: boolean;
   onClose: () => void;
   title: string;
-  subtitle?: React.ReactNode;
-  headerExtra?: React.ReactNode;
+  hero?: React.ReactNode;
   footer?: React.ReactNode;
   busy?: boolean;
   closeLabel?: string;
@@ -38,6 +37,7 @@ export function GuestSheet({
 }) {
   const { t } = useLang();
   const panelRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const onCloseRef = useRef(onClose);
   const busyRef = useRef(busy);
@@ -45,9 +45,9 @@ export function GuestSheet({
   busyRef.current = busy;
 
   const [present, setPresent] = useState(open);
-  const kept = useRef({ title, subtitle, headerExtra, footer, children, closeLabel, bodyClassName });
+  const kept = useRef({ title, hero, footer, children, closeLabel, bodyClassName });
   if (open) {
-    kept.current = { title, subtitle, headerExtra, footer, children, closeLabel, bodyClassName };
+    kept.current = { title, hero, footer, children, closeLabel, bodyClassName };
   }
 
   useEffect(() => {
@@ -56,15 +56,16 @@ export function GuestSheet({
       return;
     }
     const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const timer = window.setTimeout(() => setPresent(false), calm ? 0 : 220);
+    const timer = window.setTimeout(() => setPresent(false), calm ? 0 : 240);
     return () => window.clearTimeout(timer);
   }, [open]);
 
-  const drag = useRef<{ y: number; at: number; dy: number } | null>(null);
+  const drag = useRef<{ y: number; at: number; dy: number; top: number; inside: boolean } | null>(null);
   function dragStart(e: React.PointerEvent) {
     if (busyRef.current || e.pointerType === "mouse" || window.innerWidth >= 640) return;
     if ((e.target as HTMLElement).closest("button, a, input, textarea, select")) return;
-    drag.current = { y: e.clientY, at: e.timeStamp, dy: 0 };
+    const inside = scrollRef.current?.contains(e.target as Node) ?? false;
+    drag.current = { y: e.clientY, at: e.timeStamp, dy: 0, top: inside ? (scrollRef.current?.scrollTop ?? 0) : 0, inside };
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
@@ -75,23 +76,29 @@ export function GuestSheet({
     const d = drag.current;
     const panel = panelRef.current;
     if (!d || !panel) return;
-    d.dy = Math.max(0, e.clientY - d.y);
+    const moved = e.clientY - d.y;
+    // The picture lives inside the scrolling part: a finger on it still
+    // scrolls the page, and only pulls the page down once it is at the top.
+    if (d.inside && scrollRef.current) scrollRef.current.scrollTop = d.top - moved;
+    d.dy = Math.max(0, moved - d.top);
     panel.style.transition = "none";
-    panel.style.transform = `translateY(${d.dy}px)`;
+    panel.style.transform = d.dy ? `translateY(${d.dy}px)` : "";
   }
   function dragEnd(e: React.PointerEvent) {
     const d = drag.current;
     const panel = panelRef.current;
     drag.current = null;
     if (!d || !panel) return;
+    panel.style.transition = "";
     const speed = d.dy / Math.max(1, e.timeStamp - d.at);
-    if (d.dy > 110 || (d.dy > 30 && speed > 0.55)) {
+    if (e.type !== "pointercancel" && (d.dy > 110 || (d.dy > 30 && speed > 0.55))) {
       onCloseRef.current();
       return;
     }
-    panel.style.transition = "transform 280ms var(--ease-out)";
+    if (d.dy) panel.style.transition = "transform 280ms cubic-bezier(0.22, 1, 0.36, 1)";
     panel.style.transform = "";
   }
+  const grab = { onPointerDown: dragStart, onPointerMove: dragMove, onPointerUp: dragEnd, onPointerCancel: dragEnd };
 
   useEffect(() => {
     if (!open) return;
@@ -128,11 +135,22 @@ export function GuestSheet({
   if (!open && !present) return null;
   const closing = !open;
   const snap = kept.current;
+  const close = (
+    <button
+      type="button"
+      disabled={busy}
+      onClick={onClose}
+      aria-label={snap.closeLabel ?? t("Tutup", "Close")}
+      className={`gm-round gm-press ${snap.hero ? "absolute right-[18px] top-[14px] z-10" : ""}`}
+    >
+      <IconClose className="h-6 w-6" />
+    </button>
+  );
 
   return (
     <Portal>
       <div
-        className={`sheet-scrim menu-sheet-scrim ${zIndexClass}`}
+        className={`gm-scrim ${zIndexClass}`}
         data-closing={closing ? "" : undefined}
         inert={closing}
         onClick={() => !busy && onClose()}
@@ -143,52 +161,31 @@ export function GuestSheet({
           aria-modal={closing ? undefined : "true"}
           aria-labelledby={titleId}
           tabIndex={-1}
-          className="sheet-panel relative outline-none sm:max-w-lg"
+          className="gm-root gm-panel"
           onClick={(e) => e.stopPropagation()}
         >
-          <span
-            className="pointer-events-none absolute left-1/2 top-2.5 h-1 w-9 -translate-x-1/2 rounded-full bg-[color:var(--hairline-strong)] sm:hidden"
-            aria-hidden
-          />
-          <div
-            className="sheet-grab flex shrink-0 items-start justify-between gap-3 px-5 pb-2.5 pt-5 sm:px-6 sm:pt-5"
-            onPointerDown={dragStart}
-            onPointerMove={dragMove}
-            onPointerUp={dragEnd}
-            onPointerCancel={dragEnd}
-          >
-            <div className="min-w-0 flex-1">
-              <h2
-                id={titleId}
-                className="text-[21px] font-semibold leading-tight tracking-[-0.02em] text-[color:var(--ink)]"
-              >
+          {snap.hero ? (
+            <>
+              <h2 id={titleId} className="sr-only">
                 {snap.title}
               </h2>
-              {snap.subtitle && <div className="mt-0.5">{snap.subtitle}</div>}
-            </div>
-            <div className="-mr-1.5 -mt-0.5 flex shrink-0 items-center gap-1.5">
-              {snap.headerExtra}
-              <button
-                type="button"
-                disabled={busy}
-                onClick={onClose}
-                aria-label={snap.closeLabel ?? t("Tutup", "Close")}
-                className="icon-btn menu-press h-11 w-11 rounded-full bg-[color:var(--row-hover)] text-[color:var(--ink-soft)] disabled:opacity-40"
-              >
-                <IconClose className="h-[18px] w-[18px]" />
-              </button>
-            </div>
-          </div>
-          <div
-            className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 sm:px-6 ${snap.bodyClassName}`}
-          >
-            {snap.children}
-          </div>
-          {snap.footer && (
-            <div className="hairline-t shrink-0 px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 sm:px-6 sm:pb-5">
-              {snap.footer}
+              {close}
+            </>
+          ) : (
+            <div className="gm-head" {...grab}>
+              <h2 id={titleId}>{snap.title}</h2>
+              {close}
             </div>
           )}
+          <div ref={scrollRef} className={`gm-scroll ${snap.bodyClassName}`}>
+            {snap.hero && (
+              <div className="gm-hero" {...grab}>
+                {snap.hero}
+              </div>
+            )}
+            {snap.children}
+          </div>
+          {snap.footer && <div className="gm-foot">{snap.footer}</div>}
         </div>
       </div>
     </Portal>

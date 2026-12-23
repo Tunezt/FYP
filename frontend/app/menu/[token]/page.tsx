@@ -5,19 +5,20 @@ import { useParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { formatRupiah } from "@/lib/format";
 import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
+import { DISH_STAGES, DishPhoto, dishLook, type DishPhotoId, type DishStage } from "@/components/DishPhoto";
 import { Figure, MoonSpinner, SlideIndicator } from "@/components/motion";
-import { Skeleton } from "@/components/ui";
-import { useSectionSpy } from "@/components/SectionIndex";
-import { IconCheck, IconChevronLeft, IconChevronRight, IconClose, IconPlus, IconSearch } from "@/components/icons";
+import { IconCheck, IconChevronRight, IconClose, IconPlus, IconSearch } from "@/components/icons";
 import { IconMinus, IconTrash } from "./menuIcons";
 import { MenuCartSheet } from "./MenuCartSheet";
 import { MenuItemSheet } from "./MenuItemSheet";
+import { OrderMoment, type Landed } from "./OrderMoment";
 import { OrderStatusView } from "./OrderStatusView";
 import {
   MenuBrand,
   lineKey,
   linePrice,
   lineSelection,
+  tableName,
   type CartLine,
   type Menu,
   type MenuItem,
@@ -46,6 +47,11 @@ import { groupByCategory, newRef } from "@/lib/pos";
 // is kept by the server; the phone keeps only its id and its private key.
 
 let lineSeq = 0;
+
+/** The dishes the menu opens with, colours side by side as they were drawn. */
+const SHOWN_FIRST: DishPhotoId[] = [
+  "matcha", "americano", "teh", "pisang", "roti", "nasi", "susu", "cappuccino", "arabica", "croissant",
+];
 
 function store<T>(key: string, value: T | null) {
   try {
@@ -78,6 +84,9 @@ export default function MenuPage() {
   const [retryingLoad, setRetryingLoad] = useState(false);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [search, setSearch] = useState("");
+  const [searching, setSearching] = useState(false);
+  const [tab, setTab] = useState<string | null>(null); // null = Semua
+  const [landed, setLanded] = useState<Landed | null>(null);
   const [picker, setPicker] = useState<{ seq: number; item: MenuItem; editUid: string | null; initial: Selection } | null>(null);
   const pickerSeq = useRef(0);
   const lastPicker = useRef<{ seq: number; item: MenuItem; editUid: string | null; initial: Selection } | null>(null);
@@ -110,7 +119,7 @@ export default function MenuPage() {
   }, [justAdded]);
   const submitRef = useRef<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const chipRowRef = useRef<HTMLDivElement>(null);
+  const tabRowRef = useRef<HTMLDivElement>(null);
 
   const loadMenu = useCallback(async (manual = false) => {
     if (manual) setRetryingLoad(true);
@@ -141,7 +150,7 @@ export default function MenuPage() {
   }, [loadMenu, ORDER_KEY]);
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 12);
+    const onScroll = () => setScrolled(window.scrollY > 60);
     onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
@@ -303,7 +312,18 @@ export default function MenuPage() {
       setCart([]);
       setNote("");
       setCheckout(false);
+      setLanded({
+        number: tk.order_no ?? tk.code,
+        place:
+          tk.order_type === "takeaway"
+            ? t("Bawa pulang", "Takeaway")
+            : tk.table_label
+              ? tableName(tk.table_label, isEn)
+              : "",
+        names: cart.map((l) => l.item.name),
+      });
       setPlaced(saved);
+      setTab(null);
       window.scrollTo(0, 0);
     } catch (e: unknown) {
       if (e instanceof ApiError) {
@@ -360,62 +380,64 @@ export default function MenuPage() {
     () => (menu?.items ?? []).filter((i) => !q || i.name.toLocaleLowerCase(locale).includes(q)),
     [menu, q, locale]
   );
-  const allCategories = useMemo(
-    () => groupByCategory(menu?.items ?? [], lang).map((g) => g.name),
-    [menu, lang]
-  );
-  // till-10: read by section like a printed menu; a search shows one flat list.
-  const grouped = useMemo(() => groupByCategory(items, lang), [items, lang]);
-  const sections: { name: string | null; items: MenuItem[] }[] = useMemo(() => {
-    const raw = q || grouped.length < 2 ? [{ name: null, items }] : grouped;
-    // Keep available items first within each section; sold-out items stay visible below.
-    return raw.map((sec) => ({
-      name: sec.name,
-      items: [...sec.items].sort((a, b) => Number(b.available) - Number(a.available)),
-    }));
-  }, [q, grouped, items]);
-  const menuVisible = !(placed && !adding);
-  const spyEntries = useMemo(
-    () =>
-      menuVisible
-        ? sections
-            .filter((s): s is { name: string; items: MenuItem[] } => s.name !== null)
-            .map((s) => ({ id: `menu-${s.name}`, label: s.name }))
-        : [],
-    [menuVisible, sections]
-  );
-  const { current: activeSection, go: goSection } = useSectionSpy(spyEntries);
+  const categories = useMemo(() => groupByCategory(menu?.items ?? [], lang), [menu, lang]);
+  const activeTab = categories.some((c) => c.name === tab) ? tab : null;
+  // "Semua" opens with the dishes that have a picture, in the order the menu was
+  // drawn; the rest follow by category. Available first, sold out stays visible below.
+  const shown = useMemo(() => {
+    const list = activeTab
+      ? categories.find((c) => c.name === activeTab)?.items ?? []
+      : categories.flatMap((c) => c.items);
+    const rank = (i: MenuItem) => {
+      const photo = dishLook(i.name).photo;
+      const at = photo ? SHOWN_FIRST.indexOf(photo) : -1;
+      return at === -1 ? SHOWN_FIRST.length : at;
+    };
+    return [...list].sort(
+      (a, b) => Number(b.available) - Number(a.available) || rank(a) - rank(b)
+    );
+  }, [categories, activeTab]);
 
   useEffect(() => {
-    const row = chipRowRef.current;
-    if (!row || !activeSection) return;
-    const chip = Array.from(row.querySelectorAll<HTMLElement>("[data-section-id]")).find((el) => el.dataset.sectionId === activeSection);
-    if (!chip) return;
+    const row = tabRowRef.current;
+    const chip = row?.querySelector<HTMLElement>('[data-slide-active="true"]');
+    if (!row || !chip) return;
     const maxScroll = Math.max(0, row.scrollWidth - row.clientWidth);
     if (maxScroll <= 1) return;
-    const pad = 20;
-    const chipLeft = chip.offsetLeft;
-    const chipRight = chipLeft + chip.offsetWidth;
-    if (chipLeft >= row.scrollLeft + pad && chipRight <= row.scrollLeft + row.clientWidth - pad) return;
-    const target = Math.min(maxScroll, Math.max(0, chipLeft - row.clientWidth / 2 + chip.offsetWidth / 2));
+    const target = Math.min(maxScroll, Math.max(0, chip.offsetLeft - row.clientWidth / 2 + chip.offsetWidth / 2));
     const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     row.scrollTo({ left: target, behavior: calm ? "auto" : "smooth" });
-  }, [activeSection]);
+  }, [activeTab, searching]);
+
+  function goTab(name: string | null) {
+    setTab(name);
+    // A new list starts at its top, under the tabs that stay put.
+    if (window.scrollY > 56) window.scrollTo(0, adding ? 0 : 56);
+  }
+  function closeSearch() {
+    setSearch("");
+    setSearching(false);
+    searchRef.current?.blur();
+  }
+
+  const moment = landed && <OrderMoment landed={landed} onDone={() => setLanded(null)} />;
 
   if (placed && !adding) {
     return (
-      <OrderStatusView
-        token={token}
-        placed={placed}
-        businessName={menu?.business_name ?? ""}
-        onAgain={orderAgain}
-        onAdd={(tableLabel, orderNo) => {
-          submitRef.current = null;
-          setSubmitError(null);
-          setAdding({ table: tableLabel, orderNo: orderNo ?? null });
-          window.scrollTo(0, 0);
-        }}
-      />
+      <>
+        <OrderStatusView
+          token={token}
+          placed={placed}
+          onAgain={orderAgain}
+          onAdd={(tableLabel, orderNo) => {
+            submitRef.current = null;
+            setSubmitError(null);
+            setAdding({ table: tableLabel, orderNo: orderNo ?? null });
+            window.scrollTo(0, 0);
+          }}
+        />
+        {moment}
+      </>
     );
   }
 
@@ -423,15 +445,15 @@ export default function MenuPage() {
     return (
       <main className="mx-auto flex min-h-[100dvh] max-w-md items-center justify-center px-6 py-10">
         <div className="w-full max-w-sm">
-          <h1 className="text-[19px] font-semibold tracking-[-0.015em] text-[color:var(--ink)]">
+          <h1 className="text-[27px] font-[720] leading-8 tracking-[-0.03em]">
             {t("Menu belum bisa dibuka", "Menu unavailable")}
           </h1>
-          <p className="ink-soft mt-1.5 text-[14.5px] leading-relaxed">{loadError}</p>
+          <p className="mt-2 text-[15px] font-medium leading-[21px] text-[#555860]">{loadError}</p>
           <button
             type="button"
             disabled={retryingLoad}
             onClick={() => void loadMenu(true)}
-            className="btn-accent menu-press mt-5 min-h-[3rem] px-6 text-[15px]"
+            className="gm-cta gm-press mt-6"
           >
             {retryingLoad ? (
               <>
@@ -447,390 +469,385 @@ export default function MenuPage() {
     );
   }
 
-  function lineBrief(l: CartLine): string {
-    const parts: string[] = [];
-    if (l.variant && l.item.variants.length > 1) parts.push(l.variant.name);
-    if (l.modifiers.length > 0) parts.push(l.modifiers.map((m) => m.name).join(", "));
-    if (l.notes) parts.push(l.notes);
-    return parts.length ? `${l.qty}× ${parts.join(" · ")}` : "";
-  }
   const count = cart.reduce((n, l) => n + l.qty, 0);
   const estimate = cart.reduce((s, l) => s + linePrice(l) * l.qty, 0);
 
-  return (
-    <main className="mx-auto min-h-[100dvh] max-w-lg px-4 pb-32">
-      <header className="pb-2 pt-5">
-        <h1 className="flex min-h-[34px] items-center" aria-label={menu?.business_name ?? undefined}>
-          {menu ? (
-            <MenuBrand name={menu.business_name} />
-          ) : (
-            <Skeleton className="h-7 w-36 rounded-full" />
-          )}
-        </h1>
-        <p className="ink-soft mt-1 text-[13px] font-medium">
-          {adding
-            ? t("Pesan tambahan · masuk ke tagihan meja", "Add-on round · joins your table bill")
-            : t("Pesan dari meja · bayar di kasir", "Order from your table · pay at the counter")}
-        </p>
-      </header>
-      <div
-        className="menu-sticky-bar sticky top-0 z-10 -mx-4 px-4 pb-2 pt-2"
-        data-scrolled={scrolled ? "true" : "false"}
-        data-sheet-open={checkout && cart.length > 0 ? "true" : "false"}
-      >
-        {adding && (
-          <div className="mb-2 flex items-center justify-between gap-2 rounded-full bg-[color:var(--fill)] py-1 pl-1.5 pr-3.5">
+  /** What the bag already holds of one dish, in a few words. */
+  function bagSummary(lines: CartLine[]): string | null {
+    const parts = lines
+      .map((l) => {
+        const words = [
+          ...(l.variant && l.item.variants.length > 1 ? [l.variant.name] : []),
+          ...l.modifiers.map((m) => m.name),
+          ...(l.notes ? [l.notes] : []),
+        ];
+        return words.length ? `${l.qty}× ${words.join(", ")}` : "";
+      })
+      .filter(Boolean);
+    if (parts.length === 0) return null;
+    return parts.length === 1 ? parts[0] : `${parts[0]} · +${parts.length - 1} ${t("lagi", "more")}`;
+  }
+
+  /** Everything a card or a search row needs to know about its dish. */
+  function facts(item: MenuItem) {
+    const lines = cart.filter((l) => l.item.id === item.id);
+    const sized = item.variants.length > 1;
+    const quick = isQuickAdd(item);
+    const price = sized ? Math.min(...item.variants.map((v) => Number(v.sell_price))) : Number(item.sell_price);
+    const only = quick && item.available && lines.length === 1 ? lines[0] : null;
+    return {
+      sized,
+      quick,
+      only,
+      inBag: lines.reduce((n, l) => n + l.qty, 0),
+      summary: item.available ? bagSummary(lines) : null,
+      priceText: `${sized ? `${t("dari", "from")} ` : ""}${formatRupiah(price)}`,
+      choose: quick ? null : sized ? t("Pilih ukuran", "Choose size") : t("Pilih varian", "Options"),
+      open: () =>
+        only ? openPicker(item, only.uid, lineSelection(only)) : openPicker(item, null, freshSelection(item)),
+    };
+  }
+
+  function dishCard(item: MenuItem, wide: boolean) {
+    const f = facts(item);
+    const words = item.name.split(/\s+/);
+    const short = words.length <= 2 && words.every((w) => w.length <= 8);
+    // Long names take a second or third line; the food makes room for them.
+    let rows = 1;
+    let used = 0;
+    for (const w of words) {
+      if (used && used + 1 + w.length > 14) {
+        rows++;
+        used = w.length;
+      } else used += (used ? 1 : 0) + w.length;
+    }
+    const textFoot = 10 + rows * 20.5 + 22 + (f.choose || f.summary ? 18 : 0) + 5;
+    const small: DishStage = { ...DISH_STAGES.card, tall: Math.min(58.5, ((200 - textFoot) / 214) * 100) };
+    return (
+      <li key={item.id} className={wide ? "col-span-2" : ""}>
+        <div className="gm-card" data-wide={wide} data-short={short} data-out={!item.available}>
+          <button
+            type="button"
+            className="gm-card-hit"
+            disabled={!item.available}
+            onClick={f.open}
+            aria-label={[
+              item.name,
+              f.priceText,
+              item.available ? (f.summary ?? f.choose) : t("Habis", "Sold out"),
+            ]
+              .filter(Boolean)
+              .join(", ")}
+          >
+            <DishPhoto
+              name={item.name}
+              stage={wide ? "wide" : small}
+              size={wide ? 204 : 214}
+              dim={!item.available}
+              className="!absolute inset-0 h-full w-full"
+            />
+            <span className="gm-card-text">
+              <b>{item.name}</b>
+              <i>{f.priceText}</i>
+              {f.summary ? (
+                <small>
+                  <IconCheck className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{f.summary}</span>
+                </small>
+              ) : (
+                f.choose && !wide && <small>{f.choose}</small>
+              )}
+            </span>
+            {wide && f.choose && item.available && (
+              <span className="gm-card-pill">
+                {f.choose}
+                <IconChevronRight className="h-[18px] w-[18px]" />
+              </span>
+            )}
+            {f.choose && item.available && (!wide || f.inBag > 0) && (
+              <span className="gm-dot">
+                {f.inBag > 0 ? (
+                  <span key={f.inBag} data-on="true">
+                    {f.inBag}
+                  </span>
+                ) : (
+                  <span>
+                    <IconChevronRight className="h-[22px] w-[22px]" />
+                  </span>
+                )}
+              </span>
+            )}
+          </button>
+          {!item.available ? (
+            <span className="gm-out">{t("Habis", "Sold out")}</span>
+          ) : f.only ? (
+            <div className="gm-step" role="group" aria-label={t(`Jumlah ${item.name}`, `${item.name} quantity`)}>
+              <button
+                type="button"
+                onClick={() => f.only && changeQty(f.only.uid, -1)}
+                aria-label={
+                  f.only.qty === 1
+                    ? t(`Kurangi ${item.name} (hapus)`, `Decrease ${item.name} (remove)`)
+                    : t(`Kurangi ${item.name}`, `Decrease ${item.name}`)
+                }
+                className="gm-press"
+              >
+                {f.only.qty === 1 ? <IconTrash className="h-5 w-5" /> : <IconMinus className="h-5 w-5" />}
+              </button>
+              <span>
+                <span key={f.only.qty} className="gm-tick">
+                  {f.only.qty}
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => f.only && changeQty(f.only.uid, 1)}
+                disabled={f.only.qty >= 99}
+                aria-label={t(`Tambah ${item.name}`, `Increase ${item.name}`)}
+                className="gm-press"
+              >
+                <IconPlus className="h-5 w-5" />
+              </button>
+            </div>
+          ) : f.quick ? (
             <button
               type="button"
-              onClick={() => setAdding(null)}
-              className="menu-press inline-flex min-h-[2.75rem] -my-1 items-center gap-1 rounded-full px-2.5 text-[13px] font-semibold text-[color:var(--ink)] hover:bg-[color:var(--row-hover)]"
+              className="gm-dot gm-press"
+              onClick={() => putLine(item, freshSelection(item), null)}
+              aria-label={t(`Tambah ${item.name}`, `Add ${item.name}`)}
             >
-              <IconChevronLeft className="h-4 w-4 shrink-0" />
-              {t("Lihat pesananku", "View my order")}
+              {f.inBag > 0 ? (
+                <span key={f.inBag} data-on="true">
+                  {f.inBag}
+                </span>
+              ) : (
+                <span>
+                  <IconPlus className="h-[22px] w-[22px]" />
+                </span>
+              )}
             </button>
-            <span className="ink-soft truncate text-[12px] font-medium">
-              {adding.orderNo ? <span className="tabular-nums">#{adding.orderNo}</span> : ""}
-              {adding.orderNo && adding.table ? " · " : ""}
-              {adding.table ?? ""}
-            </span>
-          </div>
-        )}
-        <div className="relative">
+          ) : null}
+        </div>
+      </li>
+    );
+  }
+
+  /** One dish, one wide card; two are both wide; four sit two by two; a longer
+   *  list opens with a wide one and repeats that every fifth dish. A card left
+   *  alone on its row takes the whole of it. */
+  function isWide(i: number, n: number): boolean {
+    if (n <= 2) return true;
+    if (n === 4) return false;
+    if (i % 5 === 0) return true;
+    return i === n - 1 && (i % 5) % 2 === 1;
+  }
+
+  return (
+    <main className="mx-auto min-h-[100dvh] max-w-[480px] px-4 pb-28">
+      <div className="gm-top" data-scrolled={scrolled} data-adding={adding !== null}>
+        <header className="flex h-[44px] items-start justify-between gap-4 pt-1">
+          <h1 className="min-w-0 shrink" aria-label={menu?.business_name ?? undefined}>
+            {menu ? <MenuBrand name={menu.business_name} /> : <span className="gm-bone block h-7 w-36 !rounded-full" />}
+          </h1>
+          {adding ? (
+            <button type="button" onClick={() => setAdding(null)} className="-mt-1 shrink-0 text-right leading-[18px]">
+              <span className="block text-[14px] font-medium text-[#555860]">
+                {t("Tambah pesanan", "Add-on round")}
+                {adding.table
+                  ? ` · ${tableName(adding.table, isEn)}`
+                  : adding.orderNo
+                    ? ` · #${adding.orderNo}`
+                    : ""}
+              </span>
+              <span className="block text-[14px] font-bold text-[color:var(--accent)]">
+                {t("Lihat pesananku", "View my order")}
+              </span>
+            </button>
+          ) : (
+            <p className="-mt-0.5 shrink-0 text-right text-[14px] leading-[18px]">
+              <span className="block font-[620]">{t("Pesan dari meja", "Order from your table")}</span>
+              <span className="block font-[520] text-[#555860]">{t("Bayar di kasir", "Pay at the counter")}</span>
+            </p>
+          )}
+        </header>
+        <div className="relative mt-2">
           <label className="block">
             <span className="sr-only">{t("Cari menu", "Search menu")}</span>
-            <IconSearch className="ink-faint pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2" />
+            <IconSearch className="pointer-events-none absolute left-[13px] top-1/2 h-[21px] w-[21px] -translate-y-1/2 text-[#555860]" />
             <input
               ref={searchRef}
               type="search"
               enterKeyHint="search"
               autoComplete="off"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="field menu-search-input py-2.5 pl-10 pr-11"
+              onFocus={() => setSearching(true)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.currentTarget.blur();
+                if (e.key === "Escape") closeSearch();
+              }}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setSearching(true);
+              }}
+              className="gm-search"
               placeholder={t("Cari menu", "Search menu")}
             />
           </label>
-          {search && (
+          {searching && (
             <button
               type="button"
               onClick={() => {
+                if (!search) return closeSearch();
                 setSearch("");
                 searchRef.current?.focus();
               }}
-              aria-label={t("Hapus pencarian", "Clear search")}
-              className="icon-btn absolute right-0 top-1/2 h-11 w-11 -translate-y-1/2 rounded-full"
+              aria-label={search ? t("Hapus pencarian", "Clear search") : t("Tutup pencarian", "Close search")}
+              className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center rounded-full text-[color:var(--accent)]"
             >
-              <IconClose className="h-4 w-4" />
+              <IconClose className="h-[19px] w-[19px]" />
             </button>
           )}
         </div>
         {menu === null ? (
-          <div className="mt-2.5 flex gap-2 overflow-hidden py-1" aria-hidden>
-            <Skeleton className="h-9 w-20 shrink-0 rounded-full" />
-            <Skeleton className="h-9 w-24 shrink-0 rounded-full" />
-            <Skeleton className="h-9 w-24 shrink-0 rounded-full" />
-            <Skeleton className="h-9 w-20 shrink-0 rounded-full" />
+          <div className="flex h-12 items-center gap-4" aria-hidden>
+            {[42, 28, 56, 53, 49].map((w, i) => (
+              <span key={i} className="gm-bone h-3.5 !rounded-full" style={{ width: w }} />
+            ))}
           </div>
-        ) : sections.length > 1 && (
-          <nav className="menu-chip-nav mt-2" aria-label={t("Kategori menu", "Menu categories")}>
-            <div ref={chipRowRef} className="chip-row has-slide menu-chip-track">
-              <SlideIndicator
-                key={adding ? "add" : "main"}
-                className="menu-chip-pill"
-                watch={`${activeSection}:${lang}:${adding ? "a" : "m"}`}
-              />
-              {sections.map((sec) => {
-                const sid = `menu-${sec.name}`;
-                const active = sid === (activeSection || `menu-${sections[0].name}`);
-                return (
-                  <button
-                    key={sec.name}
-                    type="button"
-                    data-section-id={sid}
-                    data-slide-active={active}
-                    aria-current={active ? "location" : undefined}
-                    onClick={() => goSection(sid)}
-                    className="menu-chip"
-                  >
-                    <span>{sec.name}</span>
-                  </button>
-                );
-              })}
+        ) : searching ? (
+          <div className="h-3" />
+        ) : categories.length > 1 ? (
+          <nav aria-label={t("Kategori menu", "Menu categories")}>
+            <div ref={tabRowRef} className="gm-tabs has-slide">
+              <SlideIndicator className="gm-tab-line" watch={`${activeTab}:${lang}:${categories.length}`} />
+              {[null, ...categories.map((c) => c.name)].map((name) => (
+                <button
+                  key={name ?? "*"}
+                  type="button"
+                  data-slide-active={name === activeTab}
+                  aria-current={name === activeTab ? "true" : undefined}
+                  onClick={() => goTab(name)}
+                  className="gm-tab"
+                >
+                  {name ?? t("Semua", "All")}
+                </button>
+              ))}
             </div>
           </nav>
+        ) : (
+          <div className="h-3" />
         )}
       </div>
 
       {notice && (
-        <div role="status" className="notice notice-warn mt-3 flex items-center justify-between gap-2 py-2.5 pl-4 pr-2">
-          <p className="min-w-0 flex-1 text-[13.5px] leading-snug">{notice}</p>
-          <button
-            type="button"
-            onClick={() => setNotice(null)}
-            aria-label={t("Tutup pemberitahuan", "Dismiss notice")}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-[color:var(--row-hover)] active:bg-[color:var(--row-press)]"
-          >
-            <IconClose className="h-4 w-4" />
+        <div role="status" className="gm-notice mt-2" data-tone="warn">
+          <p className="min-w-0 flex-1">{notice}</p>
+          <button type="button" onClick={() => setNotice(null)} aria-label={t("Tutup pemberitahuan", "Dismiss notice")}>
+            <IconClose className="h-[18px] w-[18px]" />
           </button>
         </div>
       )}
 
       {menu === null ? (
-        <div className="mt-2.5" aria-busy="true" aria-label={t("Memuat menu", "Loading menu")}>
-          <Skeleton className="mb-2 h-3.5 w-16 rounded-full" />
-          <ul className="glass-card overflow-hidden p-0">
-            {Array.from({ length: 5 }).map((_, i) => (
-              <li key={i} className={`flex min-h-[3.875rem] items-center gap-3 px-4 py-2.5 ${i > 0 ? "hairline-t" : ""}`}>
-                <div className="min-w-0 flex-1 space-y-2">
-                  <Skeleton className={`h-4 rounded-full ${i % 2 === 0 ? "w-40" : "w-28"}`} />
-                  <Skeleton className={`h-3.5 rounded-full ${i % 2 === 0 ? "w-28" : "w-20"}`} />
-                </div>
-                <Skeleton className="h-11 w-11 shrink-0 rounded-full" />
-              </li>
-            ))}
-          </ul>
-          <Skeleton className="mb-2 mt-5 h-3.5 w-20 rounded-full" />
-          <ul className="glass-card overflow-hidden p-0">
-            {Array.from({ length: 2 }).map((_, i) => (
-              <li key={i} className={`flex min-h-[3.875rem] items-center gap-3 px-4 py-2.5 ${i > 0 ? "hairline-t" : ""}`}>
-                <div className="min-w-0 flex-1 space-y-2">
-                  <Skeleton className="h-4 w-32 rounded-full" />
-                  <Skeleton className="h-3.5 w-24 rounded-full" />
-                </div>
-                <Skeleton className="h-11 w-11 shrink-0 rounded-full" />
-              </li>
-            ))}
-          </ul>
+        <div className="grid grid-cols-2 gap-3 pt-2" aria-busy="true" aria-label={t("Memuat menu", "Loading menu")}>
+          <div className="gm-bone col-span-2 h-[204px]" />
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="gm-bone h-[214px]" />
+          ))}
         </div>
-      ) : items.length === 0 ? (
-        <div className="mt-8 px-1">
-          {q ? (
-            <>
-              <p className="text-[17px] font-semibold tracking-[-0.015em] text-[color:var(--ink)]">
-                {t(`Tidak ada "${search.trim()}"`, `No matches for "${search.trim()}"`)}
-              </p>
-              <p className="ink-soft mt-1 text-[14px] leading-relaxed">
-                {t(
-                  "Coba kata lain, atau langsung pilih kategori di bawah.",
-                  "Try another keyword, or jump to a category below."
-                )}
-              </p>
-              <div className="mt-4">
+      ) : menu.items.length === 0 ? (
+        <div className="mt-8">
+          <p className="text-[21px] font-bold tracking-[-0.02em]">{t("Menu belum tersedia", "No menu items yet")}</p>
+          <p className="mt-1 text-[15px] font-medium leading-[21px] text-[#555860]">
+            {t("Silakan tanya kasir untuk daftar menu hari ini.", "Please ask at the counter for today's menu.")}
+          </p>
+        </div>
+      ) : searching ? (
+        items.length === 0 ? (
+          <div className="mt-5">
+            <p className="text-[21px] font-bold tracking-[-0.02em]">
+              {t(`Tidak ada "${search.trim()}"`, `No matches for "${search.trim()}"`)}
+            </p>
+            <p className="mt-1 text-[15px] font-medium leading-[21px] text-[#555860]">
+              {t(
+                "Coba kata lain, atau langsung pilih kategori di bawah.",
+                "Try another keyword, or jump to a category below."
+              )}
+            </p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              {[null, ...categories.map((c) => c.name)].map((name) => (
                 <button
+                  key={name ?? "*"}
                   type="button"
                   onClick={() => {
-                    setSearch("");
-                    searchRef.current?.focus();
+                    closeSearch();
+                    goTab(name);
                   }}
-                  className="btn-accent menu-press min-h-[2.75rem] px-5 text-[14px]"
+                  className="gm-press min-h-[44px] rounded-full bg-white px-[18px] text-[15px] font-[620]"
                 >
-                  {t("Hapus pencarian", "Clear search")}
+                  {name ?? t("Semua", "All")}
                 </button>
-              </div>
-              {allCategories.length > 1 && (
-                <div className="mt-4 flex flex-wrap gap-2">
-                  {allCategories.map((cat) => (
+              ))}
+            </div>
+          </div>
+        ) : (
+          <>
+            {q && (
+              <p className="gm-aside mb-1" role="status">
+                {items.length} {isEn ? (items.length === 1 ? "result" : "results") : "menu ditemukan"}
+              </p>
+            )}
+            <ul>
+              {items.map((item) => {
+                const f = facts(item);
+                return (
+                  <li key={item.id}>
                     <button
-                      key={cat}
                       type="button"
-                      onClick={() => {
-                        setSearch("");
-                        requestAnimationFrame(() =>
-                          requestAnimationFrame(() => goSection(`menu-${cat}`))
-                        );
-                      }}
-                      className="choice-chip menu-press min-h-[2.75rem] px-4 text-[14px]"
+                      disabled={!item.available}
+                      onClick={f.open}
+                      className="gm-press flex min-h-[66px] w-full items-center gap-3.5 text-left"
                     >
-                      {cat}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </>
-          ) : (
-            <>
-              <p className="text-[17px] font-semibold tracking-[-0.015em] text-[color:var(--ink)]">
-                {t("Menu belum tersedia", "No menu items yet")}
-              </p>
-              <p className="ink-soft mt-1 text-[14px] leading-relaxed">
-                {t("Silakan tanya kasir untuk daftar menu hari ini.", "Please ask at the counter for today's menu.")}
-              </p>
-            </>
-          )}
-        </div>
-      ) : (
-        <>
-          {q && (
-            <p className="ink-faint mt-3 px-0.5 text-[12px] font-medium">
-              <span className="tabular-nums">{items.length}</span>{" "}
-              {isEn ? (items.length === 1 ? "result" : "results") : "menu ditemukan"}
-            </p>
-          )}
-          {sections.map((sec, si) => (
-            <section
-              key={sec.name ?? "*"}
-              id={sec.name ? `menu-${sec.name}` : undefined}
-              className={`pane-in focus:outline-none ${adding ? "scroll-mt-44" : "scroll-mt-36"}`}
-              style={{ ["--i" as string]: si }}
-            >
-              {sec.name && (
-                <h2
-                  className={`mb-2 flex items-center gap-3 text-[12px] font-semibold uppercase tracking-[0.1em] text-[color:var(--ink-soft)] ${
-                    si === 0 ? "mt-2.5" : "mt-5"
-                  }`}
-                >
-                  <span>{sec.name}</span>
-                  <span className="h-px flex-1 bg-[color:var(--border)]" aria-hidden />
-                </h2>
-              )}
-              <ul className={`glass-card overflow-hidden p-0 ${sec.name ? "" : q ? "mt-2" : "mt-3"}`}>
-                {sec.items.map((item, i) => {
-                  const itemLines = cart.filter((l) => l.item.id === item.id);
-                  const inCart = itemLines.reduce((n, l) => n + l.qty, 0);
-                  const quick = isQuickAdd(item);
-                  const inlineStepper = quick && item.available && itemLines.length === 1;
-                  const singleLine = inlineStepper ? itemLines[0] : null;
-                  const sized = item.variants.length > 1;
-                  const from = sized ? Math.min(...item.variants.map((v) => Number(v.sell_price))) : Number(item.sell_price);
-                  const summaries = itemLines.map(lineBrief).filter(Boolean);
-                  const summaryText =
-                    summaries.length === 1
-                      ? summaries[0]
-                      : summaries.length > 1
-                        ? `${summaries[0]} · +${summaries.length - 1} ${t("lagi", "more")}`
-                        : null;
-
-                  const textBlock = (
-                    <div className={`min-w-0 flex-1 ${item.available ? "" : "opacity-65"}`}>
-                      <p
-                        className={`text-[16px] font-semibold leading-snug tracking-[-0.01em] ${
-                          item.available ? "" : "line-through decoration-[color:var(--hairline-strong)]"
-                        }`}
-                      >
-                        {item.name}
-                      </p>
-                      <p className="mt-0.5 flex flex-wrap items-baseline gap-x-1 text-[14px] leading-snug">
-                        {sized && <span className="ink-soft font-normal">{t("dari", "from")}</span>}
-                        <span className="font-medium tabular-nums text-[color:var(--ink)]">{formatRupiah(from)}</span>
-                        {!quick && item.available && (
-                          <span className="ink-faint font-normal">
-                            · {sized ? t("pilih ukuran", "choose size") : t("pilih varian", "options")}
-                          </span>
-                        )}
-                      </p>
-                      {summaryText && item.available && (
-                        <p className="mt-1 flex items-center gap-1.5 text-[12.5px] font-medium text-[color:var(--ink-soft)]">
-                          <IconCheck className="h-3.5 w-3.5 shrink-0 text-[color:var(--ink)]" />
-                          <span className="truncate">{summaryText}</span>
-                        </p>
+                      <DishPhoto
+                        name={item.name}
+                        size={54}
+                        dim={!item.available}
+                        className="h-[54px] w-[54px] rounded-xl"
+                      />
+                      <span className={`min-w-0 flex-1 ${item.available ? "" : "text-[#555860]"}`}>
+                        <b className="block text-[17px] font-[650] leading-[21px] tracking-[-0.01em]">{item.name}</b>
+                        <span className="mt-0.5 block truncate text-[15px] font-medium leading-[19px] text-[#555860]">
+                          {f.priceText}
+                          {f.summary ? ` · ${f.summary}` : ""}
+                        </span>
+                      </span>
+                      {!item.available ? (
+                        <span className="text-[14px] font-bold text-[#555860]">{t("Habis", "Sold out")}</span>
+                      ) : f.inBag > 0 ? (
+                        <span
+                          key={f.inBag}
+                          className="flex h-8 min-w-8 items-center justify-center rounded-full bg-[color:var(--accent)] px-2 text-[15px] font-bold text-white"
+                        >
+                          {f.inBag}
+                        </span>
+                      ) : (
+                        <IconChevronRight className="h-5 w-5 shrink-0 text-[color:var(--accent)]" />
                       )}
-                    </div>
-                  );
-
-                  if (singleLine) {
-                    return (
-                      <li
-                        key={item.id}
-                        className={`flex min-h-[3.875rem] items-center gap-2 pr-2.5 transition-colors hover:bg-[color:var(--row-hover)] ${i > 0 ? "hairline-t" : ""}`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => openPicker(item, singleLine.uid, lineSelection(singleLine))}
-                          className="min-w-0 flex-1 py-2.5 pl-4 pr-1 text-left"
-                        >
-                          {textBlock}
-                        </button>
-                        <div
-                          role="group"
-                          aria-label={t(`Jumlah ${item.name}`, `${item.name} quantity`)}
-                          className="menu-stepper-in flex h-11 shrink-0 items-center overflow-hidden rounded-full bg-[color:var(--surface-inset)] ring-1 ring-inset ring-[color:var(--border)]"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => changeQty(singleLine.uid, -1)}
-                            aria-label={
-                              singleLine.qty === 1
-                                ? t(`Kurangi ${item.name} (hapus)`, `Decrease ${item.name} (remove)`)
-                                : t(`Kurangi ${item.name}`, `Decrease ${item.name}`)
-                            }
-                            className="menu-stepper-btn menu-press flex h-11 w-11 items-center justify-center rounded-full text-[color:var(--ink)]"
-                          >
-                            <span
-                              aria-hidden
-                              className="menu-stepper-disc flex h-9 w-9 items-center justify-center rounded-full"
-                            >
-                              {singleLine.qty === 1 ? (
-                                <IconTrash className="h-4 w-4 text-[color:var(--ink-soft)]" />
-                              ) : (
-                                <IconMinus className="h-4 w-4" />
-                              )}
-                            </span>
-                          </button>
-                          <span className="min-w-[1.5rem] text-center text-[14px] font-semibold tabular-nums text-[color:var(--ink)]">
-                            {singleLine.qty}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => changeQty(singleLine.uid, 1)}
-                            disabled={singleLine.qty >= 99}
-                            aria-label={t(`Tambah ${item.name}`, `Increase ${item.name}`)}
-                            className="menu-press flex h-11 w-11 items-center justify-center rounded-full disabled:opacity-35"
-                          >
-                            <span
-                              aria-hidden
-                              className="flex h-9 w-9 items-center justify-center rounded-full bg-[color:var(--accent-fill)] text-[color:var(--on-accent)]"
-                            >
-                              <IconPlus className="h-4 w-4" />
-                            </span>
-                          </button>
-                        </div>
-                      </li>
-                    );
-                  }
-
-                  return (
-                    <li key={item.id} className={i > 0 ? "hairline-t" : ""}>
-                      <button
-                        type="button"
-                        disabled={!item.available}
-                        onClick={() =>
-                          quick
-                            ? putLine(item, freshSelection(item), null)
-                            : openPicker(item, null, freshSelection(item))
-                        }
-                        className="flex min-h-[3.875rem] w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-[color:var(--row-hover)] active:bg-[color:var(--row-press)] disabled:cursor-not-allowed"
-                      >
-                        {textBlock}
-                        {!item.available ? (
-                          <span className="pill-quiet shrink-0">{t("Habis", "Sold out")}</span>
-                        ) : inCart > 0 ? (
-                          <span
-                            key={inCart}
-                            aria-hidden
-                            className="badge-pop flex h-11 min-w-11 shrink-0 items-center justify-center rounded-full bg-[color:var(--accent-fill)] px-3 text-[14px] font-semibold tabular-nums text-[color:var(--on-accent)]"
-                          >
-                            {inCart}
-                          </span>
-                        ) : (
-                          <span
-                            aria-hidden
-                            className="toggle-off flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[color:var(--ink)]"
-                          >
-                            <IconPlus className="h-[18px] w-[18px]" />
-                          </span>
-                        )}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          ))}
-        </>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )
+      ) : (
+        <ul key={activeTab ?? "*"} className="gm-grid pt-2">
+          {shown.map((item, i) => dishCard(item, isWide(i, shown.length)))}
+        </ul>
       )}
 
       {cart.length > 0 && !checkout && (
-        <div className="bar-rise menu-bar-fade fixed inset-x-0 bottom-0 z-20 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-8">
+        <div className="gm-dock">
           <button
             type="button"
             onClick={() => {
@@ -841,38 +858,24 @@ export default function MenuPage() {
               `Lihat pesanan, ${count} item, ${formatRupiah(estimate)}`,
               `View order, ${count} ${count === 1 ? "item" : "items"}, ${formatRupiah(estimate)}`
             )}
-            className="btn-accent menu-floating-cta menu-press mx-auto flex min-h-[3.5rem] w-full max-w-lg items-center justify-between gap-3 px-4 py-2 text-[15px]"
+            className="gm-bar gm-press"
           >
-            <span className="flex min-w-0 items-center gap-2.5">
-              <span
-                key={count}
-                className="badge-pop flex h-7 min-w-7 shrink-0 items-center justify-center rounded-full bg-[color:var(--shell-ink)] px-2 text-[13px] font-semibold tabular-nums text-[color:var(--shell-bg)]"
-              >
-                {count}
-              </span>
-              <span className="min-w-0 text-left">
-                <span className="block truncate font-semibold leading-tight">
-                  {t("Lihat pesanan", "View order")}
+            <span className="min-w-0 text-left">
+              <span className="flex items-baseline gap-[5px]">
+                <span key={count} className="gm-tick">
+                  {count}
                 </span>
-                {justAdded ? (
-                  <span
-                    key={justAdded.n}
-                    className="menu-added-in mt-0.5 flex items-center gap-1 text-[12.5px] font-normal leading-tight text-[color:var(--shell-ink-soft)]"
-                  >
-                    <IconCheck className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">{justAdded.text}</span>
-                  </span>
-                ) : adding?.table ? (
-                  <span className="mt-0.5 block truncate text-[12px] font-normal leading-tight text-[color:var(--shell-ink-soft)]">
-                    {adding.table}
-                  </span>
-                ) : null}
+                <span>{isEn ? (count === 1 ? "item" : "items") : "item"} ·</span>
+                <Figure value={estimate} quick />
               </span>
+              {justAdded && (
+                <small key={justAdded.n} className="gm-swap">
+                  <IconCheck className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{justAdded.text}</span>
+                </small>
+              )}
             </span>
-            <span className="flex shrink-0 items-center gap-1 font-semibold tabular-nums">
-              <Figure value={Number(estimate)} quick />
-              <IconChevronRight className="h-4 w-4 text-[color:var(--shell-ink-soft)]" />
-            </span>
+            <span className="shrink-0">{t("Lihat pesanan", "View order")}</span>
           </button>
         </div>
       )}
@@ -887,10 +890,12 @@ export default function MenuPage() {
           sessionKey={`${lastPicker.current.seq}:${lastPicker.current.item.id}:${lastPicker.current.editUid ?? "new"}`}
           product={lastPicker.current.item}
           initial={lastPicker.current.initial}
+          businessName={menu?.business_name ?? ""}
           editing={lastPicker.current.editUid !== null}
           onSubmit={(sel) => {
             if (picker) putLine(picker.item, sel, picker.editUid);
             setPicker(null);
+            closeSearch();
           }}
           onRemove={() => {
             if (picker?.editUid) changeQty(picker.editUid, -999);

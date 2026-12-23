@@ -120,20 +120,19 @@ export const lineSelection = (l: CartLine): Selection => {
   return { variantId: l.variant?.id ?? null, chosen, qty: l.qty, notes: l.notes };
 };
 
-export function MenuBrand({
-  name,
-  compact = false,
-}: {
-  name: string;
-  compact?: boolean;
-}) {
+/** "8" is read as "Meja 8"; a table that already has a name keeps it. */
+export const tableName = (label: string, en: boolean) =>
+  /^\d+$/.test(label) ? `${en ? "Table" : "Meja"} ${label}` : label;
+
+/** The sign, in ink on whatever colour is behind it. */
+export function MenuBrand({ name, compact = false }: { name: string; compact?: boolean }) {
   const isPoernama = name.trim().toLowerCase() === "poernama";
   const cls = isPoernama
     ? compact
-      ? "!w-[116px] text-[color:var(--ink)]"
-      : "!w-[154px] text-[color:var(--ink)]"
+      ? "!w-[117px]"
+      : "!w-[156px]"
     : compact
-      ? "max-w-full !text-[18px] text-[color:var(--ink)]"
-      : "max-w-full !text-[26px] text-[color:var(--ink)]";
-  return <BrandMark name={name} size={compact ? "sm" : "md"} className={cls} />;
+      ? "max-w-full !text-[19px]"
+      : "max-w-full !text-[25px]";
+  return <BrandMark name={name} size={compact ? "sm" : "md"} className={`text-[#18191d] ${cls}`} />;
 }

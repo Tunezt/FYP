@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { DishPhoto } from "@/components/DishPhoto";
 import { FormHint } from "@/components/FormHint";
-import { IconClock, IconNote, IconPlus } from "@/components/icons";
+import { IconNote, IconPlus } from "@/components/icons";
 import { Figure, MoonSpinner, SlideIndicator, shake } from "@/components/motion";
 import { displayName, isQuickAdd } from "@/lib/choices";
 import { formatRupiah } from "@/lib/format";
@@ -10,7 +11,8 @@ import { useLang } from "@/lib/i18n";
 import { taxLineLabel } from "@/lib/pos";
 import { GuestSheet } from "./GuestSheet";
 import { IconMinus, IconTrash } from "./menuIcons";
-import { linePrice, type CartLine, type OrderType, type Quote } from "./menuTypes";
+import { linePrice, tableName, type CartLine, type OrderType, type Quote } from "./menuTypes";
+import { TablePad } from "./TablePad";
 
 export function MenuCartSheet({
   open,
@@ -57,10 +59,14 @@ export function MenuCartSheet({
 }) {
   const { lang, isEn, t } = useLang();
   const [triedSubmit, setTriedSubmit] = useState(false);
-  const tableRef = useRef<HTMLInputElement>(null);
+  const [pad, setPad] = useState(false);
+  const tableRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    if (!open) setTriedSubmit(false);
+    if (!open) {
+      setTriedSubmit(false);
+      setPad(false);
+    }
   }, [open]);
 
   const count = cart.reduce((n, l) => n + l.qty, 0);
@@ -84,7 +90,6 @@ export function MenuCartSheet({
       if (el) {
         const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
         el.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "center" });
-        el.focus({ preventScroll: true });
         shake(el);
       }
       return;
@@ -92,90 +97,50 @@ export function MenuCartSheet({
     onSubmit();
   }
 
+  const row = (label: string, value: string) => (
+    <div className="flex justify-between gap-3">
+      <dt className="text-[#555860]">{label}</dt>
+      <dd className="font-[560]">{value}</dd>
+    </div>
+  );
+
   const footer = empty ? (
-    <button
-      type="button"
-      onClick={onClose}
-      className="btn-accent menu-press min-h-[3.25rem] w-full text-[15px]"
-    >
+    <button type="button" onClick={onClose} className="gm-cta gm-press">
       {t("Kembali ke menu", "Back to menu")}
     </button>
   ) : (
     <>
-      {quote && hasExtras && (
-        <dl className="mb-2 space-y-1 text-[13px]">
-          <div className="flex justify-between gap-3">
-            <dt className="ink-soft">Subtotal</dt>
-            <dd className="tabular-nums text-[color:var(--ink)]">
-              {formatRupiah(quote.subtotal)}
-            </dd>
-          </div>
-          {Number(quote.service_charge) > 0 && (
-            <div className="flex justify-between gap-3">
-              <dt className="ink-soft">Service</dt>
-              <dd className="tabular-nums text-[color:var(--ink)]">
-                {formatRupiah(quote.service_charge)}
-              </dd>
-            </div>
-          )}
-          {Number(quote.tax_total) > 0 && (
-            <div className="flex justify-between gap-3">
-              <dt className="ink-soft">
-                {taxLineLabel(quote.tax_label, quote.tax_rate, quote.tax_inclusive, lang)}
-              </dt>
-              <dd className="tabular-nums text-[color:var(--ink)]">
-                {formatRupiah(quote.tax_total)}
-              </dd>
-            </div>
-          )}
-          {Number(quote.rounding) !== 0 && (
-            <div className="flex justify-between gap-3">
-              <dt className="ink-soft">{t("Pembulatan", "Rounding")}</dt>
-              <dd className="tabular-nums text-[color:var(--ink)]">
-                {formatRupiah(quote.rounding)}
-              </dd>
-            </div>
-          )}
-        </dl>
-      )}
-
-      <div className={`flex items-baseline justify-between gap-3 ${hasExtras ? "hairline-t pt-2" : ""}`}>
-        <span className="text-[14px] font-medium text-[color:var(--ink-soft)]">Total</span>
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="text-[17px] font-[650]">Total</span>
         <span
-          className={`refetch text-[24px] font-semibold leading-none tabular-nums tracking-[-0.02em] text-[color:var(--ink)]`}
+          className="gm-sum transition-opacity duration-200"
+          style={{ opacity: quote ? 1 : 0.55 }}
           data-stale={!quote ? "true" : "false"}
         >
           <Figure value={Number(quote?.total ?? estimate)} quick />
         </span>
       </div>
 
-      <p className="mt-2 flex items-start gap-2 rounded-xl bg-[color:var(--surface-inset)] px-3 py-2 text-[12.5px] leading-snug text-[color:var(--ink-soft)]">
-        <IconClock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[color:var(--ink-faint)]" />
-        <span>
-          {adding || orderType === "dine_in"
-            ? t(
-                "Belum dibayar. Kasir konfirmasi & kirim ke dapur/bar, nota diantar ke meja. Bayar di kasir sebelum pulang.",
-                "Unpaid. Staff confirm and send to the bar/kitchen, bringing a table bill. Pay at the counter before leaving."
-              )
-            : t(
-                "Belum dibayar. Sebutkan nomor pesanan & bayar di kasir. Pesanan dibuat setelah dibayar.",
-                "Unpaid. Give your order number and pay at the counter. Preparation starts once paid."
-              )}
-        </span>
+      <p className="mt-1.5 text-[13.5px] font-medium leading-[18.5px] text-[#555860]">
+        {adding || orderType === "dine_in"
+          ? t(
+              "Belum dibayar. Kasir mengonfirmasi pesananmu lalu mengirimnya ke dapur/bar, dan notanya diantar ke meja. Bayar di kasir sebelum pulang.",
+              "Not paid yet. Staff confirm your order, send it to the bar/kitchen and bring a bill to the table. Pay at the counter before leaving."
+            )
+          : t(
+              "Belum dibayar. Setelah kirim, sebutkan nomor pesanan di kasir dan bayar di sana. Pesanan dibuat setelah dibayar.",
+              "Not paid yet. After sending, give your order number at the counter and pay there. It is made once paid."
+            )}
       </p>
 
       {submitError ? (
-        <p role="alert" className="notice notice-bad mt-2.5 text-[13.5px] leading-snug">
+        <p role="alert" className="gm-notice mt-2.5" data-tone="bad">
           {submitError}
         </p>
       ) : quoteError ? (
-        <div role="alert" className="notice notice-bad mt-2.5 flex items-center justify-between gap-2 text-[13.5px] leading-snug">
+        <div role="alert" className="gm-notice mt-2.5" data-tone="bad">
           <span className="min-w-0 flex-1">{quoteError}</span>
-          <button
-            type="button"
-            onClick={onRetryQuote}
-            className="btn-quiet menu-press min-h-[2.75rem] shrink-0 px-3.5 py-1.5 text-[12.5px] font-semibold"
-          >
+          <button type="button" onClick={onRetryQuote}>
             {t("Coba lagi", "Retry")}
           </button>
         </div>
@@ -186,9 +151,8 @@ export function MenuCartSheet({
         onClick={handlePrimaryClick}
         disabled={busy || quoting || !quote}
         aria-disabled={needsTable || undefined}
-        className={`${
-          needsTable && !busy && quote ? "menu-cta-pending font-semibold" : "btn-accent"
-        } menu-press mt-3 inline-flex min-h-[3.25rem] w-full items-center justify-center gap-2 px-5 py-3 text-[15.5px]`}
+        data-wait={needsTable}
+        className="gm-cta gm-press mt-3"
       >
         {busy ? (
           <>
@@ -204,250 +168,233 @@ export function MenuCartSheet({
         )}
       </button>
       <FormHint
-        missing={
-          needsTable
-            ? t("Isi nomor meja dulu ya", "Please enter your table number")
-            : null
-        }
-        className={tableInvalid ? "!text-[color:var(--bad)] font-medium" : ""}
+        missing={needsTable ? t("Isi nomor meja dulu ya", "Please enter your table number") : null}
+        className={tableInvalid ? "!font-semibold !text-[color:var(--bad)]" : "font-medium"}
       />
     </>
   );
 
   return (
-    <GuestSheet
-      open={open}
-      onClose={onClose}
-      busy={busy}
-      title={t("Pesanan kamu", "Your order")}
-      subtitle={
-        !empty ? (
-          <p className="ink-soft text-[13px]">
-            <span className="tabular-nums">{count}</span>{" "}
-            {isEn ? (count === 1 ? "item" : "items") : "item"}
-          </p>
-        ) : undefined
-      }
-      headerExtra={
-        !empty && !busy ? (
-          <button
-            type="button"
-            onClick={onClose}
-            className="btn-quiet menu-press min-h-[2.75rem] gap-1 px-3.5 py-1.5 text-[13px] font-semibold"
-          >
-            <IconPlus className="h-3.5 w-3.5" />
-            <span>{t("Tambah", "Add")}</span>
-          </button>
-        ) : undefined
-      }
-      closeLabel={t("Kembali ke menu", "Back to menu")}
-      footer={footer}
-      bodyClassName={empty ? "pb-2" : "pb-3"}
-    >
-      {empty ? (
-        <div className="py-6 text-left">
-          <p className="text-[16px] font-semibold tracking-[-0.015em] text-[color:var(--ink)]">
-            {t("Pesananmu masih kosong", "Your order is empty")}
-          </p>
-          <p className="ink-soft mt-1 text-[14px] leading-relaxed">
-            {t(
-              "Kembali ke menu untuk memilih makanan atau minuman.",
-              "Go back to the menu to pick food or drinks."
-            )}
-          </p>
-        </div>
-      ) : (
-        <>
-          <ul className="hairline-t">
-            {cart.map((l) => {
-              const unit = linePrice(l);
-              const editLabel =
-                isQuickAdd(l.item) && !l.notes
-                  ? t("Tambah catatan", "Add note")
-                  : t("Ubah", "Edit");
-              return (
-                <li key={l.uid} className="hairline-b flex items-start gap-3 py-1.5">
-                  <button
-                    type="button"
-                    onClick={() => onEditLine(l)}
-                    className="flex min-h-[3rem] min-w-0 flex-1 flex-col justify-center py-1 text-left"
-                  >
-                    <p className="text-[15.5px] font-semibold leading-snug text-[color:var(--ink)]">
-                      {displayName(l.item, l.variant)}
-                    </p>
-                    {l.modifiers.length > 0 && (
-                      <p className="ink-soft mt-0.5 text-[13px] leading-snug">
-                        {l.modifiers.map((m) => m.name).join(", ")}
-                      </p>
-                    )}
-                    {l.notes && (
-                      <p
-                        className="mt-1 flex items-center gap-1 text-[13px] leading-snug"
-                        style={{ color: "var(--warn)" }}
-                      >
-                        <IconNote className="h-3.5 w-3.5 shrink-0" />
-                        <span className="break-words">{l.notes}</span>
-                      </p>
-                    )}
-                    <p className="ink-faint mt-1 text-[12px]">
-                      {l.qty > 1 ? <span className="tabular-nums">{formatRupiah(unit)} · </span> : ""}
-                      <span className="font-medium underline decoration-[color:var(--border)] underline-offset-2">
-                        {editLabel}
-                      </span>
-                    </p>
-                  </button>
-                  <div className="flex shrink-0 flex-col items-end gap-1.5 pt-0.5">
-                    <p className="text-[15px] font-semibold tabular-nums text-[color:var(--ink)]">
-                      {formatRupiah(unit * l.qty)}
-                    </p>
-                    <div className="surface-inset flex h-12 items-center overflow-hidden rounded-full ring-1 ring-inset ring-[color:var(--border)]">
-                      <button
-                        type="button"
-                        onClick={() => onChangeQty(l.uid, -1)}
-                        aria-label={
-                          l.qty === 1
-                            ? t(`Kurangi ${l.item.name} (hapus)`, `Decrease ${l.item.name} (remove)`)
-                            : t(`Kurangi ${l.item.name}`, `Decrease ${l.item.name}`)
-                        }
-                        className="menu-stepper-btn menu-press flex h-12 w-12 items-center justify-center rounded-full text-[color:var(--ink)]"
-                      >
-                        <span
-                          aria-hidden
-                          className="menu-stepper-disc flex h-10 w-10 items-center justify-center rounded-full"
-                        >
-                          {l.qty === 1 ? (
-                            <IconTrash className="h-4 w-4 text-[color:var(--ink-soft)]" />
-                          ) : (
-                            <IconMinus className="h-4 w-4" />
-                          )}
-                        </span>
-                      </button>
-                      <span className="min-w-[1.5rem] text-center text-[14.5px] font-semibold tabular-nums text-[color:var(--ink)]">
-                        {l.qty}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => onChangeQty(l.uid, 1)}
-                        disabled={l.qty >= 99}
-                        aria-label={t(`Tambah ${l.item.name}`, `Increase ${l.item.name}`)}
-                        className="menu-stepper-btn menu-press flex h-12 w-12 items-center justify-center rounded-full text-[color:var(--ink)] disabled:cursor-not-allowed disabled:opacity-30"
-                      >
-                        <span
-                          aria-hidden
-                          className="menu-stepper-disc flex h-10 w-10 items-center justify-center rounded-full"
-                        >
-                          <IconPlus className="h-4 w-4" />
-                        </span>
-                      </button>
-                    </div>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-
-          <div className="mt-2.5">
-            {adding ? (
-              <p className="rounded-2xl bg-[color:var(--surface-inset)] px-4 py-3 text-[13.5px] font-medium text-[color:var(--ink-soft)]">
-                {isEn
-                  ? `Adding to order${adding.orderNo ? ` #${adding.orderNo}` : ""}${adding.table ? ` · ${adding.table}` : ""}.`
-                  : `Ditambahkan ke pesanan${adding.orderNo ? ` #${adding.orderNo}` : ""}${adding.table ? ` · ${adding.table}` : ""}.`}
-              </p>
-            ) : (
-              <>
-                <div
-                  className="segmented has-slide grid w-full grid-cols-2 gap-[3px]"
-                  role="group"
-                  aria-label={t("Makan di mana", "Dining option")}
+    <>
+      <GuestSheet
+        open={open}
+        onClose={onClose}
+        busy={busy}
+        title={t("Pesanan kamu", "Your order")}
+        closeLabel={t("Kembali ke menu", "Back to menu")}
+        footer={footer}
+      >
+        {empty ? (
+          <div className="flex flex-1 flex-col items-center justify-center px-5 pb-16 text-center">
+            <div className="flex gap-2" aria-hidden>
+              {(
+                [
+                  ["#FFC5CF", "#DF5369"],
+                  ["#C9EDA5", "#68AE48"],
+                  ["#FFF09A", "#F0B61B"],
+                ] as const
+              ).map(([up, down]) => (
+                <span
+                  key={up}
+                  className="relative h-24 w-[72px] overflow-hidden rounded-2xl"
+                  style={{ background: `linear-gradient(${up} 70%, ${down} 70%)` }}
                 >
-                  <SlideIndicator className="segmented-thumb" watch={orderType} />
-                  {(
-                    [
-                      ["dine_in", t("Makan di sini", "Dine-in")],
-                      ["takeaway", t("Bawa pulang", "Takeaway")],
-                    ] as [OrderType, string][]
-                  ).map(([kind, label]) => (
+                  <span className="absolute inset-x-[18px] top-[80px] h-1.5 rounded-full bg-[#1c0d08]/15" />
+                </span>
+              ))}
+            </div>
+            <p className="mt-6 text-[20px] font-bold tracking-[-0.02em]">
+              {t("Pesananmu masih kosong", "Your order is empty")}
+            </p>
+            <p className="mt-1 max-w-[17rem] text-[15px] font-medium leading-[21px] text-[#555860]">
+              {t(
+                "Kembali ke menu untuk memilih makanan atau minuman.",
+                "Go back to the menu to pick food or drinks."
+              )}
+            </p>
+          </div>
+        ) : (
+          <>
+            <ul className="mx-5 border-t border-[#e6e7eb]">
+              {cart.map((l) => {
+                const unit = linePrice(l);
+                const editLabel =
+                  isQuickAdd(l.item) && !l.notes ? t("Tambah catatan", "Add note") : t("Ubah", "Edit");
+                return (
+                  <li key={l.uid} className="gm-line">
                     <button
-                      key={kind}
                       type="button"
-                      onClick={() => onOrderType(kind)}
-                      aria-pressed={orderType === kind}
-                      data-slide-active={orderType === kind}
-                      className="segmented-item min-h-[3rem]"
+                      onClick={() => onEditLine(l)}
+                      aria-label={`${editLabel}: ${displayName(l.item, l.variant)}, ${formatRupiah(unit * l.qty)}`}
+                      className="grid min-h-[107px] w-full grid-cols-[72px_1fr] items-start gap-x-[14px] py-2.5 text-left"
                     >
-                      {label}
+                      <DishPhoto name={l.item.name} size={78} className="h-[78px] w-[72px] rounded-[14px]" />
+                      <span className="block min-w-0 pt-px">
+                        <b className="flex justify-between gap-3 text-[16px] font-[650] leading-[20px] tracking-[-0.01em]">
+                          <span className="min-w-0 break-words">{displayName(l.item, l.variant)}</span>
+                          <span className="shrink-0">{formatRupiah(unit * l.qty)}</span>
+                        </b>
+                        {/* Clear of the stepper that sits in the corner. */}
+                        <span className="mt-[3px] block space-y-[3px] pr-[122px] text-[13.5px] font-medium leading-[17px] text-[#555860]">
+                          {l.modifiers.length > 0 && (
+                            <span className="block">{l.modifiers.map((m) => m.name).join(", ")}</span>
+                          )}
+                          {l.notes && (
+                            <span className="flex items-start gap-1">
+                              <IconNote className="mt-[1px] h-3.5 w-3.5 shrink-0" />
+                              <span className="min-w-0 break-words">{l.notes}</span>
+                            </span>
+                          )}
+                          <span className="block">
+                            {l.qty > 1 ? `${formatRupiah(unit)} · ` : ""}
+                            <span className="font-[680] text-[color:var(--accent)]">{editLabel}</span>
+                          </span>
+                        </span>
+                      </span>
                     </button>
-                  ))}
-                </div>
-
-                <div className="mt-2.5 grid grid-cols-2 gap-2.5">
-                  {orderType === "dine_in" && (
-                    <div>
-                      {/* Owner decision 2 Dec: required fields turn red only after a blocked submit tap. */}
-                      <p className="mb-1 flex items-baseline gap-1 px-1 text-[12px]" aria-hidden>
-                        <span
-                          className={`font-medium ${
-                            tableInvalid ? "text-[color:var(--bad)]" : "ink-soft"
-                          }`}
+                    <div className="absolute bottom-2.5 right-0">
+                      <div className="gm-step">
+                        <button
+                          type="button"
+                          onClick={() => onChangeQty(l.uid, -1)}
+                          aria-label={
+                            l.qty === 1
+                              ? t(`Kurangi ${l.item.name} (hapus)`, `Decrease ${l.item.name} (remove)`)
+                              : t(`Kurangi ${l.item.name}`, `Decrease ${l.item.name}`)
+                          }
+                          className="gm-press"
                         >
-                          {t("Nomor meja", "Table number")}
+                          {l.qty === 1 ? <IconTrash className="h-5 w-5" /> : <IconMinus className="h-5 w-5" />}
+                        </button>
+                        <span>
+                          <span key={l.qty} className="gm-tick">
+                            {l.qty}
+                          </span>
                         </span>
-                        <span className={tableInvalid ? "text-[color:var(--bad)]" : "ink-faint"}>
-                          · {t("wajib", "required")}
-                        </span>
-                      </p>
-                      <input
-                        ref={tableRef}
-                        value={table}
-                        onChange={(e) => onTable(e.target.value.slice(0, 20))}
-                        enterKeyHint="next"
-                        autoComplete="off"
-                        className="field"
-                        placeholder={t("mis. 12", "e.g. 12")}
-                        aria-required="true"
-                        aria-invalid={tableInvalid || undefined}
-                        aria-label={t("Nomor meja", "Table number")}
-                      />
+                        <button
+                          type="button"
+                          onClick={() => onChangeQty(l.uid, 1)}
+                          disabled={l.qty >= 99}
+                          aria-label={t(`Tambah ${l.item.name}`, `Increase ${l.item.name}`)}
+                          className="gm-press"
+                        >
+                          <IconPlus className="h-5 w-5" />
+                        </button>
+                      </div>
                     </div>
-                  )}
-                  <div className={orderType === "dine_in" ? "" : "col-span-2"}>
-                    <p className="mb-1 flex items-baseline gap-1 px-1 text-[12px]" aria-hidden>
-                      <span className="ink-soft font-medium">{t("Nama", "Name")}</span>
-                      <span className="ink-faint">· {t("opsional", "optional")}</span>
-                    </p>
+                  </li>
+                );
+              })}
+            </ul>
+            {!busy && (
+              <div className="mx-5 flex items-center justify-between">
+                <button type="button" onClick={onClose} className="gm-link">
+                  <IconPlus className="h-4 w-4" />
+                  {t("Tambah menu lain", "Add something else")}
+                </button>
+                <span className="gm-aside">
+                  {count} {isEn ? (count === 1 ? "item" : "items") : "item"}
+                </span>
+              </div>
+            )}
+
+            {/* Sits at the foot of the page while the order is short. */}
+            <div className="mt-auto border-t border-[#d9dbe0] px-5 pt-3">
+              {adding ? (
+                <p className="rounded-2xl bg-[#f5f6f8] px-4 py-3 text-[14.5px] font-medium text-[#555860]">
+                  {isEn
+                    ? `Adding to order${adding.orderNo ? ` #${adding.orderNo}` : ""}${adding.table ? ` · ${tableName(adding.table, true)}` : ""}.`
+                    : `Ditambahkan ke pesanan${adding.orderNo ? ` #${adding.orderNo}` : ""}${adding.table ? ` · ${tableName(adding.table, false)}` : ""}.`}
+                </p>
+              ) : (
+                <>
+                  <div className="gm-seg" role="group" aria-label={t("Makan di mana", "Dining option")}>
+                    <SlideIndicator className="gm-seg-thumb absolute left-0 top-0" watch={orderType} />
+                    {(
+                      [
+                        ["dine_in", t("Makan di sini", "Dine-in")],
+                        ["takeaway", t("Bawa pulang", "Takeaway")],
+                      ] as [OrderType, string][]
+                    ).map(([kind, label]) => (
+                      <button
+                        key={kind}
+                        type="button"
+                        onClick={() => onOrderType(kind)}
+                        aria-pressed={orderType === kind}
+                        data-slide-active={orderType === kind}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="mt-2.5 grid grid-cols-2 gap-2.5">
+                    {orderType === "dine_in" && (
+                      // Owner decision 2 Dec: required fields turn red only after a blocked submit tap.
+                      <button
+                        ref={tableRef}
+                        type="button"
+                        onClick={() => setPad(true)}
+                        data-empty={!table.trim()}
+                        data-bad={tableInvalid}
+                        aria-label={
+                          table.trim()
+                            ? t(`Nomor meja: ${table}`, `Table number: ${table}`)
+                            : t("Nomor meja, wajib", "Table number, required")
+                        }
+                        className="gm-field truncate"
+                      >
+                        {table.trim() ? tableName(table.trim(), isEn) : t("Nomor meja", "Table number")}
+                      </button>
+                    )}
                     <input
                       value={name}
                       onChange={(e) => onName(e.target.value.slice(0, 60))}
                       enterKeyHint="next"
                       autoComplete="given-name"
-                      className="field"
-                      placeholder={t("Untuk dipanggil", "So we can call you")}
+                      className={`gm-field ${orderType === "dine_in" ? "" : "col-span-2"}`}
+                      placeholder={t("Nama (opsional)", "Name (optional)")}
                       aria-label={t("Nama", "Name")}
                     />
                   </div>
-                </div>
-              </>
-            )}
+                </>
+              )}
 
-            <div className="mt-2">
-              <p className="mb-1 flex items-baseline gap-1 px-1 text-[12px]" aria-hidden>
-                <span className="ink-soft font-medium">
-                  {t("Pesan untuk dapur", "Note for kitchen")}
-                </span>
-                <span className="ink-faint">· {t("opsional", "optional")}</span>
-              </p>
               <input
                 value={note}
                 onChange={(e) => onNote(e.target.value.slice(0, 200))}
                 enterKeyHint="done"
-                className="field"
-                placeholder={t("mis. jangan pedas, alergi kacang", "e.g. not spicy, nut allergy")}
+                className="gm-field mt-2.5"
+                placeholder={t("Pesan untuk dapur (opsional)", "Note for kitchen (optional)")}
                 aria-label={t("Pesan untuk dapur", "Note for kitchen")}
               />
+
+              {quote && hasExtras && (
+                <dl className="mt-3.5 space-y-[3px] text-[15px] font-medium leading-[19px]">
+                  {row("Subtotal", formatRupiah(quote.subtotal))}
+                  {Number(quote.service_charge) > 0 && row("Service", formatRupiah(quote.service_charge))}
+                  {Number(quote.tax_total) > 0 &&
+                    row(
+                      taxLineLabel(quote.tax_label, quote.tax_rate, quote.tax_inclusive, lang),
+                      formatRupiah(quote.tax_total)
+                    )}
+                  {Number(quote.rounding) !== 0 && row(t("Pembulatan", "Rounding"), formatRupiah(quote.rounding))}
+                </dl>
+              )}
+              <div className="h-4" />
             </div>
-          </div>
-        </>
-      )}
-    </GuestSheet>
+          </>
+        )}
+      </GuestSheet>
+      <TablePad
+        open={pad && open}
+        value={table}
+        onDone={(v) => {
+          onTable(v);
+          setPad(false);
+        }}
+        onClose={() => setPad(false)}
+      />
+    </>
   );
 }

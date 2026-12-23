@@ -41,3 +41,33 @@ export const IconRefresh = (p: IconProps) => (
     <path d="M19.5 4.5V9H15" />
   </Svg>
 );
+
+export const IconPencil = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M4 20l1.2-4.6L16 4.600a2 2 0 0 1 2.800 0l.6.6a2 2 0 0 1 0 2.800L8.600 18.800 4 20Z" />
+    <path d="M14 6.600l3.400 3.400" />
+  </Svg>
+);
+
+export const IconErase = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M9 5.500h10a1.500 1.500 0 0 1 1.500 1.500v10a1.500 1.500 0 0 1-1.500 1.500H9L3 12l6-6.500Z" />
+    <path d="M12 9.500l5 5M17 9.500l-5 5" />
+  </Svg>
+);
+
+/** The tick that draws itself when an order lands. */
+export const IconTickDraw = ({ className }: IconProps) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.800"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={`gm-draw ${className ?? ""}`}
+    aria-hidden
+  >
+    <path pathLength={1} d="M5 12.500l4.800 4.800L19.500 7" />
+  </svg>
+);

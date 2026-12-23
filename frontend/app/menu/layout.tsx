@@ -21,5 +21,5 @@ export default function MenuLayout({ children }: { children: React.ReactNode }) 
     };
   }, []);
 
-  return <div className="menu-root min-h-[100dvh]">{children}</div>;
+  return <div className="gm-root gm-page">{children}</div>;
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useRef, useState } from "react";
+import { DishPhoto } from "@/components/DishPhoto";
 import { IconCheck, IconClose, IconPlus } from "@/components/icons";
 import { Figure, shake } from "@/components/motion";
 import { formatRupiah } from "@/lib/format";
@@ -10,7 +11,6 @@ import {
   hasSizeChoice,
   missingChoices,
   missingMessage,
-  selectedModifiers,
   selectedVariant,
   toggleModifier,
   unitPrice,
@@ -18,7 +18,8 @@ import {
   type Selection,
 } from "@/lib/choices";
 import { GuestSheet } from "./GuestSheet";
-import { IconMinus, IconTrash } from "./menuIcons";
+import { IconMinus, IconPencil, IconTrash } from "./menuIcons";
+import { MenuBrand } from "./menuTypes";
 
 /** Guest-tailored product customization sheet (leaves shared ProductPicker
  *  untouched for the POS tablet). Reuses every pricing/validation rule from
@@ -28,6 +29,7 @@ export function MenuItemSheet({
   sessionKey,
   product,
   initial,
+  businessName,
   editing = false,
   maxQty = 99,
   onSubmit,
@@ -38,6 +40,7 @@ export function MenuItemSheet({
   sessionKey: string;
   product: Product;
   initial: Selection;
+  businessName: string;
   editing?: boolean;
   maxQty?: number;
   onSubmit: (sel: Selection) => void;
@@ -52,7 +55,7 @@ export function MenuItemSheet({
   const groupRefs = useRef<Record<string, HTMLElement | null>>({});
 
   // Reset synchronously when a fresh item/edit session opens (while staying
-  // mounted during the 220ms exit transition so GuestSheet glides shut cleanly).
+  // mounted during the exit transition so GuestSheet glides shut cleanly).
   if (open && sessionKey !== lastKey) {
     setLastKey(sessionKey);
     setSel(initial);
@@ -60,22 +63,18 @@ export function MenuItemSheet({
   }
 
   const variant = selectedVariant(product, sel);
-  const mods = selectedModifiers(product, sel);
   const missing = missingChoices(product, sel, lang);
   const explain = missingMessage(missing, lang);
   const unit = unitPrice(product, sel);
   const cappedQty = Math.min(sel.qty, Math.max(1, maxQty));
   const ready = missing.length === 0 && maxQty > 0;
   const sized = hasSizeChoice(product);
+  // Until a size is picked the price is a "from", counted from the cheapest one.
   const minPrice = sized
     ? Math.min(...product.variants.map((v) => Number(v.sell_price)))
     : Number(product.sell_price);
-  const base = Number(variant?.sell_price ?? minPrice);
-  const total = unit * cappedQty;
-
-  const paidMods = mods.filter((m) => Number(m.price_delta) !== 0);
-  const showBreakdown = paidMods.length > 0 || cappedQty > 1;
-  const missingCount = missing.length;
+  const from = sized && !variant;
+  const each = from ? minPrice + (unit - Number(product.sell_price)) : unit;
 
   function handleSubmit() {
     if (maxQty <= 0) return;
@@ -100,88 +99,57 @@ export function MenuItemSheet({
     onSubmit({ ...sel, qty: cappedQty, notes: sel.notes.trim() });
   }
 
+  // The fewer choices there are, the more room the food gets.
+  const groups = (sized ? 1 : 0) + product.modifier_groups.length;
+  const heroHeight =
+    groups === 0 ? "clamp(210px, 50dvh, 454px)" : groups === 1 ? "clamp(200px, 40dvh, 344px)" : "clamp(180px, 30dvh, 254px)";
+
   const footer = (
     <>
-      <div className="flex items-center justify-between gap-3">
-        <div
-          className="surface-inset flex h-12 shrink-0 items-center overflow-hidden rounded-full ring-1 ring-inset ring-[color:var(--border)]"
-          role="group"
-          aria-label={t("Jumlah", "Quantity")}
-        >
+      <div className="flex items-center justify-between gap-3 border-t border-[#d9dbe0] pb-[18px] pt-[14px]">
+        <div className="gm-step gm-step-lg" role="group" aria-label={t("Jumlah", "Quantity")}>
           <button
             type="button"
-            onClick={() =>
-              setSel((cur) => ({ ...cur, qty: Math.max(1, Math.min(cur.qty, maxQty) - 1) }))
-            }
+            onClick={() => setSel((cur) => ({ ...cur, qty: Math.max(1, Math.min(cur.qty, maxQty) - 1) }))}
             disabled={cappedQty <= 1}
             aria-label={t("Kurangi jumlah", "Decrease quantity")}
-            className="menu-stepper-btn menu-press flex h-12 w-12 items-center justify-center rounded-full text-[color:var(--ink)] disabled:cursor-not-allowed disabled:opacity-30"
+            className="gm-press"
           >
-            <span
-              aria-hidden
-              className="menu-stepper-disc flex h-10 w-10 items-center justify-center rounded-full"
-            >
-              <IconMinus className="h-4 w-4" />
-            </span>
+            <IconMinus className="h-6 w-6" />
           </button>
-          <span
-            className="min-w-[2rem] text-center text-[16px] font-semibold tabular-nums text-[color:var(--ink)]"
-            aria-live="polite"
-          >
-            {cappedQty}
+          <span aria-live="polite">
+            <span key={cappedQty} className="gm-tick">
+              {cappedQty}
+            </span>
           </span>
           <button
             type="button"
-            onClick={() =>
-              setSel((cur) => ({ ...cur, qty: Math.min(maxQty, Math.min(cur.qty, maxQty) + 1) }))
-            }
+            onClick={() => setSel((cur) => ({ ...cur, qty: Math.min(maxQty, Math.min(cur.qty, maxQty) + 1) }))}
             disabled={cappedQty >= maxQty}
             aria-label={t("Tambah jumlah", "Increase quantity")}
-            className="menu-stepper-btn menu-press flex h-12 w-12 items-center justify-center rounded-full text-[color:var(--ink)] disabled:cursor-not-allowed disabled:opacity-30"
+            className="gm-press"
           >
-            <span
-              aria-hidden
-              className="menu-stepper-disc flex h-10 w-10 items-center justify-center rounded-full"
-            >
-              <IconPlus className="h-4 w-4" />
-            </span>
+            <IconPlus className="h-6 w-6" />
           </button>
         </div>
-
-        <div className="min-w-0 flex-1 text-right" role="status" aria-live="polite">
-          {maxQty > 0 && missingCount > 0 ? (
-            <p
-              className={`text-[13px] font-medium leading-snug ${
-                tried ? "text-[color:var(--bad)]" : "ink-soft"
-              }`}
-            >
-              {missingCount === 1
-                ? t("1 pilihan wajib lagi", "1 choice left")
-                : t(`${missingCount} pilihan wajib`, `${missingCount} required choices`)}
-            </p>
-          ) : showBreakdown ? (
-            <p className="ink-soft text-[13px] leading-snug">
-              <span className="tabular-nums">
-                {variant || !sized ? formatRupiah(base) : formatRupiah(minPrice)}
-              </span>
-              {paidMods.map((m) => {
-                const d = Number(m.price_delta);
-                return ` ${d > 0 ? "+" : "−"} ${m.name}`;
-              })}
-              {cappedQty > 1 ? <span className="tabular-nums">{` · ×${cappedQty}`}</span> : ""}
-            </p>
-          ) : null}
+        <div className="min-w-0 text-right" role="status" aria-live="polite">
+          <p className="text-[15px] font-[550] leading-[19px] text-[#555860]">
+            {from ? `${t("dari", "from")} ` : ""}
+            {formatRupiah(each)} × {cappedQty}
+          </p>
+          <p className="gm-sum">
+            <Figure value={each * cappedQty} quick />
+          </p>
         </div>
       </div>
-
-      <div className="mt-3 flex items-center gap-2">
+      <div className="flex items-center gap-2.5">
         {editing && onRemove && (
           <button
             type="button"
             onClick={onRemove}
-            className="btn-quiet menu-press min-h-[3.25rem] shrink-0 gap-1.5 px-4 text-[14px] font-semibold text-[color:var(--bad)]"
+            className="gm-press flex min-h-[52px] shrink-0 items-center gap-1.5 rounded-full bg-[#efefef] px-[18px] text-[16px] font-[660] text-[color:var(--bad)]"
           >
-            <IconTrash className="h-4 w-4" />
+            <IconTrash className="h-5 w-5" />
             <span>{t("Hapus", "Remove")}</span>
           </button>
         )}
@@ -190,11 +158,10 @@ export function MenuItemSheet({
           onClick={handleSubmit}
           disabled={maxQty <= 0}
           aria-disabled={!ready || undefined}
-          className={`${
-            ready && maxQty > 0 ? "btn-accent px-5 text-[15px]" : "menu-cta-pending px-4 text-[14px]"
-          } menu-press flex min-h-[3.25rem] flex-1 items-center justify-between gap-2 py-3`}
+          data-wait={!ready}
+          className="gm-cta gm-press"
         >
-          <span className="min-w-0 text-left font-semibold leading-tight">
+          <span key={ready ? "go" : (explain ?? "")} className="gm-swap">
             {maxQty <= 0
               ? t("Stok habis", "Out of stock")
               : !ready && explain
@@ -202,16 +169,6 @@ export function MenuItemSheet({
                 : editing
                   ? t("Simpan perubahan", "Save changes")
                   : t("Tambah ke pesanan", "Add to order")}
-          </span>
-          <span
-            className={`shrink-0 font-semibold leading-tight ${
-              ready && maxQty > 0 ? "" : "menu-cta-pending-meta"
-            }`}
-          >
-            {sized && !variant ? `${t("dari", "from")} ` : ""}
-            <span className="tabular-nums">
-              <Figure value={total} quick />
-            </span>
           </span>
         </button>
       </div>
@@ -223,140 +180,159 @@ export function MenuItemSheet({
       open={open}
       onClose={onClose}
       title={product.name}
-      subtitle={
-        <p className="ink-soft text-[14px]">
-          {sized && !variant ? `${t("dari", "from")} ` : ""}
-          <span className="tabular-nums">{formatRupiah(sized && !variant ? minPrice : base)}</span>
-        </p>
-      }
       footer={footer}
       zIndexClass="z-[55]"
-      bodyClassName="pb-5"
+      hero={
+        <>
+          <DishPhoto key={sessionKey} name={product.name} stage="hero" size={320} eager className="w-full" style={{ height: heroHeight }} />
+          <span className="absolute left-[18px] top-[17px] max-w-[60%]">
+            <MenuBrand name={businessName} compact />
+          </span>
+        </>
+      }
     >
-      {sized && (
-        <ChoiceGroup
-          refEl={(el) => {
-            groupRefs.current.__size__ = el;
-          }}
-          label={t("Ukuran", "Size")}
-          required
-          answered={!!variant}
-          emphasized={tried && !variant}
-          hint={null}
-        >
-          <div
-            role="radiogroup"
-            aria-label={t("Ukuran", "Size")}
-            className={`grid gap-2.5 ${
-              product.variants.some((v) => v.name.length > 22) ? "grid-cols-1" : "grid-cols-2"
+      <div className="px-5 pb-6 pt-[22px]">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <p
+            className={`min-w-0 font-[720] tracking-[-0.03em] ${
+              product.name.length < 14 ? "text-[33px] leading-[36px]" : "text-[27px] leading-[30px]"
             }`}
+            aria-hidden
           >
-            {product.variants.map((v) => (
-              <OptionButton
-                key={v.id}
-                role="radio"
-                on={sel.variantId === v.id}
-                onPress={() => setSel((cur) => ({ ...cur, variantId: v.id }))}
-                label={v.name}
-                price={formatRupiah(v.sell_price)}
-              />
-            ))}
-          </div>
-        </ChoiceGroup>
-      )}
+            {product.name}
+          </p>
+          <p className="ml-auto text-[21px] font-[650] tracking-[-0.02em]">
+            {from ? `${t("dari", "from")} ` : ""}
+            {formatRupiah(each)}
+          </p>
+        </div>
 
-      {product.modifier_groups.map((g) => {
-        const { required, min, max } = groupRule(g);
-        const picked = sel.chosen[g.id] ?? [];
-        const answered = picked.length >= Math.max(1, min);
-        const full = max !== null && g.selection === "multi" && picked.length >= max;
-        const hint =
-          g.selection === "multi"
-            ? max !== null
-              ? min > 1
-                ? t(`pilih ${min}–${max}`, `pick ${min}–${max}`)
-                : t(`maks. ${max}`, `up to ${max}`)
-              : min > 1
-                ? t(`min. ${min}`, `at least ${min}`)
-                : t("boleh lebih dari satu", "pick any")
-            : null;
-        const singleCol = g.modifiers.some((m) => m.name.length > 22);
-
-        return (
+        {sized && (
           <ChoiceGroup
-            key={g.id}
             refEl={(el) => {
-              groupRefs.current[g.id] = el;
+              groupRefs.current.__size__ = el;
             }}
-            label={g.name}
-            required={required}
-            answered={answered}
-            emphasized={tried && required && !answered}
-            hint={hint}
+            label={t("Ukuran", "Size")}
+            required
+            emphasized={tried && !variant}
+            hint={null}
           >
             <div
-              role={g.selection === "single" ? "radiogroup" : "group"}
-              aria-label={g.name}
-              className={`grid gap-2.5 ${singleCol ? "grid-cols-1" : "grid-cols-2"}`}
+              role="radiogroup"
+              aria-label={t("Ukuran", "Size")}
+              className={`grid gap-3 ${
+                product.variants.some((v) => v.name.length > 22) ? "grid-cols-1" : "grid-cols-2"
+              }`}
             >
-              {g.modifiers.map((m) => {
-                const on = picked.includes(m.id);
-                const delta = Number(m.price_delta);
-                return (
-                  <OptionButton
-                    key={m.id}
-                    role={g.selection === "single" ? "radio" : "checkbox"}
-                    on={on}
-                    disabled={!on && full}
-                    onPress={() => setSel((cur) => toggleModifier(cur, g, m.id))}
-                    label={m.name}
-                    price={
-                      delta !== 0
-                        ? `${delta > 0 ? "+" : "−"}${formatRupiah(Math.abs(delta))}`
-                        : null
-                    }
-                  />
-                );
-              })}
+              {product.variants.map((v) => (
+                <OptionButton
+                  key={v.id}
+                  role="radio"
+                  on={sel.variantId === v.id}
+                  onPress={() => setSel((cur) => ({ ...cur, variantId: v.id }))}
+                  label={v.name}
+                  price={formatRupiah(v.sell_price)}
+                />
+              ))}
             </div>
           </ChoiceGroup>
-        );
-      })}
+        )}
 
-      <section className="mt-5">
-        <div className="mb-2 flex items-baseline justify-between gap-2">
-          <label htmlFor={noteId} className="text-[15px] font-semibold text-[color:var(--ink)]">
-            {t("Catatan", "Notes")}
-          </label>
-          <span className="ink-faint text-[12.5px] tabular-nums">
-            {sel.notes.length >= 140 ? `${sel.notes.length}/200` : t("opsional", "optional")}
-          </span>
-        </div>
-        <div className="relative">
-          <input
-            id={noteId}
-            value={sel.notes}
-            maxLength={200}
-            enterKeyHint="done"
-            onChange={(e) => {
-              const notes = e.target.value.slice(0, 200);
-              setSel((cur) => ({ ...cur, notes }));
-            }}
-            className="field pr-11"
-            placeholder={t("mis. es sedikit, tanpa gula", "e.g. less ice, no sugar")}
-          />
-          {sel.notes && (
-            <button
-              type="button"
-              onClick={() => setSel((cur) => ({ ...cur, notes: "" }))}
-              aria-label={t("Hapus catatan", "Clear note")}
-              className="icon-btn absolute right-0 top-1/2 h-11 w-11 -translate-y-1/2 rounded-full"
+        {product.modifier_groups.map((g) => {
+          const { required, min, max } = groupRule(g);
+          const picked = sel.chosen[g.id] ?? [];
+          const answered = picked.length >= Math.max(1, min);
+          const full = max !== null && g.selection === "multi" && picked.length >= max;
+          const hint =
+            g.selection === "multi"
+              ? max !== null
+                ? min > 1
+                  ? t(`pilih ${min}–${max}`, `pick ${min}–${max}`)
+                  : t(`maks. ${max}`, `up to ${max}`)
+                : min > 1
+                  ? t(`min. ${min}`, `at least ${min}`)
+                  : null
+              : null;
+          const singleCol = g.modifiers.some((m) => m.name.length > 22);
+
+          return (
+            <ChoiceGroup
+              key={g.id}
+              refEl={(el) => {
+                groupRefs.current[g.id] = el;
+              }}
+              label={g.name}
+              required={required}
+              emphasized={tried && required && !answered}
+              hint={hint}
             >
-              <IconClose className="h-4 w-4" />
-            </button>
-          )}
-        </div>
-      </section>
+              <div
+                role={g.selection === "single" ? "radiogroup" : "group"}
+                aria-label={g.name}
+                className={`grid gap-3 ${singleCol ? "grid-cols-1" : "grid-cols-2"}`}
+              >
+                {g.modifiers.map((m) => {
+                  const on = picked.includes(m.id);
+                  const delta = Number(m.price_delta);
+                  return (
+                    <OptionButton
+                      key={m.id}
+                      role={g.selection === "single" ? "radio" : "checkbox"}
+                      on={on}
+                      disabled={!on && full}
+                      onPress={() => setSel((cur) => toggleModifier(cur, g, m.id))}
+                      label={m.name}
+                      price={delta !== 0 ? `${delta > 0 ? "+" : "−"} ${formatRupiah(Math.abs(delta))}` : null}
+                    />
+                  );
+                })}
+              </div>
+            </ChoiceGroup>
+          );
+        })}
+
+        <section className="mt-[26px]">
+          <div className="mb-2 flex items-baseline justify-between gap-2">
+            <label htmlFor={noteId} className="gm-label">
+              {t("Catatan", "Notes")}
+            </label>
+            <span className="gm-aside">
+              {sel.notes.length >= 140 ? `${sel.notes.length}/200` : t("Opsional", "Optional")}
+            </span>
+          </div>
+          <div className="relative">
+            <input
+              id={noteId}
+              value={sel.notes}
+              maxLength={200}
+              enterKeyHint="done"
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.currentTarget.blur();
+              }}
+              onChange={(e) => {
+                const notes = e.target.value.slice(0, 200);
+                setSel((cur) => ({ ...cur, notes }));
+              }}
+              className="gm-note"
+              placeholder={t("mis. es sedikit, tanpa gula", "e.g. less ice, no sugar")}
+            />
+            {sel.notes ? (
+              <button
+                type="button"
+                onClick={() => setSel((cur) => ({ ...cur, notes: "" }))}
+                aria-label={t("Hapus catatan", "Clear note")}
+                className="absolute right-0.5 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full"
+              >
+                <IconClose className="h-[18px] w-[18px]" />
+              </button>
+            ) : (
+              <span className="pointer-events-none absolute right-[15px] top-1/2 -translate-y-1/2 text-[#555860]">
+                <IconPencil className="h-5 w-5" />
+              </span>
+            )}
+          </div>
+        </section>
+      </div>
     </GuestSheet>
   );
 }
@@ -365,7 +341,6 @@ function ChoiceGroup({
   refEl,
   label,
   required,
-  answered,
   emphasized,
   hint,
   children,
@@ -373,30 +348,19 @@ function ChoiceGroup({
   refEl: (el: HTMLElement | null) => void;
   label: string;
   required: boolean;
-  answered: boolean;
   emphasized: boolean;
   hint: string | null;
   children: React.ReactNode;
 }) {
   const { t } = useLang();
   return (
-    <section ref={refEl} className="mt-5 first:mt-1">
-      <div className="mb-2 flex items-center justify-between gap-3">
-        <h3 className="text-[15px] font-semibold text-[color:var(--ink)]">{label}</h3>
-        {required ? (
-          answered ? (
-            <span className="pill-quiet gap-1 !font-semibold !text-[color:var(--ink)]">
-              <IconCheck className="h-3 w-3 shrink-0 text-[color:var(--ink)]" />
-              {t("Terpilih", "Selected")}
-            </span>
-          ) : (
-            <span className={emphasized ? "pill-bad" : "pill-warn"}>
-              {hint ?? t("Wajib", "Required")}
-            </span>
-          )
-        ) : (
-          <span className="ink-faint text-[12.5px]">{hint ?? t("Opsional", "Optional")}</span>
-        )}
+    <section ref={refEl} className="mt-[26px]">
+      <div className="mb-2.5 flex items-baseline justify-between gap-3">
+        <h3 className="gm-label">{label}</h3>
+        <span className={`gm-aside ${emphasized ? "!font-[680] !text-[color:var(--bad)]" : ""}`}>
+          {required ? t("Wajib", "Required") : t("Opsional", "Optional")}
+          {hint ? ` · ${hint}` : ""}
+        </span>
       </div>
       {children}
     </section>
@@ -425,37 +389,13 @@ function OptionButton({
       aria-checked={on}
       disabled={disabled}
       onClick={onPress}
-      className={`menu-press flex ${
-        price ? "min-h-[3.625rem]" : "min-h-[3.25rem]"
-      } items-center gap-3 rounded-2xl px-3.5 py-2.5 text-left text-[15px] leading-snug disabled:cursor-not-allowed disabled:opacity-40 ${
-        on ? "menu-option-on" : "menu-option-off"
-      }`}
+      data-priced={price !== null}
+      className="gm-option gm-press"
     >
-      <span
-        aria-hidden
-        className={`flex h-5 w-5 shrink-0 items-center justify-center transition-colors ${
-          role === "radio" ? "rounded-full" : "rounded-md"
-        } ${
-          on
-            ? "bg-[color:var(--accent-fill)] text-[color:var(--on-accent)]"
-            : "ring-[1.5px] ring-inset ring-[color:var(--hairline-strong)]"
-        }`}
-      >
-        {on && <IconCheck className="h-3.5 w-3.5" />}
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className={`break-words text-[color:var(--ink)] ${on ? "font-semibold" : "font-medium"}`}>
-          {label}
-        </span>
-        {price && (
-          <span
-            className={`mt-0.5 text-[13px] tabular-nums ${
-              on ? "font-medium text-[color:var(--ink)]" : "ink-soft"
-            }`}
-          >
-            {price}
-          </span>
-        )}
+      <span className="break-words">{label}</span>
+      {price && <small>{price}</small>}
+      <span aria-hidden>
+        <IconCheck className="h-3.5 w-3.5" />
       </span>
     </button>
   );
