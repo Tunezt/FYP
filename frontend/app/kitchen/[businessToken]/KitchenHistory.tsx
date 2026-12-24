@@ -5,7 +5,7 @@ import { IconClock, IconClose, IconNote, IconSearch } from "@/components/icons";
 import { formatQty } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import { clockTime, minutesSince, orderHeading, waitLabel, type KitchenTicket } from "@/lib/pos";
-import { ServiceBadge } from "./TicketCard";
+import { ServiceBadge, kitchenHeading } from "./TicketCard";
 import styles from "./kitchen.module.css";
 
 type StatusFilter = "all" | "completed" | "reversed";
@@ -165,7 +165,7 @@ export function KitchenHistory({
         ) : (
           <ul>
             {filtered.map((tk, i) => {
-              const head = orderHeading(tk, lang);
+              const head = kitchenHeading(tk, lang);
               const isReversed = tk.status !== "completed";
               const prepMinutes =
                 tk.state_since && !isReversed

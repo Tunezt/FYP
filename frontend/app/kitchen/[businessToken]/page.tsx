@@ -11,13 +11,13 @@ import { useSteadyTaps } from "@/components/taps";
 import { BrandMark } from "@/components/ui";
 import { formatQty } from "@/lib/format";
 import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
-import { clockTime, orderHeading, orderLabel, type KitchenBoard, type KitchenLine, type KitchenTicket, type PrepState } from "@/lib/pos";
+import { clockTime, orderLabel, type KitchenBoard, type KitchenLine, type KitchenTicket, type PrepState } from "@/lib/pos";
 import { AllDayRail, allDayKey, byOldest } from "./AllDayRail";
 import { CancelBanners } from "./CancelBanners";
 import { KitchenHistory } from "./KitchenHistory";
 import { IconRefresh, IconVolumeOff, IconVolumeOn } from "./KitchenIcons";
 import { playCancelChime, playNewOrderChime, unlockAudio } from "./sound";
-import { TicketCard, type CodedTicket } from "./TicketCard";
+import { TicketCard, kitchenHeading, type CodedTicket } from "./TicketCard";
 import styles from "./kitchen.module.css";
 
 // Kitchen display (M11-T2, svc-4/7). Same pairing link as the till, a
@@ -814,7 +814,7 @@ function Board({
                   </p>
                   {board.history.length > 0 ? (() => {
                     const last = board.history[0];
-                    const lastHead = orderHeading(last, lang);
+                    const lastHead = kitchenHeading(last, lang);
                     return (
                       <button type="button" onClick={() => setTab("history")} className={styles.lastRecallBtn}>
                         <div className="min-w-0 flex-1">

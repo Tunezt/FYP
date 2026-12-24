@@ -5,15 +5,10 @@ import { IconAlert, IconChevronDown } from "@/components/icons";
 import { tableName } from "@/components/pos/parts";
 import { formatQty } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
-import { orderHeading, type KitchenTicket } from "@/lib/pos";
+import type { KitchenTicket } from "@/lib/pos";
 import { IconStop } from "./KitchenIcons";
+import { kitchenHeading, tableOf } from "./TicketCard";
 import styles from "./kitchen.module.css";
-
-/** Dine-in table label without its "Meja"/"Table" prefix, or null. */
-function tableOf(tk: KitchenTicket): string | null {
-  if (tk.order_type !== "dine_in") return null;
-  return (tk.table_label ?? "").trim().replace(/^(meja|table)\s*/i, "") || null;
-}
 
 const time = (iso: string | null) => (iso ? new Date(iso).getTime() : 0);
 
@@ -188,7 +183,7 @@ function Banner({
   onAck: () => void;
 }) {
   const { lang, t } = useLang();
-  const head = orderHeading(tk, lang);
+  const head = kitchenHeading(tk, lang);
 
   const table = tableOf(tk);
   const others = table ? tickets.filter((o) => o.order_id !== tk.order_id && tableOf(o)?.toLowerCase() === table.toLowerCase()) : [];

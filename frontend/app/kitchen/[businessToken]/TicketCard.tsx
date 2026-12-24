@@ -1,8 +1,9 @@
 "use client";
 
 import { IconAlert, IconCheck, IconClock, IconNote } from "@/components/icons";
+import { tableName } from "@/components/pos/parts";
 import { formatQty } from "@/lib/format";
-import { useLang } from "@/lib/i18n";
+import { useLang, type Lang } from "@/lib/i18n";
 import {
   clockTime,
   minutesSince,
@@ -20,6 +21,20 @@ import styles from "./kitchen.module.css";
 
 /** A ticket with the ojol app's own order code, once it is known. */
 export type CodedTicket = KitchenTicket & { external_ref?: string | null };
+
+/** Dine-in table label without its "Meja"/"Table" prefix, or null. */
+export function tableOf(tk: KitchenTicket): string | null {
+  if (tk.order_type !== "dine_in") return null;
+  return (tk.table_label ?? "").trim().replace(/^(meja|table)\s*/i, "") || null;
+}
+
+/** The heading of an order in the kitchen. The table is named by the till's own
+ *  rule: "MEJA 17", "MEJA A1", but "TERAS 12". */
+export function kitchenHeading(tk: KitchenTicket, lang: Lang): ReturnType<typeof orderHeading> {
+  const head = orderHeading(tk, lang);
+  const table = tableOf(tk);
+  return table ? { ...head, main: tableName(table, lang).toUpperCase() } : head;
+}
 
 function ServiceIcon({ orderType }: { orderType: string }) {
   if (orderType === "dine_in") return <IconUtensils className="h-3.5 w-3.5 shrink-0" />;
@@ -68,7 +83,7 @@ export function TicketCard({
   const pending = totalLines - doneLines;
   const multi = totalLines > 1;
   const progressPct = totalLines > 0 ? Math.round((doneLines / totalLines) * 100) : 0;
-  const head = orderHeading(tk, lang);
+  const head = kitchenHeading(tk, lang);
 
   // When a cook taps an item in the All-Day rail, highlight tickets still waiting on it.
   const hasFocusedPending =
