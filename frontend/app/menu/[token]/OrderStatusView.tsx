@@ -306,7 +306,7 @@ export function OrderStatusView({
   const sub = !ticket
     ? ""
     : cancelled
-      ? placed.paid || ticket.status === "refunded"
+      ? ticket.was_paid || placed.paid || ticket.status === "refunded"
         ? t(
             "Pesanan ini dibatalkan. Tanya kasir soal uangnya.",
             "This order was cancelled. Ask the counter about your money."

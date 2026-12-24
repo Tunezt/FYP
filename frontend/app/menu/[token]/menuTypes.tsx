@@ -94,6 +94,8 @@ export type Ticket = {
   batch_no: number;
   stage: "waiting" | "sent" | "pay" | "paid" | "cancelled";
   can_add: boolean;
+  /** Paid once, also when it has been cancelled since. */
+  was_paid: boolean;
 };
 
 export type OrderType = "dine_in" | "takeaway";

@@ -105,6 +105,8 @@ def ticket_out(order: Order, model=TicketOut, kitchen_state: str | None = None, 
         revised=bool(cart.get("revisions")),
         stage=_stage(order, viewer_ref),
         can_add=viewer_ref is not None and order.status == "open",
+        # Cancelling before payment writes "cancelled" on the cart; undoing a paid sale never does.
+        was_paid=order.status != "open" and "cancelled" not in cart,
         kitchen_state=kitchen_state,
         id=order.id,
         code=ticket_code(order.id),

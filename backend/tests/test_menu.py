@@ -328,6 +328,32 @@ async def test_cancelling_keeps_the_row_and_says_why(client, session_factory, sh
     assert (await client.post(f"/pos/tickets/{direct['id']}/cancel", headers=_auth(c["pos"]), json={})).status_code == 404
 
 
+@pytest.mark.parametrize("undo, status", [("void", "voided"), ("refund", "refunded")])
+async def test_a_paid_order_that_is_cancelled_still_says_it_was_paid(client, shop, undo, status):
+    """The guest's page may have been closed the whole time: only the server can
+    tell it that money was taken before the order was cancelled."""
+    c = shop
+    ticket = (await client.post(f"/menu/{c['token']}/orders", json=_cart(c))).json()
+    watch = f"/menu/{c['token']}/orders/{ticket['id']}?key={ticket['access_key']}"
+    assert ticket["was_paid"] is False and (await client.get(watch)).json()["was_paid"] is False
+    paid = await client.post(f"/pos/tickets/{ticket['id']}/settle", headers=_auth(c["pos"]), json=_cash(48000))
+    assert paid.status_code == 200, paid.text
+    assert (await client.get(watch)).json()["was_paid"] is True
+    undone = await client.post(f"/pos/orders/{ticket['id']}/{undo}", headers=_auth(c["pos"]), json={"manager_pin": "1234", "note": "salah pesan"})
+    assert undone.status_code == 200, undone.text
+    seen = (await client.get(watch)).json()
+    assert (seen["status"], seen["stage"], seen["was_paid"]) == (status, "cancelled", True)
+
+
+async def test_an_order_cancelled_before_paying_says_it_was_never_paid(client, shop):
+    c = shop
+    ticket = (await client.post(f"/menu/{c['token']}/orders", json=_cart(c))).json()
+    gone = await client.post(f"/pos/tickets/{ticket['id']}/cancel", headers=_auth(c["pos"]), json={"reason": "kopi habis"})
+    assert gone.status_code == 200, gone.text
+    seen = (await client.get(f"/menu/{c['token']}/orders/{ticket['id']}?key={ticket['access_key']}")).json()
+    assert (seen["status"], seen["stage"], seen["was_paid"]) == ("voided", "cancelled", False)
+
+
 async def test_ticket_carries_shop_tax_label_and_receipt_code(client, session_factory, shop):
     """Order status uses the same tax label/rate/inclusive as the cart quote,
     and exposes a digital receipt code only to the order holder once paid."""

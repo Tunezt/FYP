@@ -139,6 +139,7 @@ class TicketOut(BaseModel):
     #   cancelled  voided or refunded
     stage: Literal["waiting", "sent", "pay", "paid", "cancelled"] = "pay"
     can_add: bool = False              # this phone may add more to this open bill
+    was_paid: bool = False             # it was paid once, also when it has been voided or refunded since
 
 
 class GuestAddIn(BaseModel):
