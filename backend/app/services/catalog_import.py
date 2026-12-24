@@ -82,10 +82,12 @@ MULTI = {"multi", "banyak", "multiple", "many", "checkbox", "lebih dari satu"}
 
 
 class CatalogImportInvalid(Exception):
-    """Validation failed: `errors` names every bad row. Nothing was written."""
+    """Validation failed: `errors` names every problem, and `rows` is how many
+    rows they are in (one row can have several). Nothing was written."""
 
     def __init__(self, errors: list[str]):
         self.errors = errors
+        self.rows = len({e.split(":", 1)[0] for e in errors})  # "Sheet 'Barang' baris 2"; a sheet name cannot hold a colon
         super().__init__("; ".join(errors))
 
 

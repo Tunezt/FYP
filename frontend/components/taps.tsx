@@ -93,6 +93,11 @@ function under({ x, y }: Spot) {
   return { el, says: `${words}${el instanceof HTMLButtonElement && el.disabled ? " (off)" : ""}` };
 }
 
+const watches = new Set<() => void>();
+/** Lets every tap through again. For when the owner did something else since
+ *  the last tap (the back button), so the next one cannot be its second half. */
+export const freeTaps = () => watches.forEach((free) => free());
+
 /** For a page where any button can leave or move once its work is done (a sheet
  *  closes, a card changes place, "Turn off" becomes "Turn on"). It watches the
  *  spot that was tapped, and each time something else is there, that spot takes
@@ -137,12 +142,14 @@ export function useSteadyTaps(quick = 700) {
       };
       frame = requestAnimationFrame(look);
     };
+    watches.add(free);
     window.addEventListener("click", tapped, true);
     window.addEventListener("keydown", end, true);
     window.addEventListener("wheel", free, { capture: true, passive: true });
     window.addEventListener("touchmove", free, { capture: true, passive: true });
     return () => {
       // What is already watched goes on: the page may be leaving because of it.
+      watches.delete(free);
       window.removeEventListener("click", tapped, true);
       window.removeEventListener("keydown", end, true);
       window.removeEventListener("wheel", free, { capture: true });

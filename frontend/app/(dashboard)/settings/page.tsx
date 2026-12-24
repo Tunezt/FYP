@@ -15,7 +15,7 @@ import { HelpTip } from "@/components/HelpTip";
 import { PageTitle } from "@/components/motion";
 import { PinLockouts } from "@/components/PinLockouts";
 import { PrinterTokens } from "@/components/PrinterTokens";
-import { useUnsaved } from "@/lib/unsaved";
+import { sameDraft, useUnsaved } from "@/lib/unsaved";
 import { FormHint, missingText } from "@/components/FormHint";
 import { DecimalInput } from "@/components/DecimalInput";
 import { isUnclear, showDecimal } from "@/lib/decimal";
@@ -102,6 +102,9 @@ function toForm(p: PricingSettings | null | undefined, lang: Lang = "id"): Prici
   };
 }
 
+/** Switching an order type off and on again only moves it in the list. */
+const anyOrder = (f: PricingForm) => ({ ...f, service_types: [...f.service_types].sort() });
+
 type LoyaltyForm = { is_active: boolean; rupiah_per_point: string; point_value: string; min_redeem_points: string };
 
 function toLoyaltyForm(l: LoyaltySettings | null | undefined): LoyaltyForm {
@@ -165,8 +168,6 @@ export default function SettingsPage() {
   const [loyaltyBusy, setLoyaltyBusy] = useState(false);
   const [loyaltyError, setLoyaltyError] = useState<string | null>(null);
 
-  useUnsaved(profileDraft !== null || pricingDraft !== null || loyaltyDraft !== null);
-
   async function importCatalog(file: File) {
     setImportBusy(true);
     setImportResult(null);
@@ -217,15 +218,23 @@ export default function SettingsPage() {
   }
 
   const b = business.data;
-  const draft = profileDraft ?? {
+  const storedProfile = {
     name: b?.name ?? "",
     business_type: b?.business_type ?? "cafe",
     language_preference: b?.language_preference ?? "id",
     day_start_hour: b?.day_start_hour ?? 0,
     require_shift: b?.require_shift ?? false,
   };
-  const pricingForm: PricingForm = pricingDraft ?? toForm(pricing.data, lang);
-  const loyaltyForm: LoyaltyForm = loyaltyDraft ?? toLoyaltyForm(loyalty.data);
+  const storedPricing = toForm(pricing.data, lang);
+  const storedLoyalty = toLoyaltyForm(loyalty.data);
+  const draft = profileDraft ?? storedProfile;
+  const pricingForm: PricingForm = pricingDraft ?? storedPricing;
+  const loyaltyForm: LoyaltyForm = loyaltyDraft ?? storedLoyalty;
+  // Changed means different from what is stored: typed back to the same is not.
+  const profileChanged = !sameDraft(draft, storedProfile);
+  const pricingChanged = !sameDraft(anyOrder(pricingForm), anyOrder(storedPricing));
+  const loyaltyChanged = !sameDraft(loyaltyForm, storedLoyalty);
+  useUnsaved(profileChanged || pricingChanged || loyaltyChanged);
   // till-2: each save button says what it is waiting for.
   const percentOk = (v: string) => v.trim() !== "" && Number(v) >= 0 && Number(v) < 100;
   const pricingMissing = isUnclear(pricingForm.tax_percent) || isUnclear(pricingForm.service_percent)
@@ -575,7 +584,7 @@ export default function SettingsPage() {
             </div>
               <div>
                 <SaveError text={now.errorOf("profile")} className="mb-3" />
-                <button onClick={saveProfile} disabled={!profileDraft || now.busy === "profile" || !!profileMissing} className="btn-accent px-5 py-2.5 text-sm">
+                <button onClick={saveProfile} disabled={!profileChanged || now.busy === "profile" || !!profileMissing} className="btn-accent px-5 py-2.5 text-sm">
                   {now.busy === "profile" ? t("Menyimpan…", "Saving…") : t("Simpan perubahan", "Save changes")}
                 </button>
                 <FormHint className="!text-left" missing={profileMissing} />
@@ -867,7 +876,7 @@ export default function SettingsPage() {
             </label>
               <div>
                 <SaveError text={pricingError} className="mb-3" />
-                <button onClick={savePricing} disabled={!pricingDraft || pricingBusy || !!pricingMissing} className="btn-accent px-5 py-2.5 text-sm">
+                <button onClick={savePricing} disabled={!pricingChanged || pricingBusy || !!pricingMissing} className="btn-accent px-5 py-2.5 text-sm">
                   {pricingBusy ? t("Menyimpan…", "Saving…") : t("Simpan perubahan", "Save changes")}
                 </button>
                 <FormHint className="!text-left" missing={pricingMissing} />
@@ -971,7 +980,7 @@ export default function SettingsPage() {
             })()}
               <div>
                 <SaveError text={loyaltyError} className="mb-3" />
-                <button onClick={saveLoyalty} disabled={!loyaltyDraft || loyaltyBusy || !!loyaltyMissing} className="btn-accent px-5 py-2.5 text-sm">
+                <button onClick={saveLoyalty} disabled={!loyaltyChanged || loyaltyBusy || !!loyaltyMissing} className="btn-accent px-5 py-2.5 text-sm">
                   {loyaltyBusy ? t("Menyimpan…", "Saving…") : t("Simpan perubahan", "Save changes")}
                 </button>
                 <FormHint className="!text-left" missing={loyaltyMissing} />
@@ -1803,16 +1812,18 @@ function ReceiptDetails({
   const mutate = useOwnerMutation();
   const [draft, setDraft] = useState<Record<string, string> | null>(null);
   const { busy: saving, press, errorOf } = usePressSave();
-  useUnsaved(draft !== null);
   const busy = saving !== null;
   // Owner rule (2 Dec): a field turns red only after a Save tap that was blocked, never while typing.
   const [tried, setTried] = useState(false);
-  const current: Record<string, string> = draft ?? {
+  const stored: Record<string, string> = {
     address: business?.address ?? "",
     contact_phone: business?.contact_phone ?? "",
     instagram: business?.instagram ?? "",
     receipt_footer: business?.receipt_footer ?? "",
   };
+  const current = draft ?? stored;
+  const changed = !sameDraft(current, stored);
+  useUnsaved(changed);
   // The receipt needs an address and a number; Instagram is a bonus.
   const missing = [
     !current.address.trim() && t("alamat", "address"),
@@ -1937,7 +1948,7 @@ function ReceiptDetails({
               </div>
               {renderField("receipt_footer")}
               <SaveError text={errorOf("details")} />
-              <button onClick={save} disabled={!draft || busy} data-incomplete={hasProblem ? "true" : undefined} className="btn-accent px-5 py-2.5 text-sm">
+              <button onClick={save} disabled={!changed || busy} data-incomplete={hasProblem ? "true" : undefined} className="btn-accent px-5 py-2.5 text-sm">
                 {saving === "details" ? t("Menyimpan…", "Saving…") : t("Simpan data struk", "Save receipt details")}
               </button>
             </div>

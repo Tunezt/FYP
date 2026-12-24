@@ -11,11 +11,14 @@ import os
 import uuid
 from decimal import Decimal
 
+import httpx
 import pandas as pd
 import pytest
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.core.security import create_token
+from app.main import app
 from app.models import Business, Item, ItemVariant, Modifier, ModifierGroup, RecipeLine, StockMovement, Uom, UomConversion
 from app.services.catalog_import import (
     CatalogImportInvalid,
@@ -177,6 +180,29 @@ async def test_five_bad_rows_import_nothing_and_are_all_named(session_factory, e
     async with session_factory() as s:
         await _set_tenant(s, bid)
         assert await _counts(s) == before  # nothing written, not even the 195 good rows
+
+
+async def test_the_owner_is_told_how_many_problems_in_how_many_rows(session_factory, empty_shop):
+    """One row can be wrong in two places: five problems in three rows is not
+    "five bad rows"."""
+    items = pd.DataFrame({
+        "Nama Barang": ["Contoh Satu", "Contoh Baik", "Contoh Dua"],
+        "Jumlah": [-1, 5, -2], "Satuan": ["pcs"] * 3,
+        "Harga Modal": [-1, 1000, 1000], "Harga Jual": [2000, 2000, -5], "Batas Minimum": [0] * 3,
+    })
+    recipes = pd.DataFrame({"Barang": ["Contoh Tiga"], "Varian": [""], "Bahan": ["Contoh Baik"], "Jumlah": [1], "Satuan": ["pcs"]})
+    from app.core.db import engine as app_engine
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        r = await client.post(
+            "/api/catalog-import", content=_workbook({"Barang": items, "Resep": recipes}),
+            headers={"Authorization": f"Bearer {create_token(business_id=str(empty_shop), scope='owner')}"},
+        )
+    await app_engine.dispose()
+    assert r.status_code == 422
+    said = r.json()["detail"]
+    assert said.startswith("Impor dibatalkan — 5 masalah di 3 baris, tidak ada yang disimpan. "), said
+    assert said.count(" | ") == 4
 
 
 async def test_clean_two_hundred_rows_import_everything(session_factory, empty_shop):

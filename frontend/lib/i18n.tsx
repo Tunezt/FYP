@@ -615,8 +615,9 @@ const PATTERN_API_ERRORS: [RegExp, (...m: string[]) => string][] = [
     () => "Discount cannot exceed the subtotal.",
   ],
   [
-    /^Impor dibatalkan\s*[—-]\s*(\d+)\s+baris bermasalah, tidak ada yang disimpan\.\s*(.*)$/i,
-    (_all, n, rest) => `Import cancelled — ${n} row${n === "1" ? "" : "s"} had issues, nothing saved. ${rest}`,
+    /^Impor dibatalkan\s*[—-]\s*(\d+)\s+masalah di\s+(\d+)\s+baris, tidak ada yang disimpan\.\s*(.*)$/i,
+    (_all, n, rows, rest) =>
+      `Import cancelled — ${n} problem${n === "1" ? "" : "s"} in ${rows} row${rows === "1" ? "" : "s"}, nothing saved. ${rest}`,
   ],
   [
     /^Isian belum benar:\s*(.+?)\s*[—-]\s*periksa lagi/i,

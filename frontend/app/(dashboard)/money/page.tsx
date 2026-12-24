@@ -48,6 +48,9 @@ const ROLE_LABEL_EN: Record<string, string> = { owner: "owner", manager: "manage
 /** What the drawer was off by. Cash has no sen, so less than one rupiah is exact. */
 const cashOff = (s: ShiftRow) => (Math.abs(Number(s.variance ?? 0)) < 1 ? 0 : Number(s.variance));
 
+/** The most shifts the server gives at once. */
+const SHIFTS_MAX = 200;
+
 export default function MoneyPage() {
   const { lang, isEn, t } = useLang();
   const [expensePage, setExpensePage] = useState(1);
@@ -77,8 +80,8 @@ export default function MoneyPage() {
     `/api/expenses?page=${expensePage}&page_size=100${expenseQuery}`
   );
   const receipts = useOwnerData<Page<ReceiptRow>>("/api/receipts?page=1&page_size=6");
-  const shifts = useOwnerData<ShiftRow[]>("/api/shifts?limit=12");
-  const cash = useOwnerData<CashMovementRow[]>("/api/cash-movements?limit=200");
+  const shifts = useOwnerData<ShiftRow[]>(`/api/shifts?limit=${SHIFTS_MAX}`);
+  const cash = useOwnerData<CashMovementRow[]>("/api/cash-movements?limit=500");
   const approvals = useOwnerData<ApprovalRow[]>("/api/approvals?limit=30");
   const business = useOwnerData<Business>("/api/business");
   const tz = business.data?.timezone;
@@ -92,6 +95,7 @@ export default function MoneyPage() {
   const filteredShifts = shiftFilter === "variance" ? varianceShifts : shiftRows;
   const INITIAL_SHIFTS = 6;
   const visibleShifts = showAllShifts || shiftFilter === "variance" ? filteredShifts : filteredShifts.slice(0, INITIAL_SHIFTS);
+  const moreShifts = shiftFilter === "all" && filteredShifts.length > INITIAL_SHIFTS;
   const approvalRows = approvals.data ?? [];
   const INITIAL_APPROVALS = 6;
   const visibleApprovals = showAllApprovals ? approvalRows : approvalRows.slice(0, INITIAL_APPROVALS);
@@ -465,17 +469,24 @@ export default function MoneyPage() {
               );
             })}
           </div>
-          {shiftFilter === "all" && filteredShifts.length > INITIAL_SHIFTS && (
-            <div className="list-foot">
-              <button
-                type="button"
-                onClick={() => setShowAllShifts((s) => !s)}
-                className="chip-btn"
-              >
-                {showAllShifts
-                  ? t("Tampilkan lebih sedikit", "Show fewer")
-                  : t(`Lihat semua shift (${filteredShifts.length})`, `Show all shifts (${filteredShifts.length})`)}
-              </button>
+          {(moreShifts || shiftRows.length >= SHIFTS_MAX) && (
+            <div className="list-foot flex-wrap">
+              {moreShifts && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllShifts((s) => !s)}
+                  className="chip-btn"
+                >
+                  {showAllShifts
+                    ? t("Tampilkan lebih sedikit", "Show fewer")
+                    : t(`Lihat semua shift (${filteredShifts.length})`, `Show all shifts (${filteredShifts.length})`)}
+                </button>
+              )}
+              {shiftRows.length >= SHIFTS_MAX && (
+                <p className="ink-faint text-xs">
+                  {t(`Hanya ${SHIFTS_MAX} shift terakhir yang tampil di sini.`, `Only the latest ${SHIFTS_MAX} shifts are shown here.`)}
+                </p>
+              )}
             </div>
           )}
           </>

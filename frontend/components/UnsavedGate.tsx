@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { freeTaps } from "@/components/taps";
 import { Sheet } from "@/components/ui";
 import { useLang } from "@/lib/i18n";
 import { hasUnsaved, onUnsavedChange, setGate } from "@/lib/unsaved";
@@ -67,6 +68,7 @@ export function UnsavedGate() {
         return;
       }
       lay();
+      freeTaps(); // "Discard" may sit right where "Keep editing" was just tapped
       setLeave({
         then: () => {
           leaving.current = true;

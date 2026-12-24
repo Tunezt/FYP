@@ -1784,7 +1784,7 @@ async def catalog_import(request: Request, ctx: OwnerCtx):
         raise HTTPException(
             status_code=422,
             detail=(
-                f"Impor dibatalkan — {len(exc.errors)} baris bermasalah, tidak ada yang disimpan. "
+                f"Impor dibatalkan — {len(exc.errors)} masalah di {exc.rows} baris, tidak ada yang disimpan. "
                 + " | ".join(exc.errors)
             ),
         )
