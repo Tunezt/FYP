@@ -7,6 +7,7 @@ import type { PosBusiness, StaffLite } from "@/components/pos/StaffDoor";
 import { KitchenBootError, KitchenLoading, KitchenPinPad, KitchenStaffPicker } from "./KitchenDoor";
 import { IconAlert, IconChevronRight, IconLock, IconPlugOff } from "@/components/icons";
 import { SlideIndicator } from "@/components/motion";
+import { useSteadyTaps } from "@/components/taps";
 import { BrandMark } from "@/components/ui";
 import { formatQty } from "@/lib/format";
 import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
@@ -29,6 +30,10 @@ import styles from "./kitchen.module.css";
 const KITCHEN_TOKEN_KEY = "wp_kitchen_token";
 const KITCHEN_SOUND_KEY = "wp_kitchen_sound";
 const HISTORY_LIMIT = 30;
+/** A tapped ticket leaves its place only once the hand has been still this long:
+ *  a quick second tap still lands on it, and the next ticket is still where the
+ *  cook saw it. */
+const STILL_MS = 500;
 
 export default function KitchenPage() {
   const { isEn, syncLang, t } = useLang();
@@ -244,6 +249,25 @@ function Board({
   // kasir-5: taps on their way, and a count that moves with each one's start and
   // end. A board asked for before that count moved does not know about the tap.
   const taps = useRef({ open: 0, count: 0 });
+  // kasir-6: and after it moved, the spot that was tapped takes no taps for a moment.
+  useSteadyTaps();
+  const lastPress = useRef(-Infinity);
+  useEffect(() => {
+    const pressed = () => {
+      lastPress.current = performance.now();
+    };
+    window.addEventListener("pointerdown", pressed, true);
+    return () => window.removeEventListener("pointerdown", pressed, true);
+  }, []);
+  async function handStill() {
+    const giveUp = performance.now() + STILL_MS * 5; // somebody who never stops tapping
+    for (;;) {
+      const now = performance.now();
+      const left = Math.min(lastPress.current + STILL_MS, giveUp) - now;
+      if (left <= 0) return;
+      await new Promise((r) => window.setTimeout(r, left));
+    }
+  }
 
   useEffect(() => {
     setMounted(true);
@@ -452,8 +476,10 @@ function Board({
         token,
         body: ticket.status === "completed" ? { state, expected: ticket.state } : { state },
       });
+      await handStill();
       replaceTicket(updated);
     } catch (e: unknown) {
+      await handStill();
       const message = e instanceof ApiError ? e.detail : t("Belum tersimpan — periksa koneksi, lalu coba lagi.", "Not saved — check connection and try again.");
       notify(ticket.order_id, message);
       announce(ticket.order_id, `${orderLabel(ticket, lang)}: ${message}`);
@@ -810,7 +836,7 @@ function Board({
                 </div>
               </div>
             ) : (
-              <div ref={lanesRef} className="grid min-h-0 flex-1 grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:gap-4">
+              <div ref={lanesRef} className={`${styles.lanes} grid flex-1 grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:gap-4`}>
                 {columns.map((col) => {
                   const inCol = pickedFirst(byOldest(tickets.filter((tk) => tk.state === col.state)));
                   const portions = portionCount(inCol, col.state === "ready");

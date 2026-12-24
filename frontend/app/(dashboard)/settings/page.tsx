@@ -570,7 +570,7 @@ export default function SettingsPage() {
                 <span className="block text-sm font-medium">
                   {t("Wajib buka shift sebelum menjual", "Require open shift before selling")}
                 </span>
-                <span className="ink-faint block text-xs">
+                <span className="ink-faint block text-balance text-xs">
                   {t(
                     "Kasir menghitung modal awal di laci dulu; sebelum itu layar kasir tidak bisa menerima pembayaran. Jadi setiap rupiah di laci masuk hitungan shift.",
                     "Cashiers count the opening float first; until then the POS cannot accept payments, ensuring every rupiah in the drawer is accounted for."

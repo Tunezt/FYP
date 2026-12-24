@@ -634,7 +634,7 @@ export function SellScreen({
     const giveUp = new Promise<never>((_, no) => window.setTimeout(() => no(new Error("no answer")), 8000));
     const get = <T,>(path: string) => Promise.race([api<T>(path, { token }), giveUp]);
     const paidText = (name: string, total: string) =>
-      t(`${name} sudah lunas ${formatRupiah(total)}. Kalau tidak jadi, batalkan dari Riwayat.`, `${name} is already paid, ${formatRupiah(total)}. If it should not be, void it from History.`);
+      t(`${name} sudah lunas ${formatRupiah(total)}. Kalau tidak jadi, batalkan dari Riwayat.`, `${name} is already paid, ${formatRupiah(total)}. If it should not be, void it from Transactions.`);
     const goneText = (name: string) => t(`${name} sudah dibatalkan.`, `${name} was cancelled.`);
     const openText = (name: string) =>
       t(`${name} sudah masuk tadi, ada di Pesanan aktif. Kalau tidak jadi, batalkan dari situ.`, `${name} did go through and is in Active orders. If it should not be, cancel it there.`);
@@ -710,7 +710,9 @@ export function SellScreen({
     setUnsure(null);
     setPanelError(null);
     setPayError(null);
-    void loadActive();
+    // Paid or cancelled, it moved the drawer and the stock as well (kasir-6).
+    if (now.payment !== "unpaid") lookAgain();
+    else void loadActive();
 
     if (now.payment !== "unpaid") {
       // Closed: whatever was not on it lives on as an order of its own.
@@ -958,20 +960,22 @@ export function SellScreen({
       setPanelError(null);
       found = await askServer({ seen: null, holdRef: holdRef.current, payRef: payRef.current, unsure: kind }).finally(() => setBusy(false));
       if (found === "unknown") return setPanelError(notCleared);
-      setUnsure(null);
-      firstPaid.current = null;
-      holdRef.current = newRef();
-      payRef.current = newRef();
     }
-    setCart(typedSince(typed));
-    setPanelError(null);
-    setSyncNote(null);
+    // The name, the table and the rest go with it: they are not the next guest's.
+    const late = typedSince(typed);
+    resetOrder();
+    setCart(late);
     if (found) arrived(found);
     else if (kind === "pay") showToast(t("Pembayaran tadi tidak masuk. Pesanan dikosongkan.", "The last payment did not go through. Order cleared."));
   }
   /** Something the till thought was unfinished turned out to be done. */
   function arrived(what: string) {
     tell(what, true);
+    lookAgain();
+  }
+  /** An order turned out to be closed: the drawer, the stock and the list that
+   *  this till is showing are from before that. */
+  function lookAgain() {
     loadItems();
     loadShift();
     void loadActive();
@@ -1371,6 +1375,7 @@ export function SellScreen({
         await loadActive();
         return null;
       } catch (e: unknown) {
+        if (e instanceof ApiError && e.status === 409) lookAgain(); // paid already, maybe from here
         await loadActive();
         return e instanceof ApiError ? e.detail : t("Gagal membatalkan — coba lagi.", "Could not cancel — try again.");
       } finally {
@@ -1390,6 +1395,7 @@ export function SellScreen({
         if (ctx.kind === "open" && ctx.id === o.id) loadIntoPanel(updated);
         await loadActive();
       } catch (e: unknown) {
+        if (e instanceof ApiError && e.status === 409) lookAgain();
         showToast(e instanceof ApiError ? e.detail : t("Gagal memperbarui harga — coba lagi.", "Could not update prices — try again."), true);
         await loadActive();
       } finally {
@@ -1414,6 +1420,7 @@ export function SellScreen({
         if (ctx.kind === "open" && ctx.id === o.id) loadIntoPanel(sent);
         void printQueue.load();
       } catch (e: unknown) {
+        if (e instanceof ApiError && e.status === 409) lookAgain();
         showToast(e instanceof ApiError ? e.detail : t("Belum terkirim — coba lagi.", "Not sent — try again."), true);
       } finally {
         setBusyId(null);
@@ -1450,7 +1457,8 @@ export function SellScreen({
     });
   }
   const loadShift = useCallback(() => {
-    api<Shift | null>("/pos/shift", { token }).then(setShift).catch(() => setShift(null));
+    // Asked again and no answer: the shift that is known stays, it did not close.
+    api<Shift | null>("/pos/shift", { token }).then(setShift).catch(() => setShift((cur) => cur ?? null));
   }, [token]);
   useEffect(loadShift, [loadShift]);
   // till-4 (decision 2): a café that requires it does not sell before the
@@ -1930,6 +1938,7 @@ export function SellScreen({
     setShiftAttempted(false);
     setShowCounter(false);
     setNoteCounts({});
+    if (mode === "close") loadShift(); // counted against what the server has now
     setShiftSheet(mode);
   };
 
@@ -1943,7 +1952,7 @@ export function SellScreen({
               [
                 ["new", panelTitle, ctx.kind === "open" ? null : t("Baru", "New"), count],
                 ["active", t("Pesanan aktif", "Active orders"), t("Aktif", "Active"), openOrders.length],
-                ["history", t("Riwayat transaksi", "Transactions"), t("Riwayat", "History"), null],
+                ["history", t("Riwayat transaksi", "Transactions"), t("Riwayat", "Transactions"), null],
               ] as [View, string, string | null, number | null][]
             ).map(([id, label, short, n]) => (
               <button key={id} type="button" role="tab" aria-selected={view === id} aria-label={n ? `${label} ${n}` : label} onClick={() => setView(id)} className="till-tab max-lg:flex-1">

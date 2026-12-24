@@ -335,6 +335,11 @@ export function TransactionsView({
               <span className="till-pill" data-tone="bad">{open.status === "voided" ? t("Dibatalkan", "Voided") : t("Dikembalikan", "Refunded")}</span>
             )}
             <span className="till-pill">{orderTypeLabel(open.order_type as OrderType, lang)}</span>
+            {open.external_ref?.trim() && (
+              <span className="till-pill !whitespace-normal [overflow-wrap:anywhere]" title={t("Kode pesanan ojol", "Delivery app order code")}>
+                {t("Kode", "Code")} {open.external_ref.trim()}
+              </span>
+            )}
             {open.table_label && (
               <span className="till-pill">
                 {tableName(open.table_label, lang)}

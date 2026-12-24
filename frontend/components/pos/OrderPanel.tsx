@@ -5,7 +5,7 @@ import { IconClose, IconLock } from "@/components/icons";
 import { formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import { serviceHint, serviceLabel, taxLineLabel } from "@/lib/pos";
-import { Figure, Hint, Stepper } from "@/components/pos/parts";
+import { Figure, Hint, Stepper, tableWord } from "@/components/pos/parts";
 import type { QuoteState } from "@/components/pos/useQuote";
 
 export type PanelLine = {
@@ -214,6 +214,7 @@ export function OrderPanel({
   const [attempted, setAttempted] = useState(false);
   const { boxRef, flash, letGo, byStepper } = useLineInView(context.kind === "open" ? context.id : "new", lines);
   const tableRef = useRef<HTMLInputElement>(null);
+  const [typingTable, setTypingTable] = useState(false);
   const ojolRef = useRef<HTMLInputElement>(null);
 
   const unsentCount = lines.reduce((n, l) => n + l.qty, 0);
@@ -246,6 +247,8 @@ export function OrderPanel({
 
   const showTypeError = attempted && !empty && noType;
   const showTableError = attempted && bill && !tableLabel.trim();
+  const tableFront = tableWord(tableLabel, typingTable, lang);
+  const longTable = tableLabel.length + (tableFront ? tableFront.length + 1 : 0) > 13;
   const showOjolError = attempted && ojol && !externalRef.trim();
 
   function handlePayClick() {
@@ -363,16 +366,26 @@ export function OrderPanel({
         )}
         <div className={`flex gap-2.5 ${onOrderType ? "mt-2" : ""}`}>
           {bill && (
-            <input
-              ref={tableRef}
-              value={tableLabel}
-              onChange={(e) => onTableLabel(e.target.value.slice(0, 20))}
-              className={`till-field shrink-0 !font-semibold ${tableLabel.length > 13 ? "!w-[11.75rem] !text-[14px]" : "!w-[10.5rem]"} ${showTableError ? "placeholder:!text-[color:var(--bad)]" : ""}`}
-              placeholder={t("Nomor meja", "Table number")}
-              aria-label={t("Nomor meja", "Table number")}
-              aria-required="true"
-              aria-invalid={showTableError || undefined}
-            />
+            <span className={`relative shrink-0 font-semibold ${longTable ? "w-[11.75rem] text-[14px]" : "w-[10.5rem] text-[16px]"}`}>
+              <input
+                ref={tableRef}
+                value={tableLabel}
+                onChange={(e) => onTableLabel(e.target.value.slice(0, 20))}
+                onFocus={() => setTypingTable(true)}
+                onBlur={() => setTypingTable(false)}
+                className={`till-field !font-semibold ${longTable ? "!text-[14px]" : ""} ${tableFront ? "till-field-table" : ""} ${showTableError ? "placeholder:!text-[color:var(--bad)]" : ""}`}
+                placeholder={t("Nomor meja", "Table number")}
+                aria-label={t("Nomor meja", "Table number")}
+                aria-required="true"
+                aria-invalid={showTableError || undefined}
+              />
+              {/* A bare number reads as a table; what is typed and saved stays the number. */}
+              {tableFront && (
+                <span data-table-word aria-hidden className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2">
+                  {tableFront}
+                </span>
+              )}
+            </span>
           )}
           {ojol && (
             <input
@@ -391,7 +404,7 @@ export function OrderPanel({
             value={guestName}
             onChange={(e) => onGuestName(e.target.value.slice(0, 60))}
             className="till-field min-w-0 flex-1"
-            placeholder={bill && tableLabel.length > 13 ? t("Nama", "Name") : ojol || bill ? t("Nama (opsional)", "Name (optional)") : t("Nama pelanggan (opsional)", "Customer name (optional)")}
+            placeholder={bill && longTable ? t("Nama", "Name") : ojol || bill ? t("Nama (opsional)", "Name (optional)") : t("Nama pelanggan (opsional)", "Customer name (optional)")}
             aria-label={t("Nama pelanggan", "Customer name")}
           />
         </div>
@@ -470,7 +483,7 @@ export function OrderPanel({
                           <button
                             type="button"
                             onClick={() => onEdit(l.uid)}
-                            className="-my-2 min-w-0 flex-1 rounded-lg py-2 text-left text-[17px] font-semibold leading-snug"
+                            className="-mt-1.5 min-w-0 flex-1 rounded-lg pt-1.5 text-left text-[17px] font-semibold leading-snug"
                             aria-label={t(`Ubah ${l.title}`, `Edit ${l.title}`)}
                           >
                             {l.title}
@@ -491,7 +504,7 @@ export function OrderPanel({
                         <div className="flex items-start gap-3">
                           <div className="min-w-0 flex-1">
                             {plain && <div className="ink-soft flex min-h-1.5 flex-wrap gap-x-3 text-[14px] font-medium leading-snug">{counted}</div>}
-                            <div className="flex items-center gap-4">
+                            <div className="flex items-center gap-2">
                               <button
                                 type="button"
                                 onClick={() => (l.hasOptions ? onEdit(l.uid) : onNote(l.uid))}
@@ -515,8 +528,9 @@ export function OrderPanel({
                                   className="till-line-act tabular-nums"
                                   aria-label={l.discount > 0 ? t(`Diskon ${l.title}: ${formatRupiah(l.discount)}`, `Discount for ${l.title}: ${formatRupiah(l.discount)}`) : t(`Diskon untuk ${l.title}`, `Discount for ${l.title}`)}
                                 >
-                                  {t("Diskon", "Discount")}
-                                  {l.discount > 0 && ` −${formatRupiah(l.discount)}`}
+                                  {/* On a narrow panel the amount alone says it. */}
+                                  <span className={l.discount > 0 ? "max-[1199px]:hidden" : undefined}>{t("Diskon", "Discount")}</span>
+                                  {l.discount > 0 && <span>−{formatRupiah(l.discount)}</span>}
                                 </button>
                               )}
                             </div>

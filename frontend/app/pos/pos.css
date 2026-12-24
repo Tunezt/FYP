@@ -586,6 +586,11 @@
   box-shadow: inset 0 0 0 2px var(--bad);
 }
 
+/* The word "Meja" stands in front of the number, one space away from it. */
+:root[data-surface="pos"] .till-field-table {
+  padding-left: calc(0.875rem + 2.6em);
+}
+
 :root[data-surface="pos"] .till-field-lg {
   min-height: 5rem;
   padding: 0.5rem 0.875rem;
@@ -972,31 +977,33 @@
   animation: till-line-in 140ms var(--till-ease);
 }
 
-/* What can be done with a line, in words; teal once it holds something. */
+/* What can be done with a line: low buttons in the stepper's own grey; teal
+   once they hold something. */
 .till-line-act {
   position: relative;
   display: inline-flex;
   min-height: 2.25rem;
+  min-width: 2.75rem;
   flex: none;
   align-items: center;
-  border-radius: 0.5rem;
+  justify-content: center;
+  gap: 0.25rem;
+  border-radius: 999px;
+  padding: 0 0.8125rem;
   font-size: 0.875rem;
-  font-weight: 500;
+  font-weight: 600;
   white-space: nowrap;
   color: var(--ink);
-}
-
-.till-line-act::after {
-  inset: -4px -8px;
+  background: var(--fill);
+  transition: background-color 90ms ease-out;
 }
 
 .till-line-act[data-on="true"] {
-  font-weight: 600;
   color: var(--accent);
 }
 
 .till-line-act:active {
-  opacity: 0.6;
+  background: var(--till-press);
 }
 
 /* The line that just came in, or just changed. */

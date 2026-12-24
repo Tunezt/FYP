@@ -24,6 +24,16 @@ export function tableName(label: string, lang: Lang): string {
   return calm[0].toUpperCase() + calm.slice(1);
 }
 
+/** The word that stands in front of a table's label while it is being typed:
+ *  "Meja" before 17 or A1, nothing before a name of its own ("Teras 12") or a
+ *  label that says it already. Until the field is left, one or two letters may
+ *  still become a name, so they wait. */
+export function tableWord(label: string, typing: boolean, lang: Lang): string | null {
+  const name = label.trim();
+  if (!name || /\p{L}{3,}/u.test(name) || (typing && !/\d/.test(name))) return null;
+  return lang === "en" ? "Table" : "Meja";
+}
+
 /** What an open order is called on screen: its table, or its number. */
 export function orderTitle(o: { order_type: string; table_label: string | null; order_no: string }, lang: Lang): string {
   if (o.order_type === "dine_in" && o.table_label?.trim()) return tableName(o.table_label, lang);
