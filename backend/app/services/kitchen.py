@@ -33,6 +33,10 @@ svc-4 adds three things without changing those rules:
   before it was handed over disappears from the board (it is no longer a sale)
   and reappears in `cancellations()` with who approved it and why, until
   somebody in the kitchen acknowledges it. Acknowledging appends `done`.
+
+A sale typed in from paper afterwards (M15-T10) is never a ticket: it was made
+and handed over while the tablet was down. It is neither on the board nor, when
+the owner corrects it, a cancellation to stop for.
 """
 from __future__ import annotations
 
@@ -61,6 +65,8 @@ NEXT_STEP = {"new": "preparing", "preparing": "ready", "ready": "done"}
 STATE_LABEL_ID = {"new": "baru", "preparing": "sedang disiapkan", "ready": "siap diambil", "done": "sudah diserahkan"}
 BOARD_WINDOW_HOURS = 12
 HISTORY_LIMIT = 30
+# Rung up as it happened. The rest was typed in from paper after the fact.
+RUNG_UP = Order.entry_source != "manual_backdated"
 
 
 class KitchenInvalid(Exception):
@@ -224,7 +230,7 @@ async def board(session: AsyncSession, now: datetime | None = None) -> list[Kitc
     moment = now or datetime.now(timezone.utc)
     since = moment - timedelta(hours=BOARD_WINDOW_HOURS)
     orders = (await session.execute(
-        select(Order).where(Order.status == "completed", Order.sold_at >= since, Order.sold_at <= moment + timedelta(minutes=5))
+        select(Order).where(Order.status == "completed", RUNG_UP, Order.sold_at >= since, Order.sold_at <= moment + timedelta(minutes=5))
         .order_by(Order.sold_at, Order.id)
     )).scalars().all()
     latest = await latest_events(session, [o.id for o in orders])
@@ -253,7 +259,7 @@ async def cancellations(session: AsyncSession, now: datetime | None = None) -> l
     moment = now or datetime.now(timezone.utc)
     since = moment - timedelta(hours=BOARD_WINDOW_HOURS)
     orders = (await session.execute(
-        select(Order).where(Order.status.in_(("voided", "refunded")), Order.sold_at >= since, Order.cart.is_(None) | ~Order.cart.has_key("cancelled"))
+        select(Order).where(Order.status.in_(("voided", "refunded")), RUNG_UP, Order.sold_at >= since, Order.cart.is_(None) | ~Order.cart.has_key("cancelled"))
         .order_by(Order.sold_at, Order.id)
     )).scalars().all()
     latest = await latest_events(session, [o.id for o in orders])

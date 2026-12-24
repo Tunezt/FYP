@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, POS_TOKEN_KEY } from "@/lib/api";
 import { Select } from "@/components/Select";
 import { missingText } from "@/components/FormHint";
-import { BigFigure, Figure, Hint, IconMinus, MoneyField, orderTitle, Sheet, SheetBody, StepHeader, Stepper, Tick, TillBrand } from "@/components/pos/parts";
+import { BigFigure, Figure, Hint, IconMinus, MoneyField, orderTitle, Sheet, SheetBody, StepHeader, Stepper, tableName, Tick, TillBrand } from "@/components/pos/parts";
 import { Arriving } from "@/components/taps";
 import { PosPhoto } from "@/components/pos/PosPhoto";
 import { PosProductPicker } from "@/components/pos/PosProductPicker";
@@ -24,6 +24,7 @@ import {
   type Variant,
 } from "@/lib/choices";
 import {
+  clockTime,
   groupByCategory,
   needsSending,
   newRef,
@@ -39,11 +40,13 @@ import {
 } from "@/lib/pos";
 import { OrderPanel, type PanelContext, type SentPanelLine } from "@/components/pos/OrderPanel";
 import { ActiveOrders, type ActiveActions } from "@/components/pos/ActiveOrders";
-import { TransactionsView } from "@/components/pos/Receipts";
+import { TransactionsView, type Receipt } from "@/components/pos/Receipts";
 import { ReceiptChoiceSheet } from "@/components/pos/ReceiptChoice";
 import { changeBreakdown, IDR_NOTES, quickCashOptions } from "@/components/pos/posMoney";
 import { itemNoteKind, quickNotesFor, toggleQuickNote } from "@/components/pos/posNotes";
 import { useQuote } from "@/components/pos/useQuote";
+import { changesText, listItems, mergeOrder, takeOut } from "@/components/pos/orderSync";
+import { readDraft, writeDraft, type TillDraft, type Unsure } from "@/components/pos/tillDraft";
 import {
   BrowserPrintSheet,
   printerLabel,
@@ -57,8 +60,9 @@ import {
 type Item = PosItem;
 
 // A cart line is an item at one size with its chosen modifiers and a
-// preparation note; lines merge only when all of them match (svc-1). On an open
-// order it keeps the server's uid, and says if a guest added it (bill-1/2).
+// preparation note; lines merge only when all of them match (svc-1). Its uid is
+// its name on the server too, from the first time it is saved (kasir-4), and it
+// says if a guest added it (bill-2).
 type CartLine = {
   uid: string;
   item: Item;
@@ -67,7 +71,6 @@ type CartLine = {
   qty: number;
   discount: number;
   notes: string;
-  serverUid?: string | null;
   guest?: string | null;
 };
 
@@ -75,7 +78,7 @@ type OrderResult = {
   id: string;
   total: string;
   points_earned: number;
-  lines: { item_name: string; quantity: string }[];
+  lines: { item_id: string; variant_id: string | null; item_name: string; quantity: string; modifiers: { name: string }[] }[];
   payments: { method: string; amount: string; tendered?: string | null }[];
   parent_number: string | null;
   order_no: string;
@@ -124,13 +127,13 @@ type SupplierLite = { id: string; name: string };
 type CustomerLite = { id: string; name: string; phone: string | null; visits: number; points_balance: number; points_value: string };
 type Loyalty = { is_active: boolean; rupiah_per_point: string; point_value: string; min_redeem_points: number };
 
-/** What the order panel is working on. `open` carries the server revision it
- *  was loaded at and a fingerprint of that version, so "ada perubahan" is true
- *  exactly when saving would change something. On a table's bill the panel
+/** What the order panel is working on. `open` carries the order as the server
+ *  last gave it (`seen`), its revision, and a fingerprint of that version, so
+ *  "ada perubahan" is true exactly when saving would change something. On a table's bill the panel
  *  edits only the unsent lines; the sent ones are shown, locked (bill-3). */
 type Ctx =
   | { kind: "new" }
-  | { kind: "open"; id: string; rev: number; title: string; order: string | null; source: "pos" | "menu"; baseline: string };
+  | { kind: "open"; id: string; rev: number; title: string; order: string | null; source: "pos" | "menu"; baseline: string; seen: ActiveOrder };
 
 type View = "new" | "active" | "history";
 
@@ -145,15 +148,16 @@ const lineSelection = (l: CartLine): Selection => {
   }
   return { variantId: l.variant?.id ?? null, chosen, qty: l.qty, notes: l.notes };
 };
-const cartBody = (cart: CartLine[]) =>
-  cart.map((l) => ({
-    item_id: l.item.id,
-    variant_id: l.variant?.id ?? null,
-    modifier_ids: l.modifiers.map((m) => m.id),
-    quantity: l.qty,
-    notes: l.notes || null,
-    ...(l.serverUid ? { uid: l.serverUid } : {}),
-  }));
+const lineBody = (l: CartLine) => ({
+  item_id: l.item.id,
+  variant_id: l.variant?.id ?? null,
+  modifier_ids: l.modifiers.map((m) => m.id),
+  quantity: l.qty,
+  notes: l.notes || null,
+});
+/** For an order that stays open. The server keeps the uid of each line and
+ *  takes the same one only once, so a repeated send cannot make a dish twice. */
+const cartBody = (cart: CartLine[]) => cart.map((l) => ({ ...lineBody(l), uid: l.uid }));
 const sentBody = (lines: ActiveLine[]) =>
   lines
     .filter((l) => l.item_id)
@@ -161,21 +165,34 @@ const sentBody = (lines: ActiveLine[]) =>
 const fingerprint = (cart: CartLine[], orderType: string, guest: string, table: string) =>
   JSON.stringify([cart.map(lineKey).map((k, i) => `${k}×${cart[i].qty}`).sort(), orderType, guest.trim(), table.trim()]);
 
-let lineSeq = 0;
+const lineName = (l: CartLine) => displayName(l.item, l.variant);
+const named = (cart: CartLine[]) => listItems(cart.map((l) => ({ name: lineName(l), qty: l.qty })));
+const pieces = (rows: { quantity: string }[]) => rows.reduce((n, l) => n + Number(l.quantity), 0);
+/** A line the way a receipt prints it: receipts carry names, not ids. */
+const printedKey = (name: string, size: string | null | undefined, mods: string[], notes: string | null) => JSON.stringify([name, size ?? null, [...mods].sort(), notes ?? ""]);
+const printed = (l: CartLine) => printedKey(l.item.name, l.item.variants.length > 1 ? l.variant?.name : null, l.modifiers.map((m) => m.name), l.notes);
+const soldKey = (item: string, variant: string | null, mods: string[]) => JSON.stringify([item, variant, [...mods].sort()]);
+/** A difference of less than a rupiah is change nobody can hand over (kasir-4).
+ *  Only for the words on screen: the exact figure is what is stored. */
+const shownVariance = (v: number) => (Math.abs(v) < 1 ? 0 : v);
+
 // till-9: the till offers three. "pickup" is shown as Ojol (an online-delivery
 // app's driver collects it); the café's own delivery is not offered here.
 const NEW_TYPES = ["dine_in", "takeaway", "pickup"];
 const HELD_TYPES = NEW_TYPES;
+const heldType = (type: string) => (HELD_TYPES.includes(type) ? type : "takeaway");
 
 export function SellScreen({
   posToken,
   pairingToken,
+  staffId,
   staffName,
   businessName,
   onLock,
 }: {
   posToken: string | null;
   pairingToken: string;
+  staffId: string;
   staffName: string;
   businessName: string;
   onLock: () => void;
@@ -226,12 +243,20 @@ export function SellScreen({
   const [toast, setToast] = useState<{ text: string; bad: boolean } | null>(null);
   const holdRef = useRef(newRef());
   const payRef = useRef(newRef());
+  // kasir-4: what changed on the server while the cashier was working. Stays
+  // until it is read, or until the order is done.
+  const [syncNote, setSyncNote] = useState<string | null>(null);
+  // A request that got no answer may still have arrived.
+  const unsure = useRef<Unsure>(null);
 
   const stockCap = (item: Item) =>
     item.made_to_order ? 999 : Number(item.current_stock) - sentLines.filter((l) => l.item_id === item.id).reduce((n, l) => n + Number(l.quantity), 0);
   const dirty = ctx.kind === "open" && fingerprint(cart, orderType, guestName, tableLabel) !== ctx.baseline;
   const hasWork = cart.length > 0 && (ctx.kind !== "open" || dirty);
   const tableBill = orderType === "dine_in";
+  // What is on the panel at this moment, for code that waited for an answer.
+  const live = useRef({ ctx, cart, orderType, guestName, tableLabel, externalRef });
+  live.current = { ctx, cart, orderType, guestName, tableLabel, externalRef };
 
   const showToast = useCallback((text: string, bad = false) => {
     const next = { text, bad };
@@ -255,6 +280,7 @@ export function SellScreen({
     setTableLabel("");
     setExternalRef("");
     setPanelError(null);
+    setSyncNote(null);
     setBillDiscount("");
     setVoucherCode("");
     setManagerPin("");
@@ -264,6 +290,7 @@ export function SellScreen({
     setDeliveryPhone("");
     holdRef.current = newRef();
     payRef.current = newRef();
+    unsure.current = null;
   }
 
   function putInCart(item: Item, sel: Selection, replaceUid: string | null) {
@@ -271,7 +298,7 @@ export function SellScreen({
     setCart((c) => {
       const base = replaceUid ? c.filter((l) => l.uid !== replaceUid) : c;
       const draft: CartLine = {
-        uid: replaceUid ?? `l${++lineSeq}`,
+        uid: replaceUid ?? newRef(),
         item,
         variant: selectedVariant(item, sel),
         modifiers: selectedModifiers(item, sel),
@@ -292,6 +319,7 @@ export function SellScreen({
   }
 
   function openProduct(item: Item) {
+    if (kept) return; // the unfinished order comes back first
     if (isQuickAdd(item)) {
       putInCart(item, freshSelection(item), null);
       return;
@@ -320,7 +348,7 @@ export function SellScreen({
     cart.length === 0 && sentLines.length === 0
       ? null
       : {
-          lines: [...sentBody(sentLines), ...cart.map((l) => ({ ...cartBody([l])[0], line_discount: l.discount }))],
+          lines: [...sentBody(sentLines), ...cart.map((l) => ({ ...lineBody(l), line_discount: l.discount }))],
           bill_discount: Number(billDiscount || 0),
           voucher_code: voucherCode.trim() || null,
           order_type: orderType || undefined,
@@ -408,8 +436,16 @@ export function SellScreen({
       setView("new");
       return false;
     }
+    if (payUnsure()) return false;
+    const typed = cart;
+    const again = begin("hold");
     setBusy(true);
     setPanelError(null);
+    const heldText = (o: ActiveOrder) =>
+      t(
+        `${orderLabel(o, lang)} disimpan${o.guest_name ? ` · ${o.guest_name}` : ""} — ada di Pesanan aktif`,
+        `${orderLabel(o, lang)} held${o.guest_name ? ` · ${o.guest_name}` : ""} — moved to Active orders`
+      );
     try {
       let saved: ActiveOrder;
       if (ctx.kind === "open") {
@@ -431,18 +467,27 @@ export function SellScreen({
           },
         });
       }
-      showToast(
-        t(
-          `${orderLabel(saved, lang)} disimpan${saved.guest_name ? ` · ${saved.guest_name}` : ""} — ada di Pesanan aktif`,
-          `${orderLabel(saved, lang)} held${saved.guest_name ? ` · ${saved.guest_name}` : ""} — moved to Active orders`
-        )
-      );
-      resetOrder();
+      unsure.current = null;
       void loadActive();
+      if (keepRest(saved, typed, again)) return false;
+      showToast(heldText(saved));
+      resetOrder();
       return true;
     } catch (e: unknown) {
-      if (e instanceof ApiError && e.openBillId) setConflict({ billId: e.openBillId, message: e.detail });
-      setPanelError(e instanceof ApiError ? e.detail : t("Belum tersimpan — periksa koneksi, lalu coba lagi.", "Not saved — check connection and try again."));
+      answered(e);
+      const moved = await refused(e, "hold");
+      if (moved === "saved") {
+        // The first tap did save it; only its answer was lost.
+        const now = live.current.ctx;
+        if (now.kind === "open") showToast(heldText(now.seen));
+        resetOrder();
+        void loadActive();
+        return true;
+      }
+      if (moved !== "changed") {
+        if (e instanceof ApiError && e.openBillId) setConflict({ billId: e.openBillId, message: e.detail });
+        setPanelError(moved === "offline" ? offlineText : e instanceof ApiError ? e.detail : t("Belum tersimpan — periksa koneksi, lalu coba lagi.", "Not saved — check connection and try again."));
+      }
       if (!quiet) setDrawer(true);
       setView("new");
       void loadActive();
@@ -452,61 +497,218 @@ export function SellScreen({
     }
   }
 
-  /** Put an open order on the panel. The unsent lines become the editable cart
-   *  (keeping their server uid); the sent ones are shown, locked. `keep` adds
-   *  lines the cashier was building, e.g. when a table turned out to have a
-   *  bill already. */
-  function loadIntoPanel(o: ActiveOrder, keep: CartLine[] = []) {
-    const lines: CartLine[] = [];
-    const missing: string[] = [];
-    for (const l of o.lines.filter((x) => !x.sent_batch)) {
-      const item = l.item_id ? itemById.get(l.item_id) : undefined;
-      if (!item) {
-        missing.push(l.name);
-        continue;
-      }
-      const variant = l.variant_id ? item.variants.find((v) => v.id === l.variant_id) ?? null : selectedVariant(item, freshSelection(item));
-      const mods = item.modifier_groups.flatMap((g) => g.modifiers).filter((m) => l.modifier_ids.includes(m.id));
-      lines.push({
-        uid: `l${++lineSeq}`,
-        item,
-        variant,
-        modifiers: mods,
-        qty: Number(l.quantity),
-        discount: 0,
-        notes: l.notes ?? "",
-        serverUid: l.uid,
-        guest: l.from_guest ? `QR${l.guest_name ? ` · ${l.guest_name}` : ""}` : null,
-      });
-    }
-    const type = HELD_TYPES.includes(o.order_type) ? o.order_type : "takeaway";
-    setCart([...lines, ...keep.map((l) => ({ ...l, serverUid: null, discount: 0 }))]);
-    setSentLines(o.lines.filter((x) => x.sent_batch));
-    setOrderType(type);
-    setGuestName(o.guest_name ?? "");
-    setTableLabel(o.table_label ?? "");
-    setExternalRef(o.external_ref ?? "");
-    setCtx({
-      kind: "open",
+  /** A line from the server as the panel edits it. Null when it is off the menu. */
+  function toCart(l: Pick<ActiveLine, "uid" | "item_id" | "variant_id" | "modifier_ids" | "quantity" | "notes" | "from_guest" | "guest_name">): CartLine | null {
+    const item = l.item_id ? itemById.get(l.item_id) : undefined;
+    if (!item) return null;
+    return {
+      uid: l.uid ?? newRef(),
+      item,
+      variant: l.variant_id ? item.variants.find((v) => v.id === l.variant_id) ?? null : selectedVariant(item, freshSelection(item)),
+      modifiers: item.modifier_groups.flatMap((g) => g.modifiers).filter((m) => l.modifier_ids.includes(m.id)),
+      qty: Number(l.quantity),
+      discount: 0,
+      notes: l.notes ?? "",
+      guest: l.from_guest ? `QR${l.guest_name ? ` · ${l.guest_name}` : ""}` : null,
+    };
+  }
+  const offMenuText = (missing: string[]) =>
+    missing.length
+      ? t(
+          `${missing.join(", ")} sudah tidak ada di menu — ganti atau hapus sebelum dibayar.`,
+          `${missing.join(", ")} is no longer on the menu — replace or remove before checkout.`
+        )
+      : null;
+
+  /** Show the server's order `o` with `lines` as its unsent part. */
+  function showOrder(o: ActiveOrder, lines: CartLine[], fields: { type: string; guest: string; table: string; code: string }) {
+    const unsent = o.lines.filter((l) => !l.sent_batch).map(toCart).filter((l): l is CartLine => l !== null);
+    setCart(lines);
+    setSentLines(o.lines.filter((l) => l.sent_batch));
+    setOrderType(fields.type);
+    setGuestName(fields.guest);
+    setTableLabel(fields.table);
+    setExternalRef(fields.code);
+    const next = {
+      kind: "open" as const,
       id: o.id,
       rev: o.rev,
       title: orderTitle(o, lang),
       // A table goes by its name, so its order number is said separately.
       order: o.order_type === "dine_in" && o.table_label?.trim() ? orderHeading(o, lang).sub : null,
       source: o.source,
-      baseline: fingerprint(lines, type, o.guest_name ?? "", o.table_label ?? ""),
+      baseline: fingerprint(unsent, heldType(o.order_type), o.guest_name ?? "", o.table_label ?? ""),
+      seen: o,
+    };
+    setCtx(next);
+    return next;
+  }
+
+  /** Put an open order on the panel. The unsent lines become the editable cart;
+   *  the sent ones are shown, locked. `keep` adds lines the cashier was
+   *  building, e.g. when a table turned out to have a bill already. */
+  function loadIntoPanel(o: ActiveOrder, keep: CartLine[] = []) {
+    const unsent = o.lines.filter((l) => !l.sent_batch);
+    const lines = unsent.map(toCart).filter((l): l is CartLine => l !== null);
+    showOrder(o, [...lines, ...keep.map((l) => ({ ...l, uid: newRef(), discount: 0 }))], {
+      type: heldType(o.order_type),
+      guest: o.guest_name ?? "",
+      table: o.table_label ?? "",
+      code: o.external_ref ?? "",
     });
     payRef.current = newRef();
-    setPanelError(
-      missing.length
-        ? t(
-            `${missing.join(", ")} sudah tidak ada di menu — ganti atau hapus sebelum dibayar.`,
-            `${missing.join(", ")} is no longer on the menu — replace or remove before checkout.`
-          )
-        : null
-    );
+    unsure.current = null;
+    setSyncNote(null);
+    setPanelError(offMenuText(unsent.filter((l) => !l.item_id || !itemById.has(l.item_id)).map((l) => l.name)));
     setView("new");
   }
+
+  // ── Staying right when an answer is lost or the order moved on (kasir-4) ──
+  const offlineText = t(
+    "Pesanan ini berubah di server, tapi belum bisa dimuat ulang. Periksa koneksi, lalu coba lagi.",
+    "This order changed on the server but could not be reloaded. Check connection, then try again."
+  );
+  /** A request is on its way: remember it, also through a reload. Says whether
+   *  one before it is still without an answer. */
+  function begin(kind: Exclude<Unsure, null>): boolean {
+    const before = unsure.current;
+    unsure.current = kind;
+    saveDraft();
+    return before !== null;
+  }
+  /** The server said no: then nothing was done, and nothing is uncertain. */
+  function answered(e: unknown) {
+    if (!(e instanceof ApiError) || e.status >= 500) return;
+    unsure.current = null;
+    saveDraft();
+  }
+  /** A new order whose payment got no answer may be paid already: saving or
+   *  sending it now would make it twice. */
+  function payUnsure(): boolean {
+    if (ctx.kind !== "new" || unsure.current !== "pay") return false;
+    setPanelError(
+      t(
+        "Pembayaran tadi belum pasti masuk. Tekan Bayar, lalu Terima lagi. Tidak akan tercatat dua kali.",
+        "The last payment may have gone through. Tap Pay, then Charge again. It will not be recorded twice."
+      )
+    );
+    setView("new");
+    return true;
+  }
+
+  /** After a save: is something on the panel that did not go along? Items typed
+   *  while it was on its way, or (`again`) after a first try that did arrive,
+   *  because then the server answers with that first version. It stays, unsent. */
+  function keepRest(saved: ActiveOrder, typed: CartLine[], again: boolean): boolean {
+    const late = live.current.cart.flatMap((l) => {
+      const old = typed.find((x) => x.uid === l.uid);
+      if (!old) return [l];
+      return lineKey(old) === lineKey(l) && l.qty > old.qty ? [{ ...l, qty: l.qty - old.qty }] : [];
+    });
+    const there = saved.lines.map(toCart).filter((l): l is CartLine => l !== null);
+    const first = again && ctx.kind === "new" ? takeOut(typed, lineKey, there.map((l) => ({ key: lineKey(l), qty: l.qty })), newRef) : [];
+    const rest = [...first, ...late];
+    if (rest.length === 0) return false;
+    loadIntoPanel(saved, rest);
+    const name = orderTitle(saved, lang);
+    setSyncNote(
+      saved.sent_batches
+        ? t(`${name} sudah terkirim. Belum dikirim: ${named(rest)}.`, `${name} was sent. Not sent yet: ${named(rest)}.`)
+        : t(`${name} sudah tersimpan. Belum ikut: ${named(rest)}.`, `${name} was saved. Not included yet: ${named(rest)}.`)
+    );
+    return true;
+  }
+
+  /** The open order on the panel may have changed on the server. Fetch it, take
+   *  over what is different, keep what really was not sent, and say so. Nothing
+   *  is sent or charged from here. */
+  async function catchUp(why: "send" | "hold" | "pay" | "void" | "auto", from: Ctx = live.current.ctx): Promise<"no" | "offline" | "changed" | "saved"> {
+    if (from.kind !== "open") return "no";
+    let now: ActiveOrder;
+    let receipt: Receipt | null = null;
+    try {
+      now = await api<ActiveOrder>(`/pos/open-orders/${from.id}`, { token });
+      if (now.payment === "unpaid" && now.rev === from.rev) return "no";
+      if (now.payment === "paid") receipt = await api<Receipt>(`/pos/orders/${from.id}/receipt`, { token }).catch(() => null);
+    } catch {
+      return "offline";
+    }
+    const at = live.current;
+    if (at.ctx.kind !== "open" || at.ctx.id !== from.id) return "changed";
+    const { title, seen } = at.ctx;
+    unsure.current = null;
+    setPanelError(null);
+    setPayError(null);
+    void loadActive();
+
+    if (now.payment !== "unpaid") {
+      // Closed: whatever was not on it lives on as an order of its own.
+      const known = new Set(seen.lines.map((l) => l.uid));
+      const rest = receipt
+        ? takeOut(
+            at.cart,
+            printed,
+            [
+              ...receipt.lines.filter((l) => Number(l.quantity) > 0).map((l) => ({ key: printedKey(l.name, l.size, l.modifiers.map((m) => m.name), l.notes), qty: Number(l.quantity) })),
+              ...seen.lines.filter((l) => l.sent_batch).map((l) => ({ key: printedKey(l.name, l.size, l.modifiers, l.notes), qty: -Number(l.quantity) })),
+            ],
+            newRef
+          )
+        : at.cart.filter((l) => !known.has(l.uid));
+      const what =
+        now.payment === "paid"
+          ? t(`${title} sudah dibayar${receipt ? ` ${formatRupiah(receipt.total)}` : ""}.`, `${title} is already paid${receipt ? `, ${formatRupiah(receipt.total)}` : ""}.`)
+          : t(`${title} sudah dibatalkan.`, `${title} was cancelled.`);
+      setPaying(false);
+      resetOrder();
+      if (rest.length) {
+        setCart(rest.map((l) => ({ ...l, uid: newRef() })));
+        setOrderType(at.orderType);
+        setGuestName(at.guestName);
+        setTableLabel(at.tableLabel);
+        setExternalRef(at.externalRef);
+      }
+      setSyncNote(rest.length ? `${what} ${t(`Belum ikut: ${named(rest)}, sekarang jadi pesanan baru.`, `Not included: ${named(rest)}, now a new order.`)}` : what);
+      return "changed";
+    }
+
+    const { cart: lines, changes } = mergeOrder({ cart: at.cart, seen, now, toLine: toCart, keyOf: lineKey, nameOf: lineName, newUid: newRef });
+    const pick = (mine: string, old: string | null, fresh: string | null) => (mine.trim() !== (old ?? "").trim() ? mine : fresh ?? "");
+    const sent = now.lines.some((l) => l.sent_batch);
+    const type = sent ? now.order_type : pick(at.orderType, heldType(seen.order_type), heldType(now.order_type));
+    const guest = pick(at.guestName, seen.guest_name, now.guest_name);
+    const table = pick(at.tableLabel, seen.table_label, now.table_label);
+    const next = showOrder(now, lines, { type, guest, table, code: pick(at.externalRef, seen.external_ref, now.external_ref) });
+    const clean = fingerprint(lines, type, guest, table) === next.baseline;
+    if (why === "hold" && clean && changes.length === 0) return "saved";
+    const tail =
+      why === "pay" || (why === "auto" && payingNow.current)
+        ? t("Total dihitung ulang. Cek, lalu tekan Terima lagi.", "Total recalculated. Check it, then tap Charge again.")
+        : why === "void"
+          ? changes.some((c) => c.kind === "voided")
+            ? null
+            : t("Pembatalannya belum jadi. Ulangi kalau masih perlu.", "The void did not go through. Repeat it if still needed.")
+          : type === "dine_in" && lines.length > 0
+            ? t(`Belum dikirim: ${named(lines)}.`, `Not sent yet: ${named(lines)}.`)
+            : why === "hold"
+              ? t("Cek, lalu tekan Simpan lagi.", "Check it, then tap Save again.")
+              : null;
+    setSyncNote([changesText(next.title, changes, lang), tail].filter(Boolean).join(" "));
+    if (lines.length === 0 && !sent) setPaying(false);
+    pricing.recheck();
+    return "changed";
+  }
+  /** A 409 can mean that the order moved on: then the panel is brought up to date. */
+  async function refused(e: unknown, why: "send" | "hold" | "pay" | "void") {
+    return e instanceof ApiError && e.status === 409 && !e.openBillId ? catchUp(why) : "no";
+  }
+  // Connection back after a lost answer: the list shows by itself that it did arrive.
+  useEffect(() => {
+    if (!active || busy || ctx.kind !== "open" || (unsure.current !== "send" && unsure.current !== "hold")) return;
+    if (active.some((o) => o.id === ctx.id && o.payment === "unpaid" && o.rev === ctx.rev)) return;
+    void catchUp("auto");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active]);
 
   async function switchTo(o: ActiveOrder) {
     if (ctx.kind === "open" && ctx.id === o.id) {
@@ -528,6 +730,9 @@ export function SellScreen({
       setPanelError(t("Isi nomor meja dulu — slip dan nota memakai nomor meja.", "Enter a table number first — tickets and table bills require one."));
       return;
     }
+    if (payUnsure()) return;
+    const typed = cart;
+    const again = begin("send");
     setBusy(true);
     setPanelError(null);
     try {
@@ -549,7 +754,11 @@ export function SellScreen({
                 send: true,
               },
             });
-      const n = cart.reduce((s, l) => s + l.qty, 0);
+      unsure.current = null;
+      void loadActive();
+      void printQueue.load();
+      if (keepRest(saved, typed, again)) return;
+      const n = typed.reduce((s, l) => s + l.qty, 0);
       showToast(
         t(
           `${orderTitle(saved, lang)} · ${n} item dikirim ke dapur/bar — nota dicetak`,
@@ -558,17 +767,20 @@ export function SellScreen({
       );
       resetOrder();
       setDrawer(false);
-      void loadActive();
-      void printQueue.load();
     } catch (e: unknown) {
+      answered(e);
+      const moved = await refused(e, "send");
+      if (moved === "changed" || moved === "saved") return;
       if (e instanceof ApiError && e.openBillId) setConflict({ billId: e.openBillId, message: e.detail });
       setPanelError(
-        e instanceof ApiError
-          ? e.detail
-          : t(
-              "Belum terkirim — periksa koneksi, lalu coba lagi. Tidak akan terkirim dua kali.",
-              "Not sent — check connection and try again. It will not send twice."
-            )
+        moved === "offline"
+          ? offlineText
+          : e instanceof ApiError
+            ? e.detail
+            : t(
+                "Koneksi terputus, belum pasti terkirim. Tekan Kirim lagi. Tidak akan terkirim dua kali.",
+                "Connection lost, it may not have been sent. Tap Send again. It will not send twice."
+              )
       );
       if (e instanceof ApiError && e.status === 409) void loadActive();
     } finally {
@@ -629,30 +841,31 @@ export function SellScreen({
       void loadActive();
       void printQueue.load();
     } catch (e: unknown) {
-      setVoiding({ ...voiding, error: e instanceof ApiError ? e.detail : t("Belum tersimpan — periksa koneksi, lalu coba lagi.", "Not saved — check connection and try again.") });
+      const moved = await refused(e, "void");
+      if (moved === "changed" || moved === "saved") return setVoiding(null);
+      setVoiding({ ...voiding, error: moved === "offline" ? offlineText : e instanceof ApiError ? e.detail : t("Belum tersimpan — periksa koneksi, lalu coba lagi.", "Not saved — check connection and try again.") });
       if (e instanceof ApiError && e.status === 409) void loadActive();
     } finally {
       setBusy(false);
     }
   }
 
+  const [discarding, setDiscarding] = useState(false);
   function closePanelWork() {
     if (ctx.kind === "new") {
       setCart([]);
       setPanelError(null);
+      setSyncNote(null);
       return;
     }
-    if (
-      ctx.kind === "open" &&
-      dirty &&
-      !window.confirm(t("Perubahan belum disimpan. Tutup tanpa menyimpan?", "Unsaved changes. Close without saving?"))
-    )
-      return;
+    if (dirty) return setDiscarding(true);
     resetOrder();
   }
 
   // ── Customers, points, payment (M7-T4b, M8) ─────────────────────────────
   const [paying, setPaying] = useState(false);
+  const payingNow = useRef(paying);
+  payingNow.current = paying;
   const [payMode, setPayMode] = useState<PayMode>("cash");
   const [cashPart, setCashPart] = useState("");
   // till-5a: what the customer handed over, so the receipt and the cashier see the change.
@@ -684,7 +897,7 @@ export function SellScreen({
   } | null>(null);
   const [flash, setFlash] = useState<(OrderResult & { paper: string }) | null>(null);
   // till-5b: a café that asks first shows the receipt choice instead of the toast.
-  const [receiptAsk, setReceiptAsk] = useState<{ id: string; title: string; amount: string; change: number } | null>(null);
+  const [receiptAsk, setReceiptAsk] = useState<{ id: string; title: string; amount: string; change: number; points: number; slips: "all" | "new" | "before" } | null>(null);
   const [lineDiscountFor, setLineDiscountFor] = useState<string | null>(null);
   const [lineDiscountDraft, setLineDiscountDraft] = useState("");
   const [lineDiscountAttempted, setLineDiscountAttempted] = useState(false);
@@ -729,6 +942,7 @@ export function SellScreen({
     }
   }
 
+  const count = cart.reduce((n, l) => n + l.qty, 0);
   const anyDiscount = Number(billDiscount || 0) > 0 || cart.some((l) => l.discount > 0);
   const needsPin = anyDiscount && (pricing.last?.discount_requires_pin ?? true);
   const pointValue = Number(loyalty?.point_value ?? 0);
@@ -779,12 +993,13 @@ export function SellScreen({
       ? t("Kode voucher tidak berlaku — hapus atau ganti kodenya", "Voucher code is invalid — clear or change it")
       : null);
 
-  /** `type` is the order being paid; one just opened from the list is not on
-   *  the panel yet when this runs. */
-  function openPay(type = orderType) {
-    if ((cart.length === 0 && sentLines.length === 0) || !orderType) return;
-    const missing = cart.filter((l) => !itemById.has(l.item.id));
-    if (missing.length) {
+  /** `opened` is an order that was just opened from the list: it is not on the
+   *  panel yet when this runs, so it speaks for itself. */
+  function openPay(opened?: ActiveOrder) {
+    const type = opened ? heldType(opened.order_type) : orderType;
+    if (!type || (opened ? opened.lines.length === 0 : cart.length === 0 && sentLines.length === 0)) return;
+    if (!opened && ctx.kind === "new" && (unsure.current === "send" || unsure.current === "hold")) return void payAfterSave();
+    if (opened ? opened.lines.some((l) => !l.sent_batch && !(l.item_id && itemById.has(l.item_id))) : cart.some((l) => !itemById.has(l.item.id))) {
       setPanelError(t("Ada item yang sudah tidak ada di menu — hapus dulu.", "Some items are no longer on the menu — remove them first."));
       return;
     }
@@ -798,6 +1013,38 @@ export function SellScreen({
     setDrawer(false);
     setPaying(true);
     pricing.recheck();
+  }
+
+  /** This order was sent or saved without an answer, so it may be on the server
+   *  already. Finish that first, then pay that same order: paying it as a new
+   *  one would put it in the kitchen twice. */
+  async function payAfterSave() {
+    if (busy) return;
+    const typed = cart;
+    setBusy(true);
+    setPanelError(null);
+    try {
+      const saved = await api<ActiveOrder>("/pos/drafts", {
+        token,
+        body: {
+          lines: cartBody(typed),
+          order_type: orderType,
+          guest_name: guestName.trim() || null,
+          table_label: orderType === "dine_in" ? tableLabel.trim() || null : null,
+          client_ref: holdRef.current,
+          external_ref: orderType === "pickup" ? externalRef.trim() || null : null,
+        },
+      });
+      void loadActive();
+      if (!keepRest(saved, typed, true)) loadIntoPanel(saved);
+      openPay(saved);
+    } catch (e: unknown) {
+      answered(e);
+      if (e instanceof ApiError && e.openBillId) setConflict({ billId: e.openBillId, message: e.detail });
+      setPanelError(e instanceof ApiError ? e.detail : t("Koneksi terputus — periksa koneksi, lalu coba lagi.", "Connection lost — check connection and try again."));
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function confirmPay() {
@@ -844,19 +1091,22 @@ export function SellScreen({
       // Owed by the app, not in the drawer: the ledger books it as a receivable.
       ...(appAmount > 0 ? [{ method: "other", amount: appAmount, reference: "ojol" }] : []),
     ];
+    let again = false;
     try {
       let res: OrderResult;
       if (ctx.kind === "open") {
         let rev = ctx.rev;
         if (dirty) {
+          begin("hold");
           const saved = await api<ActiveOrder>(`/pos/open-orders/${ctx.id}`, {
             token,
             method: "PUT",
             body: { rev, lines: cartBody(cart), order_type: orderType, guest_name: guestName, table_label: tableLabel, external_ref: orderType === "pickup" ? externalRef : "" },
           });
           rev = saved.rev;
-          setCtx({ ...ctx, rev, baseline: fingerprint(cart, orderType, guestName, tableLabel) });
+          setCtx({ ...ctx, rev, baseline: fingerprint(cart, orderType, guestName, tableLabel), seen: saved });
         }
+        begin("pay");
         res = await api<OrderResult>(`/pos/tickets/${ctx.id}/settle`, {
           token,
           body: {
@@ -870,10 +1120,11 @@ export function SellScreen({
           },
         });
       } else {
+        again = begin("pay");
         res = await api<OrderResult>("/pos/orders", {
           token,
           body: {
-            lines: cart.map((l) => ({ ...cartBody([l])[0], line_discount: l.discount })),
+            lines: cart.map((l) => ({ ...lineBody(l), line_discount: l.discount })),
             payments,
             order_type: orderType,
             table_label: orderType === "dine_in" ? tableLabel.trim() || null : null,
@@ -890,6 +1141,20 @@ export function SellScreen({
         });
       }
       const change = res.payments.reduce((n, p) => n + (p.tendered && Number(p.tendered) > Number(p.amount) ? Number(p.tendered) - Number(p.amount) : 0), 0);
+      // An earlier tap that did arrive answers for the order as it was then.
+      // Whatever was added after it is not paid yet, and stays.
+      const unpaid =
+        again && pieces(res.lines) < count
+          ? takeOut(
+              cart,
+              (l) => soldKey(l.item.id, l.item.variants.length > 1 ? l.variant?.id ?? null : null, l.modifiers.map((m) => m.name)),
+              res.lines.map((l) => ({
+                key: soldKey(l.item_id, (itemById.get(l.item_id)?.variants.length ?? 0) > 1 ? l.variant_id : null, l.modifiers.map((m) => m.name)),
+                qty: Number(l.quantity),
+              })),
+              newRef
+            )
+          : [];
       if (config?.receipt_mode === "ask") {
         setReceiptAsk({
           id: res.id,
@@ -898,6 +1163,8 @@ export function SellScreen({
             : `Pesanan ${res.order_no}${res.batch_no ? ` · Tambahan ${res.batch_no}` : ""}`,
           amount: res.total,
           change,
+          points: res.payments.reduce((n, p) => n + (p.method === "points" ? Number(p.amount) : 0), 0),
+          slips: !sentLines.length ? "all" : cart.length ? "new" : "before",
         });
       } else {
         // A table's bill that was sent already has its slips; only the receipt is new.
@@ -919,21 +1186,39 @@ export function SellScreen({
       setCustomerQuery("");
       setCustomerNew(null);
       resetOrder();
+      if (unpaid.length) {
+        setCart(unpaid);
+        setOrderType(orderType);
+        setGuestName(guestName);
+        setTableLabel(tableLabel);
+        setExternalRef(externalRef);
+        setSyncNote(
+          t(
+            `Pesanan ${res.order_no} sudah lunas ${formatRupiah(res.total)} dari ketukan pertama. Belum dibayar: ${named(unpaid)}.`,
+            `Order ${res.order_no} was paid by the first tap, ${formatRupiah(res.total)}. Not paid yet: ${named(unpaid)}.`
+          )
+        );
+      }
       loadItems();
       loadShift();
       void loadActive();
     } catch (e: unknown) {
-      // The payment reference is kept: tapping "Bayar" again after a dropped
+      // The payment reference is kept: tapping "Terima" again after a dropped
       // connection replays this same payment instead of charging twice.
+      answered(e);
+      const moved = await refused(e, "pay");
+      if (moved === "changed" || moved === "saved") return;
       const refusedPin = needsPin && e instanceof ApiError && /\bPIN\b/.test(e.detail);
       if (refusedPin) setPinError(e.detail);
       else setPayError(
-        e instanceof ApiError
-          ? e.detail
-          : t(
-              "Koneksi terputus — tekan Bayar lagi. Pembayaran tidak akan tercatat dua kali.",
-              "Connection lost — tap Pay again. Payment will not be charged twice."
-            )
+        moved === "offline"
+          ? offlineText
+          : e instanceof ApiError
+            ? e.detail
+            : t(
+                "Koneksi terputus — tekan Terima lagi. Pembayaran tidak akan tercatat dua kali.",
+                "Connection lost — tap Charge again. Payment will not be charged twice."
+              )
       );
       if (e instanceof ApiError && e.status === 409) void loadActive();
       // Refused: the price may have moved on the server, so look again.
@@ -952,7 +1237,7 @@ export function SellScreen({
   // ── Active-order actions ─────────────────────────────────────────────────
   const actions: ActiveActions = {
     pay: async (o) => {
-      if (await switchTo(o)) openPay(o.order_type);
+      if (await switchTo(o)) openPay(ctx.kind === "open" && ctx.id === o.id ? undefined : o);
     },
     resume: (o) => void switchTo(o),
     cancel: async (o, reason) => {
@@ -1029,6 +1314,13 @@ export function SellScreen({
   const [shiftError, setShiftError] = useState<string | null>(null);
   const [shiftAttempted, setShiftAttempted] = useState(false);
   const [showCounter, setShowCounter] = useState(false);
+  // Opened, the notes sit below the fold: bring them up under the finger's button.
+  const counterRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!showCounter) return;
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    counterRef.current?.scrollIntoView({ block: "start", behavior: still ? "auto" : "smooth" });
+  }, [showCounter]);
   const [noteCounts, setNoteCounts] = useState<Record<number, number>>({});
   function updateNoteCount(denom: number, nextCount: number) {
     const safe = Math.max(0, Math.min(9999, Math.floor(nextCount || 0)));
@@ -1047,15 +1339,123 @@ export function SellScreen({
   // till-4 (decision 2): a café that requires it does not sell before the
   // cashier has counted the opening cash. The server refuses it too.
   const [config, setConfig] = useState<PosConfig | null>(null);
+  const [configDone, setConfigDone] = useState(false);
   useEffect(() => {
     api<PosConfig>("/pos/config", { token })
       .then((cfg) => {
         setConfig(cfg);
         syncLang(cfg.language_preference);
       })
-      .catch(() => setConfig(null));
+      .catch(() => setConfig(null))
+      .finally(() => setConfigDone(true));
   }, [token, syncLang]);
   const shiftGate = !!config?.require_shift && shift === null && !shiftResult;
+
+  // ── The order being typed survives a reload and the PIN (kasir-4) ────────
+  const door = pairingToken.slice(-12);
+  const [kept, setKept] = useState<TillDraft | null>(() => readDraft(door));
+  // Somebody else, or another shift: ask first.
+  const [askKept, setAskKept] = useState(false);
+  const shiftId = shift?.id ?? null;
+  function saveDraft() {
+    if (kept) return;
+    const at = live.current;
+    const open = at.ctx.kind === "open" ? at.ctx : null;
+    if (at.cart.length === 0 || (open && fingerprint(at.cart, at.orderType, at.guestName, at.tableLabel) === open.baseline)) return writeDraft(null);
+    writeDraft({
+      v: 1,
+      door,
+      staffId,
+      staffName,
+      shiftId,
+      at: new Date().toISOString(),
+      cart: at.cart.map((l) => ({
+        uid: l.uid,
+        item_id: l.item.id,
+        name: lineName(l),
+        variant_id: l.variant?.id ?? null,
+        modifier_ids: l.modifiers.map((m) => m.id),
+        qty: l.qty,
+        discount: l.discount,
+        notes: l.notes,
+        guest: l.guest ?? null,
+      })),
+      orderType: at.orderType,
+      guestName: at.guestName,
+      tableLabel: at.tableLabel,
+      externalRef: at.externalRef,
+      billDiscount,
+      voucherCode,
+      seen: open?.seen ?? null,
+      holdRef: holdRef.current,
+      payRef: payRef.current,
+      unsure: unsure.current,
+    });
+  }
+  useEffect(() => {
+    if (!kept && ctx.kind === "new" && cart.length === 0) {
+      // An emptied order is over: the next one is a submission of its own.
+      holdRef.current = newRef();
+      payRef.current = newRef();
+      unsure.current = null;
+    }
+    saveDraft();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kept, cart, ctx, orderType, guestName, tableLabel, externalRef, billDiscount, voucherCode, shiftId]);
+
+  // An open order may have moved on while this till was away: look once it is back on the panel.
+  const [resumed, setResumed] = useState(false);
+  useEffect(() => {
+    if (!resumed) return;
+    setResumed(false);
+    void catchUp("auto");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resumed]);
+
+  function restoreKept(d: TillDraft) {
+    const missing: string[] = [];
+    const lines = d.cart.flatMap((l) => {
+      const line = toCart({ uid: l.uid, item_id: l.item_id, variant_id: l.variant_id, modifier_ids: l.modifier_ids, quantity: String(l.qty), notes: l.notes, from_guest: false, guest_name: null });
+      if (!line) missing.push(l.name);
+      return line ? [{ ...line, discount: l.discount, guest: l.guest }] : [];
+    });
+    setKept(null);
+    setAskKept(false);
+    if (d.seen) {
+      showOrder(d.seen, lines, { type: d.orderType, guest: d.guestName, table: d.tableLabel, code: d.externalRef });
+      setResumed(true);
+    } else {
+      setCart(lines);
+      setOrderType(d.orderType);
+      setGuestName(d.guestName);
+      setTableLabel(d.tableLabel);
+      setExternalRef(d.externalRef);
+    }
+    setBillDiscount(d.billDiscount);
+    setVoucherCode(d.voucherCode);
+    holdRef.current = d.holdRef;
+    payRef.current = d.payRef;
+    unsure.current = d.unsure;
+    setPanelError(offMenuText(missing));
+    if (!d.seen && d.unsure)
+      setSyncNote(
+        d.unsure === "pay"
+          ? t("Pembayaran pesanan ini tadi terputus. Tekan Bayar, lalu Terima lagi. Tidak akan tercatat dua kali.", "Payment for this order was cut off. Tap Pay, then Charge again. It will not be recorded twice.")
+          : d.unsure === "send"
+            ? t("Kiriman pesanan ini tadi terputus. Tekan Kirim lagi. Tidak akan terkirim dua kali.", "Sending this order was cut off. Tap Send again. It will not send twice.")
+            : t("Pesanan ini tadi belum pasti tersimpan. Tekan Simpan lagi. Tidak akan tersimpan dua kali.", "This order may not have been saved. Tap Hold again. It will not be saved twice.")
+      );
+    showToast(t("Pesanan yang tadi belum selesai sudah dikembalikan", "Your unfinished order is back"));
+  }
+  useEffect(() => {
+    if (!kept || askKept || !items || shift === undefined) return;
+    // No shift yet: wait for the till's own "Buka shift dulu" to be answered.
+    if (shift === null && (!configDone || config?.require_shift)) return;
+    if (kept.staffId === staffId && kept.shiftId === shiftId) restoreKept(kept);
+    else setAskKept(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kept, askKept, items, shift, config, configDone]);
+
   async function openShiftNow() {
     if (busy) return;
     if (shiftAmount === "") {
@@ -1209,7 +1609,11 @@ export function SellScreen({
     function onKey(e: KeyboardEvent) {
       if (e.key !== "Escape") return;
       if (picker || receiptAsk || browserJob || previewJob) return;
-      if (conflict) {
+      if (askKept) {
+        if (kept) restoreKept(kept);
+      } else if (discarding) {
+        setDiscarding(false);
+      } else if (conflict) {
         setConflict(null);
       } else if (voiding && !busy) {
         setVoiding(null);
@@ -1233,7 +1637,7 @@ export function SellScreen({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [busy, browserJob, cashSheet, conflict, drawer, lineDiscountFor, noteFor, paying, picker, previewJob, printSheet, receiptAsk, shiftResult, shiftSheet, voiding]);
+  }, [askKept, busy, browserJob, cashSheet, conflict, discarding, drawer, lineDiscountFor, noteFor, paying, picker, previewJob, printSheet, receiptAsk, shiftResult, shiftSheet, voiding]);
 
   /** One product on the till's menu, in a section or in search results. */
   const productRow = (item: PosItem) => {
@@ -1366,11 +1770,12 @@ export function SellScreen({
       onPay={() => openPay()}
       onClose={onClose}
       notice={strip}
+      note={syncNote}
+      onNoteRead={() => setSyncNote(null)}
       error={panelError ?? quoteError}
       busy={busy}
     />
   );
-  const count = cart.reduce((n, l) => n + l.qty, 0);
   const panelTitle = ctx.kind === "open" ? ctx.title : t("Pesanan baru", "New order");
   const openShiftSheet = (mode: "open" | "close") => {
     setShiftError(null);
@@ -1599,6 +2004,19 @@ export function SellScreen({
           {/* Narrow till: a summary that opens the order */}
           <div className="fixed inset-x-0 bottom-0 z-20 border-t border-[color:var(--border)] bg-[color:var(--surface)] px-5 pb-4 pt-3 lg:hidden">
             {strip && !drawer && <div className="mb-3">{strip}</div>}
+            {!drawer && syncNote && (
+              <div role="status" className="till-notice mb-3 flex items-start gap-1 !pr-1" data-tone="warn">
+                <span className="min-w-0 flex-1">{syncNote}</span>
+                <button type="button" onClick={() => setSyncNote(null)} aria-label={t("Tutup pesan", "Dismiss message")} className="till-text -my-2.5 shrink-0 !px-3 !text-[color:var(--warn)]">
+                  <IconClose className="h-[18px] w-[18px]" />
+                </button>
+              </div>
+            )}
+            {!drawer && panelError && (
+              <p role="alert" className="till-notice mb-3" data-tone="bad">
+                {panelError}
+              </p>
+            )}
             <div className="flex items-center gap-3">
               <button type="button" onClick={() => setDrawer(true)} className="min-w-0 flex-1 text-left" aria-label={t("Lihat pesanan", "View order")}>
                 <span className="ink-soft block truncate text-[14px] font-medium">
@@ -2215,24 +2633,29 @@ export function SellScreen({
                       </>
                     )}
                   </div>
-                  <label className="block min-w-0">
-                    <span className={`${label} truncate`}>{t("Kode voucher", "Voucher code")}</span>
-                    <input
-                      value={voucherCode}
-                      onChange={(e) => setVoucherCode(e.target.value.toUpperCase())}
-                      className="till-field"
-                      placeholder={t("HEMAT5", "SAVE5")}
-                      aria-invalid={Boolean(quote?.voucher_error && voucherCode.trim()) || undefined}
-                    />
-                  </label>
+                  <div className="min-w-0">
+                    <label className="block">
+                      <span className={`${label} truncate`}>{t("Kode voucher", "Voucher code")}</span>
+                      <input
+                        value={voucherCode}
+                        onChange={(e) => setVoucherCode(e.target.value.toUpperCase())}
+                        className="till-field"
+                        placeholder={t("HEMAT5", "SAVE5")}
+                        aria-invalid={Boolean(quote?.voucher_error && voucherCode.trim()) || undefined}
+                        aria-describedby="voucher-error"
+                      />
+                    </label>
+                    {quote?.voucher_error && voucherCode.trim() && (
+                      <p id="voucher-error" role="status" className="mt-1.5 text-[14px] font-semibold leading-snug text-[color:var(--bad)]">
+                        {translateApiError(quote.voucher_error, lang)}
+                      </p>
+                    )}
+                  </div>
                   <label className="block min-w-0">
                     <span className={`${label} truncate`}>{t("Diskon struk (Rp)", "Bill discount (Rp)")}</span>
                     <MoneyField value={billDiscount} onValue={setBillDiscount} />
                   </label>
                 </div>
-                {quote?.voucher_error && voucherCode.trim() && (
-                  <p className="mt-1.5 text-[14px] font-semibold text-[color:var(--bad)]">{translateApiError(quote.voucher_error, lang)}</p>
-                )}
                 {loyalty?.is_active && customer && customer.points_balance >= (loyalty.min_redeem_points || 1) && (
                   <label className="mt-3 flex min-h-[3.125rem] cursor-pointer items-center gap-3 text-[16px] font-semibold">
                     <input type="checkbox" checked={usePoints} onChange={(e) => setUsePoints(e.target.checked)} />
@@ -2339,6 +2762,11 @@ export function SellScreen({
                       <span className="ink-soft text-[24px] font-semibold leading-[36px] min-[1200px]:leading-[38.4px]">{waiting}</span>
                     )}
                   </div>
+                  {syncNote && (
+                    <p role="status" className="till-notice mt-2" data-tone="warn">
+                      {syncNote}
+                    </p>
+                  )}
                   {(payError ?? quoteError) && (
                     <p role="alert" className="till-notice mt-2" data-tone="bad">
                       {payError ?? quoteError}
@@ -2359,7 +2787,7 @@ export function SellScreen({
         const isOpenMode = shiftSheet === "open";
         const expected = Number(shift?.expected_cash ?? 0);
         const counted = shiftAmount === "" ? null : Number(shiftAmount);
-        const liveVariance = counted !== null ? counted - expected : null;
+        const liveVariance = counted !== null ? shownVariance(counted - expected) : null;
         return (
           <Sheet
             title={isOpenMode ? t("Buka shift", "Open shift") : t("Tutup shift", "Close shift")}
@@ -2449,7 +2877,7 @@ export function SellScreen({
 
               {!isOpenMode && (
                 <>
-                  <button type="button" aria-expanded={showCounter} onClick={() => setShowCounter((v) => !v)} className="till-btn mt-3 w-full !justify-between">
+                  <button type="button" aria-expanded={showCounter} onClick={() => setShowCounter((v) => !v)} ref={counterRef} className="till-btn mt-3 w-full scroll-mt-1 !justify-between">
                     <span>{t("Hitung per pecahan uang", "Count by banknote denomination")}</span>
                     <IconChevronDown className={`h-5 w-5 transition-transform duration-100 ${showCounter ? "rotate-180" : ""}`} />
                   </button>
@@ -2551,7 +2979,7 @@ export function SellScreen({
       )}
 
       {shiftResult && (() => {
-        const v = Number(shiftResult.variance ?? 0);
+        const v = shownVariance(Number(shiftResult.variance ?? 0));
         const exact = v === 0;
         const short = v < 0;
         const tone = exact ? "good" : short ? "bad" : "warn";
@@ -2748,6 +3176,76 @@ export function SellScreen({
         </Sheet>
       )}
 
+      {discarding && ctx.kind === "open" && (
+        <Sheet
+          z={60}
+          title={t("Tutup tanpa menyimpan?", "Close without saving?")}
+          sub={t(`Perubahan di ${ctx.title} belum disimpan.`, `Changes to ${ctx.title} are not saved.`)}
+          onClose={() => setDiscarding(false)}
+          footer={
+            <div className="flex gap-3 pb-7">
+              <button type="button" onClick={() => setDiscarding(false)} className="till-btn till-btn-lg min-w-[7.5rem]">
+                {t("Kembali", "Back")}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDiscarding(false);
+                  resetOrder();
+                }}
+                className="till-btn till-btn-lg flex-1"
+                data-tone="danger"
+              >
+                {t("Tutup tanpa menyimpan", "Close without saving")}
+              </button>
+            </div>
+          }
+        >
+          <SheetBody>
+            {cart.length > 0 && <ItemList title={sentLines.length ? t("Belum dikirim", "Not sent yet") : t("Isi pesanan sekarang", "Order as it is now")} rows={panelLines} />}
+          </SheetBody>
+        </Sheet>
+      )}
+
+      {askKept && kept && (
+        <Sheet
+          z={60}
+          title={t("Ada pesanan yang belum selesai", "There is an unfinished order")}
+          sub={[
+            kept.seen ? orderTitle(kept.seen, lang) : kept.tableLabel && kept.orderType === "dine_in" ? tableName(kept.tableLabel, lang) : null,
+            t(`diketik ${kept.staffName}`, `typed by ${kept.staffName}`),
+            clockTime(kept.at, lang),
+            kept.shiftId !== shiftId ? t("shift sebelumnya", "previous shift") : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+          onClose={() => restoreKept(kept)}
+          footer={
+            <div className="flex gap-3 pb-7">
+              <button
+                type="button"
+                onClick={() => {
+                  writeDraft(null);
+                  setAskKept(false);
+                  setKept(null);
+                }}
+                className="till-btn till-btn-lg min-w-[7.5rem]"
+                data-tone="bad"
+              >
+                {t("Buang", "Discard")}
+              </button>
+              <button type="button" onClick={() => restoreKept(kept)} className="till-btn till-btn-lg flex-1" data-tone="primary">
+                {t("Lanjutkan pesanan", "Continue order")}
+              </button>
+            </div>
+          }
+        >
+          <SheetBody>
+            <ItemList title={kept.seen ? t("Belum dikirim", "Not sent yet") : t("Isinya", "Items")} rows={kept.cart.map((l) => ({ uid: l.uid, qty: l.qty, title: l.name, notes: l.notes }))} />
+          </SheetBody>
+        </Sheet>
+      )}
+
       {conflict && (
         <Sheet
           z={60}
@@ -2778,6 +3276,8 @@ export function SellScreen({
           title={receiptAsk.title}
           amount={receiptAsk.amount}
           change={receiptAsk.change}
+          points={receiptAsk.points}
+          slips={receiptAsk.slips}
           whatsappLive={!!config?.whatsapp_receipts}
           businessName={businessName}
           staffName={staffName}
@@ -2805,6 +3305,26 @@ export function SellScreen({
         />
       )}
     </div>
+  );
+}
+
+/** What a question is about, item by item. */
+function ItemList({ title, rows }: { title: string; rows: { uid: string; qty: number; title: string; notes: string }[] }) {
+  return (
+    <>
+      <p className="border-b border-[color:var(--border)] pb-2 text-[15px] font-semibold">{title}</p>
+      <ul>
+        {rows.map((l) => (
+          <li key={l.uid} className="flex gap-3 border-b border-[color:var(--border)] py-3 text-[17px] font-semibold leading-snug last:border-b-0">
+            <span className="w-7 shrink-0 tabular-nums">{l.qty}×</span>
+            <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+              {l.title}
+              {l.notes && <span className="block text-[14px] text-[color:var(--warn)]">“{l.notes}”</span>}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 

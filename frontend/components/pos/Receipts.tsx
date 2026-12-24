@@ -138,7 +138,7 @@ export function TransactionsView({
   const pinRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<{ result: ReversalResult; receipt: Receipt } | null>(null);
+  const [done, setDone] = useState<{ result: ReversalResult; receipt: Receipt; keptOut: boolean } | null>(null);
   const [printing, setPrinting] = useState<Receipt | null>(null);
   const [isWide, setIsWide] = useState(true);
 
@@ -216,7 +216,7 @@ export function TransactionsView({
       if (mode === "refund") body.restock = restock;
       const result = await api<ReversalResult>(`/pos/orders/${open.order_id}/${mode}`, { body, token });
       const receipt = await api<Receipt>(`/pos/orders/${open.order_id}/receipt`, { token });
-      setDone({ result, receipt });
+      setDone({ result, receipt, keptOut: mode === "refund" && !restock });
       setOpen(null);
       setMode(null);
       setShowReceiptInMode(false);
@@ -286,9 +286,13 @@ export function TransactionsView({
         </p>
         <p className="mt-1 text-[16px] font-medium">
           {title(done.receipt)} · {formatRupiah(done.receipt.total)}
-          {done.result.reversing_lines.some((l) => l.stock_after !== null)
-            ? t(" · stok sudah dikembalikan", " · stock returned")
-            : t(" · stok tidak dikembalikan", " · stock not returned")}
+          {/* A drink made from a recipe gives its ingredients back, which this
+              answer does not list, so then nothing is claimed either way. */}
+          {done.keptOut
+            ? t(" · stok tidak dikembalikan", " · stock not returned")
+            : done.result.reversing_lines.some((l) => l.stock_after !== null)
+              ? t(" · stok sudah dikembalikan", " · stock returned")
+              : ""}
         </p>
       </div>
       <div className="flex gap-2.5">

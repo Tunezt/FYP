@@ -16,7 +16,7 @@ import { CancelBanners } from "./CancelBanners";
 import { KitchenHistory } from "./KitchenHistory";
 import { IconRefresh, IconVolumeOff, IconVolumeOn } from "./KitchenIcons";
 import { playCancelChime, playNewOrderChime, unlockAudio } from "./sound";
-import { TicketCard } from "./TicketCard";
+import { TicketCard, type CodedTicket } from "./TicketCard";
 import styles from "./kitchen.module.css";
 
 // Kitchen display (M11-T2, svc-4/7). Same pairing link as the till, a
@@ -338,6 +338,27 @@ function Board({
     };
   }, [load]);
 
+  // An ojol driver asks for the app's own code. It is on the paper slip but not
+  // in the board's answer, so each ojol order is looked up once, on its receipt.
+  const [ojolCodes, setOjolCodes] = useState<Record<string, string>>({});
+  const askedCodes = useRef(new Set<string>());
+  useEffect(() => {
+    if (!board) return;
+    for (const tk of [...board.tickets, ...board.cancellations, ...board.history]) {
+      const id = tk.order_id;
+      if (tk.order_type !== "pickup" || askedCodes.current.has(id)) continue;
+      askedCodes.current.add(id);
+      api<{ external_ref: string | null }>(`/pos/orders/${id}/receipt`, { token }).then(
+        (r) => {
+          const code = r.external_ref?.trim();
+          if (code) setOjolCodes((c) => ({ ...c, [id]: code }));
+        },
+        () => askedCodes.current.delete(id) // asked again with the next refresh
+      );
+    }
+  }, [board, token]);
+  const withCode = (list: KitchenTicket[]): CodedTicket[] => list.map((tk) => (ojolCodes[tk.order_id] ? { ...tk, external_ref: ojolCodes[tk.order_id] } : tk));
+
   const now = Date.now() + offset;
   const staleSeconds = lastOk ? Math.floor((Date.now() - lastOk) / 1000) : null;
   const stale = fetchError !== null || (staleSeconds !== null && staleSeconds > 20);
@@ -442,7 +463,7 @@ function Board({
     { state: "preparing", title: t("Disiapkan", "Preparing"), hint: t("Centang item jika ada beberapa menu", "Tick items on multi-item orders"), empty: t("Belum ada yang dimasak", "Nothing preparing") },
     { state: "ready", title: t("Siap diambil", "Ready"), hint: t("Tunggu sampai diserahkan", "Waiting for handover"), empty: t("Belum ada yang siap", "Nothing ready") },
   ];
-  const tickets = board?.tickets ?? [];
+  const tickets = withCode(board?.tickets ?? []);
   const bannerTicketVisible =
     banner !== null &&
     (tickets.some((tk) => tk.order_id === banner.orderId) ||
@@ -688,7 +709,7 @@ function Board({
           )
         ) : tab === "history" ? (
           <div className="min-h-0 flex-1 overflow-y-auto pb-6">
-            <KitchenHistory tickets={board.history} now={now} onBackToQueue={() => setTab("queue")} />
+            <KitchenHistory tickets={withCode(board.history)} now={now} onBackToQueue={() => setTab("queue")} />
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col">
@@ -704,7 +725,7 @@ function Board({
               </div>
             ) : null}
             {board.cancellations.length > 0 && (
-              <CancelBanners cancellations={board.cancellations} tickets={tickets} notices={notices} busy={busy} onAck={(tk) => void move(tk, "done")} />
+              <CancelBanners cancellations={withCode(board.cancellations)} tickets={tickets} notices={notices} busy={busy} onAck={(tk) => void move(tk, "done")} />
             )}
 
             {tickets.length === 0 && board.cancellations.length === 0 ? (

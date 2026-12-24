@@ -169,6 +169,8 @@ export function OrderPanel({
   onPay,
   onClose,
   notice,
+  note,
+  onNoteRead,
   error,
   busy,
 }: {
@@ -199,6 +201,9 @@ export function OrderPanel({
   onClose?: () => void;
   /** What just happened (order sent, receipt queued), shown above the total. */
   notice?: ReactNode;
+  /** What changed on the server under the cashier's hands; stays until read. */
+  note: string | null;
+  onNoteRead: () => void;
   error: string | null;
   busy: boolean;
 }) {
@@ -560,6 +565,14 @@ export function OrderPanel({
             {totalText}
           </span>
         </div>
+        {note && (
+          <div role="status" className="till-notice mt-2 flex items-start gap-1 !pr-1" data-tone="warn">
+            <span className="min-w-0 flex-1">{note}</span>
+            <button type="button" onClick={onNoteRead} aria-label={t("Tutup pesan", "Dismiss message")} className="till-text -my-2.5 shrink-0 !px-3 !text-[color:var(--warn)]">
+              <IconClose className="h-[18px] w-[18px]" />
+            </button>
+          </div>
+        )}
         {error && (
           <p role="alert" className="till-notice mt-2" data-tone="bad">
             {error}

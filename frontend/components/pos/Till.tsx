@@ -19,7 +19,7 @@ type Screen =
   // `error` is a crisp inline line for a 401 wrong PIN so the pad never
   // clears silently while a cashier looks away.
   | { kind: "pin"; business: PosBusiness; staff: StaffLite; pin: string; shake: boolean; error?: string; notice?: string; retryAt?: number }
-  | { kind: "sell"; staffName: string; businessName: string };
+  | { kind: "sell"; staffId: string; staffName: string; businessName: string };
 
 /** The till: who is on shift, their PIN, then the selling screen. Shown at
  *  /kasir for the café's paired tablet (kasir-1). */
@@ -60,7 +60,7 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
         );
         localStorage.setItem(POS_TOKEN_KEY, res.token);
         setPosToken(res.token);
-        setScreen({ kind: "sell", staffName: res.staff_name, businessName: res.business_name });
+        setScreen({ kind: "sell", staffId: staff.id, staffName: res.staff_name, businessName: res.business_name });
       } catch (e: unknown) {
         if (e instanceof ApiError && e.status === 401 && /^(Perangkat ini|This device)/i.test(e.detail)) {
           // Re-paired while this kiosk was open (M15-T8): no PIN will work here
@@ -164,6 +164,7 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
     <SellScreen
       posToken={posToken}
       pairingToken={pairingToken}
+      staffId={screen.staffId}
       staffName={screen.staffName}
       businessName={screen.businessName}
       onLock={() => {

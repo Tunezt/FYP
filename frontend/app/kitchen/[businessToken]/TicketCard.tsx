@@ -18,6 +18,9 @@ import { allDayKey } from "./AllDayRail";
 import { IconBag, IconScooter, IconUtensils } from "./KitchenIcons";
 import styles from "./kitchen.module.css";
 
+/** A ticket with the ojol app's own order code, once it is known. */
+export type CodedTicket = KitchenTicket & { external_ref?: string | null };
+
 function ServiceIcon({ orderType }: { orderType: string }) {
   if (orderType === "dine_in") return <IconUtensils className="h-3.5 w-3.5 shrink-0" />;
   if (orderType === "takeaway") return <IconBag className="h-3.5 w-3.5 shrink-0" />;
@@ -45,7 +48,7 @@ export function TicketCard({
   onMove,
   onToggle,
 }: {
-  ticket: KitchenTicket;
+  ticket: CodedTicket;
   now: number;
   busy: boolean;
   notice?: string;
@@ -166,7 +169,14 @@ export function TicketCard({
                 {tk.guest_name ? ` · ${tk.guest_name}` : ""}
               </span>
             ) : (
-              <ServiceBadge orderType={tk.order_type} />
+              <>
+                <ServiceBadge orderType={tk.order_type} />
+                {tk.external_ref ? (
+                  <span className={`${styles.brandNum} min-w-0 text-[1.0625rem] font-bold leading-tight [overflow-wrap:anywhere]`} title={t("Kode pesanan ojol", "Delivery app order code")}>
+                    {tk.external_ref}
+                  </span>
+                ) : null}
+              </>
             )}
           </div>
           <span className={`${styles.cardMeta} shrink-0 whitespace-nowrap`}>

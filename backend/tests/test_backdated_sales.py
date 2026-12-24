@@ -271,6 +271,35 @@ async def test_a_paper_sale_stays_out_of_todays_open_till(session_factory, clien
         assert (await cash_summary(s, shift)).expected_cash == D("120000.00")
 
 
+async def test_a_paper_sale_never_reaches_the_kitchen(session_factory, client, cafe):
+    """Last night's slip, typed in this morning, was drunk hours ago. The cooks
+    must not be told to make it, nor to stop making it when it is corrected."""
+    async def kitchen():
+        r = await client.get("/pos/kitchen/board", headers=_auth(cafe["postok"]))
+        assert r.status_code == 200, r.text
+        return [[t["order_id"] for t in r.json()[k]] for k in ("tickets", "cancellations")]
+
+    when = datetime.now(timezone.utc) - timedelta(hours=2)   # well inside the kitchen's 12-hour window
+    r = await client.post("/api/backdated-sales", json=_body(cafe, when), headers=_auth(cafe["ownertok"]))
+    assert r.status_code == 201, r.text
+    paper = r.json()["id"]
+    r = await client.post("/pos/orders", json={
+        "lines": [{"item_id": str(cafe["kopi"]), "variant_id": str(cafe["variant"]), "quantity": "1"}],
+        "payments": [{"method": "cash", "amount": "20000"}],
+    }, headers=_auth(cafe["postok"]))
+    assert r.status_code == 201, r.text
+    live = r.json()["id"]
+
+    assert await kitchen() == [[live], []]
+    active = await client.get("/pos/active-orders", headers=_auth(cafe["postok"]))
+    assert [o["id"] for o in active.json()] == [live]
+
+    for order_id in (paper, live):
+        r = await client.post(f"/pos/orders/{order_id}/void", json={"manager_pin": "1234", "note": "salah catat"}, headers=_auth(cafe["postok"]))
+        assert r.status_code == 200, r.text
+    assert await kitchen() == [[], [live]]
+
+
 # ── the guards ───────────────────────────────────────────────────────────────
 
 

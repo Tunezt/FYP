@@ -23,6 +23,8 @@ export function ReceiptChoiceSheet({
   title,
   amount,
   change,
+  points = 0,
+  slips = "all",
   justPaid = true,
   whatsappLive,
   businessName,
@@ -34,6 +36,11 @@ export function ReceiptChoiceSheet({
   title: string;
   amount: string;
   change: number;
+  /** Rupiah of this bill that was paid with loyalty points. */
+  points?: number;
+  /** Which Bar/Dapur slips this payment sent: every one, only the last items of
+   *  a table's bill, or none because all of them went out before. */
+  slips?: "all" | "new" | "before";
   /** False when an earlier sale's receipt is asked for again from the history. */
   justPaid?: boolean;
   whatsappLive: boolean;
@@ -108,6 +115,7 @@ export function ReceiptChoiceSheet({
                 <p className="ink-soft mt-0.5 text-[17px] font-medium tabular-nums">
                   {justPaid ? `${title} · ` : ""}
                   {t("Lunas", "Paid")} {formatRupiah(amount)}
+                  {points > 0 && change > 0 ? t(` · ${formatRupiah(points)} pakai poin`, ` · ${formatRupiah(points)} in points`) : ""}
                 </p>
               </div>
             </div>
@@ -126,7 +134,16 @@ export function ReceiptChoiceSheet({
               ) : justPaid ? (
                 <>
                   <p className="text-[clamp(2.25rem,3.6vw,2.875rem)] font-bold leading-[1.1] tracking-[-0.03em]">{t("Tidak ada kembalian", "No change due")}</p>
-                  <p className="ink-soft mt-3 text-[17px] font-medium tabular-nums">{t(`Tagihan ${formatRupiah(amount)} sudah pas.`, `The ${formatRupiah(amount)} bill is settled.`)}</p>
+                  <p className="ink-soft mt-3 text-[17px] font-medium tabular-nums">{
+                    points <= 0
+                      ? t(`Tagihan ${formatRupiah(amount)} sudah pas.`, `The ${formatRupiah(amount)} bill is settled.`)
+                      : points >= Number(amount)
+                        ? t(`Tagihan ${formatRupiah(amount)} dibayar pakai poin.`, `The ${formatRupiah(amount)} bill was paid with points.`)
+                        : t(
+                            `Tagihan ${formatRupiah(amount)}: ${formatRupiah(points)} pakai poin, sisanya ${formatRupiah(Number(amount) - points)} sudah pas.`,
+                            `${formatRupiah(amount)} bill: ${formatRupiah(points)} in points, the other ${formatRupiah(Number(amount) - points)} is settled.`
+                          )
+                  }</p>
                 </>
               ) : (
                 <BigFigure max={5.25} text={formatRupiah(amount)} />
@@ -144,7 +161,11 @@ export function ReceiptChoiceSheet({
               {shown
                 ? t("Sudah lunas. Biarkan kode terbuka sampai pelanggan selesai memindai.", "Already paid. Keep the code open until the customer has scanned it.")
                 : justPaid
-                  ? t("Slip dapur dan bar dikirim ke printer. Tanyakan ke pelanggan.", "Kitchen and bar slips sent to the printer. Ask the customer.")
+                  ? slips === "all"
+                    ? t("Slip dapur dan bar dikirim ke printer. Tanyakan ke pelanggan.", "Kitchen and bar slips sent to the printer. Ask the customer.")
+                    : slips === "new"
+                      ? t("Slip item yang baru dikirim ke printer. Tanyakan ke pelanggan.", "Slips for the new items sent to the printer. Ask the customer.")
+                      : t("Slip dapur dan bar sudah keluar dari tadi. Tanyakan ke pelanggan.", "Kitchen and bar slips went out earlier. Ask the customer.")
                   : t("Pilih cara memberi struk lagi ke pelanggan.", "Choose how to give the customer their receipt again.")}
             </p>
             {!shown && (
