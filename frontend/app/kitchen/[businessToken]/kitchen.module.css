@@ -366,16 +366,16 @@
   width: auto;
   gap: 0.4rem;
   padding-inline: 0.8rem;
-  color: var(--shell-ink);
-  background: color-mix(in srgb, var(--warn) 48%, var(--shell-bg));
-  border-color: color-mix(in srgb, var(--warn) 74%, var(--shell-ink));
+  color: var(--warn);
+  background: var(--warn-bg);
+  border-color: transparent;
   font-size: 0.8125rem;
   font-weight: 700;
   white-space: nowrap;
 }
 
 .shellIconBtnMuted:hover {
-  background: color-mix(in srgb, var(--warn) 62%, var(--shell-bg));
+  background: color-mix(in srgb, var(--warn) 8%, var(--warn-bg));
 }
 
 .statusPill {
@@ -393,8 +393,8 @@
 }
 
 .statusPillStale {
-  background: color-mix(in srgb, var(--warn) 38%, var(--shell-bg));
-  border: 1px solid color-mix(in srgb, var(--warn) 65%, var(--shell-ink));
+  background: var(--warn-bg);
+  color: var(--warn);
 }
 
 .statusDot {
@@ -406,7 +406,7 @@
 }
 
 .statusDotStale {
-  background: color-mix(in srgb, var(--warn) 55%, var(--shell-ink));
+  background: var(--warn-mark);
 }
 
 .statusDotInit {
@@ -570,7 +570,7 @@
 .allDayNoteIcon {
   width: 1rem;
   height: 1rem;
-  color: color-mix(in srgb, var(--warn) 88%, var(--ink));
+  color: var(--ink);
   flex-shrink: 0;
 }
 
@@ -648,7 +648,7 @@
 }
 
 .laneDotPrep {
-  background: var(--warn);
+  background: var(--prep);
 }
 
 .laneDotReady {
@@ -742,7 +742,7 @@
 }
 
 .edgePrep {
-  border-top-color: var(--warn);
+  border-top-color: var(--prep);
 }
 
 .edgeReady {
@@ -750,11 +750,11 @@
 }
 
 .edgeWarm {
-  border-top-color: color-mix(in srgb, var(--warn) 65%, var(--canvas));
+  border-top-color: var(--warn-mark);
 }
 
 .edgeLong {
-  border-top-color: var(--warn);
+  border-top-color: var(--bad-fill);
 }
 
 /* Order and table names in the brand sans (Outfit), like every other heading;
@@ -820,13 +820,12 @@
 
 .ageWarm {
   background: var(--warn-bg);
-  color: color-mix(in srgb, var(--warn) 88%, var(--ink));
-  border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
+  color: var(--warn);
 }
 
 .ageLong {
-  background: var(--warn);
-  color: var(--on-accent);
+  background: var(--bad-fill);
+  color: var(--on-bad);
 }
 
 .ageReady {
@@ -864,9 +863,8 @@
   height: 1.75rem;
   padding-inline: 0.5rem;
   border-radius: 0.375rem;
-  background: var(--warn-bg);
-  color: color-mix(in srgb, var(--warn) 88%, var(--ink));
-  border: 1px solid color-mix(in srgb, var(--warn) 28%, transparent);
+  background: var(--fill);
+  color: var(--ink);
   font-size: 0.84375rem;
   font-weight: 700;
   letter-spacing: 0.02em;
@@ -893,7 +891,7 @@
 }
 
 .lineRowMatch {
-  background: color-mix(in srgb, var(--warn-bg) 52%, var(--surface));
+  background: var(--accent-soft);
 }
 
 .lineBtn,
@@ -1029,11 +1027,10 @@
   gap: 0.375rem;
   border-radius: 0.4375rem;
   padding: 0.2rem 0.55rem;
-  background: var(--warn-bg);
-  color: color-mix(in srgb, var(--warn) 88%, var(--ink));
-  border: 1px solid color-mix(in srgb, var(--warn) 32%, transparent);
+  background: color-mix(in srgb, var(--ink) 13%, var(--surface));
+  color: var(--ink);
   font-size: 0.9375rem;
-  font-weight: 600;
+  font-weight: 700;
   line-height: 1.28;
 }
 
@@ -1046,7 +1043,6 @@
 .itemNoteDone {
   background: var(--fill);
   color: color-mix(in srgb, var(--ink-soft) 88%, var(--ink));
-  border-color: var(--hairline);
   font-weight: 500;
 }
 
@@ -1093,11 +1089,10 @@
   align-items: flex-start;
   gap: 0.4rem;
   padding: 0.32rem 0.75rem;
-  background: var(--warn-bg);
-  border-top: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
-  color: color-mix(in srgb, var(--warn) 88%, var(--ink));
+  background: color-mix(in srgb, var(--ink) 13%, var(--surface));
+  color: var(--ink);
   font-size: 0.9375rem;
-  font-weight: 600;
+  font-weight: 700;
   line-height: 1.28;
 }
 
@@ -1116,8 +1111,7 @@
   border-radius: 0.625rem;
   padding: 0.5rem 0.75rem;
   background: var(--warn-bg);
-  color: color-mix(in srgb, var(--warn) 88%, var(--ink));
-  border: 1px solid color-mix(in srgb, var(--warn) 36%, transparent);
+  color: var(--warn);
   font-size: 0.96875rem;
   font-weight: 600;
   line-height: 1.35;
@@ -1251,8 +1245,8 @@
 
 .offlineBar {
   flex-shrink: 0;
-  background: var(--warn);
-  color: var(--on-accent);
+  background: var(--bad-fill);
+  color: var(--on-bad);
   border-bottom: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);
 }
 
@@ -1375,8 +1369,8 @@
   gap: 0.625rem;
   border-radius: 1rem;
   padding: 0.625rem 1rem;
-  background: var(--bad-bg);
-  color: var(--bad);
+  background: var(--warn-bg);
+  color: var(--warn);
   font-size: 1rem;
   font-weight: 500;
   line-height: 1.5rem;
@@ -1391,13 +1385,17 @@
   display: block;
 }
 
-.cancelFoldOpen {
-  align-items: center;
-}
-
 .cancelFold:active,
 .cancelMore:active {
-  background: color-mix(in srgb, var(--bad) 10%, var(--bad-bg));
+  background: color-mix(in srgb, var(--warn) 10%, var(--warn-bg));
+}
+
+/* Unfolded, it only counts and folds back: the red is in the banners above. */
+.cancelFoldOpen,
+.cancelFoldOpen:active {
+  align-items: center;
+  background: var(--fill);
+  color: var(--ink);
 }
 
 /* Only when not even all this room is enough. */
@@ -1409,8 +1407,8 @@
   justify-content: center;
   gap: 0.375rem;
   border-radius: 1rem;
-  background: var(--bad-bg);
-  color: var(--bad);
+  background: var(--warn-bg);
+  color: var(--warn);
   font-size: 1rem;
   font-weight: 700;
   cursor: pointer;
@@ -1424,14 +1422,27 @@
   gap: 0.5rem 1.1rem;
   border-radius: 1rem;
   padding: 0.5rem 0.625rem 0.5rem 1rem;
-  background: var(--bad);
-  color: var(--on-accent);
+  background: var(--bad-fill);
+  color: var(--on-bad);
   animation: arrival-pop 220ms var(--ease-out) backwards;
 }
 
 @media (min-width: 1280px) {
   .cancelBanner {
     padding: 0.5rem 0.625rem 0.5rem 1.25rem;
+  }
+}
+
+/* On a phone the words get the whole width under the tag and the button, so one
+   banner is a few lines and not half a screen of red. */
+@media (max-width: 639px) {
+  .cancelBanner > div {
+    order: 3;
+    flex-basis: 100%;
+  }
+
+  .cancelAck {
+    margin-left: auto;
   }
 }
 
@@ -1567,8 +1578,8 @@
 
 .emptyMetaPillWarn {
   background: var(--warn-bg);
-  color: color-mix(in srgb, var(--warn) 88%, var(--ink));
-  border-color: color-mix(in srgb, var(--warn) 32%, transparent);
+  color: var(--warn);
+  border-color: transparent;
   font-weight: 600;
 }
 
@@ -1581,7 +1592,7 @@
 }
 
 .emptyLiveDotWarn {
-  background: var(--warn);
+  background: var(--warn-mark);
 }
 
 .lastRecallBtn {
@@ -1773,8 +1784,8 @@
   gap: 0.35rem;
   border-radius: 0.4375rem;
   padding: 0.2rem 0.5rem;
-  background: var(--warn-bg);
-  color: color-mix(in srgb, var(--warn) 88%, var(--ink));
+  background: var(--fill);
+  color: var(--ink);
   font-size: 0.8125rem;
   font-weight: 600;
   line-height: 1.3;

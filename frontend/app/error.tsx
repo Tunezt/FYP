@@ -22,7 +22,7 @@ export default function GlobalRouteError({
         <div className="glass-card px-7 py-9 text-center sm:px-9" role="alert">
           <span
             className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl"
-            style={{ background: "var(--bad-bg)", color: "var(--bad)" }}
+            style={{ background: "var(--bad-fill)", color: "var(--on-bad)" }}
             aria-hidden
           >
             <IconAlert className="h-6 w-6" />

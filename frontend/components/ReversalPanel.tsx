@@ -227,7 +227,7 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
                       <p className="flex flex-wrap items-center gap-1.5 text-sm font-medium">
                         <span className="tabular-nums">#{row.number}</span>
                         {label && (
-                          <span className={row.status === "voided" ? "pill-bad" : "pill-warn"}>{label}</span>
+                          <span className={row.status === "voided" ? "pill-bad" : "pill-quiet"}>{label}</span>
                         )}
                       </p>
                       <p className="ink-faint text-xs leading-snug [overflow-wrap:anywhere]">

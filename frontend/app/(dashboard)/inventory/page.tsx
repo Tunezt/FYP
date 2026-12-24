@@ -78,10 +78,10 @@ function stockMeter(item: InventoryItem): { pct: number; color: string } | null 
   if (item.made_to_order) return null;
   const stock = Number(item.current_stock);
   const threshold = Number(item.reorder_threshold);
-  if (stock <= 0) return { pct: 4, color: "var(--bad)" };
+  if (stock <= 0) return { pct: 4, color: "var(--bad-fill)" };
   if (isAtRisk(item)) {
     const urgent = item.days_remaining !== null && item.days_remaining <= 1; // where the label turns red too
-    const color = urgent ? "var(--bad)" : "var(--warn)";
+    const color = urgent ? "var(--bad-fill)" : "var(--warn-mark)";
     if (item.below_reorder_threshold && threshold > 0) {
       return { pct: Math.max(8, Math.min(100, Math.round((stock / threshold) * 100))), color };
     }

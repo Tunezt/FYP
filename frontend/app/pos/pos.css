@@ -289,7 +289,42 @@
   height: 0.5rem;
   flex: none;
   border-radius: 999px;
-  background: #e69a1f;
+  background: #259c94; /* our teal, 3:1 on the black tab and on the white one */
+}
+
+/* A thin ring that widens and is gone, once every two seconds. It lies on top
+   of the dot, so the tab around it never moves. */
+.till-dot {
+  position: relative;
+}
+
+.till-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid #259c94;
+  border-radius: inherit;
+  opacity: 0;
+  pointer-events: none;
+  animation: till-dot-ring 2.1s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
+}
+
+@keyframes till-dot-ring {
+  0% {
+    opacity: 0.85;
+    transform: scale(1);
+  }
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(2.5);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .till-dot::after {
+    animation: none;
+  }
 }
 
 .till-avatar {
@@ -352,8 +387,8 @@
 }
 
 .till-btn[data-tone="danger"] {
-  background: #b3261e;
-  color: #ffffff;
+  background: var(--bad-fill);
+  color: var(--on-bad);
 }
 
 .till-btn[data-tone="danger"]:active:not(:disabled) {
@@ -376,7 +411,7 @@
 .till-btn[data-tone="danger"]:disabled,
 .till-btn[data-tone="danger"][aria-disabled="true"],
 .till-btn[data-tone="danger"][aria-disabled="true"]:active {
-  background: color-mix(in srgb, #b3261e 12%, var(--till-front));
+  background: color-mix(in srgb, var(--bad-fill) 12%, var(--till-front));
   color: color-mix(in srgb, var(--bad) 80%, var(--till-front));
 }
 
@@ -716,8 +751,8 @@
 }
 
 :root[data-surface="pos"] :is(.pill-bad, .till-pill[data-tone="bad"]) {
-  color: var(--bad);
-  background: var(--bad-bg);
+  color: var(--on-bad);
+  background: var(--bad-fill);
 }
 
 .till-notice {
@@ -741,8 +776,8 @@
 }
 
 .till-notice[data-tone="bad"] {
-  color: var(--bad);
-  background: var(--bad-bg);
+  color: var(--on-bad);
+  background: var(--bad-fill);
 }
 
 /* ── Menu ──────────────────────────────────────────────────────────────── */

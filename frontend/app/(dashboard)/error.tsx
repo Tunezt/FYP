@@ -17,7 +17,7 @@ export default function DashboardError({
       <Glass className="mx-auto max-w-xl px-7 py-10 text-center sm:px-10" role="alert">
         <span
           className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl"
-          style={{ background: "var(--bad-bg)", color: "var(--bad)" }}
+          style={{ background: "var(--bad-fill)", color: "var(--on-bad)" }}
           aria-hidden
         >
           <IconAlert className="h-6 w-6" />

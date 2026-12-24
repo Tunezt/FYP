@@ -468,7 +468,7 @@ export default function MenuPage() {
   function goTab(name: string | null) {
     setTab(name);
     // A new list starts at its top, under the tabs that stay put.
-    if (window.scrollY > 56) window.scrollTo(0, adding ? 0 : 56);
+    if (window.scrollY > 56) window.scrollTo(0, 56);
   }
   function closeSearch() {
     setSearch("");
@@ -716,32 +716,30 @@ export default function MenuPage() {
   return (
     <main className="mx-auto min-h-[100dvh] max-w-[480px] px-4 pb-28">
       <div className="gm-top" data-scrolled={scrolled} data-adding={adding !== null}>
-        <header className="flex h-[44px] items-start justify-between gap-4 pt-1">
-          <h1 className="min-w-0 shrink" aria-label={menu?.business_name ?? undefined}>
+        <header className="flex h-[44px] justify-center pt-1">
+          <h1 className="min-w-0" aria-label={menu?.business_name ?? undefined}>
             {menu ? <MenuBrand name={menu.business_name} /> : <span className="gm-bone block h-7 w-36 !rounded-full" />}
           </h1>
-          {adding ? (
-            <button type="button" onClick={() => setAdding(null)} className="-mt-1 flex min-h-[44px] shrink-0 flex-col justify-center text-right leading-[18px]">
-              <span className="block text-[14px] font-medium text-[#555860]">
-                {t("Tambah pesanan", "Add-on round")}
-                {adding.table
-                  ? ` · ${tableName(adding.table, isEn)}`
-                  : adding.orderNo
-                    ? ` · #${adding.orderNo}`
-                    : ""}
-              </span>
-              <span className="block text-[14px] font-bold text-[color:var(--accent)]">
-                {t("Lihat pesananku", "View my order")}
-              </span>
-            </button>
-          ) : (
-            <p className="-mt-0.5 shrink-0 text-right text-[14px] leading-[18px]">
-              <span className="block font-[620]">{t("Pesan dari meja", "Order from your table")}</span>
-              <span className="block font-[520] text-[#555860]">{t("Bayar di kasir", "Pay at the counter")}</span>
-            </p>
-          )}
         </header>
-        <div className="relative mt-2">
+        {/* Its own row under the sign, and it stays when the sign scrolls away:
+            the way back to the order is always there. */}
+        {adding && (
+          <button type="button" onClick={() => setAdding(null)} className="gm-press flex min-h-[44px] w-full items-center justify-between gap-3 text-left text-[14px] leading-[18px]">
+            <span className="min-w-0 font-medium text-[#555860] [overflow-wrap:anywhere]">
+              {t("Tambah pesanan", "Add-on round")}
+              {adding.table
+                ? ` · ${tableName(adding.table, isEn)}`
+                : adding.orderNo
+                  ? ` · #${adding.orderNo}`
+                  : ""}
+            </span>
+            <span className="flex shrink-0 items-center gap-0.5 font-bold text-[color:var(--accent)]">
+              {t("Lihat pesananku", "View my order")}
+              <IconChevronRight className="-mr-1 h-4 w-4" />
+            </span>
+          </button>
+        )}
+        <div className={`relative ${adding ? "mt-0.5" : "mt-2"}`}>
           <label className="block">
             <span className="sr-only">{t("Cari menu", "Search menu")}</span>
             <IconSearch className="pointer-events-none absolute left-[13px] top-1/2 h-[21px] w-[21px] -translate-y-1/2 text-[#555860]" />

@@ -234,7 +234,7 @@ export function KitchenHistory({
                       </p>
                     ) : null}
                     {isReversed && (tk.reversed_by || tk.reversal_reason) ? (
-                      <p className={styles.historyReversedNote}>
+                      <p className={`${styles.historyReversedNote} ${tk.status === "refunded" ? "!text-[color:var(--ink-soft)]" : ""}`}>
                         {[
                           tk.reversed_by ? `${t("Disetujui", "Approved by")} ${tk.reversed_by}` : null,
                           tk.reversal_reason ? `${t("Alasan:", "Reason:")} ${tk.reversal_reason}` : null,
@@ -247,7 +247,7 @@ export function KitchenHistory({
 
                   <div className="shrink-0 sm:text-right">
                     {isReversed ? (
-                      <span className="pill-bad text-xs">
+                      <span className={`${tk.status === "refunded" ? "pill-quiet" : "pill-bad"} text-xs`}>
                         {tk.status === "refunded" ? t("Dikembalikan", "Refunded") : t("Dibatalkan", "Voided")}
                       </span>
                     ) : (

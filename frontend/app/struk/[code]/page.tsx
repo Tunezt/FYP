@@ -294,7 +294,7 @@ export default function ReceiptPage() {
                   <IconAlert className="h-4 w-4" /> {t("Dibatalkan", "Voided")}
                 </span>
               ) : isRefunded ? (
-                <span className="struk-chip" data-tone="warn">
+                <span className="struk-chip" data-tone="info">
                   <IconAlert className="h-4 w-4" /> {t("Dikembalikan", "Refunded")}
                 </span>
               ) : (
@@ -451,7 +451,7 @@ export default function ReceiptPage() {
           )}
 
           {isReversed && (negativePayments.length > 0 || reversalReasons.length > 0) && (
-            <div className="gm-notice mt-3.5 !block !py-3" data-tone={isVoided ? "bad" : "warn"}>
+            <div className="gm-notice mt-3.5 !block !py-3" data-tone="info">
               <p className="font-[680]">
                 {isVoided ? t("Rincian pembatalan", "Void summary") : t("Rincian pengembalian", "Refund summary")}
               </p>

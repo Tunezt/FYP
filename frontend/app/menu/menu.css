@@ -178,10 +178,6 @@
   transition: box-shadow 180ms ease-out;
 }
 
-.gm-top[data-adding="true"] {
-  top: 0;
-}
-
 .gm-top[data-scrolled="true"] {
   box-shadow: 0 1px 0 #e1e3e8;
 }
@@ -1299,8 +1295,13 @@ button.gm-field {
 }
 
 .gm-notice[data-tone="bad"] {
-  background: var(--bad-bg);
-  color: var(--bad);
+  background: var(--bad-fill);
+  color: var(--on-bad);
+}
+
+.gm-notice[data-tone="info"] {
+  background: #eef0f3;
+  color: var(--ink);
 }
 
 .gm-notice > button {

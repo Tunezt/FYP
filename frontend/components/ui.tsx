@@ -325,7 +325,7 @@ export function ErrorState({
     <div className="flex flex-col items-center px-6 py-10 text-center sm:py-12" role="alert">
       <span
         className="flex h-12 w-12 items-center justify-center rounded-2xl"
-        style={{ background: "var(--bad-bg)", color: "var(--bad)" }}
+        style={{ background: "var(--bad-fill)", color: "var(--on-bad)" }}
         aria-hidden
       >
         <IconPlugOff className="h-6 w-6" />

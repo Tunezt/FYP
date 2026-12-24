@@ -332,7 +332,7 @@ export function TransactionsView({
             {open.status === "completed" ? (
               <span className="till-pill" data-tone="good">{t("Lunas", "Paid")}</span>
             ) : (
-              <span className="till-pill" data-tone="bad">{open.status === "voided" ? t("Dibatalkan", "Voided") : t("Dikembalikan", "Refunded")}</span>
+              <span className="till-pill" data-tone={open.status === "voided" ? "bad" : undefined}>{open.status === "voided" ? t("Dibatalkan", "Voided") : t("Dikembalikan", "Refunded")}</span>
             )}
             <span className="till-pill">{orderTypeLabel(open.order_type as OrderType, lang)}</span>
             {open.external_ref?.trim() && (
@@ -384,7 +384,7 @@ export function TransactionsView({
                     {(l.modifiers.length > 0 || l.notes) && (
                       <p className="ink-soft text-[14px] font-medium">
                         {l.modifiers.map((m) => m.name).join(", ")}
-                        {l.notes && <span className="font-semibold text-[color:var(--warn)]">{l.modifiers.length > 0 ? " · " : ""}“{l.notes}”</span>}
+                        {l.notes && <span className="font-semibold text-[color:var(--ink)]">{l.modifiers.length > 0 ? " · " : ""}“{l.notes}”</span>}
                       </p>
                     )}
                   </div>
@@ -644,7 +644,7 @@ export function TransactionsView({
                     </span>
                     <span className="shrink-0 text-right">
                       <span className={`block text-[21px] font-bold leading-tight tabular-nums tracking-[-0.025em] ${isReversed ? "ink-soft line-through decoration-2" : ""}`}>{formatRupiah(row.total)}</span>
-                      {isReversed && <span className="mt-0.5 block text-[14px] font-semibold text-[color:var(--bad)]">{row.status === "voided" ? t("Dibatalkan", "Voided") : t("Dikembalikan", "Refunded")}</span>}
+                      {isReversed && <span className={`mt-0.5 block text-[14px] font-semibold ${row.status === "voided" ? "text-[color:var(--bad)]" : "ink-soft"}`}>{row.status === "voided" ? t("Dibatalkan", "Voided") : t("Dikembalikan", "Refunded")}</span>}
                     </span>
                   </button>
                 </li>

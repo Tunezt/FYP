@@ -48,9 +48,9 @@ export function printerLabel(printer: "front" | "kitchen", lang: Lang = getActiv
 }
 
 export const PRINT_STATUS: Record<PrintStatus, { text: string; cls: string }> = {
-  pending: { text: "Menunggu printer", cls: "pill-warn" },
+  pending: { text: "Menunggu printer", cls: "pill-quiet" },
   held: { text: "Tertahan", cls: "pill-warn" },
-  sending: { text: "Sedang dikirim", cls: "pill-warn" },
+  sending: { text: "Sedang dikirim", cls: "pill-quiet" },
   uncertain: { text: "Belum pasti tercetak", cls: "pill-warn" },
   delivered: { text: "Terkirim ke printer", cls: "pill-quiet" },
   printed: { text: "Tercetak", cls: "pill-good" },
@@ -58,9 +58,9 @@ export const PRINT_STATUS: Record<PrintStatus, { text: string; cls: string }> = 
   cancelled: { text: "Ditarik", cls: "pill-quiet" },
 };
 export const PRINT_STATUS_EN: Record<PrintStatus, { text: string; cls: string }> = {
-  pending: { text: "Waiting for printer", cls: "pill-warn" },
+  pending: { text: "Waiting for printer", cls: "pill-quiet" },
   held: { text: "Held", cls: "pill-warn" },
-  sending: { text: "Sending", cls: "pill-warn" },
+  sending: { text: "Sending", cls: "pill-quiet" },
   uncertain: { text: "Print uncertain", cls: "pill-warn" },
   delivered: { text: "Sent to printer", cls: "pill-quiet" },
   printed: { text: "Printed", cls: "pill-good" },
@@ -397,7 +397,7 @@ export function PrintQueueSheet({
           ) : (
             <>
               {meanings.length > 0 && (
-                <div className="till-notice mt-4 space-y-1.5 !font-medium" data-tone={meanings.some((m) => m.status !== "delivered") ? "warn" : undefined}>
+                <div className="till-notice mt-4 space-y-1.5 !font-medium">
                   {meanings.map((m) => (
                     <p key={m.status}>
                       <span className="font-bold">{printStatusMeta(m.status, lang).text}.</span> {m.text}

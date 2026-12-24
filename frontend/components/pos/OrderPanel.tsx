@@ -436,7 +436,7 @@ export function OrderPanel({
                         {(l.modifiers.length > 0 || l.notes) && (
                           <p className="ink-soft text-[14px] font-medium leading-snug">
                             {l.modifiers.join(", ")}
-                            {l.notes && <span className="font-semibold text-[color:var(--warn)]">{l.modifiers.length > 0 ? " · " : ""}“{l.notes}”</span>}
+                            {l.notes && <span className="font-semibold text-[color:var(--ink)]">{l.modifiers.length > 0 ? " · " : ""}“{l.notes}”</span>}
                           </p>
                         )}
                         <p className="ink-soft mt-1 flex items-center gap-1.5 text-[14px] font-medium">
@@ -457,7 +457,7 @@ export function OrderPanel({
             {lines.length > 0 && (
               <>
                 {sentLines.length > 0 && (
-                  <p className={`pb-2 pt-4 text-[15px] font-semibold text-[color:var(--warn)] ${line}`}>{t("Belum dikirim", "Not sent yet")}</p>
+                  <p className={`pb-2 pt-4 ${line}`}><span className="till-pill" data-tone="warn">{t("Belum dikirim", "Not sent yet")}</span></p>
                 )}
                 <ul>
                   {lines.map((l) => {
@@ -497,7 +497,7 @@ export function OrderPanel({
                         {!plain && (
                           <div className="ink-soft flex flex-wrap gap-x-3 text-[14px] font-medium leading-snug" onClick={() => onEdit(l.uid)}>
                             {l.modifiers.length > 0 && <span>{l.modifiers.join(", ")}</span>}
-                            {l.notes && <span className="font-semibold text-[color:var(--warn)] [overflow-wrap:anywhere]">“{l.notes}”</span>}
+                            {l.notes && <span className="font-semibold text-[color:var(--ink)] [overflow-wrap:anywhere]">“{l.notes}”</span>}
                             {counted}
                           </div>
                         )}

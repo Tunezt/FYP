@@ -141,7 +141,7 @@ export default function LoginPage() {
           </div>
 
           {expired && !error && (
-            <div className="notice notice-warn mb-4 flex items-start gap-2.5" role="status">
+            <div className="notice mb-4 flex items-start gap-2.5 bg-[color:var(--fill)] text-[color:var(--ink)]" role="status">
               <IconClock className="mt-0.5 h-[18px] w-[18px] shrink-0" />
               <p className="text-[13px] leading-snug">
                 {t(

@@ -39,8 +39,8 @@ const CASH_KIND_LABEL_EN: Record<CashMovementRow["kind"], string> = {
 };
 
 const APPROVAL_LABEL: Record<string, string> = { discount: "diskon", void: "batal", refund: "refund" };
-// The same colours as the sales history: void red, refund amber, discount grey.
-const APPROVAL_PILL: Record<string, string> = { discount: "pill-quiet", void: "pill-bad", refund: "pill-warn" };
+// The same colours as the sales history: void red, refund and discount grey.
+const APPROVAL_PILL: Record<string, string> = { discount: "pill-quiet", void: "pill-bad", refund: "pill-quiet" };
 const APPROVAL_LABEL_EN: Record<string, string> = { discount: "discount", void: "void", refund: "refund" };
 const ROLE_LABEL: Record<string, string> = { owner: "pemilik", manager: "manajer", staff: "staf" };
 const ROLE_LABEL_EN: Record<string, string> = { owner: "owner", manager: "manager", staff: "staff" };
@@ -319,7 +319,7 @@ export default function MoneyPage() {
               </HelpTip>
             </h2>
             {varianceShifts.length > 0 ? (
-              <span className="pill-bad tabular-nums">
+              <span className={`${varianceShifts.some((s) => cashOff(s) < 0) ? "pill-bad" : "pill-warn"} tabular-nums`}>
                 {t(
                   `${varianceShifts.length} selisih`,
                   `${varianceShifts.length} ${varianceShifts.length === 1 ? "variance" : "variances"}`

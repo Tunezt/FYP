@@ -12,7 +12,7 @@ import { IconChevronDown, IconReceipt } from "@/components/icons";
 
 function statusChip(order: OrderRow, lang: Lang) {
   if (order.status === "voided") return { text: lang === "en" ? "voided" : "dibatalkan", cls: "pill-bad" };
-  if (order.status === "refunded") return { text: lang === "en" ? "refunded" : "dikembalikan", cls: "pill-warn" };
+  if (order.status === "refunded") return { text: lang === "en" ? "refunded" : "dikembalikan", cls: "pill-quiet" };
   return null;
 }
 
@@ -123,7 +123,7 @@ function TransactionRow({ order, tz }: { order: OrderRow; tz?: string }) {
                       <span
                         className={`shrink-0 text-right text-xs tabular-nums ${
                           neg
-                            ? `font-medium ${order.status === "refunded" ? "text-[color:var(--warn)]" : "text-[color:var(--bad)]"}`
+                            ? `font-medium ${order.status === "refunded" ? "text-[color:var(--ink)]" : "text-[color:var(--bad)]"}`
                             : "ink-soft"
                         }`}
                       >

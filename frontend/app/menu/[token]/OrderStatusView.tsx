@@ -398,37 +398,11 @@ export function OrderStatusView({
   return (
     <main className={`gm-paper ${hasBottomBar ? "pb-32" : "pb-10"}`}>
       <div className="gm-sheet">
-        <div className="flex min-h-[44px] items-center justify-between gap-3">
-          <div className="min-w-0">
-            {brand ? (
-              <MenuBrand name={brand} compact />
-            ) : (
-              <span className="gm-bone block h-6 w-[117px] !rounded-full" />
-            )}
-          </div>
-          {live && (
-            <button
-              type="button"
-              onClick={() => void load(true)}
-              disabled={refreshing}
-              aria-label={t("Perbarui status pesanan", "Refresh order status")}
-              className="gm-press -mr-2 inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full px-2 text-[13px] font-[540] text-[#555860]"
-            >
-              <span
-                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                  error ? "bg-[color:var(--warn)]" : "gm-live bg-[color:var(--good)]"
-                }`}
-                aria-hidden
-              />
-              {refreshing
-                ? t("Memperbarui…", "Refreshing…")
-                : error
-                  ? updatedClock
-                    ? t(`Terakhir ${updatedClock}`, `Last ${updatedClock}`)
-                    : t("Coba perbarui", "Retry")
-                  : t("Diperbarui otomatis", "Updates live")}
-              <IconRefresh className={`h-3.5 w-3.5 shrink-0 ${refreshing ? "gm-spin" : ""}`} />
-            </button>
+        <div className="flex min-h-[44px] items-center justify-center">
+          {brand ? (
+            <MenuBrand name={brand} compact />
+          ) : (
+            <span className="gm-bone block h-6 w-[117px] !rounded-full" />
           )}
         </div>
         {!ticket ? (
@@ -445,10 +419,36 @@ export function OrderStatusView({
           </section>
         ) : (
           <>
-            <p className="mt-6 text-[14px] font-[520] leading-[18px] text-[#555860]">
-              {t("Nomor pesanan", "Order number")}
-              {placedTime ? ` · ${placedTime}` : ""}
-            </p>
+            <div className="mt-4 flex min-h-[44px] flex-wrap items-center justify-between gap-x-3">
+              <p className="text-[14px] font-[520] leading-[18px] text-[#555860]">
+                {t("Nomor pesanan", "Order number")}
+                {placedTime ? ` · ${placedTime}` : ""}
+              </p>
+              {live && (
+                <button
+                  type="button"
+                  onClick={() => void load(true)}
+                  disabled={refreshing}
+                  aria-label={t("Perbarui status pesanan", "Refresh order status")}
+                  className="gm-press -mr-2 inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full px-2 text-[13px] font-[540] text-[#555860]"
+                >
+                  <span
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                      error ? "bg-[color:var(--warn-mark)]" : "gm-live bg-[color:var(--good)]"
+                    }`}
+                    aria-hidden
+                  />
+                  {refreshing
+                    ? t("Memperbarui…", "Refreshing…")
+                    : error
+                      ? updatedClock
+                        ? t(`Terakhir ${updatedClock}`, `Last ${updatedClock}`)
+                        : t("Coba perbarui", "Retry")
+                      : t("Diperbarui otomatis", "Updates live")}
+                  <IconRefresh className={`h-3.5 w-3.5 shrink-0 ${refreshing ? "gm-spin" : ""}`} />
+                </button>
+              )}
+            </div>
             {/* A cancelled number is never struck through: the guest may still have to read it out. */}
             <p className={`gm-big mt-1 ${cancelled ? "text-[#555860]" : ""}`} data-long={displayNo.length > 4}>
               {displayNo}
@@ -462,7 +462,7 @@ export function OrderStatusView({
               <div key={headline} className="gm-swap mt-6">
                 <h1
                   className={`text-[21px] font-bold leading-[26px] tracking-[-0.02em] ${
-                    cancelled ? "text-[color:var(--bad)]" : ""
+                    cancelled && ticket?.status !== "refunded" ? "text-[color:var(--bad)]" : ""
                   }`}
                 >
                   {headline}
@@ -511,7 +511,7 @@ export function OrderStatusView({
             )}
 
             {ticket.revised && !cancelled && !paid && (
-              <p role="status" className="gm-notice mt-4" data-tone="warn">
+              <p role="status" className="gm-notice mt-4" data-tone="info">
                 {t(
                   "Kasir memperbarui pesananmu. Periksa isi dan totalnya di bawah.",
                   "Staff updated your order. Please review the items and total below."
@@ -550,7 +550,7 @@ export function OrderStatusView({
                             {t("Dikirim", "Sent")}
                           </span>
                         ) : (
-                          <span className="font-[620] text-[color:var(--warn)]">
+                          <span className="font-[620]">
                             {!hasMixedStatus && isLatestAddon ? t("Baru", "New") : waiting}
                           </span>
                         )
@@ -588,7 +588,7 @@ export function OrderStatusView({
                             </p>
                           )}
                           {dineIn && ticket.status === "open" && grp.hasMixed && (
-                            <p className={l.sent ? "" : "font-[620] text-[color:var(--warn)]"}>
+                            <p className={l.sent ? "" : "font-[620] text-[color:var(--ink)]"}>
                               {l.sent ? sentWord : waiting}
                             </p>
                           )}

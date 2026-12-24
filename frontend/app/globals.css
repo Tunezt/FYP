@@ -15,9 +15,15 @@
                         block and the till's own dark block; their shapes in
                         "counter geometry".
 
-   Status means the same on every screen: red = important, out, failed;
-   amber = medium, running low, waiting; grey = information; teal = safe,
-   done, paid. */
+   Status means the same on every screen, and there is no orange, amber or
+   brown anywhere (lib/no-orange.test.mjs fails when one comes back):
+     red       danger, out, failed, cancelled, act now: solid --bad-fill with
+               white on it, the loudest thing on the screen
+     pale red  medium, running low, a little late, waiting for someone:
+               dark red --warn on pale --warn-bg; --warn-mark for dots and bars
+     teal      safe, paid, done, moving along as it should
+     grey, ink information: refunds, discounts, a guest's note. When it only
+               informs, it is grey: a screen is never full of red. */
 
 :root {
   --font-display: var(--font-urbanist);
@@ -45,7 +51,7 @@
   --pane-border: 1px solid var(--rim);
   --pane-radius: 15px;
   --sheet-radius: 21px;
-  --shadow-card: inset 0 1px 0 var(--shine), 0 7px 22px #192b2612, 0 2px 4px #22170505;
+  --shadow-card: inset 0 1px 0 var(--shine), 0 7px 22px #192b2612, 0 2px 4px #060a0b05;
   --shadow-plate: inset 0 1px 0 var(--shine);
   --shadow-raised: inset 0 0 0 1px var(--line);
   --shadow-float: 0 0 0 1px var(--line), 0 13px 42px #0002;
@@ -85,12 +91,15 @@
   /* Status */
   --good: #23544f;
   --good-bg: #1942401a;
-  --warn: #855018;
-  --warn-bg: #b776211c;
-  --bad: #b1382d;
-  --bad-bg: #b1382d1c;
+  --warn: #8f1d1d;
+  --warn-bg: #fbdada;
+  --warn-mark: #dd6464;
+  --bad: #b3261e; /* red words and lines */
+  --bad-bg: #b3261e1c; /* the glow around a field that needs fixing */
+  --bad-fill: #b3261e;
+  --on-bad: #ffffff; /* 6.5:1 */
   --up: #23544f; /* a figure that rose */
-  --down: #b1382d;
+  --down: #b3261e;
 
   /* The dark note: tooltips, a chart's reading */
   --note: #112423f2;
@@ -201,10 +210,12 @@
 
   --good: #a0c9c5;
   --good-bg: #3b6d6640;
-  --warn: #e6b566;
-  --warn-bg: #e6b5661f;
-  --bad: #f0918c;
-  --bad-bg: #e0605c26;
+  --warn: #ffb4b4;
+  --warn-bg: #4a2022;
+  --warn-mark: #e88080;
+  --bad: #f79494;
+  --bad-bg: #e0505026;
+  --bad-fill: #c4302b; /* white on it 5.5:1 */
   --up: #e4e4e4;
   --down: #eba5a5;
 
@@ -267,14 +278,16 @@
   --shell-divider: rgba(255, 255, 255, 0.16);
   --shell-shadow: none;
 
-  /* One status language on every screen: red = important, amber = waiting or
-     running low, grey = information, teal = safe, done, paid. */
+  /* The status language at the top of this file, for the counter. */
   --good: #1f5753;
   --good-bg: #d9e9e6;
-  --warn: #8a4700;
-  --warn-bg: #ffefd2;
+  --prep: #76a5a2; /* being made in the kitchen: our teal, lighter than ready */
+  --warn: #8f1d1d;
+  --warn-bg: #fde0e0;
+  --warn-mark: #dd6464;
   --bad: #b3261e;
-  --bad-bg: #fde6e3;
+  --bad-bg: #fde6e6;
+  --bad-fill: #b3261e;
 
   --glow: var(--ink);
   --glow-deep: var(--ink);
@@ -328,10 +341,12 @@
 
   --good: #92c5bc;
   --good-bg: #1a2f2c;
-  --warn: #f0b968;
-  --warn-bg: #33270f;
-  --bad: #f7998d;
-  --bad-bg: #3a1c19;
+  --warn: #ffb4b4;
+  --warn-bg: #452022;
+  --warn-mark: #e88080;
+  --bad: #fb9a9a;
+  --bad-bg: #3a1a1c;
+  --bad-fill: #c4302b;
 
   --glow: var(--ink);
   --glow-deep: var(--ink);
@@ -420,8 +435,8 @@ body {
     linear-gradient(
       176deg,
       #86b8e885 0%,
-      #f6eee344 16%,
-      #ffc79399 29%,
+      #eaf2f344 16%,
+      #cfe1e499 29%,
       #d3dfc794 45%,
       #dfe8e2bd 60%,
       #e6eeead6 76%,
@@ -434,8 +449,8 @@ body {
   content: "";
   position: absolute;
   inset: 0;
-  background: radial-gradient(ellipse 44% 30% at 88% 26%, #fff4bfb8, transparent),
-    linear-gradient(108deg, #31566538, transparent 40%, #fff4dd12);
+  background: radial-gradient(ellipse 44% 30% at 88% 26%, #f1fafab8, transparent),
+    linear-gradient(108deg, #31566538, transparent 40%, #f1fafa12);
 }
 
 :root[data-theme="dark"] .landscape {
@@ -453,8 +468,8 @@ body {
       linear-gradient(
         176deg,
         #86b8e885 0%,
-        #f6eee344 16%,
-        #ffc79399 29%,
+        #eaf2f344 16%,
+        #cfe1e499 29%,
         #d3dfc794 45%,
         #dfe8e2bd 60%,
         #e6eeead6 76%,
@@ -684,7 +699,7 @@ table {
     border: 1px solid var(--rim);
     background: linear-gradient(124deg, #fff3, transparent 42%, #ffffff08),
       color-mix(in srgb, var(--pane) 75%, transparent);
-    box-shadow: inset 1px 2px 1px var(--shine), inset 0 -1px var(--rim), 0 9px 22px #2f1d0f18;
+    box-shadow: inset 1px 2px 1px var(--shine), inset 0 -1px var(--rim), 0 9px 22px #060a0b18;
     -webkit-backdrop-filter: blur(34px) saturate(150%);
     backdrop-filter: blur(34px) saturate(150%);
     min-width: 0;
@@ -739,9 +754,9 @@ table {
     --hairline: var(--shell-divider);
     --glow: var(--shell-ink);
     --on-glow: var(--shell-bg);
-    --good: #86d3a6;
-    --bad: #f59a8c;
-    --warn: #f0b473;
+    --good: #a0c9c5;
+    --bad: #fb9a9a;
+    --warn: #ffb4b4;
   }
 
   .ink-card .ink-soft,
@@ -1004,11 +1019,11 @@ table {
     transform: none;
   }
 
-  /* Destructive confirmation — tinted, never a loud red fill. */
+  /* Destructive confirmation: the solid red of the status language. */
   .btn-danger {
     @apply inline-flex select-none items-center justify-center gap-2 rounded-full font-semibold;
-    background: var(--bad-bg);
-    color: var(--bad);
+    background: var(--bad-fill);
+    color: var(--on-bad);
     transition: filter 150ms ease-out, transform 120ms var(--ease-out);
   }
 
@@ -1046,7 +1061,7 @@ table {
     }
 
     .btn-danger:hover:not(:disabled):not([data-incomplete="true"]) {
-      box-shadow: inset 0 0 0 1px currentColor;
+      background: color-mix(in srgb, #000 14%, var(--bad-fill));
     }
   }
 
@@ -1321,8 +1336,8 @@ table {
   }
 
   .line-action[data-set="note"] {
-    background: var(--warn-bg);
-    color: var(--warn);
+    background: var(--fill);
+    color: var(--ink);
     box-shadow: none;
   }
 
@@ -1865,8 +1880,8 @@ table {
   }
 
   .pill-bad {
-    background: var(--bad-bg);
-    color: var(--bad);
+    background: var(--bad-fill);
+    color: var(--on-bad);
   }
 
   .pill-quiet {
@@ -1890,8 +1905,8 @@ table {
   }
 
   .notice-bad {
-    background: var(--bad-bg);
-    color: var(--bad);
+    background: var(--bad-fill);
+    color: var(--on-bad);
   }
 
   /* The opened receipt under a transaction row: set in from the row's text

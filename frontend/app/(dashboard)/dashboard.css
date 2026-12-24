@@ -30,9 +30,8 @@
   --quiet-bg: #ffffff70;
   --fill: #ffffff80;
   --good-bg: #e4f3f1d9;
-  --warn-bg: #fdf3e3e6;
-  --bad-bg: #fdebe8e6;
-  --bad: #a52f25;
+  --bad-bg: #fde6e6e6;
+  --bad: #a3211b;
 }
 
 .owner-main :is(.glass-card, .plate, .tile-link, .group-card, .settings-flow section) {
@@ -41,9 +40,8 @@
   --quiet-bg: var(--soft);
   --fill: #193f3d14;
   --good-bg: #1942401a;
-  --warn-bg: #b776211c;
-  --bad-bg: #b1382d1c;
-  --bad: #a52f25;
+  --bad-bg: #b3261e1c;
+  --bad: #a3211b;
 }
 
 :root[data-theme="dark"] .owner-main {
@@ -55,9 +53,8 @@
   --thumb: #ffffff30;
   --fill: #0b0b0ba6;
   --good-bg: #101d1be0;
-  --warn-bg: #231a0ce0;
-  --bad-bg: #271413e0;
-  --bad: #f0918c;
+  --bad-bg: #271314e0;
+  --bad: #f79494;
   text-shadow: 0 0 3px #000c, 0 0 14px #000d;
 }
 
@@ -70,9 +67,8 @@
   --thumb: #ffffff22;
   --fill: #ffffff1a;
   --good-bg: #3b6d6640;
-  --warn-bg: #e6b5661f;
-  --bad-bg: #e0605c26;
-  --bad: #f0918c;
+  --bad-bg: #e0505026;
+  --bad: #f79494;
   text-shadow: none;
 }
 
@@ -389,7 +385,8 @@
   color: transparent;
 }
 
-/* The bell's dot: amber while something is waiting, red once one is important. */
+/* The bell's dot: pale red while something is waiting, solid red once one is
+   important. */
 .bell-dot {
   display: inline-block;
   width: 7px;
@@ -399,17 +396,12 @@
 
 .bell-dot,
 :root .owner[data-folded="true"] .rail-count {
-  background: #b77621;
-}
-
-:root[data-theme="dark"] .bell-dot,
-:root[data-theme="dark"] .owner[data-folded="true"] .rail-count {
-  background: var(--warn);
+  background: var(--warn-mark);
 }
 
 :root .bell-dot[data-urgent="true"],
 :root .owner[data-folded="true"] .rail-count[data-urgent="true"] {
-  background: var(--bad);
+  background: var(--bad-fill);
 }
 
 .owner[data-folded="true"] .rail-account {
@@ -1075,8 +1067,8 @@
 }
 
 .badge[data-level="high"] {
-  background: var(--bad-bg);
-  color: var(--bad);
+  background: var(--bad-fill);
+  color: var(--on-bad);
 }
 
 .badge[data-level="low"] {

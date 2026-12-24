@@ -339,7 +339,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         {demo && (
           <div
             className="mb-6 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-full px-5 py-2.5 text-[13px] max-sm:rounded-2xl"
-            style={{ background: "var(--warn-bg)", color: "var(--warn)" }}
+            style={{ background: "var(--fill)", color: "var(--ink)" }}
             role="status"
           >
             <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" aria-hidden />

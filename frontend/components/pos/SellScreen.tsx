@@ -1822,7 +1822,7 @@ export function SellScreen({
             {formatRupiah(item.variants.length > 1 ? minPrice : item.sell_price)}
           </span>
           {low ? (
-            <span className="mt-0.5 block text-[14px] font-semibold tabular-nums text-[color:var(--warn)]">{t(`Sisa ${formatQty(stock)}`, `${formatQty(stock)} left`)}</span>
+            <span className="-ml-0.5 mt-1 inline-block rounded-full bg-[color:var(--warn-bg)] px-2 py-px text-[14px] font-semibold tabular-nums text-[color:var(--warn)]">{t(`Sisa ${formatQty(stock)}`, `${formatQty(stock)} left`)}</span>
           ) : asks && !out ? (
             <span className="ink-soft mt-0.5 block text-[14px] font-medium">{t("Ada pilihan", "Has options")}</span>
           ) : null}
@@ -1869,8 +1869,8 @@ export function SellScreen({
       </button>
     </div>
   ) : toast ? (
-    <div className="till-flash" role="status" aria-live="polite" style={toast.bad ? { background: "var(--bad-bg)", color: "var(--bad)" } : undefined}>
-      <span className="till-tick !h-8 !w-8" style={toast.bad ? { background: "#b3261e" } : undefined}>
+    <div className="till-flash" role="status" aria-live="polite" style={toast.bad ? { background: "var(--bad-fill)", color: "var(--on-bad)" } : undefined}>
+      <span className="till-tick !h-8 !w-8" style={toast.bad ? { background: "rgba(255, 255, 255, 0.2)" } : undefined}>
         {toast.bad ? <IconClose className="h-4 w-4" /> : <IconCheck className="h-[18px] w-[18px]" />}
       </span>
       <p className="min-w-0 flex-1 py-1.5 text-[15px] font-semibold leading-snug">{toast.text}</p>
@@ -2106,7 +2106,7 @@ export function SellScreen({
             {itemsError && items !== null && (
               <p className="till-notice mt-3 flex items-center justify-between gap-3" data-tone="bad" role="alert">
                 {itemsError}
-                <button type="button" onClick={loadItems} className="till-text !text-[color:var(--bad)]">
+                <button type="button" onClick={loadItems} className="till-text !text-[color:inherit] underline underline-offset-4">
                   {t("Coba lagi", "Try again")}
                 </button>
               </p>
@@ -2187,8 +2187,8 @@ export function SellScreen({
                     : sentLines.length
                       ? t("semua terkirim", "all sent")
                       : t("kosong", "empty")}
-                  {tableBill && cart.length > 0 && !tableLabel.trim() && <span className="text-[color:var(--warn)]">{t(" · isi nomor meja", " · enter table no.")}</span>}
-                  {count > 0 && !orderType && <span className="text-[color:var(--warn)]">{t(" · pilih jenis pesanan", " · choose order type")}</span>}
+                  {tableBill && cart.length > 0 && !tableLabel.trim() && <span className="font-semibold text-[color:var(--ink)]">{t(" · isi nomor meja", " · enter table no.")}</span>}
+                  {count > 0 && !orderType && <span className="font-semibold text-[color:var(--ink)]">{t(" · pilih jenis pesanan", " · choose order type")}</span>}
                   {quoteError && <span className="text-[color:var(--bad)]">{t(" · total belum bisa dihitung", " · could not calculate total")}</span>}
                 </span>
                 {totalKnown || pricing.state === "ok" || pricing.state === "brief" ? (
@@ -3501,7 +3501,7 @@ function ItemList({ title, rows }: { title: string; rows: { uid: string; qty: nu
             <span className="w-7 shrink-0 tabular-nums">{l.qty}×</span>
             <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
               {l.title}
-              {l.notes && <span className="block text-[14px] text-[color:var(--warn)]">“{l.notes}”</span>}
+              {l.notes && <span className="block text-[14px] font-semibold text-[color:var(--ink)]">“{l.notes}”</span>}
             </span>
           </li>
         ))}

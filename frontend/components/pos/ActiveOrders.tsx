@@ -208,7 +208,7 @@ export function SyncStatus({ stale, error, onRetry }: { stale: boolean; error: s
   }
   return (
     <span className="flex items-center gap-2 text-[15px] font-semibold text-[color:var(--warn)]" role="status">
-      <span className="h-2 w-2 rounded-full bg-[color:var(--warn)]" />
+      <span className="h-2 w-2 rounded-full bg-[color:var(--warn-mark)]" />
       {error ? t("Koneksi terputus · data mungkin tidak terbaru", "Connection lost · data may be outdated") : t("Memperbarui…", "Updating…")}
       {error && (
         <button type="button" onClick={onRetry} className="till-text !text-[color:var(--warn)] underline underline-offset-4">
@@ -338,7 +338,7 @@ function LineRow({ l, table }: { l: ActiveLine; table: boolean }) {
         <p className="ink-soft text-[14px] font-medium leading-snug">
           {l.modifiers.length > 0 ? l.modifiers.join(", ") : qty > 1 && l.line_total ? `${formatRupiah(Number(l.line_total) / qty)} ${t("per item", "each")}` : ""}
           {l.notes && (
-            <span className="font-semibold text-[color:var(--warn)]">
+            <span className="font-semibold text-[color:var(--ink)]">
               {l.modifiers.length > 0 ? " · " : ""}“{l.notes}”
             </span>
           )}
@@ -432,7 +432,7 @@ function OrderDetail({
           </div>
         )}
 
-        {table && unsent.length > 0 && <p className="pt-1 text-[15px] font-semibold text-[color:var(--warn)]">{t("Belum dikirim ke dapur/bar", "Waiting to send")}</p>}
+        {table && unsent.length > 0 && <p className="pt-1 text-[15px] font-semibold">{t("Belum dikirim ke dapur/bar", "Waiting to send")}</p>}
         <ul>
           {unsent.map((l, i) => (
             <LineRow key={l.uid ?? `u${i}`} l={l} table={table} />

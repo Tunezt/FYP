@@ -40,7 +40,7 @@ const PERIODS_EN = [
 ] as const;
 type PeriodValue = (typeof PERIODS_ID)[number]["value"];
 
-/** A counter badge's level: out of stock is red, running low is amber. */
+/** A counter badge's level: out of stock is red, running low is pale red. */
 const stockLevel = (item: InventoryItem) => (Number(item.current_stock) <= 0 ? "high" : "medium");
 
 const severityWord = (severity: string, isEn: boolean) =>
@@ -604,9 +604,9 @@ function OperationalSummary({
 
   const alertDot =
     alertSeverity === "high"
-      ? "var(--bad)"
+      ? "var(--bad-fill)"
       : alertSeverity === "medium"
-        ? "var(--warn)"
+        ? "var(--warn-mark)"
         : alertSeverity === "low"
           ? "var(--ink-faint)"
           : "var(--good)";
@@ -616,7 +616,7 @@ function OperationalSummary({
     <div className="ov-summary">
       {lowStock > 0 ? (
         <Link href="/inventory">
-          {dot("var(--warn)")}
+          {dot("var(--warn-mark)")}
           {t(`${lowStock} barang stok menipis`, `${lowStock} ${lowStock === 1 ? "item" : "items"} low on stock`)}
         </Link>
       ) : (

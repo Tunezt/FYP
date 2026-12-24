@@ -108,14 +108,14 @@
   color: var(--good);
 }
 
-.struk-chip[data-tone="warn"] {
-  background: var(--warn-bg);
-  color: var(--warn);
+.struk-chip[data-tone="info"] {
+  background: #eef0f3;
+  color: var(--ink);
 }
 
 .struk-chip[data-tone="bad"] {
-  background: var(--bad-bg);
-  color: var(--bad);
+  background: var(--bad-fill);
+  color: var(--on-bad);
 }
 
 .struk-promo-tag {
