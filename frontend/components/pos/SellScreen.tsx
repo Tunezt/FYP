@@ -2034,9 +2034,9 @@ export function SellScreen({
       {/* A bridge that has stopped cannot say so itself, so this comes from the
           server's own view of when it last heard from the tablet. */}
       {printQueue.alerts.length > 0 && (
-        <div className="till-notice till-pad flex flex-none flex-wrap items-center justify-between gap-x-3 !rounded-none !py-1" data-tone="warn" role="alert">
+        <div className="till-notice till-pad flex flex-none flex-wrap items-center justify-between gap-x-3 !rounded-none !py-1 max-sm:flex-col max-sm:items-start max-sm:!pt-2.5" data-tone="bad" role="alert">
           <span className="min-w-0 flex-1">{printQueue.alerts.join(" ")}</span>
-          <button type="button" onClick={() => setPrintSheet(true)} className="till-text -mr-3 !text-[color:var(--warn)]">
+          <button type="button" onClick={() => setPrintSheet(true)} className="till-text -mr-3 !text-[color:inherit] underline underline-offset-4 max-sm:-ml-3">
             {t("Lihat antrean cetak", "View print queue")}
           </button>
         </div>
@@ -2229,6 +2229,7 @@ export function SellScreen({
           busyId={busyId}
           actions={actions}
           onRetry={() => void loadActive()}
+          notice={strip}
           printSlot={(o) => (
             <div className="mt-4">
               <p className="text-[15px] font-semibold">{t("Cetakan", "Print jobs")}</p>
@@ -2281,7 +2282,7 @@ export function SellScreen({
 
       {/* Elsewhere the news sits at the foot of the list, clear of the panel. */}
       {strip && view !== "new" && (
-        <div className="pointer-events-none fixed bottom-5 left-0 z-[70] w-full px-[var(--till-gap)] lg:w-[calc(100%-var(--till-panel))]">
+        <div className="till-news pointer-events-none fixed bottom-5 left-0 z-[70] w-full px-[var(--till-gap)] lg:w-[calc(100%-var(--till-panel))]">
           <div className="pointer-events-auto mx-auto max-w-[34rem]">{strip}</div>
         </div>
       )}

@@ -28,7 +28,7 @@ export default function LoginPage() {
   const [busy, setBusy] = useState(false);
   // What the server said is kept as it said it, and worded when it is shown:
   // the language can change while the refusal is still on screen.
-  const [error, setError] = useState<{ kind: "auth"; said: string } | { kind: "server" | "network" } | null>(null);
+  const [error, setError] = useState<{ kind: "auth" | "wait"; said: string } | { kind: "server" | "network" } | null>(null);
   useSteadyTaps();
 
   // A refused PIN shakes its head.
@@ -82,7 +82,8 @@ export default function LoginPage() {
         setError({ kind: "server" });
       } else if (e instanceof ApiError) {
         shake(pinRef.current);
-        setError({ kind: "auth", said: e.said });
+        // Too many tries: the number may be right, it only has to wait.
+        setError({ kind: e.status === 429 ? "wait" : "auth", said: e.said });
       } else {
         setError({ kind: "network" });
       }
@@ -236,7 +237,7 @@ export default function LoginPage() {
               />
             )}
             {error && (
-              <div className="notice notice-bad mt-4 flex items-start gap-2.5" role="alert" aria-live="assertive">
+              <div className={`notice ${error.kind === "wait" ? "notice-warn" : "notice-bad"} mt-4 flex items-start gap-2.5`} role="alert" aria-live="assertive">
                 {error.kind === "network" ? (
                   <IconPlugOff className="mt-0.5 h-[18px] w-[18px] shrink-0" />
                 ) : (
@@ -244,7 +245,7 @@ export default function LoginPage() {
                 )}
                 <div className="min-w-0 flex-1">
                   <p className="leading-snug">
-                    {error.kind === "auth"
+                    {error.kind === "auth" || error.kind === "wait"
                       ? translateApiError(error.said, lang)
                       : error.kind === "server"
                         ? t("Server lagi bermasalah. Coba lagi sebentar.", "The server is having trouble. Try again in a moment.")

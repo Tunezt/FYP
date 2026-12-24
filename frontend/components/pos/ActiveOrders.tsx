@@ -60,6 +60,7 @@ export function ActiveOrders({
   actions,
   onRetry,
   printSlot,
+  notice,
 }: {
   orders: ActiveOrder[] | null;
   stale: boolean;
@@ -68,6 +69,8 @@ export function ActiveOrders({
   actions: ActiveActions;
   onRetry: () => void;
   printSlot?: (o: ActiveOrder) => ReactNode;
+  /** What just happened, for the opened order of a narrow till. */
+  notice?: ReactNode;
 }) {
   const { isEn, t } = useLang();
   const filters = isEn ? FILTERS_EN : FILTERS_ID;
@@ -189,7 +192,7 @@ export function ActiveOrders({
       ) : current ? (
         <Arriving className="till-scrim lg:!hidden" onClick={() => setSelected(null)}>
           <div role="dialog" aria-modal="true" aria-label={t("Rincian pesanan", "Order details")} className="till-drawer" onClick={(e) => e.stopPropagation()}>
-            <OrderDetail key={current.id} order={current} busy={busyId === current.id} actions={actions} onClose={() => setSelected(null)} printSlot={printSlot} />
+            <OrderDetail key={current.id} order={current} busy={busyId === current.id} actions={actions} onClose={() => setSelected(null)} printSlot={printSlot} notice={notice} />
           </div>
         </Arriving>
       ) : null}
@@ -284,8 +287,8 @@ function OrderCard({
   );
   const rest = dishes.length - 2;
   return (
-    <button type="button" onClick={onOpen} aria-current={active} className="till-card flex min-h-[8.25rem] items-stretch gap-4 px-4 py-3.5 min-[1200px]:gap-5 min-[1200px]:px-5">
-      <span className="flex w-[11.5rem] shrink-0 flex-col items-start justify-between gap-1.5 min-[1200px]:w-[14.5rem]">
+    <button type="button" onClick={onOpen} aria-current={active} className="till-card flex min-h-[8.25rem] items-stretch gap-4 px-4 py-3.5 max-sm:flex-wrap max-sm:gap-y-3 min-[1200px]:gap-5 min-[1200px]:px-5">
+      <span className="flex w-[11.5rem] shrink-0 flex-col items-start justify-between gap-1.5 max-sm:w-0 max-sm:flex-1 min-[1200px]:w-[14.5rem]">
         <span className="max-w-full">
           <span className={`block font-bold leading-tight tabular-nums tracking-[-0.025em] [overflow-wrap:anywhere] ${title.length > 13 ? "text-[19px] min-[1200px]:text-[21px]" : "text-[23px] min-[1200px]:text-[26px]"}`}>{title}</span>
           <span className="ink-soft mt-0.5 block truncate text-[15px] font-medium tabular-nums">
@@ -296,7 +299,8 @@ function OrderCard({
           <OrderState o={o} />
         </span>
       </span>
-      <span className="flex min-w-0 flex-1 flex-col justify-between gap-1.5">
+      {/* A phone puts the dishes under the name and the price, across the card. */}
+      <span className="flex min-w-0 flex-1 flex-col justify-between gap-1.5 max-sm:order-last max-sm:basis-full">
         <span className="flex items-center gap-4">
           {dishes.slice(0, 2).map((d) => (
             <span key={d.name} className="flex items-center gap-2">
@@ -337,12 +341,8 @@ function LineRow({ l, table }: { l: ActiveLine; table: boolean }) {
         </p>
         <p className="ink-soft text-[14px] font-medium leading-snug">
           {l.modifiers.length > 0 ? l.modifiers.join(", ") : qty > 1 && l.line_total ? `${formatRupiah(Number(l.line_total) / qty)} ${t("per item", "each")}` : ""}
-          {l.notes && (
-            <span className="font-semibold text-[color:var(--ink)]">
-              {l.modifiers.length > 0 ? " · " : ""}“{l.notes}”
-            </span>
-          )}
         </p>
+        {l.notes && <p className="mt-0.5 text-[14px] font-semibold leading-snug [overflow-wrap:anywhere]">“{l.notes}”</p>}
         {table && l.sent_batch && (
           <p className="mt-1 flex items-center gap-1.5 text-[14px] font-semibold text-[color:var(--good)]">
             <IconCheck className="h-4 w-4 shrink-0" />
@@ -362,12 +362,14 @@ function OrderDetail({
   actions,
   onClose,
   printSlot,
+  notice,
 }: {
   order: ActiveOrder;
   busy: boolean;
   actions: ActiveActions;
   onClose: () => void;
   printSlot?: (o: ActiveOrder) => ReactNode;
+  notice?: ReactNode;
 }) {
   const { lang, isEn, t } = useLang();
   const [cancelling, setCancelling] = useState(false);
@@ -466,6 +468,7 @@ function OrderDetail({
       </div>
 
       <footer className="till-pad flex-none pb-2.5">
+        {notice && <div className="pb-2.5">{notice}</div>}
         <div className="till-line pt-3" />
         <div className="flex items-center gap-2 pb-2.5">
           <button type="button" onClick={() => actions.resume(o)} disabled={busy} className="till-btn min-w-0 flex-1">

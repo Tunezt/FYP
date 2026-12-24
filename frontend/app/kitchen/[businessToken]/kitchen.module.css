@@ -201,10 +201,9 @@
 .bootCard {
   width: 100%;
   max-width: 28rem;
-  border-radius: 1rem;
-  padding: 2.25rem 2rem;
+  border-radius: 1.75rem;
+  padding: 2.5rem 2rem;
   background: var(--surface);
-  border: 1px solid var(--border);
   text-align: center;
 }
 
@@ -439,6 +438,76 @@
 
 .shellLockBtn:active {
   transform: scale(0.97);
+}
+
+/* A phone has no room for one row: the sign and the tools first, then the two
+   lists across the whole width, with the "new" chip beside them. */
+@media (max-width: 767px) {
+  .shellBar {
+    height: auto;
+    padding-block: 0.5rem;
+  }
+
+  .shellRow {
+    flex-wrap: wrap;
+    gap: 0.25rem 0.5rem;
+  }
+
+  .shellRow > :first-child {
+    margin-right: auto;
+  }
+
+  /* Where the first row ends: an empty line, so the row gap counts twice. */
+  .shellRow::after {
+    content: "";
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  .shellTools {
+    display: contents;
+  }
+
+  .shellSeg {
+    order: 2;
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .shellSegBtn {
+    flex: 1 1 auto;
+    gap: 0.3rem;
+    padding-inline: 0.3rem;
+  }
+
+  .arrivalChip {
+    order: 3;
+  }
+}
+
+@media (max-width: 379px) {
+  .shellSegBtn {
+    font-size: 0.8125rem;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1023px) {
+  .shellSegBtn {
+    padding-inline: 0.6rem;
+  }
+}
+
+/* An upright tablet has no room for the words beside the speaker and the lock. */
+@media (max-width: 1023px) {
+  .arrivalChip {
+    padding-inline: 0.7rem 0.5rem;
+  }
+
+  .shellIconBtnMuted,
+  .shellLockBtn {
+    width: 2.75rem;
+    padding-inline: 0;
+  }
 }
 
 /* ── All-Day Prep Strip ────────────────────────────────────────────────────── */

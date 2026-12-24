@@ -1070,6 +1070,13 @@
   animation: till-line-in 160ms var(--till-ease);
 }
 
+/* On a narrow till an opened order says it itself, above its own buttons. */
+@media (max-width: 1023px) {
+  :root:has(.till-drawer .till-flash) .till-news {
+    display: none;
+  }
+}
+
 /* ── Cards (pesanan aktif, riwayat, siapa yang jaga) ───────────────────── */
 .till-card {
   width: 100%;

@@ -26,7 +26,7 @@ export default function NotFound() {
           </div>
           <p className="pill-quiet mx-auto mt-4 font-mono text-[11px] tracking-wider">404</p>
           <h1 className="page-title mx-auto mt-3 !text-[1.5rem]">{t("Halaman ini tidak ada", "Page not found")}</h1>
-          <p className="ink-soft mx-auto mt-2 max-w-xs text-sm leading-relaxed">
+          <p className="ink-soft mx-auto mt-2 max-w-xs text-sm leading-relaxed [text-wrap:balance]">
             {t(
               "Tautannya mungkin salah ketik, sudah kedaluwarsa, atau halamannya sudah pindah.",
               "The link may be mistyped, expired, or this page may have moved."

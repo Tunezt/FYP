@@ -169,10 +169,12 @@ export function TroublePage({
 }) {
   return (
     <main className="mx-auto flex min-h-[100dvh] max-w-md items-center justify-center px-6 pb-[14dvh] pt-10">
-      <div className="w-full max-w-sm">
-        <MenuBrand name={brand} logoWidth="!w-[132px]" />
-        <h1 className="mt-7 text-[24px] font-[720] leading-[30px] tracking-[-0.025em]">{title}</h1>
-        <p className="mt-2 text-[15px] font-medium leading-[21px] text-[#555860]">{text}</p>
+      <div className="w-full max-w-sm text-center">
+        <div className="flex justify-center">
+          <MenuBrand name={brand} />
+        </div>
+        <h1 className="mt-8 text-[24px] font-[720] leading-[30px] tracking-[-0.025em] [text-wrap:balance]">{title}</h1>
+        <p className="mt-2 text-[15px] font-medium leading-[21px] text-[#555860] [text-wrap:balance]">{text}</p>
         {children}
       </div>
     </main>

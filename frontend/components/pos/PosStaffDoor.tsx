@@ -47,7 +47,7 @@ export function PosDoorFrame({
       <header className="till-pad grid min-h-[4.5rem] grid-cols-[1fr_auto_1fr] items-center gap-3 py-3">
         <div className="min-w-0">{left ?? <CounterClock />}</div>
         <div className="flex justify-center">
-          {brand && <BrandMark name={brand} showWordmark={brand === "Poernama"} size="sm" className="!w-auto max-w-[7rem] sm:!w-[9.375rem] sm:max-w-[12rem]" />}
+          {brand && <BrandMark name={brand} showWordmark={brand === "Poernama"} size="sm" className={brand === "Poernama" ? "!w-[6.5rem] sm:!w-[9.375rem]" : "!w-auto max-w-[7rem] sm:max-w-[12rem]"} />}
         </div>
         <div className="flex items-center justify-end gap-3">
           {left && <CounterClock />}

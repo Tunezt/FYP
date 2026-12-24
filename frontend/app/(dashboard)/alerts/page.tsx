@@ -63,6 +63,8 @@ const SEVERITIES_EN = [
 export default function AlertsPage() {
   const { lang, isEn, t } = useLang();
   const alertLabels = isEn ? ALERT_LABEL_EN : ALERT_LABEL_ID;
+  /** A kind this page does not know yet: its message says what it is, never its code. */
+  const otherAlert = t("peringatan lain", "other alert");
   const severities = isEn ? SEVERITIES_EN : SEVERITIES_ID;
   const [severity, setSeverity] = useState("");
   const [since, setSince] = useState("");
@@ -238,7 +240,7 @@ export default function AlertsPage() {
                         <div className="min-w-0 flex-1">
                           <p className="text-sm font-medium leading-snug">{formatAlertText(alert.message, isEn)}</p>
                           <p className="ink-faint mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px]">
-                            <span>{alertLabels[alert.type] ?? alert.type}</span>
+                            <span>{alertLabels[alert.type] ?? otherAlert}</span>
                             {action && (
                               <>
                                 <span aria-hidden>·</span>
@@ -309,7 +311,7 @@ export default function AlertsPage() {
                             {formatAlertText(alert.message, isEn)}
                           </p>
                           {expanded && (
-                            <p className="ink-faint mt-1 text-xs">{alertLabels[alert.type] ?? alert.type}</p>
+                            <p className="ink-faint mt-1 text-xs">{alertLabels[alert.type] ?? otherAlert}</p>
                           )}
                         </div>
                         <span className="ink-faint mt-0.5 shrink-0 text-xs tabular-nums">

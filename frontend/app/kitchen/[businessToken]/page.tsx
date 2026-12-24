@@ -563,7 +563,7 @@ function Board({
   return (
     <main className={styles.boardShell}>
       <header className={styles.shellBar}>
-        <div className="mx-auto flex h-full max-w-[1720px] items-center gap-2.5 px-3 sm:px-4 xl:gap-5 xl:px-5">
+        <div className={`${styles.shellRow} mx-auto flex h-full max-w-[1720px] items-center gap-2.5 px-3 sm:px-4 xl:gap-5 xl:px-5`}>
           <div className="flex min-w-0 items-center gap-2 xl:gap-3">
             {businessName ? (
               <BrandMark
@@ -577,8 +577,8 @@ function Board({
                 }
               />
             ) : null}
-            <span className={styles.shellDivider} aria-hidden />
-            <p className="min-w-0 max-w-[9.5rem] truncate text-[14px] text-[color:var(--shell-ink-soft)] xl:max-w-[14rem] xl:text-[15px]">
+            <span className={`${styles.shellDivider} max-md:hidden`} aria-hidden />
+            <p className="min-w-0 max-w-[9.5rem] max-md:hidden truncate text-[14px] text-[color:var(--shell-ink-soft)] xl:max-w-[14rem] xl:text-[15px]">
               {t("Dapur", "Kitchen")} · <span className="font-semibold text-[color:var(--shell-ink)]">{staffName}</span>
             </p>
           </div>
@@ -615,7 +615,7 @@ function Board({
             </button>
           </div>
 
-          <div className="ml-auto flex shrink-0 items-center gap-2 xl:gap-2.5">
+          <div className={`${styles.shellTools} ml-auto flex shrink-0 items-center gap-2 xl:gap-2.5`}>
             {recentNewCount > 0 && tab === "queue" ? (
               // Lanes run oldest first, so a new order lands at the bottom of New:
               // one tap brings it into view.
@@ -623,6 +623,7 @@ function Board({
                 type="button"
                 className={`${styles.arrivalChip} tabular-nums`}
                 aria-live="polite"
+                aria-label={`+${recentNewCount} ${t("baru", "new")}`}
                 onClick={() => {
                   const ids = Object.keys(freshIds);
                   const el = ids.length
@@ -631,7 +632,7 @@ function Board({
                   el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
                 }}
               >
-                +{recentNewCount} {t("baru", "new")}
+                +{recentNewCount} <span className="max-lg:hidden">{t("baru", "new")}</span>
                 <IconChevronRight className="h-4 w-4 rotate-90" />
               </button>
             ) : null}
@@ -656,7 +657,7 @@ function Board({
               ) : (
                 <>
                   <IconVolumeOff className="h-[18px] w-[18px] shrink-0" />
-                  <span>{t("Suara mati", "Sound off")}</span>
+                  <span className="max-lg:hidden">{t("Suara mati", "Sound off")}</span>
                 </>
               )}
             </button>
@@ -683,10 +684,11 @@ function Board({
               type="button"
               onClick={onLock}
               className={styles.shellLockBtn}
+              aria-label={t("Kunci layar dapur", "Lock kitchen screen")}
               title={t("Kunci layar dapur", "Lock kitchen screen")}
             >
               <IconLock className="h-[17px] w-[17px]" />
-              <span>{t("Kunci", "Lock")}</span>
+              <span className="max-lg:hidden">{t("Kunci", "Lock")}</span>
             </button>
           </div>
         </div>

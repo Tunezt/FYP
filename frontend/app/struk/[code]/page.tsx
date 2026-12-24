@@ -140,13 +140,13 @@ export default function ReceiptPage() {
   if (error) {
     return (
       <main className="struk-main gm-root flex items-center justify-center px-6 py-10">
-        <div className="w-full max-w-sm">
-          <Wordmark className="w-[132px]" />
-          <h1 className="mt-7 text-[24px] font-[720] leading-[30px] tracking-[-0.025em]">
+        <div className="w-full max-w-sm text-center">
+          <Wordmark className="mx-auto w-[156px]" />
+          <h1 className="mt-8 text-[24px] font-[720] leading-[30px] tracking-[-0.025em]">
             {t("Struk tidak bisa dibuka", "Receipt unavailable")}
           </h1>
-          <p className="mt-2 text-[15px] font-medium leading-[21px] text-[#555860]">{error}</p>
-          <ul className="mt-4 list-disc space-y-1.5 border-t border-[#d9dbe0] pl-4 pt-4 text-[14px] font-medium leading-[19px] text-[#555860]">
+          <p className="mt-2 text-[15px] font-medium leading-[21px] text-[#555860] [text-wrap:balance]">{error}</p>
+          <ul className="mt-5 space-y-1.5 border-t border-[#d9dbe0] pt-5 text-[14px] font-medium leading-[19px] text-[#555860] [text-wrap:balance]">
             <li>{t("Pastikan tautan struk terbuka lengkap, tidak terpotong.", "Make sure the full receipt link was opened without being cut off.")}</li>
             <li>{t("Atau minta kasir menampilkan ulang kode QR struk.", "Or ask the cashier to display the receipt QR code again.")}</li>
           </ul>

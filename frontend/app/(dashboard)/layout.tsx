@@ -151,7 +151,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   useEffect(() => reloadAlerts(), [pathname, reloadAlerts]);
   const openRows = (alerts.data ?? []).filter((a) => !a.is_acknowledged);
   const openAlerts = openRows.length;
-  const urgent = openRows.some((a) => a.severity === "high");
+  /** How serious the worst open one is: the number and the dot take its colour. */
+  const level = (openRows.some((a) => a.severity === "high") ? "high" : openRows.some((a) => a.severity === "medium") ? "medium" : "low") as AlertRow["severity"];
 
   if (!ready) return null;
 
@@ -221,7 +222,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       >
         <Icon />
         <span>{shown}</span>
-        {count !== 0 && <span className="rail-count" data-urgent={urgent}>{count}</span>}
+        {count !== 0 && <span className="rail-count" data-level={level}>{count}</span>}
       </Link>
     );
   };
@@ -386,7 +387,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         >
           <IconMore className="h-[21px] w-[21px]" />
           {t("Lainnya", "More")}
-          {openAlerts > 0 && <span className="bell-dot absolute right-[calc(50%-1.1rem)] top-1.5" data-urgent={urgent} aria-hidden />}
+          {openAlerts > 0 && <span className="bell-dot absolute right-[calc(50%-1.1rem)] top-1.5" data-level={level} aria-hidden />}
         </button>
       </nav>
 
@@ -431,7 +432,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                     </span>
                     <span className="ink-faint block truncate text-xs">{hint}</span>
                   </span>
-                  {count > 0 && <span className="glow-pill">{count > 99 ? "99+" : count}</span>}
+                  {count > 0 && <span className={`${level === "high" ? "pill-bad" : level === "medium" ? "pill-warn" : "pill-quiet"} tabular-nums`}>{count > 99 ? "99+" : count}</span>}
                   <IconChevronRight className="row-chevron h-4 w-4" aria-hidden />
                 </Link>
               </li>

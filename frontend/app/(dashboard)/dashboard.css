@@ -275,16 +275,22 @@
   min-width: 22px;
   padding: 3px 6px;
   border-radius: 20px;
-  background: var(--accent);
-  color: #fff;
+  background: var(--fill);
+  color: var(--ink);
   font-size: 12px;
   font-weight: 685;
   line-height: 1.4;
   text-align: center;
 }
 
-:root[data-theme="dark"] .rail-count {
-  background: #ffffff24;
+.rail-count[data-level="medium"] {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.rail-count[data-level="high"] {
+  background: var(--bad-fill);
+  color: var(--on-bad);
 }
 
 @keyframes nav-in {
@@ -385,8 +391,8 @@
   color: transparent;
 }
 
-/* The bell's dot: pale red while something is waiting, solid red once one is
-   important. */
+/* The bell's dot, and the number once the menu is folded: solid red when one is
+   important, pale red when the worst is medium, grey when all only inform. */
 .bell-dot {
   display: inline-block;
   width: 7px;
@@ -396,11 +402,21 @@
 
 .bell-dot,
 :root .owner[data-folded="true"] .rail-count {
+  background: #6f7479;
+}
+
+:root[data-theme="dark"] .bell-dot,
+:root[data-theme="dark"] .owner[data-folded="true"] .rail-count {
+  background: var(--ink-faint);
+}
+
+:root .bell-dot[data-level="medium"],
+:root .owner[data-folded="true"] .rail-count[data-level="medium"] {
   background: var(--warn-mark);
 }
 
-:root .bell-dot[data-urgent="true"],
-:root .owner[data-folded="true"] .rail-count[data-urgent="true"] {
+:root .bell-dot[data-level="high"],
+:root .owner[data-folded="true"] .rail-count[data-level="high"] {
   background: var(--bad-fill);
 }
 

@@ -238,16 +238,16 @@ export function KitchenBootError({
 }) {
   const { t } = useLang();
   return (
-    <DoorFrame>
+    <DoorFrame businessName="Poernama">
       <div className={styles.bootCard} role="alert">
-        <span className="surface-inset ink-soft mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-2xl border border-[color:var(--border)]">
-          <IconPlugOff className="h-7 w-7" />
+        <span className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-full bg-[color:var(--fill)]">
+          <IconPlugOff className="h-6 w-6" />
         </span>
-        <h1 className="text-[1.375rem] font-semibold tracking-[-0.02em]">
+        <h1 className="text-[26px] font-bold leading-tight tracking-[-0.025em] [text-wrap:balance]">
           {t("Layar dapur tidak bisa dibuka", "Kitchen display unavailable")}
         </h1>
-        <p className="ink-soft mt-2 text-base leading-relaxed">{detail}</p>
-        <button type="button" onClick={onRetry} className="btn-accent mt-6 min-h-[3.25rem] !rounded-2xl px-6 text-base">
+        <p className="ink-soft mt-2 text-base font-medium leading-relaxed [text-wrap:balance]">{detail}</p>
+        <button type="button" onClick={onRetry} className="btn-accent mt-6 min-h-[3.75rem] w-full !rounded-2xl px-6 text-base">
           <IconRefresh className="h-5 w-5" />
           {t("Coba lagi", "Try again")}
         </button>

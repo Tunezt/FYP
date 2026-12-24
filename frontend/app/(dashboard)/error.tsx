@@ -25,7 +25,7 @@ export default function DashboardError({
         <h1 className="page-title mx-auto mt-4 !text-[1.5rem]">
           {t("Halaman ini belum bisa ditampilkan", "Could not display this page")}
         </h1>
-        <p className="ink-soft mx-auto mt-2 max-w-sm text-sm leading-relaxed">
+        <p className="ink-soft mx-auto mt-2 max-w-sm text-sm leading-relaxed [text-wrap:balance]">
           {t(
             "Data usahamu tetap aman. Coba muat ulang bagian ini, atau kembali ke Ringkasan.",
             "Your business data is safe. Try reloading this view or head back to Overview."

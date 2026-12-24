@@ -108,7 +108,7 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
             <IconPlugOff className="h-6 w-6" />
           </span>
           <h1 className="mt-5 text-[26px] font-bold leading-tight tracking-[-0.025em]">{t("Kasir belum terhubung", "POS not connected")}</h1>
-          <p className="ink-soft mt-2 text-[16px] font-medium leading-relaxed">{screen.message}</p>
+          <p className="ink-soft mt-2 text-[16px] font-medium leading-relaxed [text-wrap:balance]">{screen.message}</p>
           {/* kasir-3: a tablet set up for a café that has since been re-paired or
               rebuilt must not be stuck here: it can try again, or be set up anew. */}
           <div className="mt-6 flex flex-col gap-2.5">
