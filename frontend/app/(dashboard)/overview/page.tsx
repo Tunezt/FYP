@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useOwnerData } from "@/lib/hooks";
 import { formatAlertText, formatCompactRupiah, formatQty } from "@/lib/format";
@@ -74,6 +74,9 @@ function greeting(lang: Lang): string {
   if (h < 19) return "Selamat sore";
   return "Selamat malam";
 }
+
+/** How tall the low-stock list was last time, as "width x height" of its box. */
+const LIST_ROOM_KEY = "wp_low_stock_room";
 
 const pane = (i: number) => ({ ["--i" as string]: i }) as React.CSSProperties;
 
@@ -159,6 +162,24 @@ export default function OverviewPage() {
       easing: "cubic-bezier(.18,.88,.21,1)",
     });
   });
+
+  // The list decides how tall the row is, and with it the chart. While it loads
+  // it keeps the room it took last time, so nothing moves when it arrives.
+  const list = useRef<HTMLDivElement>(null);
+  const [listRoom, setListRoom] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const [width, height] = (localStorage.getItem(LIST_ROOM_KEY) ?? "").split("x").map(Number);
+    if (height > 0 && width === list.current?.offsetWidth) setListRoom(height);
+  }, []);
+  useEffect(() => {
+    const el = list.current;
+    const first = el?.firstElementChild as HTMLElement | null | undefined;
+    const last = el?.lastElementChild as HTMLElement | null | undefined;
+    if (!items.data || !el || !first || !last) return;
+    const under = last.matches(".ov-product") ? parseFloat(getComputedStyle(last).marginBottom) : 0;
+    localStorage.setItem(LIST_ROOM_KEY, `${el.offsetWidth}x${last.getBoundingClientRect().bottom - first.getBoundingClientRect().top + under}`);
+  }, [items.data, lang]);
+  const listPending = items.loading && !items.data;
 
   const reloadAll = () => {
     overview.reload();
@@ -325,14 +346,13 @@ export default function OverviewPage() {
               )}
             </div>
           ) : (
-            <Skeleton className="mt-2 h-14 w-52 md:h-[37px]" />
+            <Skeleton className="mt-2 h-14 w-52 md:mt-1 md:h-[calc(clamp(28px,2.38vw,40px)*1.22)]" />
           )}
-          {!trend.data ? (
-            trend.error && !trend.loading ? (
-              <ErrorState onRetry={trend.reload} />
-            ) : (
-              <Skeleton className="ov-plot" />
-            )
+          {!trend.data && trend.error && !trend.loading ? (
+            <ErrorState onRetry={trend.reload} />
+          ) : !trend.data || listPending ? (
+            // Drawn once, at the height the list beside it leaves.
+            <Skeleton className="ov-plot" />
           ) : chartReady ? (
             <div className="ov-plot refetch" data-stale={trendStale}>
               <TrendChart points={visible} showAverage />
@@ -376,46 +396,50 @@ export default function OverviewPage() {
               </span>
             )}
           </div>
-          {items.loading && !items.data ? (
-            <Skeleton className="h-36" />
-          ) : !items.data ? (
-            <ErrorState onRetry={items.reload} />
-          ) : atRisk.length === 0 ? (
-            <div className="flex flex-1 items-center justify-center">
-              <EmptyState icon={<IconLeaf className="h-5 w-5" />} title={t("Stok aman semua", "All stock healthy")} tone="good">
-                {t(
-                  "Tidak ada barang di bawah batas minimum. Sistem cek ulang tiap malam.",
-                  "No items below reorder threshold. Checked automatically every night."
-                )}
-              </EmptyState>
-            </div>
-          ) : (
-            atRisk.slice(0, 4).map((item) => (
-              <Link key={item.id} href="/inventory" className="ov-product">
-                <ItemIcon name={item.name} className="photo" />
-                <span className="min-w-0">
-                  <span className="block truncate">{item.name}</span>
-                  <small>
-                    {item.days_remaining !== null
-                      ? t(
-                          `±${formatQty(item.days_remaining, lang)} hari lagi di laju sekarang`,
-                          `~${formatQty(item.days_remaining, lang)} days left at this pace`
-                        )
-                      : t("jarang terjual", "low turnover")}
-                  </small>
-                </span>
-                <span className="left">
-                  <b className="badge" data-level={stockLevel(item)}>
-                    {formatQty(Math.max(0, Number(item.current_stock)), lang)} {item.unit}
-                  </b>
-                  <small>
-                    {t("Minimum", "Minimum")} {formatQty(item.reorder_threshold, lang)} {item.unit}
-                  </small>
-                </span>
-                <IconChevronRight aria-hidden />
-              </Link>
-            ))
-          )}
+          <div ref={list} className="ov-list">
+            {listPending ? (
+              <div className={listRoom ? "pb-3.5" : undefined} style={{ height: listRoom ?? 144 }}>
+                <Skeleton className="h-full" />
+              </div>
+            ) : !items.data ? (
+              <ErrorState onRetry={items.reload} />
+            ) : atRisk.length === 0 ? (
+              <div className="my-auto flex justify-center">
+                <EmptyState icon={<IconLeaf className="h-5 w-5" />} title={t("Stok aman semua", "All stock healthy")} tone="good">
+                  {t(
+                    "Tidak ada barang di bawah batas minimum. Sistem cek ulang tiap malam.",
+                    "No items below reorder threshold. Checked automatically every night."
+                  )}
+                </EmptyState>
+              </div>
+            ) : (
+              atRisk.slice(0, 4).map((item) => (
+                <Link key={item.id} href="/inventory" className="ov-product">
+                  <ItemIcon name={item.name} className="photo" />
+                  <span className="min-w-0">
+                    <span className="block truncate">{item.name}</span>
+                    <small>
+                      {item.days_remaining !== null
+                        ? t(
+                            `±${formatQty(item.days_remaining, lang)} hari lagi di laju sekarang`,
+                            `~${formatQty(item.days_remaining, lang)} days left at this pace`
+                          )
+                        : t("jarang terjual", "low turnover")}
+                    </small>
+                  </span>
+                  <span className="left">
+                    <b className="badge" data-level={stockLevel(item)}>
+                      {formatQty(Math.max(0, Number(item.current_stock)), lang)} {item.unit}
+                    </b>
+                    <small>
+                      {t("Minimum", "Minimum")} {formatQty(item.reorder_threshold, lang)} {item.unit}
+                    </small>
+                  </span>
+                  <IconChevronRight aria-hidden />
+                </Link>
+              ))
+            )}
+          </div>
           <Link className="ov-all" href="/inventory">
             {t("Lihat semua stok", "View all inventory")}
           </Link>

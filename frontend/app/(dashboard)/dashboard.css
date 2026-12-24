@@ -1022,8 +1022,15 @@
   flex: none;
 }
 
-.ov-product:has(+ .ov-all) {
+.ov-product:last-child {
   margin-bottom: 14px;
+}
+
+.ov-list {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 
 .ov-all {
@@ -1288,6 +1295,11 @@
 @media (min-width: 901px) {
   .ov-primary {
     grid-template-rows: minmax(0, 1fr);
+  }
+
+  /* Beside a longer list the chart takes the height that is left. */
+  .ov-plot {
+    flex-grow: 1;
   }
 }
 
