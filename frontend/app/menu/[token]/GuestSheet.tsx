@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Portal } from "@/components/ui";
 import { IconClose } from "@/components/icons";
 import { useLang } from "@/lib/i18n";
+import { useBackCloses, useSettle } from "./layers";
 
 /** Height of the bar that takes over once the picture has scrolled away. */
 const BAR = 60;
@@ -12,6 +13,7 @@ const BAR = 60;
  *  screens): one dish, the bag, the table number.
  *  - Portaled to body so transformed ancestors never trap it
  *  - Pulled down by its header or its picture, it closes
+ *  - The phone's back button closes it; a second tap never lands underneath
  *  - Exit animation, body scroll lock, focus put back where it was
  *  - `raised` lifts the footer onto its own layer; the page slides under it
  *  - `hero` replaces the plain header with a picture; `title` then only names
@@ -49,6 +51,9 @@ export function GuestSheet({
   const busyRef = useRef(busy);
   onCloseRef.current = onClose;
   busyRef.current = busy;
+
+  useBackCloses(open, onClose, busy);
+  useSettle(open, false);
 
   const [present, setPresent] = useState(open);
   const kept = useRef({ title, hero, footer, raised, children, closeLabel, bodyClassName });

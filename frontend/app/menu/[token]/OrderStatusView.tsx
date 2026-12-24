@@ -140,6 +140,7 @@ const TAKEAWAY_STEPS_ID = ["Bayar di kasir", "Sedang dibuat", "Siap diambil"];
 const TAKEAWAY_STEPS_EN = ["Pay at counter", "Being made", "Ready"];
 // shortcut: a paid takeaway is watched for its "ready" up to this long; past it the kitchen screen is likely unused.
 const KITCHEN_WATCH_MINUTES = 180;
+const PAID_EVERY_MS = 20000;
 
 export function OrderStatusView({
   token,
@@ -147,12 +148,15 @@ export function OrderStatusView({
   brand,
   onAgain,
   onAdd,
+  onPaid,
 }: {
   token: string;
-  placed: { id: string; key: string | null };
+  /** `paid`: this phone has seen the order paid. */
+  placed: { id: string; key: string | null; paid?: boolean };
   brand: string | null;
   onAgain: () => void;
   onAdd: (table: string | null, orderNo?: string | null) => void;
+  onPaid: () => void;
 }) {
   const { lang, isEn, t } = useLang();
   const [ticket, setTicket] = useState<Ticket | null>(null);
@@ -161,19 +165,22 @@ export function OrderStatusView({
   const [refreshing, setRefreshing] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
 
+  // Paid and only watched for a cancellation: a missed look says nothing.
+  const settled = useRef(false);
+  const { id, key } = placed;
   const load = useCallback(
     async (manual = false) => {
       if (manual) setRefreshing(true);
       try {
         const tk = await api<Ticket>(
-          `/menu/${token}/orders/${placed.id}${placed.key ? `?key=${encodeURIComponent(placed.key)}` : ""}`
+          `/menu/${token}/orders/${id}${key ? `?key=${encodeURIComponent(key)}` : ""}`
         );
         setTicket(tk);
         setError(null);
         setUpdatedAt(new Date());
       } catch (e: unknown) {
         if (e instanceof ApiError && e.status === 404) setGone(true);
-        else
+        else if (!settled.current)
           setError(
             t(
               "Status belum bisa diperbarui — periksa sinyal. Nomor pesananmu tetap berlaku.",
@@ -184,7 +191,7 @@ export function OrderStatusView({
         if (manual) setRefreshing(false);
       }
     },
-    [token, placed, t]
+    [token, id, key, t]
   );
 
   const finished = ticket !== null && (ticket.stage === "paid" || ticket.stage === "cancelled");
@@ -195,14 +202,29 @@ export function OrderStatusView({
     ticket.kitchen_state !== null &&
     ticket.kitchen_state !== "done" &&
     minutesSince(ticket.placed_at) < KITCHEN_WATCH_MINUTES;
+  const over = ticket?.stage === "cancelled";
+  const quiet = finished && !watchingKitchen;
+  settled.current = quiet;
   useEffect(() => {
     void load(false);
-    if (finished && !watchingKitchen) return;
-    const id = setInterval(() => {
+    if (over) return;
+    const look = () => {
       if (document.visibilityState === "visible") void load(false);
-    }, 6000);
-    return () => clearInterval(id);
-  }, [load, finished, watchingKitchen]);
+    };
+    // Paid is not the end: the till can still cancel it, so it is looked at now and then.
+    const timer = setInterval(look, quiet ? PAID_EVERY_MS : 6000);
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", look);
+    };
+  }, [load, over, quiet]);
+
+  // Remembered, so that a cancellation later on speaks of the money.
+  const paidNow = ticket?.stage === "paid" && !placed.paid;
+  useEffect(() => {
+    if (paidNow) onPaid();
+  }, [paidNow, onPaid]);
 
   // The moment it turns ready, a phone lying on the table buzzes once.
   const lastKitchen = useRef<string | null | undefined>(undefined);
@@ -284,10 +306,15 @@ export function OrderStatusView({
   const sub = !ticket
     ? ""
     : cancelled
-      ? t(
-          "Kasir tidak memproses pesanan ini. Silakan tanya di kasir.",
-          "This order was not processed. Please check with the counter."
-        )
+      ? placed.paid || ticket.status === "refunded"
+        ? t(
+            "Pesanan ini dibatalkan. Tanya kasir soal uangnya.",
+            "This order was cancelled. Ask the counter about your money."
+          )
+        : t(
+            "Kasir tidak memproses pesanan ini. Silakan tanya di kasir.",
+            "This order was not processed. Please check with the counter."
+          )
       : stage === "waiting"
         ? t(
             "Kasir memeriksa pesananmu lalu mengirimnya ke dapur/bar. Nota akan diantar ke mejamu.",

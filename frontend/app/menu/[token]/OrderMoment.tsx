@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useLang } from "@/lib/i18n";
+import { useSettle } from "./layers";
 import { IconTickDraw } from "./menuIcons";
 import { MenuBrand } from "./menuTypes";
 
@@ -22,6 +23,7 @@ export function OrderMoment({
 }) {
   const { t } = useLang();
   const [leaving, setLeaving] = useState(false);
+  useSettle(leaving);
   const done = useRef(onDone);
   done.current = onDone;
 

@@ -70,7 +70,6 @@ export function MenuCartSheet({
   }, [open]);
 
   const count = cart.reduce((n, l) => n + l.qty, 0);
-  const estimate = cart.reduce((s, l) => s + linePrice(l) * l.qty, 0);
   const empty = cart.length === 0;
   const needsTable = !adding && orderType === "dine_in" && !table.trim();
   const tableInvalid = triedSubmit && needsTable;
@@ -134,11 +133,15 @@ export function MenuCartSheet({
       <div className="flex items-baseline justify-between gap-3">
         <span className="text-[17px] font-[650]">Total</span>
         <span
-          className="gm-sum transition-opacity duration-200"
-          style={{ opacity: quote ? 1 : 0.55 }}
+          className="gm-sum"
           data-stale={!quote ? "true" : "false"}
         >
-          <Figure value={Number(quote?.total ?? estimate)} quick />
+          {quote ? (
+            <Figure value={Number(quote.total)} quick />
+          ) : (
+            // Only the server's total, tax and all, is ever written here.
+            <span className="text-[17px] font-medium tracking-normal text-[#555860]">{t("Menghitung…", "Calculating…")}</span>
+          )}
         </span>
       </div>
 

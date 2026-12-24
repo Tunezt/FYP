@@ -9,6 +9,7 @@ import { DISH_STAGES, DishPhoto, dishLook, type DishPhotoId, type DishStage } fr
 import { Figure, MoonSpinner, SlideIndicator } from "@/components/motion";
 import { IconCheck, IconChevronRight, IconClose, IconPlus, IconSearch } from "@/components/icons";
 import { IconMinus, IconTrash } from "./menuIcons";
+import { settleTaps, useBackCloses, useSettle } from "./layers";
 import { MenuCartSheet } from "./MenuCartSheet";
 import { MenuItemSheet } from "./MenuItemSheet";
 import { OrderMoment, type Landed } from "./OrderMoment";
@@ -46,6 +47,19 @@ import { groupByCategory, newRef } from "@/lib/pos";
 // another round from here. Takeaway: pay at the counter, then it is made. The
 // page says only what is known: waiting for the cashier, sent, paid. The order
 // is kept by the server; the phone keeps only its id and its private key.
+
+/** The kept bag. `form`: what was filled in next to it. */
+type SavedCart = {
+  lines: SavedLine[];
+  ref: string | null;
+  form?: { orderType: OrderType; table: string; name: string; note: string };
+};
+type Placed = { id: string; key: string | null; paid?: boolean };
+
+/** No total by then: the one on screen may no longer be true. */
+const QUOTE_SLOW_MS = 700;
+const QUOTE_GIVE_UP_MS = 8000;
+const QUOTE_RETRY_MS = 4000;
 
 let lineSeq = 0;
 
@@ -108,7 +122,7 @@ export default function MenuPage() {
   const [busy, setBusy] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [placed, setPlaced] = useState<{ id: string; key: string | null } | null>(null);
+  const [placed, setPlaced] = useState<Placed | null>(null);
   // Adding another round to the table's open bill (bill-2): the menu again,
   // but the checkout adds to that bill instead of starting a new order.
   const [adding, setAdding] = useState<{ table: string | null; orderNo: string | null } | null>(null);
@@ -151,7 +165,7 @@ export default function MenuPage() {
   useEffect(() => {
     void loadMenu();
     setKnownName(recall<string>(NAME_KEY));
-    setPlaced(recall<{ id: string; key: string | null }>(ORDER_KEY));
+    setPlaced(recall<Placed>(ORDER_KEY));
   }, [loadMenu, ORDER_KEY, NAME_KEY]);
 
   useEffect(() => {
@@ -185,8 +199,14 @@ export default function MenuPage() {
   useEffect(() => {
     if (!menu || restored.current) return;
     restored.current = true;
-    const saved = recall<{ lines: SavedLine[]; ref: string | null }>(CART_KEY);
+    const saved = recall<SavedCart>(CART_KEY);
     if (!saved) return;
+    if (saved.form) {
+      setOrderType(saved.form.orderType);
+      setTable(saved.form.table);
+      setName(saved.form.name);
+      setNote(saved.form.note);
+    }
     const { kept, dropped } = rebuild(saved.lines, menu);
     setCart(kept);
     submitRef.current = saved.ref;
@@ -198,15 +218,17 @@ export default function MenuPage() {
         )
       );
   }, [menu, CART_KEY, rebuild, t]);
+  const keepCart = useCallback(() => {
+    const saved: SavedCart = {
+      lines: cart.map((l) => ({ item_id: l.item.id, variant_id: l.variant?.id ?? null, modifier_ids: l.modifiers.map((m) => m.id), qty: l.qty, notes: l.notes })),
+      ref: submitRef.current,
+      form: { orderType, table, name, note },
+    };
+    store(CART_KEY, cart.length ? saved : null);
+  }, [cart, orderType, table, name, note, CART_KEY]);
   useEffect(() => {
-    if (!restored.current) return;
-    store(
-      CART_KEY,
-      cart.length
-        ? { lines: cart.map((l) => ({ item_id: l.item.id, variant_id: l.variant?.id ?? null, modifier_ids: l.modifiers.map((m) => m.id), qty: l.qty, notes: l.notes })), ref: submitRef.current }
-        : null
-    );
-  }, [cart, CART_KEY]);
+    if (restored.current) keepCart();
+  }, [keepCart]);
 
   function putLine(item: MenuItem, sel: Selection, replaceUid: string | null) {
     submitRef.current = null; // a changed cart is a new submission
@@ -230,6 +252,8 @@ export default function MenuPage() {
 
   function changeQty(uid: string, delta: number) {
     submitRef.current = null;
+    // A row that goes brings the next one under the finger.
+    if (cart.some((l) => l.uid === uid && l.qty + delta <= 0)) settleTaps();
     setCart((prev) => prev.map((l) => (l.uid === uid ? { ...l, qty: Math.min(99, l.qty + delta) } : l)).filter((l) => l.qty > 0));
   }
 
@@ -242,18 +266,37 @@ export default function MenuPage() {
   useEffect(() => {
     if (!checkout || cart.length === 0) {
       setQuote(null);
+      setQuoteError(null);
       return;
     }
     let cancelled = false;
-    setQuoteError(null);
-    const handle = setTimeout(() => {
+    const timers: number[] = [];
+    const later = (ms: number, run: () => void) => timers.push(window.setTimeout(run, ms));
+    const ask = () => {
+      let answered = false;
+      later(QUOTE_SLOW_MS, () => !answered && setQuote(null));
+      // Out of reach, or a line that hangs: asked again until the total is there.
+      const again = () => {
+        answered = true;
+        setQuote(null);
+        setQuoteError(t("Total belum bisa dihitung — periksa sinyal.", "Could not calculate total — check your signal."));
+        later(QUOTE_RETRY_MS, ask);
+      };
+      later(QUOTE_GIVE_UP_MS, () => !answered && again());
       api<Quote>(`/menu/${token}/quote`, { body: { lines: body, order_type: adding ? "dine_in" : orderType } })
-        .then((q) => !cancelled && setQuote(q))
+        .then((q) => {
+          if (cancelled || answered) return;
+          answered = true;
+          setQuote(q);
+          setQuoteError(null);
+        })
         .catch(async (e: unknown) => {
-          if (cancelled) return;
+          if (cancelled || answered) return;
+          if (!(e instanceof ApiError)) return again();
+          answered = true;
           setQuote(null);
-          setQuoteError(e instanceof ApiError ? e.detail : t("Total belum bisa dihitung — periksa sinyal.", "Could not calculate total — check your signal."));
-          if (e instanceof ApiError && (e.status === 409 || e.status === 404)) {
+          setQuoteError(e.detail);
+          if (e.status === 409 || e.status === 404) {
             const m = await loadMenu();
             if (m) {
               const { kept, dropped } = rebuild(
@@ -272,10 +315,11 @@ export default function MenuPage() {
             }
           }
         });
-    }, 200);
+    };
+    later(200, ask);
     return () => {
       cancelled = true;
-      clearTimeout(handle);
+      timers.forEach(clearTimeout);
     };
   }, [checkout, body, orderType, token, loadMenu, rebuild, cart, adding, t, quoteTick]);
 
@@ -291,7 +335,7 @@ export default function MenuPage() {
     // first try reached the café before the signal dropped, the retry returns
     // that same order instead of a second one.
     if (!submitRef.current) submitRef.current = newRef();
-    store(CART_KEY, { lines: cart.map((l) => ({ item_id: l.item.id, variant_id: l.variant?.id ?? null, modifier_ids: l.modifiers.map((m) => m.id), qty: l.qty, notes: l.notes })), ref: submitRef.current });
+    keepCart();
     try {
       const tk =
         adding && placed?.key
@@ -315,6 +359,9 @@ export default function MenuPage() {
       store(CART_KEY, null);
       submitRef.current = null;
       setCart([]);
+      setOrderType("dine_in");
+      setTable("");
+      setName("");
       setNote("");
       setCheckout(false);
       setLanded({
@@ -361,10 +408,15 @@ export default function MenuPage() {
         }
       } else {
         setSubmitError(
-          t(
-            "Sinyal terputus. Tekan Kirim lagi — pesananmu tidak akan terkirim dua kali.",
-            "Signal lost. Tap Send again — your order will not be submitted twice."
-          )
+          adding
+            ? t(
+                'Sinyal terputus. Tekan "Tambahkan ke pesanan" lagi — pesananmu tidak akan terkirim dua kali.',
+                'Signal lost. Tap "Add to order" again — your order will not be submitted twice.'
+              )
+            : t(
+                'Sinyal terputus. Tekan "Kirim pesanan" lagi — pesananmu tidak akan terkirim dua kali.',
+                'Signal lost. Tap "Submit order" again — your order will not be submitted twice.'
+              )
         );
       }
     } finally {
@@ -424,6 +476,19 @@ export default function MenuPage() {
     searchRef.current?.blur();
   }
 
+  // Which page this is. Under "Tambah pesanan" lies the order it adds to, and
+  // the back button returns there; under the search, the menu.
+  const page = placed && !adding ? "status" : adding ? "adding" : "menu";
+  useSettle(page);
+  useBackCloses(page === "adding", () => setAdding(null));
+  useBackCloses(searching && page !== "status", closeSearch);
+  const seenPaid = useCallback(() => {
+    if (!placed) return;
+    const now = { ...placed, paid: true };
+    store(ORDER_KEY, now);
+    setPlaced(now);
+  }, [placed, ORDER_KEY]);
+
   // Whose page this is, also while the menu is loading or out of reach.
   const brand = menu?.business_name ?? knownName ?? (loadError ? "Poernama" : null);
   const moment = landed && <OrderMoment landed={landed} brand={brand} onDone={() => setLanded(null)} />;
@@ -436,6 +501,7 @@ export default function MenuPage() {
           placed={placed}
           brand={brand}
           onAgain={orderAgain}
+          onPaid={seenPaid}
           onAdd={(tableLabel, orderNo) => {
             submitRef.current = null;
             setSubmitError(null);
@@ -930,7 +996,10 @@ export default function MenuPage() {
         onTable={setTable}
         onName={setName}
         onNote={setNote}
-        onRetryQuote={() => setQuoteTick((n) => n + 1)}
+        onRetryQuote={() => {
+          setQuoteError(null);
+          setQuoteTick((n) => n + 1);
+        }}
         onSubmit={() => void send()}
       />
     </main>
