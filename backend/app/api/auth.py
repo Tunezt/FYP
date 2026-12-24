@@ -352,6 +352,16 @@ async def deactivate_staff(staff_id: str, ctx: OwnerCtx):
     return staff
 
 
+@router.post("/staff/{staff_id}/activate", response_model=StaffOut)
+async def activate_staff(staff_id: str, ctx: OwnerCtx):
+    """Undo a deactivation: the same person, name, role and PIN as before."""
+    staff = await ctx.session.get(Staff, staff_id)
+    if staff is None:
+        raise HTTPException(status_code=404, detail="Staf tidak ditemukan")
+    staff.is_active = True
+    return staff
+
+
 @router.post("/staff/{staff_id}/pin", response_model=StaffOut)
 async def reset_staff_pin(staff_id: str, payload: StaffPinResetIn, ctx: OwnerCtx):
     """A PIN forgotten mid-service (M15-T8). The owner sets a new one from the

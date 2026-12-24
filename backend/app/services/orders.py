@@ -24,7 +24,7 @@ from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sqlalchemy import Text, func, select
+from sqlalchemy import Text, case, func, select
 
 from app.models import (
     Approval, Business, Item, ItemVariant, Modifier, ModifierGroup, Order, OrderLine, OrderLineModifier, Payment, RecipeLine,
@@ -1008,12 +1008,19 @@ class OrderSummary:
     order_type: str
     total: Decimal
     line_count: int
+    item_count: int     # what the receipt calls "2 item": see `items_on`
     staff_name: str | None
     customer_name: str | None
     table_label: str | None
     entry_source: str
     order_no: str = ""
     service_date: object = None
+
+
+def items_on(quantity):
+    """How many items one line is, counted the way a cashier does: 2 Americano
+    are two, half a kilo is one. As SQL, so a list can sum it."""
+    return case((quantity == func.trunc(quantity), quantity), else_=1)
 
 
 def order_number(order_id: uuid.UUID) -> str:
@@ -1040,13 +1047,14 @@ async def list_orders(
 
     number = func.upper(func.right(func.cast(Order.id, Text), 8))
     lines = (
-        select(OrderLine.order_id, func.count(OrderLine.id).label("n"))
+        select(OrderLine.order_id, func.count(OrderLine.id).label("n"),
+               func.sum(items_on(OrderLine.quantity)).label("cups"))
         .where(OrderLine.quantity > 0)
         .group_by(OrderLine.order_id)
         .subquery()
     )
     base = (
-        select(Order, Staff.name, Customer.name, func.coalesce(lines.c.n, 0))
+        select(Order, Staff.name, Customer.name, func.coalesce(lines.c.n, 0), func.coalesce(lines.c.cups, 0))
         .outerjoin(Staff, Staff.id == Order.staff_id)
         .outerjoin(Customer, Customer.id == Order.customer_id)
         .outerjoin(lines, lines.c.order_id == Order.id)
@@ -1079,12 +1087,12 @@ async def list_orders(
     return [
         OrderSummary(
             id=o.id, number=order_number(o.id), sold_at=o.sold_at, status=o.status,
-            order_type=o.order_type, total=Decimal(o.total), line_count=int(n),
+            order_type=o.order_type, total=Decimal(o.total), line_count=int(n), item_count=int(cups),
             staff_name=staff_name, customer_name=customer_name, table_label=o.table_label,
             entry_source=o.entry_source, order_no=service_label(o) if o.service_number else "",
             service_date=o.service_date,
         )
-        for o, staff_name, customer_name, n in rows
+        for o, staff_name, customer_name, n, cups in rows
     ], int(total)
 
 

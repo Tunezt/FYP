@@ -2170,6 +2170,7 @@ async def record_backdated_sale(payload: BackdatedSaleIn, ctx: OwnerCtx):
     return OrderSummaryOut(
         id=order.id, number=order_number(order.id), sold_at=order.sold_at, status=order.status,
         order_type=order.order_type, total=order.total, line_count=len(created.lines),
+        item_count=sum(int(q) if q == int(q) else 1 for q in (l.line.quantity for l in created.lines)),
         staff_name=staff.name, customer_name=None, table_label=None, entry_source=order.entry_source,
     )
 

@@ -283,3 +283,26 @@ async def test_a_wiped_kiosk_is_back_to_taking_sales(client, cafe):
     # …and the sale is the business's, on the books, under her name.
     r = await client.get("/api/sales?page=1&page_size=5", headers=owner)
     assert r.status_code == 200 and r.json()["total"] >= 1
+
+
+# ── someone switched off by mistake ──────────────────────────────────────────
+
+
+async def test_a_deactivated_cashier_can_be_switched_back_on(client, cafe):
+    login = {"pairing_token": cafe["pairing"], "staff_id": str(cafe["sari"]), "pin": "2345"}
+    owner = _auth(cafe["ownertok"])
+    path = f"/auth/staff/{cafe['sari']}"
+
+    r = await client.post(f"{path}/deactivate", headers=owner)
+    assert r.status_code == 200 and r.json()["is_active"] is False
+    assert (await client.post("/pos/login", json=login)).status_code != 200
+
+    # The till cannot do it, only the owner; and nobody can wake up a stranger.
+    assert (await client.post(f"{path}/activate", headers=_auth(cafe["postok"]))).status_code in (401, 403)
+    assert (await client.post(f"/auth/staff/{uuid.uuid4()}/activate", headers=owner)).status_code == 404
+
+    r = await client.post(f"{path}/activate", headers=owner)
+    assert r.status_code == 200 and r.json()["is_active"] is True
+    assert (r.json()["name"], r.json()["role"]) == ("Sari", "staff")
+    # Same PIN as before, straight back on the till.
+    assert (await client.post("/pos/login", json=login)).status_code == 200

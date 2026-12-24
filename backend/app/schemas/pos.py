@@ -341,6 +341,7 @@ class OrderSummaryOut(BaseModel):
     order_type: str
     total: Decimal
     line_count: int
+    item_count: int                   # cups, not lines: 2 Americano are 2, half a kilo is 1
     staff_name: str | None = None
     customer_name: str | None = None
     table_label: str | None = None

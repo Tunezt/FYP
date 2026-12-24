@@ -338,3 +338,38 @@ async def test_the_reversal_endpoints_refuse_the_other_side_s_token(client, shop
                               headers=_auth(shop["postok"]))).status_code == 403
     assert (await client.post(f"/pos/orders/{shop['old']}/void", json={"manager_pin": "1234"},
                               headers=_auth(shop["ownertok"]))).status_code == 403
+
+
+# ── "2 item" means two cups ──────────────────────────────────────────────────
+
+
+async def test_the_list_counts_cups_and_a_weighed_line_as_one(session_factory, client, shop):
+    """Two coffees and half a kilo of beans are three items, on both lists and
+    in the answer to a sale typed in from paper."""
+    async with session_factory() as s:
+        await _set_tenant(s, shop["bid"])
+        beans = Item(business_id=shop["bid"], name="Biji Kopi", unit="kg", current_stock=D(5),
+                     cost_price=D(80000), sell_price=D(120000))
+        s.add(beans)
+        await s.flush()
+        await open_item_stock(s, beans, unit_cost=beans.cost_price)
+        await ensure_default_variant(s, beans)
+        sale = await create_order(
+            s, business_id=shop["bid"], staff_id=shop["sari"],
+            lines=[OrderLineSpec(item_id=shop["kopi"], quantity=D(2)), OrderLineSpec(item_id=beans.id, quantity=D("0.5"))],
+            payments=[PaymentSpec(method="cash", amount=D(100000))], sold_at=AFTER_MIDNIGHT,
+        )
+        await s.commit()
+        beans_id, sold = beans.id, sale.order.id
+
+    rows = (await client.get("/api/orders?page_size=50", headers=_auth(shop["ownertok"]))).json()["rows"]
+    counted = {r["id"]: (r["line_count"], r["item_count"]) for r in rows}
+    assert counted[str(sold)] == (2, 3)
+    assert counted[str(shop["evening"])] == (1, 3)
+
+    r = await client.post("/api/backdated-sales", headers=_auth(shop["ownertok"]), json={
+        "sold_at": datetime.now(timezone.utc).isoformat(), "staff_id": str(shop["sari"]), "payment_method": "cash",
+        "lines": [{"item_id": str(shop["kopi"]), "quantity": "2"}, {"item_id": str(beans_id), "quantity": "0.5"}],
+    })
+    assert r.status_code == 201, r.text
+    assert (r.json()["line_count"], r.json()["item_count"]) == (2, 3)
