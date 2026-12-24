@@ -8,6 +8,7 @@ import { formatCompactRupiah, formatQty, formatRupiah, initials } from "@/lib/fo
 import { dayLabel } from "@/lib/dates";
 import { useLang, type Lang } from "@/lib/i18n";
 import { todayIso } from "@/lib/photo";
+import { sameDraft } from "@/lib/unsaved";
 import type { Business, CustomerRow, Page, PointsMovementRow } from "@/lib/types";
 import { EmptyState, ErrorState, Glass, Sheet, Skeleton } from "@/components/ui";
 import { HelpTip } from "@/components/HelpTip";
@@ -51,6 +52,7 @@ export default function CustomersPage() {
 
   const [editing, setEditing] = useState<CustomerRow | "new" | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY);
+  const [was, setWas] = useState<Draft>(EMPTY); // as the sheet opened
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -86,11 +88,12 @@ export default function CustomersPage() {
     setError(null);
     setAdjustError(null);
     setAdjust({ delta: "", notes: "" });
-    setDraft(
+    const now =
       c === "new"
         ? EMPTY
-        : { name: c.name, phone: c.phone ?? "", address: c.address ?? "", birthday: c.birthday ?? "", notes: c.notes ?? "" }
-    );
+        : { name: c.name, phone: c.phone ?? "", address: c.address ?? "", birthday: c.birthday ?? "", notes: c.notes ?? "" };
+    setDraft(now);
+    setWas(now);
   }
 
   async function save() {
@@ -295,8 +298,8 @@ export default function CustomersPage() {
                       {initials(c.name)}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <p className={`flex items-center gap-2 truncate text-[15px] font-semibold ${c.is_active ? "" : "ink-soft"}`}>
-                        <span className="truncate">{c.name}</span>
+                      <p className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-[15px] font-semibold leading-snug ${c.is_active ? "" : "ink-soft"}`}>
+                        <span className="min-w-0 [overflow-wrap:anywhere]">{c.name}</span>
                         {!c.is_active && <span className="pill-quiet shrink-0">{t("nonaktif", "inactive")}</span>}
                       </p>
                       <p className="ink-soft text-xs tabular-nums">{prettyPhone(c.phone)}</p>
@@ -370,6 +373,7 @@ export default function CustomersPage() {
 
       <Sheet
         open={editing !== null}
+        dirty={!busy && (!sameDraft(draft, was) || adjust.delta !== "" || adjust.notes.trim() !== "")}
         title={editing === "new" ? t("Pelanggan baru", "New customer") : t("Ubah pelanggan", "Edit customer")}
         onClose={() => !busy && setEditing(null)}
         footer={

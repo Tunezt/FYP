@@ -15,6 +15,7 @@ import { HelpTip } from "@/components/HelpTip";
 import { PageTitle } from "@/components/motion";
 import { PinLockouts } from "@/components/PinLockouts";
 import { PrinterTokens } from "@/components/PrinterTokens";
+import { useUnsaved } from "@/lib/unsaved";
 import { FormHint, missingText } from "@/components/FormHint";
 import { DecimalInput } from "@/components/DecimalInput";
 import { isUnclear, showDecimal } from "@/lib/decimal";
@@ -145,6 +146,7 @@ export default function SettingsPage() {
   // M15-T8: lockout recovery - cut a lost tablet off, reset a forgotten PIN.
   const [confirmRepair, setConfirmRepair] = useState(false);
   const [pinFor, setPinFor] = useState<StaffMember | null>(null);
+  const [offFor, setOffFor] = useState<StaffMember | null>(null); // about to be deactivated
   const [pinDraft, setPinDraft] = useState("");
   const [pinSubmitted, setPinSubmitted] = useState(false);
   const [pinBusy, setPinBusy] = useState(false);
@@ -153,7 +155,7 @@ export default function SettingsPage() {
   const [menuLink, setMenuLink] = useState<string | null>(null);
   const [menuQr, setMenuQr] = useState<string | null>(null);
   const [importBusy, setImportBusy] = useState(false);
-  const [importResult, setImportResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [importResult, setImportResult] = useState<{ tone: "good" | "warn" | "bad"; message: string; problems?: string[] } | null>(null);
   // Pricing (M7-T4): the form edits percentages and whole rupiah; the API speaks fractions.
   const [pricingDraft, setPricingDraft] = useState<PricingForm | null>(null);
   const [pricingBusy, setPricingBusy] = useState(false);
@@ -162,6 +164,8 @@ export default function SettingsPage() {
   const [loyaltyDraft, setLoyaltyDraft] = useState<LoyaltyForm | null>(null);
   const [loyaltyBusy, setLoyaltyBusy] = useState(false);
   const [loyaltyError, setLoyaltyError] = useState<string | null>(null);
+
+  useUnsaved(profileDraft !== null || pricingDraft !== null || loyaltyDraft !== null);
 
   async function importCatalog(file: File) {
     setImportBusy(true);
@@ -175,14 +179,28 @@ export default function SettingsPage() {
       });
       const data = await res.json();
       if (!res.ok) {
+        const said = typeof data.detail === "string" ? translateApiError(data.detail, lang) : t("Impor gagal.", "Import failed.");
+        // "… nothing saved. Sheet A row 2: … | Sheet A row 4: …": the outcome, then every problem.
+        const parts = /^(.*?(?:disimpan|saved)\.)\s+(.+)$/s.exec(said);
+        setImportResult({ tone: "bad", message: parts?.[1] ?? said, problems: parts?.[2].split(" | ") });
+        return;
+      }
+      const counts = [
+        data.items_created, data.items_updated, data.variants, data.modifier_groups,
+        data.modifiers, data.uoms, data.conversions, data.recipe_lines,
+      ];
+      if (!counts.some((n) => n > 0)) {
         setImportResult({
-          ok: false,
-          message: typeof data.detail === "string" ? translateApiError(data.detail, lang) : t("Impor gagal.", "Import failed."),
+          tone: "warn",
+          message: t(
+            "Berkasnya kosong, jadi tidak ada yang disimpan. Isi datanya di bawah judul kolom, lalu impor lagi.",
+            "The file is empty, so nothing was saved. Fill in the rows under the column titles, then import it again."
+          ),
         });
         return;
       }
       setImportResult({
-        ok: true,
+        tone: "good",
         message: isEn
           ? `Saved: ${data.items_created} new items, ${data.items_updated} updated, ` +
             `${data.variants} variants, ${data.modifier_groups} option groups (${data.modifiers} options), ` +
@@ -192,7 +210,7 @@ export default function SettingsPage() {
             `${data.uoms} satuan, ${data.conversions} konversi, ${data.recipe_lines} baris resep.`,
       });
     } catch {
-      setImportResult({ ok: false, message: t("Tidak bisa terhubung ke server.", "Could not connect to the server.") });
+      setImportResult({ tone: "bad", message: t("Tidak bisa terhubung ke server.", "Could not connect to the server.") });
     } finally {
       setImportBusy(false);
     }
@@ -401,8 +419,15 @@ export default function SettingsPage() {
     });
 
   const deactivate = (m: StaffMember) =>
-    now.press(m.id, async () => {
+    now.press("deactivate", async () => {
       await mutate(`/auth/staff/${m.id}/deactivate`);
+      setOffFor(null);
+      staff.reload();
+    });
+
+  const activate = (m: StaffMember) =>
+    now.press(m.id, async () => {
+      await mutate(`/auth/staff/${m.id}/activate`);
       staff.reload();
     });
 
@@ -548,15 +573,13 @@ export default function SettingsPage() {
               <span>WhatsApp: +{b?.owner_phone}</span>
               <span>{t("Zona waktu", "Timezone")}: {b?.timezone}</span>
             </div>
-            {profileDraft && (
               <div>
                 <SaveError text={now.errorOf("profile")} className="mb-3" />
-                <button onClick={saveProfile} disabled={now.busy === "profile" || !!profileMissing} className="btn-accent px-5 py-2.5 text-sm">
+                <button onClick={saveProfile} disabled={!profileDraft || now.busy === "profile" || !!profileMissing} className="btn-accent px-5 py-2.5 text-sm">
                   {now.busy === "profile" ? t("Menyimpan…", "Saving…") : t("Simpan perubahan", "Save changes")}
                 </button>
                 <FormHint className="!text-left" missing={profileMissing} />
               </div>
-            )}
           </Plate>
         )}
       </section>
@@ -842,15 +865,13 @@ export default function SettingsPage() {
                 </span>
               </span>
             </label>
-            {pricingDraft && (
               <div>
                 <SaveError text={pricingError} className="mb-3" />
-                <button onClick={savePricing} disabled={pricingBusy || !!pricingMissing} className="btn-accent px-5 py-2.5 text-sm">
+                <button onClick={savePricing} disabled={!pricingDraft || pricingBusy || !!pricingMissing} className="btn-accent px-5 py-2.5 text-sm">
                   {pricingBusy ? t("Menyimpan…", "Saving…") : t("Simpan perubahan", "Save changes")}
                 </button>
                 <FormHint className="!text-left" missing={pricingMissing} />
               </div>
-            )}
           </Plate>
         )}
       </section>
@@ -948,15 +969,13 @@ export default function SettingsPage() {
                 </div>
               );
             })()}
-            {loyaltyDraft && (
               <div>
                 <SaveError text={loyaltyError} className="mb-3" />
-                <button onClick={saveLoyalty} disabled={loyaltyBusy || !!loyaltyMissing} className="btn-accent px-5 py-2.5 text-sm">
+                <button onClick={saveLoyalty} disabled={!loyaltyDraft || loyaltyBusy || !!loyaltyMissing} className="btn-accent px-5 py-2.5 text-sm">
                   {loyaltyBusy ? t("Menyimpan…", "Saving…") : t("Simpan perubahan", "Save changes")}
                 </button>
                 <FormHint className="!text-left" missing={loyaltyMissing} />
               </div>
-            )}
           </Plate>
         )}
       </section>
@@ -1054,13 +1073,20 @@ export default function SettingsPage() {
                       {t("ganti PIN", "change PIN")}
                     </button>
                     <button
-                      onClick={() => deactivate(member)}
-                      disabled={now.busy === member.id}
+                      onClick={() => {
+                        now.clear();
+                        setOffFor(member);
+                      }}
                       className="chip-btn hover:!text-[color:var(--bad)]"
                     >
                       {t("nonaktifkan", "deactivate")}
                     </button>
                   </div>
+                )}
+                {member.role !== "owner" && !member.is_active && (
+                  <button onClick={() => activate(member)} disabled={now.busy === member.id} className="chip-btn shrink-0">
+                    {t("aktifkan lagi", "reactivate")}
+                  </button>
                 )}
                 <SaveError text={now.errorOf(member.id)} row />
               </li>
@@ -1385,9 +1411,16 @@ export default function SettingsPage() {
             </label>
           </div>
           {importResult && (
-            <p className={`notice mt-1 max-w-xl ${importResult.ok ? "notice-good" : "notice-bad"}`}>
-              {importResult.message}
-            </p>
+            <div className={`notice mt-1 max-w-xl notice-${importResult.tone}`} role={importResult.tone === "bad" ? "alert" : "status"}>
+              <p>{importResult.message}</p>
+              {importResult.problems && (
+                <ul className="mt-2 list-disc space-y-1 pl-4 font-normal [overflow-wrap:anywhere]">
+                  {importResult.problems.map((line, i) => (
+                    <li key={i}>{line}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
           )}
         </Plate>
       </section>
@@ -1395,7 +1428,36 @@ export default function SettingsPage() {
       </div>
 
       <Sheet
+        open={offFor !== null}
+        onClose={() => now.busy !== "deactivate" && setOffFor(null)}
+        title={t(`Nonaktifkan ${offFor?.name ?? ""}?`, `Deactivate ${offFor?.name ?? ""}?`)}
+        footer={
+          offFor ? (
+            <div>
+              <SaveError text={now.errorOf("deactivate")} className="mb-3" />
+              <div className="flex flex-col gap-2 sm:flex-row-reverse">
+                <button onClick={() => deactivate(offFor)} disabled={now.busy === "deactivate"} className="btn-danger flex-1 py-3">
+                  {now.busy === "deactivate" ? t("Menyimpan…", "Saving…") : t("Nonaktifkan", "Deactivate")}
+                </button>
+                <button onClick={() => setOffFor(null)} disabled={now.busy === "deactivate"} className="btn-quiet flex-1 px-4 py-3">
+                  {t("Batal", "Cancel")}
+                </button>
+              </div>
+            </div>
+          ) : undefined
+        }
+      >
+        <p className="ink-soft pb-1 text-sm leading-relaxed">
+          {t(
+            `${offFor?.name} tidak bisa masuk ke kasir lagi. Catatan penjualannya tetap ada, dan bisa kamu aktifkan lagi kapan saja dengan PIN yang sama.`,
+            `${offFor?.name} can no longer sign in at the till. Their past sales stay, and you can reactivate them any time with the same PIN.`
+          )}
+        </p>
+      </Sheet>
+
+      <Sheet
         open={pinFor !== null}
+        dirty={!pinBusy && pinDraft !== ""}
         onClose={() => {
           setPinSubmitted(false);
           setPinFor(null);
@@ -1446,9 +1508,11 @@ export default function SettingsPage() {
 
       <Sheet
         open={staffSheet}
+        dirty={!staffBusy && (staffDraft.name.trim() !== "" || staffDraft.pin !== "")}
         onClose={() => {
           setStaffSubmitted(false);
           setStaffSheet(false);
+          setStaffDraft({ name: "", pin: "", role: "staff" });
         }}
         title={t("Staf baru", "New staff member")}
         footer={
@@ -1557,6 +1621,7 @@ function AssistantNumbers({
   const [phone, setPhone] = useState("");
   const [submitted, setSubmitted] = useState(false);
   const { busy, press, errorOf } = usePressSave();
+  useUnsaved(name.trim() !== "" || phone.trim() !== "");
   const numbers = business?.extra_owner_numbers ?? [];
   const addMissing = !name.trim() || !phone.trim();
 
@@ -1738,6 +1803,7 @@ function ReceiptDetails({
   const mutate = useOwnerMutation();
   const [draft, setDraft] = useState<Record<string, string> | null>(null);
   const { busy: saving, press, errorOf } = usePressSave();
+  useUnsaved(draft !== null);
   const busy = saving !== null;
   // Owner rule (2 Dec): a field turns red only after a Save tap that was blocked, never while typing.
   const [tried, setTried] = useState(false);
@@ -1871,11 +1937,9 @@ function ReceiptDetails({
               </div>
               {renderField("receipt_footer")}
               <SaveError text={errorOf("details")} />
-              {draft && (
-                <button onClick={save} disabled={busy} data-incomplete={hasProblem ? "true" : undefined} className="btn-accent px-5 py-2.5 text-sm">
-                  {busy ? t("Menyimpan…", "Saving…") : t("Simpan data struk", "Save receipt details")}
-                </button>
-              )}
+              <button onClick={save} disabled={!draft || busy} data-incomplete={hasProblem ? "true" : undefined} className="btn-accent px-5 py-2.5 text-sm">
+                {saving === "details" ? t("Menyimpan…", "Saving…") : t("Simpan data struk", "Save receipt details")}
+              </button>
             </div>
             <div className="text-center" aria-label={t("Pratinjau bagian atas dan bawah struk", "Receipt header and footer preview")}>
               <p className="ink-soft mb-2.5 text-xs font-medium">

@@ -8,11 +8,14 @@ import { disableDemo, isDemo } from "@/lib/demo";
 import { useOwnerData } from "@/lib/hooks";
 import { initials } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
+import { askFirst, hasUnsaved } from "@/lib/unsaved";
 import type { AlertRow, Business, StaffMember } from "@/lib/types";
 import { IconBell, IconBox, IconChart, IconChevronLeft, IconChevronRight, IconGear, IconHome, IconLogout, IconMore, IconSpark, IconUsers, IconWallet } from "@/components/icons";
 import { SettingsSubnav } from "@/components/SettingsSubnav";
+import { useSteadyTaps } from "@/components/taps";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { BrandMark, Landscape, Sheet, Skeleton } from "@/components/ui";
+import { UnsavedGate } from "@/components/UnsavedGate";
 import { Monogram } from "@/components/Wordmark";
 import { SlideIndicator, travel, travelArrived } from "@/components/motion";
 import "./dashboard.css";
@@ -39,6 +42,7 @@ const SECONDARY_MOBILE = NAV_MANAGE;
 /** Under this width the side starts folded, until its button is pressed. */
 const FOLD_UNDER = 1050;
 const PHONE_UNDER = 768;
+const FOLD_KEY = "wp_menu_folded";
 
 /** The side folds to icons and back. The page glides to its new edge, with the
  * smallest overshoot, instead of jumping there. */
@@ -51,10 +55,15 @@ function useFold() {
   const running = useRef<Animation[]>([]);
 
   useLayoutEffect(() => {
+    const kept = localStorage.getItem(FOLD_KEY);
     const fit = () => {
       if (window.innerWidth < PHONE_UNDER) chosen.current = false;
       if (!chosen.current) setFolded(window.innerWidth < FOLD_UNDER);
     };
+    if (kept !== null && window.innerWidth >= PHONE_UNDER) {
+      chosen.current = true;
+      setFolded(kept === "1");
+    }
     fit();
     window.addEventListener("resize", fit);
     return () => window.removeEventListener("resize", fit);
@@ -65,8 +74,9 @@ function useFold() {
     if (rail.current && main.current && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       from.current = { left: main.current.getBoundingClientRect().left, width: rail.current.offsetWidth };
     }
-    setFolded((v) => !v);
-  }, []);
+    localStorage.setItem(FOLD_KEY, folded ? "0" : "1");
+    setFolded(!folded);
+  }, [folded]);
 
   useLayoutEffect(() => {
     const start = from.current;
@@ -107,6 +117,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const { folded, toggle, rail, main } = useFold();
   const overRef = useRef<HTMLSpanElement>(null);
   const hintRef = useRef<HTMLDivElement>(null);
+  useSteadyTaps();
 
   useEffect(() => {
     if (!getOwnerToken() && !isDemo()) {
@@ -145,9 +156,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   if (!ready) return null;
 
   function logout() {
-    disableDemo();
-    localStorage.removeItem(OWNER_TOKEN_KEY);
-    travel(() => router.replace("/login"));
+    const go = () => {
+      disableDemo();
+      localStorage.removeItem(OWNER_TOKEN_KEY);
+      travel(() => router.replace("/login"));
+    };
+    if (hasUnsaved()) askFirst(go);
+    else go();
   }
 
   const secondaryActive = SECONDARY_MOBILE.some(({ href }) => pathname.startsWith(href));
@@ -341,6 +356,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         )}
         {children}
       </main>
+      <UnsavedGate />
 
       <div className="landscape landscape-front" data-top={inSettings} aria-hidden />
 

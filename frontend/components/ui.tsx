@@ -4,6 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { DishPhoto } from "@/components/DishPhoto";
 import { useLang } from "@/lib/i18n";
+import { askFirst, useUnsaved } from "@/lib/unsaved";
 import { Wordmark } from "@/components/Wordmark";
 import { SlideIndicator } from "@/components/motion";
 import {
@@ -389,11 +390,14 @@ export function Sheet({
   onClose,
   title,
   footer,
+  dirty = false,
   children,
 }: {
   open: boolean;
   onClose: () => void;
   title: string;
+  /** Something in it is filled in and not saved: closing it asks first. */
+  dirty?: boolean;
   /** Optional sticky footer pinned outside the scroll area so Save buttons are never hidden under the bottom fade. */
   footer?: React.ReactNode;
   children: React.ReactNode;
@@ -401,8 +405,10 @@ export function Sheet({
   const { t } = useLang();
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  useUnsaved(open && dirty);
+  const close = () => (dirty ? askFirst(onClose) : onClose());
+  const closeRef = useRef(close);
+  closeRef.current = close;
 
   // The sheet stays in the page for the length of its exit, showing what it
   // showed when it was told to close.
@@ -444,7 +450,8 @@ export function Sheet({
     if (!d || !panel) return;
     const speed = d.dy / Math.max(1, e.timeStamp - d.at);
     if (d.dy > 120 || (d.dy > 30 && speed > 0.55)) {
-      onCloseRef.current(); // leaves from where it was let go
+      if (dirty) panel.style.transform = ""; // the question comes over it
+      closeRef.current(); // leaves from where it was let go
       return;
     }
     panel.style.transition = "transform 280ms var(--ease-out)";
@@ -464,7 +471,7 @@ export function Sheet({
     });
     const onKey = (e: KeyboardEvent) => {
       // An open popover inside the sheet takes Escape first.
-      if (e.key === "Escape" && !document.querySelector(".popover-panel")) onCloseRef.current();
+      if (e.key === "Escape" && !document.querySelector(".popover-panel")) closeRef.current();
     };
     document.addEventListener("keydown", onKey);
     return () => {
@@ -479,7 +486,7 @@ export function Sheet({
   const closing = !open;
   return (
     <Portal>
-      <div className="sheet-scrim" data-closing={closing ? "" : undefined} inert={closing} onClick={onClose}>
+      <div className="sheet-scrim" data-closing={closing ? "" : undefined} inert={closing} onClick={close}>
         <div
           ref={panelRef}
           className="sheet-panel relative sm:max-w-lg"
@@ -509,7 +516,7 @@ export function Sheet({
             </h3>
             <button
               type="button"
-              onClick={onClose}
+              onClick={close}
               aria-label={t("Tutup", "Close")}
               className="icon-btn h-11 w-11 rounded-full bg-[color:var(--row-hover)] xl:h-8 xl:w-8"
             >

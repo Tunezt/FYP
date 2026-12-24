@@ -45,6 +45,9 @@ const APPROVAL_LABEL_EN: Record<string, string> = { discount: "discount", void: 
 const ROLE_LABEL: Record<string, string> = { owner: "pemilik", manager: "manajer", staff: "staf" };
 const ROLE_LABEL_EN: Record<string, string> = { owner: "owner", manager: "manager", staff: "staff" };
 
+/** What the drawer was off by. Cash has no sen, so less than one rupiah is exact. */
+const cashOff = (s: ShiftRow) => (Math.abs(Number(s.variance ?? 0)) < 1 ? 0 : Number(s.variance));
+
 export default function MoneyPage() {
   const { lang, isEn, t } = useLang();
   const [expensePage, setExpensePage] = useState(1);
@@ -85,7 +88,7 @@ export default function MoneyPage() {
   const marginPct = current && current.revenue > 0 ? (current.net / current.revenue) * 100 : null;
   const shiftRows = shifts.data ?? [];
   const closedShifts = shiftRows.filter((s) => s.status !== "open");
-  const varianceShifts = closedShifts.filter((s) => Number(s.variance ?? 0) !== 0);
+  const varianceShifts = closedShifts.filter((s) => cashOff(s) !== 0);
   const filteredShifts = shiftFilter === "variance" ? varianceShifts : shiftRows;
   const INITIAL_SHIFTS = 6;
   const visibleShifts = showAllShifts || shiftFilter === "variance" ? filteredShifts : filteredShifts.slice(0, INITIAL_SHIFTS);
@@ -368,7 +371,7 @@ export default function MoneyPage() {
           <>
           <div className="cells md:grid-cols-2 xl:grid-cols-3">
             {visibleShifts.map((shift) => {
-              const variance = Number(shift.variance ?? 0);
+              const variance = cashOff(shift);
               const open = shift.status === "open";
               const movements = (cash.data ?? []).filter((m) => m.shift_id === shift.id);
               const hasFooter = Boolean(shift.notes) || movements.length > 0;

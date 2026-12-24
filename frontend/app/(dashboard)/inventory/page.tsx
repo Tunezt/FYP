@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useMinWidth, useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { formatQty, formatRupiah } from "@/lib/format";
@@ -12,7 +12,8 @@ import { useSaveErrorText } from "@/components/SaveError";
 import { FormHint } from "@/components/FormHint";
 import { DecimalInput, DecimalNote } from "@/components/DecimalInput";
 import { isUnclear } from "@/lib/decimal";
-import { menuCategorySuggestionsFor } from "@/lib/pos";
+import { menuCategoryKey, menuCategoryLabel, menuCategorySuggestionsFor } from "@/lib/pos";
+import { sameDraft } from "@/lib/unsaved";
 import { IconBox, IconPlus, IconSearch, IconUpload } from "@/components/icons";
 import { Figure, PageTitle } from "@/components/motion";
 
@@ -100,6 +101,7 @@ export default function InventoryPage() {
   const [editing, setEditing] = useState<InventoryItem | null>(null);
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
+  const [was, setWas] = useState<Draft>(EMPTY_DRAFT); // as the sheet opened
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -127,6 +129,7 @@ export default function InventoryPage() {
       return (
         i.name.toLowerCase().includes(q) ||
         (i.menu_category ?? "").toLowerCase().includes(q) ||
+        menuCategoryLabel(i.menu_category ?? "", lang).toLowerCase().includes(q) ||
         i.unit.toLowerCase().includes(q)
       );
     };
@@ -134,17 +137,25 @@ export default function InventoryPage() {
       filteredRisky: risky.filter(matches),
       filteredSafe: safe.filter(matches),
     };
-  }, [risky, safe, query, scope]);
+  }, [risky, safe, query, scope, lang]);
 
   function openAdd() {
     setDraft(EMPTY_DRAFT);
+    setWas(EMPTY_DRAFT);
     setSubmitted(false);
     setError(null);
     setAdding(true);
   }
 
+  // "Tambah barang" on the overview lands here with the sheet already open.
+  useEffect(() => {
+    if (!new URLSearchParams(window.location.search).has("tambah")) return;
+    window.history.replaceState(window.history.state, "", window.location.pathname);
+    openAdd();
+  }, []);
+
   function openEdit(item: InventoryItem) {
-    setDraft({
+    const now: Draft = {
       name: item.name,
       unit: item.unit,
       current_stock: String(Number(item.current_stock)),
@@ -152,8 +163,10 @@ export default function InventoryPage() {
       sell_price: String(Number(item.sell_price)),
       reorder_threshold: String(Number(item.reorder_threshold)),
       prep_station: item.prep_station ?? null,
-      menu_category: item.menu_category ?? "",
-    });
+      menu_category: menuCategoryLabel(item.menu_category ?? "", lang),
+    };
+    setDraft(now);
+    setWas(now);
     setSubmitted(false);
     setError(null);
     setEditing(item);
@@ -171,13 +184,16 @@ export default function InventoryPage() {
       const body = {
         name: draft.name.trim(),
         unit: draft.unit.trim() || "pcs",
-        current_stock: Number(draft.current_stock) || 0,
+        // An untouched stock is not sent: it may have moved since this opened.
+        ...(!editing || draft.current_stock !== was.current_stock ? { current_stock: Number(draft.current_stock) || 0 } : {}),
         cost_price: Number(draft.cost_price) || 0,
         sell_price: Number(draft.sell_price) || 0,
         reorder_threshold: Number(draft.reorder_threshold) || 0,
         ...(draft.prep_station ? { prep_station: draft.prep_station } : {}),
         // "" on an edit takes the product out of its section
-        ...(Number(draft.sell_price) > 0 || editing ? { menu_category: draft.menu_category.trim() } : {}),
+        ...((editing ? draft.menu_category !== was.menu_category : Number(draft.sell_price) > 0)
+          ? { menu_category: menuCategoryKey(draft.menu_category) }
+          : {}),
       };
       if (editing) {
         await mutate(`/api/items/${editing.id}`, body, "PATCH");
@@ -209,7 +225,7 @@ export default function InventoryPage() {
     const suggestions = menuCategorySuggestionsFor(lang);
     const seen = new Map(suggestions.map((c) => [c.toLocaleLowerCase(locale), c]));
     for (const i of items.data ?? []) {
-      const c = i.menu_category?.trim();
+      const c = menuCategoryLabel(i.menu_category ?? "", lang);
       if (c && !seen.has(c.toLocaleLowerCase(locale))) seen.set(c.toLocaleLowerCase(locale), c);
     }
     return [...seen.values()];
@@ -421,6 +437,7 @@ export default function InventoryPage() {
 
       <Sheet
         open={sheetOpen}
+        dirty={!busy && !sameDraft(draft, was)}
         onClose={() => {
           setSubmitted(false);
           setAdding(false);
@@ -669,7 +686,7 @@ function ItemRows({
                   {Number(item.sell_price) > 0 ? (
                     <>
                       <span className="ink-soft font-medium">{formatRupiah(item.sell_price, lang)}</span>
-                      {item.menu_category ? ` · ${item.menu_category}` : ""}
+                      {item.menu_category ? ` · ${menuCategoryLabel(item.menu_category, lang)}` : ""}
                       <span className="hidden sm:inline">
                         {` · ${item.prep_station ? prepStationLabel(item.prep_station, lang) : t("tujuan belum diatur", "station not set")}`}
                       </span>

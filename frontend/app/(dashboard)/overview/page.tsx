@@ -478,7 +478,7 @@ export default function OverviewPage() {
         <nav className="ov-quick" aria-label={t("Aksi cepat", "Quick actions")}>
           <QuickAction
             order={6}
-            href="/inventory"
+            href="/inventory?tambah=1"
             icon={<IconPlus />}
             label={t("Tambah barang", "Add item")}
             hint={t("Stok dan menu", "Stock & menu")}

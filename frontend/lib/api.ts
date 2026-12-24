@@ -32,11 +32,14 @@ export class ApiError extends Error {
   detail: string;
   /** bill-1: a 409 for a table that already has an open bill names that bill. */
   openBillId: string | null;
+  /** `detail` before it was put in the language of that moment. */
+  said: string;
 
-  constructor(status: number, detail: string, openBillId: string | null = null) {
+  constructor(status: number, detail: string, openBillId: string | null = null, said: string = detail) {
     super(detail);
     this.status = status;
     this.detail = detail;
+    this.said = said;
     this.openBillId = openBillId;
   }
 }
@@ -63,7 +66,7 @@ export async function api<T>(
     } catch {
       /* non-JSON error body */
     }
-    throw new ApiError(res.status, translateApiError(detail), res.headers.get("X-Open-Bill-Id"));
+    throw new ApiError(res.status, translateApiError(detail), res.headers.get("X-Open-Bill-Id"), detail);
   }
   return res.json() as Promise<T>;
 }

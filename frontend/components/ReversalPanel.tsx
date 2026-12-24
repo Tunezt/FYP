@@ -19,10 +19,12 @@ import { FormHint, missingText } from "@/components/FormHint";
 import { formatQty, formatRupiah } from "@/lib/format";
 import { dayLabel, timeLabel } from "@/lib/dates";
 import { useLang } from "@/lib/i18n";
+import { itemsOn } from "@/lib/types";
 import type { OrderRow, OrdersPage, Receipt, ReversalResult } from "@/lib/types";
 import { EmptyState, Glass, Skeleton } from "@/components/ui";
 import { IconChevronDown, IconReceipt, IconSearch } from "@/components/icons";
 import { SaveError, useSaveErrorText } from "@/components/SaveError";
+import { useUnsaved } from "@/lib/unsaved";
 
 const STATUS_LABEL_ID: Record<string, string> = {
   completed: "",
@@ -65,6 +67,7 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
   const [done, setDone] = useState<string | null>(null);
   const noteRef = useRef<HTMLInputElement>(null);
   const pinRef = useRef<HTMLInputElement>(null);
+  useUnsaved(note.trim() !== "" || pin !== "");
 
   const opened = useOwnerData<Receipt>(openId ? `/api/orders/${openId}/receipt` : null);
   const receipt = openId ? opened.data : null;
@@ -228,7 +231,7 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
                         )}
                       </p>
                       <p className="ink-faint text-xs leading-snug [overflow-wrap:anywhere]">
-                        {row.line_count} {t("item", row.line_count === 1 ? "item" : "items")}
+                        {itemsOn(row)} {t("item", itemsOn(row) === 1 ? "item" : "items")}
                         {row.staff_name ? ` · ${row.staff_name}` : ""}
                         {row.customer_name ? ` · ${row.customer_name}` : ""}
                         {row.entry_source === "manual_backdated" && t(" · dari nota kertas", " · from paper slip")}

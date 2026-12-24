@@ -31,16 +31,17 @@ export function useSectionSpy(entries: IndexEntry[]) {
         }
         pinned.current = null;
       }
-      // Sit just below scroll-margin-top (32px on xl desktop, 76px below xl) so
-      // compact sections like #menu-qr are not overtaken by the next heading.
-      const line = window.innerWidth >= 1280 ? 100 : 140;
+      // The section being read is the one crossing two fifths of the screen. The
+      // line starts higher at the very top and runs on to the bottom edge over
+      // the last stretch, so the first and last sections get their turn too.
+      const h = window.innerHeight;
+      const left = scroller.scrollHeight - h - y;
+      const line = Math.max(Math.min(h * 0.4, 140 + y), h - left);
       let next = entries[0]?.id ?? "";
       for (const e of entries) {
         const el = document.getElementById(e.id);
         if (el && el.getBoundingClientRect().top <= line) next = e.id;
       }
-      // At the foot of the page the last sections cannot climb to the line.
-      if (y > 0 && y + window.innerHeight >= scroller.scrollHeight - 4) next = entries[entries.length - 1]?.id ?? next;
       setCurrent(next);
     };
     const schedule = (ev?: Event) => {

@@ -11,7 +11,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api, ApiError, OWNER_TOKEN_KEY } from "@/lib/api";
 import { demoAllowed, disableDemo, enableDemo } from "@/lib/demo";
-import { useLang } from "@/lib/i18n";
+import { useSteadyTaps } from "@/components/taps";
+import { translateApiError, useLang } from "@/lib/i18n";
 
 // Owner login is phone + owner PIN only. The WhatsApp code needs a Meta
 // Authentication template, which Meta gates behind business verification
@@ -25,7 +26,10 @@ export default function LoginPage() {
   const [pin, setPin] = useState("");
   const [showPin, setShowPin] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ kind: "auth" | "server" | "network"; message: string } | null>(null);
+  // What the server said is kept as it said it, and worded when it is shown:
+  // the language can change while the refusal is still on screen.
+  const [error, setError] = useState<{ kind: "auth"; said: string } | { kind: "server" | "network" } | null>(null);
+  useSteadyTaps();
 
   // A refused PIN shakes its head.
   const pinRef = useRef<HTMLDivElement>(null);
@@ -75,21 +79,12 @@ export default function LoginPage() {
       }
     } catch (e) {
       if (serverBroke(e)) {
-        setError({
-          kind: "server",
-          message: t("Server lagi bermasalah. Coba lagi sebentar.", "The server is having trouble. Try again in a moment."),
-        });
+        setError({ kind: "server" });
       } else if (e instanceof ApiError) {
         shake(pinRef.current);
-        setError({ kind: "auth", message: e.detail });
+        setError({ kind: "auth", said: e.said });
       } else {
-        setError({
-          kind: "network",
-          message: t(
-            "Tidak bisa terhubung ke server. Periksa koneksi internet kamu, lalu coba lagi.",
-            "Could not reach the server. Check your internet connection and try again."
-          ),
-        });
+        setError({ kind: "network" });
       }
     } finally {
       setBusy(false);
@@ -248,7 +243,16 @@ export default function LoginPage() {
                   <IconAlert className="mt-0.5 h-[18px] w-[18px] shrink-0" />
                 )}
                 <div className="min-w-0 flex-1">
-                  <p className="leading-snug">{error.message}</p>
+                  <p className="leading-snug">
+                    {error.kind === "auth"
+                      ? translateApiError(error.said, lang)
+                      : error.kind === "server"
+                        ? t("Server lagi bermasalah. Coba lagi sebentar.", "The server is having trouble. Try again in a moment.")
+                        : t(
+                            "Tidak bisa terhubung ke server. Periksa koneksi internet kamu, lalu coba lagi.",
+                            "Could not reach the server. Check your internet connection and try again."
+                          )}
+                  </p>
                   {error.kind === "auth" && (
                     <p className="mt-1 text-xs font-normal opacity-90">
                       {t(

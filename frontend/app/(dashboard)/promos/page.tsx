@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useState } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { Select } from "@/components/Select";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
@@ -13,6 +13,7 @@ import { PageTitle } from "@/components/motion";
 import { FormHint } from "@/components/FormHint";
 import { DecimalInput } from "@/components/DecimalInput";
 import { showDecimal } from "@/lib/decimal";
+import { sameDraft } from "@/lib/unsaved";
 import { SaveError, usePressSave, useSaveErrorText } from "@/components/SaveError";
 import { IconCheck, IconCopy, IconPlus, IconSearch, IconSpark, IconTicket } from "@/components/icons";
 
@@ -107,6 +108,8 @@ export default function PromosPage() {
   const sw = usePressSave();
   const promos = useOwnerData<PromoRow[]>("/api/promos?include_inactive=true");
   const [promoFilter, setPromoFilter] = useState<"all" | "active" | "inactive">("all");
+  const [stay, setStay] = useState<string[]>([]); // switched under this filter, so still shown in it
+  const seats = useRef<string[]>([]);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [voucherQuery, setVoucherQuery] = useState("");
   const vouchers = useOwnerData<VoucherRow[]>(`/api/vouchers?q=${encodeURIComponent(voucherQuery)}&include_inactive=true&limit=200`);
@@ -170,6 +173,7 @@ export default function PromosPage() {
   const mutate = useOwnerMutation();
   const [editing, setEditing] = useState<PromoRow | "new" | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY);
+  const [was, setWas] = useState<Draft>(EMPTY); // as the sheet opened
   const [psubmitted, setPsubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -194,10 +198,11 @@ export default function PromosPage() {
     setError(null);
     if (p === "new") {
       setDraft(EMPTY);
+      setWas(EMPTY);
       return;
     }
     const cond = (k: PromoCondition["kind"]) => p.conditions.find((c) => c.kind === k);
-    setDraft({
+    const now: Draft = {
       name: p.name,
       kind: p.kind,
       value: p.kind === "percent_off" ? String(Math.round(Number(p.value) * 10000) / 100) : String(Math.round(Number(p.value))),
@@ -212,7 +217,9 @@ export default function PromosPage() {
       starts_at: cond("date_range")?.starts_at ? cond("date_range")!.starts_at!.slice(0, 10) : "",
       ends_at: cond("date_range")?.ends_at ? cond("date_range")!.ends_at!.slice(0, 10) : "",
       min_spend: cond("min_spend")?.amount ? String(Math.round(Number(cond("min_spend")!.amount))) : "",
-    });
+    };
+    setDraft(now);
+    setWas(now);
   }
 
   function conditionsFromDraft() {
@@ -271,6 +278,7 @@ export default function PromosPage() {
   const toggle = (p: PromoRow) =>
     sw.press(p.id, async () => {
       await mutate(`/api/promos/${p.id}`, { is_active: !p.is_active }, "PATCH");
+      setStay((s) => [...s, p.id]);
       promos.reload();
     });
 
@@ -280,11 +288,22 @@ export default function PromosPage() {
     window.setTimeout(() => setCopiedCode((c) => (c === code ? null : c)), 1500);
   }
 
-  const allPromos = promos.data ?? [];
+  // The server lists the live promos first. A card that was just switched keeps
+  // its place all the same, so the one beside it never lands under the finger.
+  const allPromos = useMemo(() => {
+    const rows = promos.data ?? [];
+    if (rows.length === 0) return rows;
+    const seat = new Map(seats.current.map((id, i) => [id, i]));
+    if (rows.length !== seat.size || rows.some((p) => !seat.has(p.id))) {
+      seats.current = rows.map((p) => p.id);
+      return rows;
+    }
+    return [...rows].sort((a, b) => seat.get(a.id)! - seat.get(b.id)!);
+  }, [promos.data]);
   const activePromos = allPromos.filter((p) => p.is_active);
   const inactivePromos = allPromos.filter((p) => !p.is_active);
   const visiblePromos =
-    promoFilter === "active" ? activePromos : promoFilter === "inactive" ? inactivePromos : allPromos;
+    promoFilter === "all" ? allPromos : allPromos.filter((p) => p.is_active === (promoFilter === "active") || stay.includes(p.id));
   const totalPromoCost = allPromos.reduce((s, p) => s + Number(p.given_away), 0);
   const allVouchers = vouchers.data ?? [];
   const now = new Date();
@@ -370,7 +389,10 @@ export default function PromosPage() {
               <button
                 key={chip.id}
                 type="button"
-                onClick={() => setPromoFilter(chip.id)}
+                onClick={() => {
+                  setPromoFilter(chip.id);
+                  setStay([]);
+                }}
                 aria-pressed={promoFilter === chip.id}
                 className="choice-chip shrink-0 whitespace-nowrap"
               >
@@ -708,7 +730,12 @@ export default function PromosPage() {
       <Sheet
         open={voucherSheet}
         title={t("Buat voucher", "Create voucher")}
-        onClose={() => !vbusy && setVoucherSheet(false)}
+        dirty={!vbusy && !sameDraft(vdraft, EMPTY_VOUCHER)}
+        onClose={() => {
+          if (vbusy) return;
+          setVoucherSheet(false);
+          setVdraft(EMPTY_VOUCHER);
+        }}
         footer={
           voucherSheet ? (
             <div>
@@ -848,6 +875,7 @@ export default function PromosPage() {
       <Sheet
         open={editing !== null}
         title={editing === "new" ? t("Promo baru", "New promo") : t("Ubah promo", "Edit promo")}
+        dirty={!busy && !sameDraft(draft, was)}
         onClose={() => !busy && setEditing(null)}
         footer={
           editing ? (

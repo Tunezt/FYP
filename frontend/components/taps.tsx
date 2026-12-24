@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, type HTMLAttributes } from "react";
+import { useEffect, useLayoutEffect, useRef, type HTMLAttributes } from "react";
 
 // Quick second taps. Shared by every screen: a tap meant for what was just there
 // must never press what took its place.
@@ -8,6 +8,8 @@ import { useLayoutEffect, useRef, type HTMLAttributes } from "react";
 export const SETTLE_MS = 500;
 /** A second tap of the same finger lands about here. */
 const SAME_SPOT_PX = 60;
+/** How long a slow server may take to change what is under the finger. */
+const WATCH_MS = 15000;
 
 export type Spot = { x: number; y: number };
 
@@ -79,4 +81,72 @@ export function Arriving({ step, wait = true, ...props }: HTMLAttributes<HTMLDiv
   }, []);
 
   return <div ref={ref} {...props} />;
+}
+
+/** What a finger at `spot` would press, and how it reads right now. */
+function under({ x, y }: Spot) {
+  const hit = document.elementFromPoint(x, y);
+  const el = hit?.closest<HTMLElement>("button, a, input, select, textarea, label, [role=option]") ?? hit;
+  if (!(el instanceof HTMLButtonElement || el instanceof HTMLAnchorElement)) return { el, says: "" };
+  // Its numbers may change (a count, a price); it is still the same button.
+  const words = (el.getAttribute("aria-label") ?? el.textContent ?? "").replace(/\d+/g, "");
+  return { el, says: `${words}${el instanceof HTMLButtonElement && el.disabled ? " (off)" : ""}` };
+}
+
+/** For a page where any button can leave or move once its work is done (a sheet
+ *  closes, a card changes place, "Turn off" becomes "Turn on"). It watches the
+ *  spot that was tapped, and each time something else is there, that spot takes
+ *  no taps for half a second, and never sooner than `quick` after the tap
+ *  itself. The rest of the page works at once; so does the same button for as
+ *  long as it stays the same (a stepper, "next month"). Scrolling, typing or
+ *  tapping elsewhere ends the watch. */
+export function useSteadyTaps(quick = 700) {
+  useEffect(() => {
+    let frame = 0;
+    let release = () => {};
+    const end = () => {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    };
+    const free = () => {
+      end();
+      release();
+      release = () => {};
+    };
+    const tapped = (e: MouseEvent) => {
+      if (e.detail === 0) return; // the keyboard, or a script
+      end();
+      const spot = { x: e.clientX, y: e.clientY };
+      const at = performance.now();
+      let was = under(spot);
+      const look = () => {
+        const now = under(spot);
+        const age = performance.now() - at;
+        if (now.el !== was.el || now.says !== was.says) {
+          was = now;
+          release();
+          const ms = Math.max(SETTLE_MS, quick - age);
+          const stop = holdTaps(window, spot, ms);
+          const timer = window.setTimeout(stop, ms * 3); // long enough for a slow finger to lift
+          release = () => {
+            window.clearTimeout(timer);
+            stop();
+          };
+        }
+        frame = age < WATCH_MS ? requestAnimationFrame(look) : 0;
+      };
+      frame = requestAnimationFrame(look);
+    };
+    window.addEventListener("click", tapped, true);
+    window.addEventListener("keydown", end, true);
+    window.addEventListener("wheel", free, { capture: true, passive: true });
+    window.addEventListener("touchmove", free, { capture: true, passive: true });
+    return () => {
+      // What is already watched goes on: the page may be leaving because of it.
+      window.removeEventListener("click", tapped, true);
+      window.removeEventListener("keydown", end, true);
+      window.removeEventListener("wheel", free, { capture: true });
+      window.removeEventListener("touchmove", free, { capture: true });
+    };
+  }, [quick]);
 }

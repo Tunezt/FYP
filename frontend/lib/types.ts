@@ -179,6 +179,9 @@ export type ApprovalRow = {
   created_at: string;
 };
 
+/** How many items an order has, counted the way the till and the receipt do. */
+export const itemsOn = (o: { item_count?: number; line_count: number }) => o.item_count ?? o.line_count;
+
 /** Orders as the owner searches them (M15-T11). `number` is the receipt's short
  *  reference — the last eight characters of the id — which is what a customer
  *  can actually read off a printed slip. */
@@ -190,6 +193,7 @@ export type OrderRow = {
   order_type: string;
   total: string;
   line_count: number;
+  item_count?: number; // cups, not lines: 2 Americano are 2 items, half a kilo is 1
   staff_name: string | null;
   customer_name: string | null;
   table_label: string | null;

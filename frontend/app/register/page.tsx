@@ -22,6 +22,7 @@ import {
   IconUsers,
 } from "@/components/icons";
 import { initials } from "@/lib/format";
+import { useSteadyTaps } from "@/components/taps";
 import { normalizeLang, useLang } from "@/lib/i18n";
 
 const BUSINESS_TYPES_ID = [
@@ -56,6 +57,7 @@ function ErrorNote({ children }: { children: React.ReactNode }) {
 
 export default function RegisterPage() {
   const { lang, isEn, setLang, t } = useLang();
+  useSteadyTaps();
   const businessTypes = isEn ? BUSINESS_TYPES_EN : BUSINESS_TYPES_ID;
   const router = useRouter();
   const [regToken, setRegToken] = useState<string | null | "missing">(null);

@@ -81,6 +81,8 @@ test("harga dengan tanda yang salah ga diam-diam jadi 10 atau 100 kali", () => {
   assert.equal(type("2.5", "price", "id").sent, UNCLEAR);
   assert.equal(type("145666.67", "price", "id").sent, UNCLEAR);
   assert.equal(type("2,5", "price", "en").sent, UNCLEAR);
+  assert.deepEqual(type("145.666,67", "price", "en"), { sent: UNCLEAR, shown: "145.666,67" }, "ga ada angka yang ilang");
+  assert.deepEqual(type("145,666.67", "price", "id"), { sent: UNCLEAR, shown: "145,666.67" }, "ga ada angka yang ilang");
 });
 
 test("yang ga jelas tetap ga jelas sampai dibenerin, dan ga pernah jadi angka", () => {

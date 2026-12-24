@@ -167,6 +167,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
 
       <Sheet
         open={open}
+        dirty={!busy && (note.trim() !== "" || lines.some((l) => l.itemId !== "" || l.quantity !== "1"))}
         onClose={() => !busy && setOpen(false)}
         title={t("Penjualan dari nota kertas", "Sale from paper slip")}
         footer={

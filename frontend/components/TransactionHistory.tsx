@@ -6,7 +6,7 @@ import { useOwnerData } from "@/lib/hooks";
 import { daySubLabel, groupByDay, isRecentDayLabel, timeLabel } from "@/lib/dates";
 import { formatQty, formatRupiah } from "@/lib/format";
 import { useLang, type Lang } from "@/lib/i18n";
-import type { OrderRow, OrdersPage, Receipt } from "@/lib/types";
+import { itemsOn, type OrderRow, type OrdersPage, type Receipt } from "@/lib/types";
 import { DayGroup, DayList, EmptyState, ErrorState, ItemIcon, ListSkeleton, Skeleton } from "@/components/ui";
 import { IconChevronDown, IconReceipt } from "@/components/icons";
 
@@ -35,8 +35,8 @@ function TransactionRow({ order, tz }: { order: OrderRow; tz?: string }) {
           {timeLabel(new Date(order.sold_at), tz, lang)}
         </span>
         <div className="min-w-0 flex-1">
-          <p className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
-            <span className="truncate tabular-nums">
+          <p className="mb-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm font-medium">
+            <span className="tabular-nums [overflow-wrap:anywhere]">
               {order.order_no ? `${t("Pesanan", "Order")} ${order.order_no}` : `#${order.number}`}
             </span>
             {chip && <span className={`${chip.cls} shrink-0`}>{chip.text}</span>}
@@ -46,7 +46,7 @@ function TransactionRow({ order, tz }: { order: OrderRow; tz?: string }) {
           </p>
           <p className="ink-faint text-xs leading-snug tabular-nums [overflow-wrap:anywhere]">
             {order.order_no ? `#${order.number} · ` : ""}
-            {order.line_count} {t("item", order.line_count === 1 ? "item" : "items")}
+            {itemsOn(order)} {t("item", itemsOn(order) === 1 ? "item" : "items")}
             {order.staff_name ? ` · ${t("oleh", "by")} ${order.staff_name}` : ""}
             {order.customer_name ? ` · ${order.customer_name}` : ""}
           </p>
@@ -96,6 +96,9 @@ function TransactionRow({ order, tz }: { order: OrderRow; tz?: string }) {
               <ul>
                 {r.lines.map((line, i) => {
                   const neg = Number(line.quantity) < 0 || Number(line.line_total) < 0;
+                  // Before its own discount, the way the receipt works it out.
+                  const full = Number(line.unit_price) * Number(line.quantity);
+                  const off = neg ? 0 : full - Number(line.line_total);
                   return (
                     <li key={`${line.name}-${i}`} className="flex items-center gap-3 py-2">
                       <ItemIcon name={line.name} className="h-7 w-7 rounded-lg" />
@@ -111,15 +114,21 @@ function TransactionRow({ order, tz }: { order: OrderRow; tz?: string }) {
                           </p>
                         )}
                         {line.notes && <p className="ink-faint truncate text-xs">“{line.notes}”</p>}
+                        {off > 0.5 && (
+                          <p className="ink-faint text-xs tabular-nums">
+                            {t("Diskon", "Discount")} − {formatRupiah(off, lang)}
+                          </p>
+                        )}
                       </div>
                       <span
-                        className={`shrink-0 text-xs tabular-nums ${
+                        className={`shrink-0 text-right text-xs tabular-nums ${
                           neg
                             ? `font-medium ${order.status === "refunded" ? "text-[color:var(--warn)]" : "text-[color:var(--bad)]"}`
                             : "ink-soft"
                         }`}
                       >
                         {neg ? `− ${formatRupiah(Math.abs(Number(line.line_total)), lang)}` : formatRupiah(line.line_total, lang)}
+                        {off > 0.5 && <s className="ink-faint block">{formatRupiah(full, lang)}</s>}
                       </span>
                     </li>
                   );
@@ -129,6 +138,10 @@ function TransactionRow({ order, tz }: { order: OrderRow; tz?: string }) {
                     className="mt-1 space-y-1 border-t py-1.5 text-xs"
                     style={{ borderColor: "var(--hairline)" }}
                   >
+                    <div className="ink-soft flex justify-between gap-2">
+                      <span>Subtotal</span>
+                      <span className="tabular-nums">{formatRupiah(r.subtotal, lang)}</span>
+                    </div>
                     {discountAmt > 0 && (
                       <div className="ink-soft flex justify-between gap-2">
                         <span>{t("Diskon", "Discount")}</span>

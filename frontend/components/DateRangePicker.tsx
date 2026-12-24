@@ -150,7 +150,9 @@ export function DateRangePicker({
       ? `${parse(since).getDate()} ${months[parse(since).getMonth()]} ${parse(since).getFullYear()}`
       : empty
     : since && until
-      ? `${short(since, months)} – ${short(until, months)}`
+      ? since === until
+        ? short(since, months)
+        : `${short(since, months)} – ${short(until, months)}`
       : since
         ? `${short(since, months)} – …`
         : empty;
@@ -221,9 +223,10 @@ export function DateRangePicker({
               <IconChevronRight className="h-4 w-4" aria-hidden />
             </button>
           </div>
-          {!single && pending && (
+          {/* Always there, so the days stay put between the two taps. */}
+          {!single && (
             <p className="ink-soft mb-2 text-center text-[12px] font-medium">
-              {t("Pilih tanggal akhir", "Pick an end date")}
+              {pending ? t("Pilih tanggal akhir", "Pick an end date") : t("Pilih tanggal awal", "Pick a start date")}
             </p>
           )}
 

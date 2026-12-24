@@ -10,6 +10,7 @@ import { Wordmark } from "@/components/Wordmark";
 import { missingText } from "@/components/FormHint";
 import { Figure, Hint, Sheet, tableName } from "@/components/pos/parts";
 import { Arriving } from "@/components/taps";
+import { itemsOn } from "@/lib/types";
 import { ReceiptChoiceSheet } from "@/components/pos/ReceiptChoice";
 import { IconClose, IconPrinter, IconSearch } from "@/components/icons";
 
@@ -76,6 +77,7 @@ type OrderRow = {
   order_type: string;
   total: string;
   line_count: number;
+  item_count?: number;
   staff_name: string | null;
   customer_name: string | null;
   table_label: string | null;
@@ -629,7 +631,7 @@ export function TransactionsView({
                         {row.order_no && <span className="ink-soft truncate text-[14px] font-medium tabular-nums">#{row.number}</span>}
                       </span>
                       <span className="ink-soft mt-0.5 block truncate text-[15px] font-medium tabular-nums">
-                        {time(row.sold_at)} · {row.line_count} {isEn ? (row.line_count === 1 ? "item" : "items") : "item"}
+                        {time(row.sold_at)} · {itemsOn(row)} {isEn ? (itemsOn(row) === 1 ? "item" : "items") : "item"}
                         {row.table_label ? ` · ${tableName(row.table_label, lang)}` : ""}
                         {row.staff_name ? ` · ${row.staff_name}` : ""}
                         {row.customer_name ? ` · ${row.customer_name}` : ""}

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { IconClose } from "@/components/icons";
+import { holdTaps, type Spot } from "@/components/taps";
 import { useOwnerMutation } from "@/lib/hooks";
 import { useLang } from "@/lib/i18n";
 
@@ -88,6 +89,7 @@ export function OnboardingTour({ enabled }: { enabled: boolean }) {
   const spot = useRef<HTMLDivElement>(null);
   const note = useRef<HTMLElement>(null);
   const go = useRef<HTMLButtonElement>(null);
+  const tapped = useRef<Spot | null>(null);
   const open = step !== null;
 
   useEffect(() => {
@@ -172,6 +174,13 @@ export function OnboardingTour({ enabled }: { enabled: boolean }) {
     };
   }, [step, steps, place]);
 
+  // "Next" often stays under the finger: a quick second tap may not skip a card.
+  useLayoutEffect(() => {
+    const at = tapped.current;
+    tapped.current = null;
+    return step !== null && at ? holdTaps(window, at, 700) : undefined;
+  }, [step]);
+
   // The page behind waits, out of reach of Tab and of screen readers.
   useEffect(() => {
     if (!open) return;
@@ -218,7 +227,12 @@ export function OnboardingTour({ enabled }: { enabled: boolean }) {
             <button type="button" onClick={() => setStep(step - 1)} disabled={step === 0}>
               {t("Kembali", "Back")}
             </button>
-            <button type="button" className="go" ref={go} onClick={() => (last ? end() : setStep(step + 1))}>
+            <button type="button" className="go" ref={go} onClick={(e) => {
+                if (last) return end();
+                tapped.current = e.detail > 0 ? { x: e.clientX, y: e.clientY } : null;
+                setStep(step + 1);
+              }}
+            >
               {last ? t("Selesai", "Done") : t("Lanjut", "Next")}
             </button>
           </div>

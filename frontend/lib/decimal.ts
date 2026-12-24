@@ -108,7 +108,11 @@ export function editDecimal(
   }
   if (plain.split(".").length > 2) return null;
   plain = trimZeros(plain);
-  if (places(plain) > max && places(plain) > places(before)) return null;
+  if (places(plain) > max && places(plain) > places(before)) {
+    // "145.666" in an English price: a third digit after the point means the
+    // point was a thousands mark. Hold it all as typed rather than drop one.
+    return kind === "price" ? `?${raw}` : null;
+  }
   if (wholeDigits(plain) > WHOLE_DIGITS[kind] && wholeDigits(plain) > wholeDigits(before)) return null;
   return plain;
 }

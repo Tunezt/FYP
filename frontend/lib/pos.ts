@@ -34,6 +34,22 @@ export function menuCategoryUnsortedFor(lang: Lang = getActiveLang()): string {
   return lang === "en" ? MENU_CATEGORY_UNSORTED_EN : MENU_CATEGORY_UNSORTED;
 }
 
+/** One section, one name in the books: the Indonesian one, whichever language
+ *  it was typed in. A section the owner named is kept as it is. */
+export function menuCategoryKey(name: string): string {
+  const said = name.trim().toLowerCase();
+  const i = [MENU_CATEGORY_SUGGESTIONS, MENU_CATEGORY_SUGGESTIONS_EN]
+    .map((list) => list.findIndex((c) => c.toLowerCase() === said))
+    .find((n) => n !== -1);
+  return i === undefined ? name.trim() : MENU_CATEGORY_SUGGESTIONS[i];
+}
+
+/** The same section as the screen's language calls it. */
+export function menuCategoryLabel(name: string, lang: Lang = getActiveLang()): string {
+  const i = MENU_CATEGORY_SUGGESTIONS.indexOf(menuCategoryKey(name));
+  return i === -1 ? name.trim() : menuCategorySuggestionsFor(lang)[i];
+}
+
 export function groupByCategory<T extends { menu_category?: string | null }>(
   items: T[],
   lang: Lang = getActiveLang()
@@ -43,7 +59,7 @@ export function groupByCategory<T extends { menu_category?: string | null }>(
   const suggestions = menuCategorySuggestionsFor(lang);
   const groups = new Map<string, { name: string; items: T[] }>();
   for (const item of items) {
-    const name = item.menu_category?.trim() || unsorted;
+    const name = menuCategoryLabel(item.menu_category ?? "", lang) || unsorted;
     const key = name.toLocaleLowerCase(locale);
     if (!groups.has(key)) groups.set(key, { name, items: [] });
     groups.get(key)!.items.push(item);
