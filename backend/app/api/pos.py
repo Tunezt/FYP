@@ -14,7 +14,7 @@ from decimal import Decimal
 import uuid
 
 import jwt as pyjwt
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Path, Query
 from sqlalchemy import select, update
 
 from app.core.db import tenant_session
@@ -36,6 +36,7 @@ from app.schemas.pos import (
     OrderOut,
     OrderSummaryOut,
     OrdersPage,
+    SubmissionOut,
     PosCustomerIn,
     PosCustomerOut,
     PosLoyaltyOut,
@@ -1234,6 +1235,23 @@ async def pos_recent_orders(
     since, until, _ = period_range("today", business.timezone, day_start_hour=business.day_start_hour)
     rows, total = await list_orders(ctx.session, since=since, until=until, q=q, limit=limit)
     return OrdersPage(total=total, rows=[OrderSummaryOut(**vars(r)) for r in rows])
+
+
+@router.get("/orders/by-ref/{client_ref}", response_model=SubmissionOut | None)
+async def pos_submission(ctx: PosCtx, client_ref: str = Path(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")):
+    """Did this submission arrive? (kasir-5) The till asks before it empties an
+    order whose payment got no answer, so nobody rings up a paid order again.
+    Reads only; null means there is no such order. A copy of the submission
+    still being handled is waited for, not missed (`find_by_client_ref`)."""
+    from app.services.tickets import find_by_client_ref
+
+    order = await find_by_client_ref(ctx.session, ctx.business_id, client_ref)
+    if order is None:
+        return None
+    return SubmissionOut(
+        id=order.id, order_no=service_label(order), batch_no=order.batch_no or 0, order_type=order.order_type,
+        table_label=order.table_label, status=order.status, total=order.total,
+    )
 
 
 _STATUS_ID = {"voided": "sudah dibatalkan", "refunded": "sudah dikembalikan", "open": "masih terbuka"}

@@ -287,8 +287,8 @@ export function serviceHint(orderType: string, lang: Lang = getActiveLang()): st
  *  submission (svc-2). 20 url-safe characters. */
 /** How an order is named out loud and on paper (prt-1). Dine-in with a table:
  *  "MEJA 7" first, "Pesanan 042" under it. Anything else: "PESANAN 042".
- *  A paid addition keeps its original's number and says which batch it is. A
- *  driver's reference is shown beside the local number, never instead of it. */
+ *  A paid addition keeps its original's number and says which batch it is. The
+ *  ojol app's own order code is shown beside the local number, never instead of it. */
 export type Identity = {
   order_type: string;
   table_label: string | null;
@@ -301,14 +301,14 @@ export function orderHeading(o: Identity, lang: Lang = getActiveLang()): { main:
   const en = lang === "en";
   const batch = o.batch_no ? `${en ? "Add-on" : "Tambahan"} ${o.batch_no}` : null;
   const table = (o.table_label ?? "").trim().replace(/^(meja|table)\s*/i, "");
-  const driver = o.external_ref ? `Driver ${o.external_ref}` : null;
+  const code = o.external_ref ? `${en ? "Code" : "Kode"} ${o.external_ref}` : null;
   if (o.order_type === "dine_in" && table) {
     return {
       main: `${en ? "TABLE" : "MEJA"} ${table.toUpperCase()}`,
-      sub: [`${en ? "Order" : "Pesanan"} ${o.order_no}`, batch, driver].filter(Boolean).join(" · "),
+      sub: [`${en ? "Order" : "Pesanan"} ${o.order_no}`, batch, code].filter(Boolean).join(" · "),
     };
   }
-  return { main: `${en ? "ORDER" : "PESANAN"} ${o.order_no}`, sub: [batch, driver].filter(Boolean).join(" · ") || null };
+  return { main: `${en ? "ORDER" : "PESANAN"} ${o.order_no}`, sub: [batch, code].filter(Boolean).join(" · ") || null };
 }
 
 /** "Pesanan 042" / "Pesanan 042 · Tambahan 1", for sentences and toasts. */

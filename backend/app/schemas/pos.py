@@ -355,6 +355,18 @@ class OrdersPage(BaseModel):
     rows: list[OrderSummaryOut]
 
 
+class SubmissionOut(BaseModel):
+    """What became of a submission whose answer the till never got (kasir-5)."""
+
+    id: uuid.UUID
+    order_no: str
+    batch_no: int = 0
+    order_type: str
+    table_label: str | None = None
+    status: str                       # open · completed · voided · refunded
+    total: Decimal
+
+
 class DayTotal(BaseModel):
     count: int          # every bill of the day, voided ones included
     total: Decimal      # takings: voided bills left out

@@ -241,6 +241,9 @@ function Board({
   const seenTicketIds = useRef<Set<string> | null>(null);
   const seenCancelIds = useRef<Set<string> | null>(null);
   const inFlight = useRef(false);
+  // kasir-5: taps on their way, and a count that moves with each one's start and
+  // end. A board asked for before that count moved does not know about the tap.
+  const taps = useRef({ open: 0, count: 0 });
 
   useEffect(() => {
     setMounted(true);
@@ -277,8 +280,15 @@ function Board({
   const load = useCallback(async () => {
     if (inFlight.current) return;
     inFlight.current = true;
+    let outdated = false;
     try {
+      const asked = taps.current.count;
       const data = await api<KitchenBoard>("/pos/kitchen/board", { token });
+      if (taps.current.count !== asked || taps.current.open > 0) {
+        // Shown, it would put the ticket back in the column it just left.
+        outdated = true;
+        return;
+      }
       syncLang(data.language_preference);
 
       // Detect newly arrived paid orders & cancellations after the first board load.
@@ -325,8 +335,21 @@ function Board({
       setFetchError(e instanceof ApiError ? e.detail : t("Tidak bisa terhubung ke server", "Could not connect to the server"));
     } finally {
       inFlight.current = false;
+      // A tap still on its way asks again itself when it is done.
+      if (outdated && taps.current.open === 0) void loadRef.current();
     }
   }, [token, onExpired, syncLang, t]);
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  function tapStarts() {
+    taps.current.open++;
+    taps.current.count++;
+  }
+  function tapEnds() {
+    taps.current.open--;
+    taps.current.count++;
+    if (taps.current.open === 0) void load();
+  }
 
   useEffect(() => {
     void load();
@@ -423,6 +446,7 @@ function Board({
     setBusy((b) => ({ ...b, [ticket.order_id]: true }));
     notify(ticket.order_id, null);
     setBanner((cur) => (cur?.orderId === ticket.order_id ? null : cur));
+    tapStarts();
     try {
       const updated = await api<KitchenTicket>(`/pos/kitchen/${ticket.order_id}/state`, {
         token,
@@ -433,8 +457,8 @@ function Board({
       const message = e instanceof ApiError ? e.detail : t("Belum tersimpan — periksa koneksi, lalu coba lagi.", "Not saved — check connection and try again.");
       notify(ticket.order_id, message);
       announce(ticket.order_id, `${orderLabel(ticket, lang)}: ${message}`);
-      void load();
     } finally {
+      tapEnds();
       setBusy((b) => ({ ...b, [ticket.order_id]: false }));
     }
   }
@@ -445,6 +469,7 @@ function Board({
     setBusy((b) => ({ ...b, [ticket.order_id]: true }));
     notify(ticket.order_id, null);
     setBanner((cur) => (cur?.orderId === ticket.order_id ? null : cur));
+    tapStarts();
     try {
       const updated = await api<KitchenTicket>(`/pos/kitchen/${ticket.order_id}/lines/${line.line_id}`, { token, body: { done: !line.done } });
       replaceTicket(updated);
@@ -452,8 +477,8 @@ function Board({
       const message = e instanceof ApiError ? e.detail : t("Belum tersimpan — coba lagi.", "Not saved — try again.");
       notify(ticket.order_id, message);
       announce(ticket.order_id, `${orderLabel(ticket, lang)}: ${message}`);
-      void load();
     } finally {
+      tapEnds();
       setBusy((b) => ({ ...b, [ticket.order_id]: false }));
     }
   }

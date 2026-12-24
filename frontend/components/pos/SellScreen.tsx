@@ -127,6 +127,9 @@ type SupplierLite = { id: string; name: string };
 type CustomerLite = { id: string; name: string; phone: string | null; visits: number; points_balance: number; points_value: string };
 type Loyalty = { is_active: boolean; rupiah_per_point: string; point_value: string; min_redeem_points: number };
 
+/** The answer to "did this submission arrive?" (kasir-5). */
+type Submission = { id: string; order_no: string; batch_no: number; order_type: string; table_label: string | null; status: "open" | "completed" | "voided" | "refunded"; total: string };
+
 /** What the order panel is working on. `open` carries the order as the server
  *  last gave it (`seen`), its revision, and a fingerprint of that version, so
  *  "ada perubahan" is true exactly when saving would change something. On a table's bill the panel
@@ -164,6 +167,8 @@ const sentBody = (lines: ActiveLine[]) =>
     .map((l) => ({ item_id: l.item_id, variant_id: l.variant_id, modifier_ids: l.modifier_ids, quantity: Number(l.quantity), notes: l.notes }));
 const fingerprint = (cart: CartLine[], orderType: string, guest: string, table: string) =>
   JSON.stringify([cart.map(lineKey).map((k, i) => `${k}×${cart[i].qty}`).sort(), orderType, guest.trim(), table.trim()]);
+
+const cartSig = (cart: CartLine[]) => JSON.stringify(cart.map((l) => `${lineKey(l)}×${l.qty}`).sort());
 
 const lineName = (l: CartLine) => displayName(l.item, l.variant);
 const named = (cart: CartLine[]) => listItems(cart.map((l) => ({ name: lineName(l), qty: l.qty })));
@@ -246,8 +251,31 @@ export function SellScreen({
   // kasir-4: what changed on the server while the cashier was working. Stays
   // until it is read, or until the order is done.
   const [syncNote, setSyncNote] = useState<string | null>(null);
-  // A request that got no answer may still have arrived.
+  // kasir-5: most notes are about the items on the panel, and are over once
+  // those change. One about something that is done stays until it is read.
+  const noteStays = useRef(false);
+  const noteCart = useRef<string | null>(null);
+  function tell(text: string, stays = false) {
+    noteStays.current = stays;
+    noteCart.current = null;
+    setSyncNote(text);
+  }
+  useEffect(() => {
+    if (!syncNote) return;
+    const now = cartSig(cart);
+    if (noteCart.current === null) noteCart.current = now;
+    else if (!noteStays.current && noteCart.current !== now) setSyncNote(null);
+  }, [cart, syncNote]);
+  // A request that got no answer may still have arrived. `doubt` is the same
+  // fact for the screen (kasir-5): it stays said for as long as it is true.
   const unsure = useRef<Unsure>(null);
+  const [doubt, setDoubt] = useState<Unsure>(null);
+  function setUnsure(kind: Unsure) {
+    unsure.current = kind;
+    setDoubt(kind);
+  }
+  // What was on the panel at the first payment that got no answer.
+  const firstPaid = useRef<string | null>(null);
 
   const stockCap = (item: Item) =>
     item.made_to_order ? 999 : Number(item.current_stock) - sentLines.filter((l) => l.item_id === item.id).reduce((n, l) => n + Number(l.quantity), 0);
@@ -290,7 +318,8 @@ export function SellScreen({
     setDeliveryPhone("");
     holdRef.current = newRef();
     payRef.current = newRef();
-    unsure.current = null;
+    firstPaid.current = null;
+    setUnsure(null);
   }
 
   function putInCart(item: Item, sel: Selection, replaceUid: string | null) {
@@ -313,7 +342,7 @@ export function SellScreen({
       if (existing) return base.map((l) => (l === existing ? { ...l, qty: Math.min(room, l.qty + draft.qty) } : l));
       const at = replaceUid ? c.findIndex((l) => l.uid === replaceUid) : -1;
       const next = { ...draft, qty: Math.min(room, draft.qty) };
-      if (next.qty <= 0) return base;
+      if (next.qty <= 0) return unsure.current ? c : base; // never emptied without asking the server
       return at >= 0 ? [...base.slice(0, at), next, ...base.slice(at)] : [...base, next];
     });
   }
@@ -328,6 +357,8 @@ export function SellScreen({
   }
 
   function changeQty(uid: string, delta: number) {
+    // Taking the last item off empties the order too: the same question first.
+    if (unsure.current && ctx.kind === "new" && cart.length === 1 && cart[0].uid === uid && cart[0].qty + delta <= 0) return void closePanelWork();
     setCart((c) =>
       c
         .map((l) => {
@@ -467,7 +498,7 @@ export function SellScreen({
           },
         });
       }
-      unsure.current = null;
+      setUnsure(null);
       void loadActive();
       if (keepRest(saved, typed, again)) return false;
       showToast(heldText(saved));
@@ -557,7 +588,7 @@ export function SellScreen({
       code: o.external_ref ?? "",
     });
     payRef.current = newRef();
-    unsure.current = null;
+    setUnsure(null);
     setSyncNote(null);
     setPanelError(offMenuText(unsent.filter((l) => !l.item_id || !itemById.has(l.item_id)).map((l) => l.name)));
     setView("new");
@@ -572,46 +603,86 @@ export function SellScreen({
    *  one before it is still without an answer. */
   function begin(kind: Exclude<Unsure, null>): boolean {
     const before = unsure.current;
-    unsure.current = kind;
+    setUnsure(kind);
     saveDraft();
     return before !== null;
   }
   /** The server said no: then nothing was done, and nothing is uncertain. */
   function answered(e: unknown) {
     if (!(e instanceof ApiError) || e.status >= 500) return;
-    unsure.current = null;
+    setUnsure(null);
     saveDraft();
+  }
+  const payCut = t(
+    "Pembayaran tadi terputus, belum pasti masuk. Tekan Bayar, lalu Terima lagi. Tidak akan tercatat dua kali.",
+    "The last payment was cut off and may have gone through. Tap Pay, then Charge again. It will not be recorded twice."
+  );
+  const notCleared =
+    doubt === "pay"
+      ? t(
+          "Belum bisa tanya server. Pembayaran tadi belum pasti masuk, jadi pesanan ini belum dikosongkan. Periksa koneksi, lalu coba lagi.",
+          "Could not ask the server. The last payment may have gone through, so this order was not cleared. Check connection, then try again."
+        )
+      : t(
+          "Belum bisa tanya server. Pesanan ini mungkin sudah masuk tadi, jadi belum dikosongkan. Periksa koneksi, lalu coba lagi.",
+          "Could not ask the server. This order may have gone through, so it was not cleared. Check connection, then try again."
+        );
+  /** Did the request that got no answer arrive after all (kasir-5)? "unknown"
+   *  while the server cannot be asked, null when it never did, otherwise what
+   *  became of it. Asking changes nothing on the server. */
+  async function askServer(d: Pick<TillDraft, "seen" | "holdRef" | "payRef" | "unsure">): Promise<string | null> {
+    const giveUp = new Promise<never>((_, no) => window.setTimeout(() => no(new Error("no answer")), 8000));
+    const get = <T,>(path: string) => Promise.race([api<T>(path, { token }), giveUp]);
+    const paidText = (name: string, total: string) =>
+      t(`${name} sudah lunas ${formatRupiah(total)}. Kalau tidak jadi, batalkan dari Riwayat.`, `${name} is already paid, ${formatRupiah(total)}. If it should not be, void it from History.`);
+    const goneText = (name: string) => t(`${name} sudah dibatalkan.`, `${name} was cancelled.`);
+    const openText = (name: string) =>
+      t(`${name} sudah masuk tadi, ada di Pesanan aktif. Kalau tidak jadi, batalkan dari situ.`, `${name} did go through and is in Active orders. If it should not be, cancel it there.`);
+    try {
+      if (d.seen) {
+        const now = await get<ActiveOrder>(`/pos/open-orders/${d.seen.id}`);
+        const name = orderTitle(d.seen, lang);
+        if (now.payment === "paid") return paidText(name, (await get<Receipt>(`/pos/orders/${d.seen.id}/receipt`)).total);
+        if (now.payment !== "unpaid") return goneText(name);
+        return d.unsure !== "pay" && now.rev !== d.seen.rev ? openText(name) : null;
+      }
+      const o = await get<Submission | null>(`/pos/orders/by-ref/${d.unsure === "pay" ? d.payRef : d.holdRef}`);
+      if (!o) return null;
+      if (o.status === "completed") return paidText(orderLabel(o, lang), o.total);
+      return o.status === "open" ? openText(orderTitle(o, lang)) : goneText(orderLabel(o, lang));
+    } catch {
+      return "unknown";
+    }
   }
   /** A new order whose payment got no answer may be paid already: saving or
    *  sending it now would make it twice. */
   function payUnsure(): boolean {
     if (ctx.kind !== "new" || unsure.current !== "pay") return false;
-    setPanelError(
-      t(
-        "Pembayaran tadi belum pasti masuk. Tekan Bayar, lalu Terima lagi. Tidak akan tercatat dua kali.",
-        "The last payment may have gone through. Tap Pay, then Charge again. It will not be recorded twice."
-      )
-    );
+    setPanelError(payCut);
     setView("new");
     return true;
   }
+
+  /** What was put on the panel after `typed`, while an answer was on its way. */
+  const typedSince = (typed: CartLine[]) =>
+    live.current.cart.flatMap((l) => {
+      const old = typed.find((x) => x.uid === l.uid);
+      if (!old) return [l];
+      return lineKey(old) === lineKey(l) && l.qty > old.qty ? [{ ...l, qty: l.qty - old.qty }] : [];
+    });
 
   /** After a save: is something on the panel that did not go along? Items typed
    *  while it was on its way, or (`again`) after a first try that did arrive,
    *  because then the server answers with that first version. It stays, unsent. */
   function keepRest(saved: ActiveOrder, typed: CartLine[], again: boolean): boolean {
-    const late = live.current.cart.flatMap((l) => {
-      const old = typed.find((x) => x.uid === l.uid);
-      if (!old) return [l];
-      return lineKey(old) === lineKey(l) && l.qty > old.qty ? [{ ...l, qty: l.qty - old.qty }] : [];
-    });
+    const late = typedSince(typed);
     const there = saved.lines.map(toCart).filter((l): l is CartLine => l !== null);
     const first = again && ctx.kind === "new" ? takeOut(typed, lineKey, there.map((l) => ({ key: lineKey(l), qty: l.qty })), newRef) : [];
     const rest = [...first, ...late];
     if (rest.length === 0) return false;
     loadIntoPanel(saved, rest);
     const name = orderTitle(saved, lang);
-    setSyncNote(
+    tell(
       saved.sent_batches
         ? t(`${name} sudah terkirim. Belum dikirim: ${named(rest)}.`, `${name} was sent. Not sent yet: ${named(rest)}.`)
         : t(`${name} sudah tersimpan. Belum ikut: ${named(rest)}.`, `${name} was saved. Not included yet: ${named(rest)}.`)
@@ -636,7 +707,7 @@ export function SellScreen({
     const at = live.current;
     if (at.ctx.kind !== "open" || at.ctx.id !== from.id) return "changed";
     const { title, seen } = at.ctx;
-    unsure.current = null;
+    setUnsure(null);
     setPanelError(null);
     setPayError(null);
     void loadActive();
@@ -668,7 +739,7 @@ export function SellScreen({
         setTableLabel(at.tableLabel);
         setExternalRef(at.externalRef);
       }
-      setSyncNote(rest.length ? `${what} ${t(`Belum ikut: ${named(rest)}, sekarang jadi pesanan baru.`, `Not included: ${named(rest)}, now a new order.`)}` : what);
+      tell(rest.length ? `${what} ${t(`Belum ikut: ${named(rest)}, sekarang jadi pesanan baru.`, `Not included: ${named(rest)}, now a new order.`)}` : what, true);
       return "changed";
     }
 
@@ -693,7 +764,7 @@ export function SellScreen({
             : why === "hold"
               ? t("Cek, lalu tekan Simpan lagi.", "Check it, then tap Save again.")
               : null;
-    setSyncNote([changesText(next.title, changes, lang), tail].filter(Boolean).join(" "));
+    tell([changesText(next.title, changes, lang), tail].filter(Boolean).join(" "));
     if (lines.length === 0 && !sent) setPaying(false);
     pricing.recheck();
     return "changed";
@@ -710,10 +781,23 @@ export function SellScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active]);
 
+  const notClosed = t(
+    "Belum bisa tanya server. Pembayaran tadi belum pasti masuk, jadi pesanan ini belum ditutup. Periksa koneksi, lalu coba lagi.",
+    "Could not ask the server. The last payment may have gone through, so this order was not closed. Check connection, then try again."
+  );
   async function switchTo(o: ActiveOrder) {
     if (ctx.kind === "open" && ctx.id === o.id) {
       setView("new");
       return true;
+    }
+    if (ctx.kind === "open" && unsure.current === "pay" && !dirty) {
+      // Its payment may be in: say so before another order takes the panel.
+      const moved = await catchUp("auto");
+      if (moved !== "no") {
+        if (moved === "offline") setPanelError(notClosed);
+        setView("new");
+        return false;
+      }
     }
     if (hasWork && !(await holdCurrent(true))) return false;
     loadIntoPanel(o);
@@ -754,7 +838,7 @@ export function SellScreen({
                 send: true,
               },
             });
-      unsure.current = null;
+      setUnsure(null);
       void loadActive();
       void printQueue.load();
       if (keepRest(saved, typed, again)) return;
@@ -851,15 +935,46 @@ export function SellScreen({
   }
 
   const [discarding, setDiscarding] = useState(false);
-  function closePanelWork() {
-    if (ctx.kind === "new") {
-      setCart([]);
-      setPanelError(null);
-      setSyncNote(null);
-      return;
+  /** Empty the panel. An order whose request got no answer may be on the server,
+   *  even paid: then the server is asked first, and what it says is shown
+   *  (kasir-5). Nothing is cleared while it cannot be asked. */
+  async function closePanelWork() {
+    if (busy) return;
+    if (ctx.kind === "open") {
+      if (unsure.current) {
+        setBusy(true);
+        const moved = await catchUp("auto").finally(() => setBusy(false));
+        if (moved === "offline") return setPanelError(unsure.current === "pay" ? notClosed : offlineText);
+        if (moved !== "no") return;
+      }
+      if (dirty) return setDiscarding(true);
+      return resetOrder();
     }
-    if (dirty) return setDiscarding(true);
-    resetOrder();
+    const typed = cart;
+    let found: string | null = null;
+    const kind = unsure.current;
+    if (kind) {
+      setBusy(true);
+      setPanelError(null);
+      found = await askServer({ seen: null, holdRef: holdRef.current, payRef: payRef.current, unsure: kind }).finally(() => setBusy(false));
+      if (found === "unknown") return setPanelError(notCleared);
+      setUnsure(null);
+      firstPaid.current = null;
+      holdRef.current = newRef();
+      payRef.current = newRef();
+    }
+    setCart(typedSince(typed));
+    setPanelError(null);
+    setSyncNote(null);
+    if (found) arrived(found);
+    else if (kind === "pay") showToast(t("Pembayaran tadi tidak masuk. Pesanan dikosongkan.", "The last payment did not go through. Order cleared."));
+  }
+  /** Something the till thought was unfinished turned out to be done. */
+  function arrived(what: string) {
+    tell(what, true);
+    loadItems();
+    loadShift();
+    void loadActive();
   }
 
   // ── Customers, points, payment (M7-T4b, M8) ─────────────────────────────
@@ -1121,6 +1236,8 @@ export function SellScreen({
         });
       } else {
         again = begin("pay");
+        if (!again) firstPaid.current = cartSig(cart);
+        saveDraft();
         res = await api<OrderResult>("/pos/orders", {
           token,
           body: {
@@ -1144,7 +1261,7 @@ export function SellScreen({
       // An earlier tap that did arrive answers for the order as it was then.
       // Whatever was added after it is not paid yet, and stays.
       const unpaid =
-        again && pieces(res.lines) < count
+        again && (pieces(res.lines) < count || (firstPaid.current !== null && firstPaid.current !== cartSig(cart)))
           ? takeOut(
               cart,
               (l) => soldKey(l.item.id, l.item.variants.length > 1 ? l.variant?.id ?? null : null, l.modifiers.map((m) => m.name)),
@@ -1192,7 +1309,7 @@ export function SellScreen({
         setGuestName(guestName);
         setTableLabel(tableLabel);
         setExternalRef(externalRef);
-        setSyncNote(
+        tell(
           t(
             `Pesanan ${res.order_no} sudah lunas ${formatRupiah(res.total)} dari ketukan pertama. Belum dibayar: ${named(unpaid)}.`,
             `Order ${res.order_no} was paid by the first tap, ${formatRupiah(res.total)}. Not paid yet: ${named(unpaid)}.`
@@ -1361,7 +1478,9 @@ export function SellScreen({
     if (kept) return;
     const at = live.current;
     const open = at.ctx.kind === "open" ? at.ctx : null;
-    if (at.cart.length === 0 || (open && fingerprint(at.cart, at.orderType, at.guestName, at.tableLabel) === open.baseline)) return writeDraft(null);
+    // A bill whose payment got no answer is unfinished too, also with nothing new on it.
+    const cut = open !== null && unsure.current === "pay";
+    if (!cut && (at.cart.length === 0 || (open && fingerprint(at.cart, at.orderType, at.guestName, at.tableLabel) === open.baseline))) return writeDraft(null);
     writeDraft({
       v: 1,
       door,
@@ -1390,18 +1509,18 @@ export function SellScreen({
       holdRef: holdRef.current,
       payRef: payRef.current,
       unsure: unsure.current,
+      firstPaid: firstPaid.current,
     });
   }
   useEffect(() => {
-    if (!kept && ctx.kind === "new" && cart.length === 0) {
+    if (!kept && ctx.kind === "new" && cart.length === 0 && !unsure.current) {
       // An emptied order is over: the next one is a submission of its own.
       holdRef.current = newRef();
       payRef.current = newRef();
-      unsure.current = null;
     }
     saveDraft();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kept, cart, ctx, orderType, guestName, tableLabel, externalRef, billDiscount, voucherCode, shiftId]);
+  }, [kept, cart, ctx, orderType, guestName, tableLabel, externalRef, billDiscount, voucherCode, shiftId, doubt]);
 
   // An open order may have moved on while this till was away: look once it is back on the panel.
   const [resumed, setResumed] = useState(false);
@@ -1435,15 +1554,16 @@ export function SellScreen({
     setVoucherCode(d.voucherCode);
     holdRef.current = d.holdRef;
     payRef.current = d.payRef;
-    unsure.current = d.unsure;
+    setUnsure(d.unsure);
+    firstPaid.current = d.firstPaid ?? null;
     setPanelError(offMenuText(missing));
-    if (!d.seen && d.unsure)
-      setSyncNote(
-        d.unsure === "pay"
-          ? t("Pembayaran pesanan ini tadi terputus. Tekan Bayar, lalu Terima lagi. Tidak akan tercatat dua kali.", "Payment for this order was cut off. Tap Pay, then Charge again. It will not be recorded twice.")
-          : d.unsure === "send"
-            ? t("Kiriman pesanan ini tadi terputus. Tekan Kirim lagi. Tidak akan terkirim dua kali.", "Sending this order was cut off. Tap Send again. It will not send twice.")
-            : t("Pesanan ini tadi belum pasti tersimpan. Tekan Simpan lagi. Tidak akan tersimpan dua kali.", "This order may not have been saved. Tap Hold again. It will not be saved twice.")
+    // A payment that was cut off is said for as long as it is open: `payCut`.
+    if (!d.seen && d.unsure && d.unsure !== "pay")
+      tell(
+        d.unsure === "send"
+          ? t("Kiriman pesanan ini tadi terputus. Tekan Kirim lagi. Tidak akan terkirim dua kali.", "Sending this order was cut off. Tap Send again. It will not send twice.")
+          : t("Pesanan ini tadi belum pasti tersimpan. Tekan Simpan lagi. Tidak akan tersimpan dua kali.", "This order may not have been saved. Tap Hold again. It will not be saved twice."),
+        true
       );
     showToast(t("Pesanan yang tadi belum selesai sudah dikembalikan", "Your unfinished order is back"));
   }
@@ -1455,6 +1575,29 @@ export function SellScreen({
     else setAskKept(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kept, askKept, items, shift, config, configDone]);
+
+  /** "Buang": the same question first as for emptying the panel. */
+  const [keptError, setKeptError] = useState<string | null>(null);
+  async function dropKept(d: TillDraft) {
+    if (busy) return;
+    let found: string | null = null;
+    if (d.unsure) {
+      setBusy(true);
+      setKeptError(null);
+      found = await askServer(d).finally(() => setBusy(false));
+      if (found === "unknown")
+        return setKeptError(
+          d.unsure === "pay"
+            ? t("Belum bisa tanya server, jadi belum dibuang. Pembayarannya belum pasti masuk. Periksa koneksi, lalu coba lagi.", "Could not ask the server, so it was not discarded. The payment may have gone through. Check connection, then try again.")
+            : t("Belum bisa tanya server, jadi belum dibuang. Pesanannya mungkin sudah masuk. Periksa koneksi, lalu coba lagi.", "Could not ask the server, so it was not discarded. The order may have gone through. Check connection, then try again.")
+        );
+    }
+    writeDraft(null);
+    setAskKept(false);
+    setKept(null);
+    if (found) arrived(found);
+    else if (d.unsure === "pay") showToast(t("Pembayaran tadi tidak masuk. Pesanan dibuang.", "The last payment did not go through. Order discarded."));
+  }
 
   async function openShiftNow() {
     if (busy) return;
@@ -1582,6 +1725,11 @@ export function SellScreen({
     }
   }
 
+  // While a payment is uncertain the panel says so; nothing dismisses it. The
+  // red messages that say the same take its place, not stand beside it.
+  const cutOff = doubt === "pay" && !busy;
+  const panelNote = cutOff ? (panelError && [payCut, notCleared, notClosed].includes(panelError) ? null : payCut) : syncNote;
+
   // ── Panel props, shared by the side panel and the drawer ────────────────
   const panelCtx: PanelContext = ctx.kind === "new" ? { kind: "new" } : { kind: "open", id: ctx.id, title: ctx.title, order: ctx.order, source: ctx.source, dirty };
   const panelLines = cart.map((l) => ({
@@ -1610,7 +1758,7 @@ export function SellScreen({
       if (e.key !== "Escape") return;
       if (picker || receiptAsk || browserJob || previewJob) return;
       if (askKept) {
-        if (kept) restoreKept(kept);
+        if (kept && !busy) restoreKept(kept);
       } else if (discarding) {
         setDiscarding(false);
       } else if (conflict) {
@@ -1764,14 +1912,14 @@ export function SellScreen({
         const l = panelSent.find((x) => x.uid === uid);
         if (l) setVoiding({ uid, title: l.title, max: l.qty, qty: l.qty, reason: "", error: null });
       }}
-      onClear={closePanelWork}
+      onClear={() => void closePanelWork()}
       onHold={() => void holdCurrent()}
       onSend={tableBill ? () => void sendCurrent() : null}
       onPay={() => openPay()}
       onClose={onClose}
       notice={strip}
-      note={syncNote}
-      onNoteRead={() => setSyncNote(null)}
+      note={panelNote}
+      onNoteRead={cutOff ? null : () => setSyncNote(null)}
       error={panelError ?? quoteError}
       busy={busy}
     />
@@ -2004,12 +2152,14 @@ export function SellScreen({
           {/* Narrow till: a summary that opens the order */}
           <div className="fixed inset-x-0 bottom-0 z-20 border-t border-[color:var(--border)] bg-[color:var(--surface)] px-5 pb-4 pt-3 lg:hidden">
             {strip && !drawer && <div className="mb-3">{strip}</div>}
-            {!drawer && syncNote && (
-              <div role="status" className="till-notice mb-3 flex items-start gap-1 !pr-1" data-tone="warn">
-                <span className="min-w-0 flex-1">{syncNote}</span>
-                <button type="button" onClick={() => setSyncNote(null)} aria-label={t("Tutup pesan", "Dismiss message")} className="till-text -my-2.5 shrink-0 !px-3 !text-[color:var(--warn)]">
-                  <IconClose className="h-[18px] w-[18px]" />
-                </button>
+            {!drawer && panelNote && (
+              <div role="status" className={`till-notice mb-3 ${cutOff ? "" : "flex items-start gap-1 !pr-1"}`} data-tone="warn">
+                <span className="min-w-0 flex-1">{panelNote}</span>
+                {!cutOff && (
+                  <button type="button" onClick={() => setSyncNote(null)} aria-label={t("Tutup pesan", "Dismiss message")} className="till-text -my-2.5 shrink-0 !px-3 !text-[color:var(--warn)]">
+                    <IconClose className="h-[18px] w-[18px]" />
+                  </button>
+                )}
               </div>
             )}
             {!drawer && panelError && (
@@ -2762,9 +2912,14 @@ export function SellScreen({
                       <span className="ink-soft text-[24px] font-semibold leading-[36px] min-[1200px]:leading-[38.4px]">{waiting}</span>
                     )}
                   </div>
-                  {syncNote && (
+                  {(cutOff ? !payError : syncNote) && (
                     <p role="status" className="till-notice mt-2" data-tone="warn">
-                      {syncNote}
+                      {cutOff
+                        ? t(
+                            "Pembayaran tadi terputus, belum pasti masuk. Tekan Terima lagi. Tidak akan tercatat dua kali.",
+                            "The last payment was cut off and may have gone through. Tap Charge again. It will not be recorded twice."
+                          )
+                        : syncNote}
                     </p>
                   )}
                   {(payError ?? quoteError) && (
@@ -2877,10 +3032,15 @@ export function SellScreen({
 
               {!isOpenMode && (
                 <>
-                  <button type="button" aria-expanded={showCounter} onClick={() => setShowCounter((v) => !v)} ref={counterRef} className="till-btn mt-3 w-full scroll-mt-1 !justify-between">
-                    <span>{t("Hitung per pecahan uang", "Count by banknote denomination")}</span>
-                    <IconChevronDown className={`h-5 w-5 transition-transform duration-100 ${showCounter ? "rotate-180" : ""}`} />
-                  </button>
+                  <div className={showCounter ? "sticky top-0 z-[1] mt-3 bg-[color:var(--surface)] pb-1" : "mt-3"}>
+                    <button type="button" aria-expanded={showCounter} onClick={() => setShowCounter((v) => !v)} ref={counterRef} className="till-btn w-full scroll-mt-1 !justify-between">
+                      <span>{t("Hitung per pecahan uang", "Count by banknote denomination")}</span>
+                      <span className="flex items-center gap-2.5">
+                        {showCounter && <span className="text-[18px] font-bold tabular-nums">{formatRupiah(shiftAmount || 0)}</span>}
+                        <IconChevronDown className={`h-5 w-5 transition-transform duration-100 ${showCounter ? "rotate-180" : ""}`} />
+                      </span>
+                    </button>
+                  </div>
                   {showCounter && (
                     <ul className="mt-1">
                       {IDR_NOTES.map((d) => {
@@ -3215,33 +3375,46 @@ export function SellScreen({
             kept.seen ? orderTitle(kept.seen, lang) : kept.tableLabel && kept.orderType === "dine_in" ? tableName(kept.tableLabel, lang) : null,
             t(`diketik ${kept.staffName}`, `typed by ${kept.staffName}`),
             clockTime(kept.at, lang),
-            kept.shiftId !== shiftId ? t("shift sebelumnya", "previous shift") : null,
+            // Somebody else has a shift of their own, which says nothing about this one.
+            kept.staffId === staffId && kept.shiftId !== shiftId ? t("shift sebelumnya", "previous shift") : null,
           ]
             .filter(Boolean)
             .join(" · ")}
-          onClose={() => restoreKept(kept)}
+          onClose={() => !busy && restoreKept(kept)}
           footer={
             <div className="flex gap-3 pb-7">
               <button
                 type="button"
-                onClick={() => {
-                  writeDraft(null);
-                  setAskKept(false);
-                  setKept(null);
-                }}
+                onClick={() => void dropKept(kept)}
+                disabled={busy}
                 className="till-btn till-btn-lg min-w-[7.5rem]"
                 data-tone="bad"
               >
                 {t("Buang", "Discard")}
               </button>
-              <button type="button" onClick={() => restoreKept(kept)} className="till-btn till-btn-lg flex-1" data-tone="primary">
+              <button type="button" onClick={() => restoreKept(kept)} disabled={busy} className="till-btn till-btn-lg flex-1" data-tone="primary">
                 {t("Lanjutkan pesanan", "Continue order")}
               </button>
             </div>
           }
         >
           <SheetBody>
-            <ItemList title={kept.seen ? t("Belum dikirim", "Not sent yet") : t("Isinya", "Items")} rows={kept.cart.map((l) => ({ uid: l.uid, qty: l.qty, title: l.name, notes: l.notes }))} />
+            {keptError ? (
+              <p role="alert" className="till-notice mb-5" data-tone="bad">
+                {keptError}
+              </p>
+            ) : kept.unsure ? (
+              <p role="status" className="till-notice mb-5" data-tone="warn">
+                {kept.unsure === "pay"
+                  ? t("Pembayarannya tadi terputus, belum pasti masuk.", "Its payment was cut off and may have gone through.")
+                  : t("Kirimannya tadi terputus, belum pasti masuk.", "Saving it was cut off, and it may have gone through.")}
+              </p>
+            ) : null}
+            {kept.cart.length > 0 ? (
+              <ItemList title={kept.seen ? t("Belum dikirim", "Not sent yet") : t("Isinya", "Items")} rows={kept.cart.map((l) => ({ uid: l.uid, qty: l.qty, title: l.name, notes: l.notes }))} />
+            ) : kept.seen ? (
+              <ItemList title={t("Isinya", "Items")} rows={kept.seen.lines.map((l, i) => ({ uid: l.uid ?? `s${i}`, qty: Number(l.quantity), title: l.size ? `${l.name} · ${l.size}` : l.name, notes: l.notes ?? "" }))} />
+            ) : null}
           </SheetBody>
         </Sheet>
       )}

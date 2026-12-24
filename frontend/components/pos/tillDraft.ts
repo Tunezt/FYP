@@ -41,12 +41,14 @@ export type TillDraft = {
   holdRef: string;
   payRef: string;
   unsure: Unsure;
+  /** What was in the cart at the first payment that got no answer. */
+  firstPaid?: string | null;
 };
 
 export function readDraft(door: string): TillDraft | null {
   try {
     const d = JSON.parse(localStorage.getItem(KEY) ?? "null") as TillDraft | null;
-    return d && d.v === 1 && d.door === door && Array.isArray(d.cart) && d.cart.length > 0 ? d : null;
+    return d && d.v === 1 && d.door === door && Array.isArray(d.cart) && (d.cart.length > 0 || (d.seen && d.unsure === "pay")) ? d : null;
   } catch {
     return null;
   }
