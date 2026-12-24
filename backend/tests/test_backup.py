@@ -323,11 +323,11 @@ def test_development_uses_the_repo_default_and_is_not_checked(configure):
 # ── connection handling ──────────────────────────────────────────────────────
 
 def test_the_password_stays_out_of_the_command_line():
-    env = connection_env("postgresql+asyncpg://app.ref:%40Secret300706@aws-1.pooler.supabase.com:5432/postgres")
+    env = connection_env("postgresql+asyncpg://app.ref:%40Contoh123456@aws-1.pooler.supabase.com:5432/postgres")
     assert env["PGHOST"] == "aws-1.pooler.supabase.com"
     assert env["PGPORT"] == "5432"
     assert env["PGUSER"] == "app.ref"
-    assert env["PGPASSWORD"] == "@Secret300706"   # percent-decoded, as libpq wants it
+    assert env["PGPASSWORD"] == "@Contoh123456"   # percent-decoded, as libpq wants it
     assert env["PGDATABASE"] == "postgres"
     assert env["PGSSLMODE"] == "require"          # a remote database is never dumped in clear
 
