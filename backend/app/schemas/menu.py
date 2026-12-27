@@ -115,6 +115,7 @@ class TicketOut(BaseModel):
     guest_name: str | None
     note: str | None = None
     placed_at: datetime
+    closed_at: datetime | None = None  # paid, or cancelled before it was paid
     lines: list[TicketLineOut]
     subtotal: Decimal
     service_charge: Decimal

@@ -118,6 +118,7 @@ def ticket_out(order: Order, model=TicketOut, kitchen_state: str | None = None, 
         guest_phone=order.guest_phone if private else None,
         note=cart.get("note") if private else None,
         placed_at=order.created_at,
+        closed_at=None if order.status == "open" else (cart.get("cancelled") or {}).get("at") or order.sold_at,
         lines=[
             TicketLineOut(
                 item_id=uuid.UUID(l["item_id"]),

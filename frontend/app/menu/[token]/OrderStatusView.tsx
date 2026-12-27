@@ -234,7 +234,7 @@ export function OrderStatusView({
     const first = !opened.current;
     opened.current = true;
     // One or the other: `onPaid` would bring back what `onAgain` just put away.
-    if (first && finished && Date.now() - new Date(ticket.placed_at).getTime() > staleMs) onAgain();
+    if (first && finished && Date.now() - new Date(ticket.closed_at ?? ticket.placed_at).getTime() > staleMs) onAgain();
     else if (paidNow) onPaid();
   }, [ticket, finished, staleMs, onAgain, paidNow, onPaid]);
 

@@ -62,6 +62,8 @@ type Placed = { id: string; key: string | null; paid?: boolean };
  *  and what was ordered then has nothing to do with what is ordered now. */
 const VISIT_MS = 4 * 60 * 60 * 1000;
 const longAgo = (at: string | number) => Date.now() - new Date(at).getTime() > VISIT_MS;
+/** Paid or cancelled at; an older server only says when it was ordered. */
+const endOf = (tk: Ticket) => tk.closed_at ?? tk.placed_at;
 /** After a lost answer the phone asks this often whether its order arrived. */
 const ASK_MS = 4000;
 
@@ -396,7 +398,7 @@ export default function MenuPage() {
       if (again) {
         const over = tk.status !== "open";
         const { rest, extra } = compareSent(tk, cart);
-        if (over && tk.stage === "cancelled" && !longAgo(tk.placed_at)) {
+        if (over && tk.stage === "cancelled" && !longAgo(endOf(tk))) {
           submitRef.current = null;
           keepCart();
           setAdding(null);
@@ -407,7 +409,7 @@ export default function MenuPage() {
         }
         late = extra;
         // Another visit: what is in the bag now is all meant for today.
-        const today = over && longAgo(tk.placed_at) ? cart : rest;
+        const today = over && longAgo(endOf(tk)) ? cart : rest;
         if (today.length) {
           left = today;
           if (over) onto = null;
@@ -524,7 +526,7 @@ export default function MenuPage() {
     submitRef.current = null;
     setUnanswered(false);
     setSubmitError(null);
-    if (over && longAgo(tk.placed_at)) return emptyBag();
+    if (over && longAgo(endOf(tk))) return emptyBag();
     if (over && tk.stage === "cancelled") {
       setAdding(null);
       store(ORDER_KEY, null);

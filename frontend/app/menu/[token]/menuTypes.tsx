@@ -79,6 +79,8 @@ export type Ticket = {
   guest_name: string | null;
   note: string | null;
   placed_at: string;
+  /** Paid or cancelled at. Not there: still open, or an older server. */
+  closed_at?: string | null;
   lines: TicketLine[];
   subtotal: string;
   service_charge: string;
