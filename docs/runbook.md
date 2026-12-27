@@ -375,6 +375,15 @@ log in again afterwards and re-pair any till on it.
 
 ---
 
+## Putting a new version live
+
+1. **The server first, the website after it.** While a new website still talks to an old server, the
+   screen cannot promise that a save is never recorded twice, and says *Cek dulu daftarnya* instead.
+2. **Reload the till and the dashboard once**, when nobody is paying.
+3. **Going back to an older version: only when nobody is saving**, so before opening or after closing.
+   An older server does not know which saves it has already stored, so a button pressed again at that
+   moment can record it twice.
+
 ## Backups
 
 ### What runs
