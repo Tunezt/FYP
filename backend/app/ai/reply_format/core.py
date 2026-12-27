@@ -324,7 +324,8 @@ def _mono(lines: list[str]) -> str:
         cleaned.pop()
     if not cleaned:
         return ""
-    return f"```{'\n'.join(cleaned)}```"
+    text = "\n".join(cleaned)
+    return f"```{text}```"
 
 
 def _kv_line(left: str, right: str, width: int = MONO_WIDTH) -> str:

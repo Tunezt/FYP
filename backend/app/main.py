@@ -157,4 +157,17 @@ def _include_routers() -> None:
     app.include_router(public_router)   # till-5b: the scanned web receipt
 
 
+def _load_everything() -> None:
+    """Loads now what a message or a page would load later, so a file that cannot be
+    loaded stops the start (the old version keeps running), not the café's evening."""
+    import importlib
+    import pkgutil
+
+    for name in ("app.ai", "app.jobs.rules", "app.metrics", "app.services", "app.whatsapp"):
+        package = importlib.import_module(name)
+        for module in pkgutil.walk_packages(getattr(package, "__path__", []), f"{name}."):
+            importlib.import_module(module.name)
+
+
 _include_routers()
+_load_everything()

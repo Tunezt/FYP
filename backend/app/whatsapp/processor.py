@@ -30,6 +30,10 @@ logger = logging.getLogger("processor")
 _PHOTO_WAIT_SECONDS = 15 * 60
 _held_photos: dict[str, tuple[float, dict]] = {}
 
+# Owners who wrote since the start, with their café's language: the only numbers that may
+# get the apology when the lookup itself fails. A number we do not know gets nothing.
+_owners_seen: dict[str, str] = {}
+
 
 def _take_held_photo(phone: str) -> tuple[float, dict] | None:
     held = _held_photos.pop(phone, None)
@@ -65,6 +69,9 @@ async def process_webhook_payload(payload: dict) -> None:
                     await _process_message(message)
                 except Exception:
                     logger.exception("Failed processing message %s", message.get("id"))
+                    sender = message.get("from", "")
+                    if (lang := _owners_seen.get(sender)) is not None:
+                        await _apologise(sender, lang)
             # Delivery receipts arrive on the same webhook. Meta answers 200 when
             # it *accepts* a reply; whether it reached the phone is only known
             # here, so a failure must reach the log or it is invisible.
@@ -107,6 +114,24 @@ async def _send(to: str, body: str, lang: str = "id") -> None:
         await send_text(to, body, lang="en")
     else:
         await send_text(to, body)
+
+
+async def _apologise(to: str, lang: str) -> None:
+    """Never raises: it is the last thing a failed message can still do."""
+    try:
+        await _send(
+            to,
+            "*I couldn't confirm the result*\n\n"
+            "For reports, try again shortly or open the dashboard.\n"
+            "Saving a change? *Check the dashboard first* to avoid recording it twice."
+            if lang == "en" else
+            "*Hasilnya belum bisa kupastikan*\n\n"
+            "Untuk laporan, coba lagi sebentar atau buka dasbor.\n"
+            "Tadi mencatat sesuatu? *Cek dasbor dulu* agar tidak tercatat dua kali.",
+            lang=lang,
+        )
+    except Exception:
+        logger.exception("Failed to send error reply")
 
 
 def _pick_choices(count: int) -> str:
@@ -254,9 +279,7 @@ async def _process_message(message: dict, held_since: float | None = None) -> No
         logger.info("Ignored message from unregistered number %s (type=%s)", sender, msg_type)
         return
 
-    lang = _lang(business)
-    out_lang = _reply_lang(business, text) if msg_type == "text" else lang
-    en = out_lang == "en"
+    out_lang = _owners_seen[sender] = _lang(business)
     start = time.perf_counter()
     raw_query: str | None = None
     intent = "unsupported"
@@ -265,6 +288,7 @@ async def _process_message(message: dict, held_since: float | None = None) -> No
 
     try:
         if msg_type == "text":
+            out_lang = _reply_lang(business, text)
             raw_query = message.get("text", {}).get("body", "")
             intent, reply = await _handle_text(business, raw_query, phone=normalize_phone(sender))
         elif msg_type == "image":
@@ -278,7 +302,7 @@ async def _process_message(message: dict, held_since: float | None = None) -> No
                 "- Text questions\n"
                 "- Receipt, stock-book, or menu photos\n"
                 "- Stock Excel files (.xlsx)"
-                if en else
+                if out_lang == "en" else
                 "*Jenis pesan ini belum bisa kubaca*\n\n"
                 "Yang bisa kamu kirim:\n"
                 "- Pertanyaan teks\n"
@@ -298,19 +322,7 @@ async def _process_message(message: dict, held_since: float | None = None) -> No
     except Exception:
         status = "error"
         logger.exception("Error handling %s message from %s", msg_type, sender)
-        try:
-            err_msg = (
-                "*I couldn't confirm the result*\n\n"
-                "For reports, try again shortly or open the dashboard.\n"
-                "Saving a change? *Check the dashboard first* to avoid recording it twice."
-                if en else
-                "*Hasilnya belum bisa kupastikan*\n\n"
-                "Untuk laporan, coba lagi sebentar atau buka dasbor.\n"
-                "Tadi mencatat sesuatu? *Cek dasbor dulu* agar tidak tercatat dua kali."
-            )
-            await _send(sender, err_msg, lang=out_lang)
-        except Exception:
-            logger.exception("Failed to send error reply")
+        await _apologise(sender, out_lang)
 
     latency_ms = int((time.perf_counter() - start) * 1000)
     try:
