@@ -5,14 +5,17 @@ was carried to TERAS 5. Each printer that already gave a slip of the order print
 one short PINDAH MEJA slip; a slip still waiting comes out with the new table instead.
 Printed through the bridge as it is installed at the café.
 """
+import asyncio
 import logging
+import uuid
 from datetime import timedelta
 
 import pytest
 
-from app.services import printing
+from app.models import Order
+from app.services import printing, tickets
 from tests.test_open_bills import (  # noqa: F401 (fixtures)
-    _auth, _bill, _cash, _line, _order_jobs, _owner, _stations, _uid, cafe, client, engine, session_factory,
+    _auth, _bill, _cash, _line, _order_jobs, _owner, _set_tenant, _stations, _uid, cafe, client, engine, session_factory,
 )
 from tests.test_prep_routing import _printer_token
 from tests.test_print_bridge import _age, _drain, _paper_text, _queue, _worker, pb, printers  # noqa: F401 (fixture)
@@ -351,3 +354,111 @@ async def test_the_till_calls_it_by_its_name(client, room):
     active = (await client.get("/pos/active-orders", headers=_auth(room.c["pos"]))).json()
     assert sorted((p["kind"], p["moved"]) for p in active[0]["print_jobs"]) == [
         ("kitchen_ticket", False), ("kitchen_ticket", True), ("nota", False)]
+
+
+# ── two people in the same moment ───────────────────────────────────────────
+
+
+async def _half_done(session_factory, c, bill, act):
+    """One device's request, done but not committed yet; returns its open session."""
+    s = session_factory()
+    await _set_tenant(s, c["bid"])
+    await act(s, await s.get(Order, uuid.UUID(bill["id"])))
+    return s
+
+
+async def _then(session, other):
+    """`other` arrives while `session` is still saving; its answer once both are done."""
+    later = asyncio.create_task(other)
+    try:
+        await asyncio.sleep(0.4)
+        await session.commit()
+    finally:
+        await session.close()
+    return await asyncio.wait_for(later, 10)
+
+
+async def test_a_reprint_pressed_while_the_move_is_being_saved_has_the_new_table(client, session_factory, room):
+    bill = await room.bill("Teras 5", drink=False)
+    await room.print()
+    slip = next(j for j in await room.jobs(bill) if j.kind == "kitchen_ticket")
+
+    async def move(s, order):
+        await tickets.update_open_order(s, business_id=order.business_id, order=order, expected_rev=bill["rev"], staff_id=None,
+                                        lines=[], table_label="Dalam 2")
+
+    saving = await _half_done(session_factory, room.c, bill, move)
+    again = await _then(saving, client.post(f"/pos/print-jobs/{slip.id}/reprint", headers=_auth(room.c["pos"]), json={}))
+    assert again.status_code == 201, again.text
+    await room.print("kitchen")
+    papers = room.paper("kitchen")[1:]
+    assert sorted("CETAK ULANG" in t for t in papers) == [False, True]
+    assert all("MEJA DALAM 2" in t for t in papers)
+    (reprint,) = [t for t in papers if "CETAK ULANG" in t]
+    assert "TERAS 5" not in reprint
+
+
+async def test_a_move_saved_while_a_reprint_is_being_made_changes_that_reprint_too(session_factory, room):
+    bill = await room.bill("Teras 5", drink=False)
+    await room.print()
+    slip = next(j for j in await room.jobs(bill) if j.kind == "kitchen_ticket")
+    making = await _half_done(session_factory, room.c, bill, lambda s, _: printing.reprint(s, job_id=slip.id, staff_id=None))
+    await _then(making, room.save(bill, "Dalam 2"))
+    await room.print("kitchen")
+    papers = room.paper("kitchen")[1:]
+    assert len(papers) == 2 and all("MEJA DALAM 2" in t for t in papers)
+    assert ["TERAS 5" in t for t in papers if "CETAK ULANG" in t] == [False]
+
+
+async def test_a_slip_the_bridge_takes_while_the_move_is_being_saved_counts_as_paper(session_factory, room):
+    """The bridge has the old slip in its hands and prints it, so the kitchen must hear of the move."""
+    bill = await room.bill("Teras 5", drink=False)
+    taking = await _half_done(session_factory, room.c, bill, lambda s, _: printing.claim_next(s, printer="kitchen", device="tes-kitchen"))
+    await _then(taking, room.save(bill, "Dalam 2"))
+    assert [j.printer for j in await room.moves(bill)] == ["kitchen"]
+
+
+# ── a station that has nothing left to make ─────────────────────────────────
+
+
+async def _void(client, room, bill, name, **kw):
+    r = await client.post(f"/pos/open-orders/{bill['id']}/lines/{_uid(bill, name)}/cancel", headers=_auth(room.c["pos"]),
+                          json={"rev": bill["rev"], "reason": "tidak jadi", **kw})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def test_a_station_whose_items_are_all_cancelled_is_not_told_of_the_move(client, room):
+    bill = await room.bill("Teras 5")
+    await room.print()
+    bill = await _void(client, room, bill, "Roti")
+    await room.print()
+    n = len(room.paper("kitchen"))
+    bill = await room.save(bill, "Dalam 2")
+    assert [j.printer for j in await room.moves(bill)] == ["front"]
+    await room.print()
+    assert len(room.paper("kitchen")) == n
+    # Food ordered again: its slip names the new table, and from then on the kitchen is told.
+    bill = await room.save(bill, "Dalam 2", _line(room.c, item="roti"), send=True)
+    await room.print()
+    assert "MEJA DALAM 2" in room.paper("kitchen")[-1]
+    bill = await room.save(bill, "Dalam 3")
+    assert [j.printer for j in await room.moves(bill)].count("kitchen") == 1
+
+
+async def test_a_station_with_one_of_its_items_left_is_still_told(client, room):
+    bill = await _bill(client, room.c, _line(room.c, item="roti", qty=2), table="Teras 5")
+    await room.print()
+    bill = await _void(client, room, bill, "Roti", quantity=1)
+    await room.save(bill, "Dalam 2")
+    assert [j.printer for j in await room.moves(bill)] == ["kitchen"]
+
+
+async def test_food_given_to_the_bar_in_the_settings_after_it_was_sent_is_still_told_in_the_kitchen(client, room):
+    """The kitchen has it on paper and is making it, whatever the settings say since."""
+    bill = await room.bill("Teras 5", drink=False)
+    await room.print()
+    changed = await client.patch(f"/api/items/{room.c['roti']}", headers=_owner(room.c), json={"prep_station": "bar"})
+    assert changed.status_code == 200, changed.text
+    await room.save(bill, "Dalam 2")
+    assert [j.printer for j in await room.moves(bill)] == ["kitchen"]

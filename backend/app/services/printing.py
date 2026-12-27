@@ -816,10 +816,14 @@ async def retry(session: AsyncSession, *, job_id: uuid.UUID, staff_id: uuid.UUID
 async def reprint(session: AsyncSession, *, job_id: uuid.UUID, staff_id: uuid.UUID | None) -> PrintJob:
     """A new job carrying the same document, labelled CETAK ULANG on paper so
     nobody at the pass mistakes it for new work."""
-    source = await _job(session, job_id)
+    from app.services.bills import lock_order
+
+    # The order first, and only then the slips, as a table that moves takes them:
+    # one of the two waits for the other, so this never repeats the old table.
+    source = await _job(session, job_id, lock=False)
+    order = await lock_order(session, await session.get(Order, source.order_id))
     original_id = source.reprint_of or source.id
     original = await _job(session, original_id)
-    order = await session.get(Order, original.order_id)
     n = (await session.execute(select(func.count(PrintJob.id)).where(PrintJob.reprint_of == original_id))).scalar_one() + 1
     staff = await session.get(Staff, staff_id) if staff_id else None
     business = await session.get(Business, original.business_id)
@@ -875,7 +879,8 @@ async def table_moved(session: AsyncSession, order: Order, was: str | None, *, s
     """An unpaid order changed table, in this transaction. The kitchen has only
     paper, so every station that may have a slip of this order on paper (printed,
     or taken and not answered for) prints where it went. What is still waiting,
-    failed, or comes back unprinted carries the new table by itself.
+    failed, or comes back unprinted carries the new table by itself. A station whose
+    items were all cancelled has nothing to carry there and is left alone.
 
     Keyed on the cart's revision: one slip per saved move, whoever repeats it."""
     from app.services.bills import table_key
@@ -896,10 +901,14 @@ async def table_moved(session: AsyncSession, order: Order, was: str | None, *, s
     en = lang == "en"
     when = await _local(session, order.business_id, datetime.now(timezone.utc))
     told: list[PrintJob] = []
+    cart = order.cart or {}
+    makes = {cart_station(l) for l in cart.get("lines", []) if l.get("sent_batch")}
+    # Only by its cancelled items: an item given to another station since is still made here.
+    done = {cart_station(v) for v in cart.get("voids", [])} - makes
     for station, printer in STATION_PRINTER.items():
         # The table's bill does not count: the till beside that printer already shows the new table.
         on_paper = [j for j in jobs if j.printer == printer and j.kind != "nota" and j.status in ("claimed", "printed")]
-        if not on_paper:
+        if not on_paper or station in done:
             continue
         title = (STATION_TITLE_EN if en else STATION_TITLE)[station]
         doc = {"v": 1, "kind": f"{station}_move", "station": station, "blocks": [
