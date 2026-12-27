@@ -8,8 +8,10 @@ Needs the local Postgres (roadmap §2). No skip marker: unreachable DB fails.
 """
 import io
 import os
+import re
 import uuid
 from decimal import Decimal
+from unittest.mock import AsyncMock, patch
 
 import httpx
 import pandas as pd
@@ -29,6 +31,7 @@ from app.services.catalog_import import (
 )
 from app.services.stock_import import StockTemplateError
 from app.services.units import ensure_standard_uoms
+from app.whatsapp import processor
 
 from tests.conftest import seed_books
 
@@ -322,3 +325,90 @@ async def test_a_price_that_lost_its_thousands_in_excel_is_told(session_factory,
     assert r.status_code == 200
     told = r.json()["warnings"]
     assert len(told) == 2 and "Kopi" in told[0] and "12,5" in told[0] and "Besar" in told[1]
+
+
+# ── a count that lost its thousands inside Excel ─────────────────────────────
+
+LOST = {"Nama Barang": ["Susu", "Gula", "Sedotan"], "Jumlah": [1.5, 2, 2.25], "Satuan": ["ml", "g", "pcs"],
+        "Harga Modal": [20, 17, 100], "Batas Minimum": [500, 1.25, 0]}
+REAL = {"Nama Barang": ["Kopi", "Sirup", "Teh", "Kemasan", "Garam", "Vanila", "Roti", "Air"],
+        "Jumlah": [0.5, 1.5, 750, 24, 0.5, 80, 0.5, 2.5], "Satuan": ["kg", "liter", "g", "pcs", "g", "ml", "pcs", "galon"],
+        "Harga Modal": [145000, 17000, 90, 500, 10, 900, 9000, 20000], "Batas Minimum": [0.25, 1.5, 100, 12, 0, 60, 0, 1]}
+
+
+async def _import_over_whatsapp(session_factory, bid, sheet):
+    async with session_factory() as s:
+        biz = await s.get(Business, bid)
+    with (patch("app.whatsapp.client.download_media", new=AsyncMock(return_value=(_workbook({"Stok": pd.DataFrame(sheet)}), "x"))),
+          patch("app.ai.composer.compose_reply", new=AsyncMock(return_value="Sip"))):
+        return (await processor._handle_document(biz, {"document": {"id": "m", "filename": "stok.xlsx"}}))[1]
+
+
+async def test_a_count_that_lost_its_thousands_in_excel_is_told(session_factory, empty_shop):
+    """An English Excel turns a typed 1.500 into 1.5 and 2.000 into 2; an Indonesian one does it with a comma."""
+    r = await _import_over_http(empty_shop, {"Barang": pd.DataFrame(LOST)})
+    assert r.status_code == 200, r.text
+    assert r.json()["warnings"] == [
+        "Sheet 'Barang' baris 2: jumlah 'Susu' terbaca 1,5 ml. Kalau maksudnya 1500, tulis 1500 tanpa titik atau koma lalu impor lagi",
+        "Sheet 'Barang' baris 3: jumlah 'Gula' terbaca 2 g. Kalau maksudnya 2000, tulis 2000 tanpa titik atau koma lalu impor lagi",
+        "Sheet 'Barang' baris 3: batas minimum 'Gula' terbaca 1,25 g. Kalau maksudnya 1250, tulis 1250 tanpa titik atau koma lalu impor lagi",
+        "Sheet 'Barang' baris 4: jumlah 'Sedotan' terbaca 2,25 pcs. Kalau maksudnya 2250, tulis 2250 tanpa titik atau koma lalu impor lagi",
+    ]
+    async with session_factory() as s:
+        await _set_tenant(s, empty_shop)
+        assert (await s.execute(select(Item.current_stock).where(Item.name == "Susu"))).scalar_one() == Decimal("1.5")   # told, not changed
+
+    said = await _import_over_whatsapp(session_factory, empty_shop, LOST)
+    assert "Ada 3 baris yang perlu dicek" in said and said.count("terbaca") == 4      # four things in three rows
+    assert "Baris 2: jumlah 'Susu' terbaca 1,5 ml. Kalau maksudnya 1500" in said and "'Sedotan'" in said
+
+
+async def test_a_real_half_is_not_doubted(session_factory, empty_shop):
+    r = await _import_over_http(empty_shop, {"Barang": pd.DataFrame(REAL)})
+    assert r.status_code == 200 and r.json()["warnings"] == []
+    assert await _import_over_whatsapp(session_factory, empty_shop, REAL) == "Sip"
+    # Written as text, Excel left it alone: 1,5 is what the person typed.
+    r = await _import_over_http(empty_shop, {"Barang": pd.DataFrame({"Nama Barang": ["Kue"], "Jumlah": ["1,5"], "Satuan": ["pcs"]})})
+    assert r.json()["warnings"] == []
+
+
+async def test_a_count_is_judged_by_the_unit_the_item_already_has(session_factory, empty_shop):
+    """A file with only names and counts: Kopi is kept in kg, Susu in ml."""
+    await _import_over_http(empty_shop, {"Barang": pd.DataFrame({"Nama Barang": ["Kopi", "Susu"], "Jumlah": [3, 4000], "Satuan": ["kg", "ml"]})})
+    count = {"Nama Barang": ["Kopi", "Susu"], "Jumlah": [1.5, 3]}
+    told = (await _import_over_http(empty_shop, {"Barang": pd.DataFrame(count)})).json()["warnings"]
+    assert len(told) == 1 and "'Susu' terbaca 3 ml" in told[0], told
+    said = await _import_over_whatsapp(session_factory, empty_shop, count)
+    assert "'Susu' terbaca 3 ml" in said and "Kopi" not in said
+
+
+async def test_a_conversion_that_lost_its_thousands_is_told_but_a_spoon_and_a_recipe_are_not(session_factory, empty_shop):
+    """19.000 ml in a gallon became 19. A spoon really holds 15 ml, and one cup really takes 1,5 g."""
+    r = await _import_over_http(empty_shop, {
+        "Barang": pd.DataFrame({"Nama Barang": ["Kopi", "Garam", "Telur"], "Jumlah": [10, 900, 30], "Satuan": ["pcs", "g", "pcs"], "Harga Modal": [5000, 10, 2000]}),
+        "Satuan": pd.DataFrame({"Kode": ["galon", "sdm"]}),
+        "Konversi": pd.DataFrame({"Dari": ["galon", "sdm"], "Ke": ["ml", "ml"], "Faktor": [19, 15]}),
+        "Resep": pd.DataFrame({"Barang": ["Kopi", "Kopi"], "Bahan": ["Garam", "Telur"], "Jumlah": [1.5, 1.5], "Satuan": ["g", "pcs"]}),
+    })
+    assert r.status_code == 200, r.text
+    assert r.json()["warnings"] == [
+        "Sheet 'Konversi' baris 2: faktor konversi galon→ml terbaca 19. Kalau maksudnya 19000, tulis 19000 tanpa titik atau koma lalu impor lagi"]
+
+
+@pytest.mark.parametrize("lang", ["en", "id"])
+async def test_an_import_speaks_one_language(session_factory, empty_shop, lang):
+    async with session_factory() as s:
+        (await s.get(Business, empty_shop)).language_preference = lang
+        await s.commit()
+    refused = await _import_over_http(empty_shop, {"Items": pd.DataFrame({"Name": ["Milk", "Tea"], "Qty": [-1, "12rb"], "Price": [12000, "abc"]})})
+    assert refused.status_code == 422
+    told = await _import_over_http(empty_shop, {"Items": pd.DataFrame({**LOST, "Harga Jual": [12.5, 15, 0]}), "Notes": pd.DataFrame({"a": [1]})})
+    assert told.status_code == 200 and len(told.json()["warnings"]) == 7, told.text
+    said = [refused.json()["detail"], *told.json()["warnings"], await _import_over_whatsapp(session_factory, empty_shop, LOST),
+            await _import_over_whatsapp(session_factory, empty_shop, {"Nama": ["Milk"], "Stok": ["12rb"]})]
+    other = re.compile(r"\b(baris|masalah|disimpan|jumlah|harga|terbaca|kalau|tulis|angka|dilewati|diabaikan|perlu|barang)\b" if lang == "en"
+                       else r"\b(row|rows|problems?|saved|quantity|price|read|type|number|skipped|must|import again|attention|items?)\b", re.I)
+    for line in said:
+        assert not other.search(re.sub(r"'[^']*'", "", line)), line
+    assert refused.json()["detail"].startswith("Import cancelled — 3 problems in 2 rows, nothing saved. " if lang == "en"
+                                               else "Impor dibatalkan — 3 masalah di 2 baris, tidak ada yang disimpan. ")

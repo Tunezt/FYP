@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Business, Item
 from app.services.catalog import ensure_default_variant, sync_default_from_item
-from app.services.number_text import UnclearNumber, read_number, suspiciously_low, unclear_text
+from app.services.number_text import UnclearNumber, lost_thousands, read_number, suspiciously_low, unclear_text
 from app.services.stock import open_item_stock, set_absolute_stock
 
 logger = logging.getLogger("stock_import")
@@ -61,6 +61,15 @@ def low_price_text(field: str, name: str, value: Decimal, lang: str = "id") -> s
     if lang == "en":
         return f"{label} of '{name}' was read as Rp {n}. If that lost its thousands, type it in full without a mark and import again"
     return f"{label} '{name}' terbaca Rp {n.replace('.', ',')}. Kalau ribuannya hilang, tulis angka lengkap tanpa titik lalu impor lagi"
+
+
+def lost_count_text(what: str, cell, unit: str, lang: str = "id") -> str:
+    """`what` was counted, and Excel seems to have eaten its thousands."""
+    value = Decimal(str(cell))
+    n, full = f"{value.normalize():f} {unit}".strip(), f"{value * 1000:.0f}"
+    if lang == "en":
+        return f"{what} was read as {n}. If you meant {full}, type {full} without a point or comma and import again"
+    return f"{what} terbaca {n.replace('.', ',')}. Kalau maksudnya {full}, tulis {full} tanpa titik atau koma lalu impor lagi"
 
 
 def parse_stock_template(data: bytes, *, lang: str = "id") -> tuple[list[dict], list[str]]:
@@ -112,6 +121,8 @@ def parse_stock_template(data: bytes, *, lang: str = "id") -> tuple[list[dict], 
                 "cost_price": read["cost_price"] or Decimal(0),
                 "sell_price": read["sell_price"] or Decimal(0),
                 "reorder_threshold": read["reorder_threshold"] or Decimal(0),
+                "at": f"{'row' if lang == 'en' else 'baris'} {idx + 2}",
+                "counts": {f: record[mapping[f]] for f in ("quantity", "reorder_threshold") if f in mapping},
             }
         )
         for field in ("cost_price", "sell_price"):
@@ -125,13 +136,22 @@ def parse_stock_template(data: bytes, *, lang: str = "id") -> tuple[list[dict], 
 async def apply_stock_template(
     session: AsyncSession, business: Business, rows: list[dict]
 ) -> dict:
-    created, updated = [], []
+    """`row["counts"]` holds the count cells as Excel gave them and `row["at"]` where
+    they stand. Doubts about them are returned as `warnings`, from here because only
+    the item itself knows its unit: a file may leave that column out."""
+    created, updated, warnings = [], [], []
+    lang = "en" if getattr(business, "language_preference", "id") == "en" else "id"
     for row in rows:
         existing = (
             await session.execute(
                 select(Item).where(Item.name.ilike(row["name"])).limit(1)
             )
         ).scalar_one_or_none()
+        unit = existing.unit if existing is not None else row["unit"]
+        for field, cell in row.get("counts", {}).items():
+            if lost_thousands(cell, unit):
+                what = f"{FIELD_LABELS[lang][field]} {'of ' if lang == 'en' else ''}'{row['name']}'"
+                warnings.append(f"{row['at']}: {lost_count_text(what, cell, unit, lang)}")
         # An Excel template is a stock count: opname rows in the same
         # transaction (M2-T2). Cost is the template's cost price when given.
         known_cost = row["cost_price"] if row["cost_price"] > 0 else None
@@ -174,4 +194,5 @@ async def apply_stock_template(
         "items_created": created,
         "items_updated": updated,
         "total_rows": len(rows),
+        "warnings": warnings,
     }

@@ -82,6 +82,25 @@ def unclear_text(exc: UnclearNumber, lang: str = "id") -> str:
     return f"'{exc.text}' is not a clear number" if lang == "en" else f"'{exc.text}' angkanya kurang jelas"
 
 
+_SMALL_UNITS = {"g", "gr", "gram", "grams", "ml", "cc", "mg", "mililiter", "milliliter"}
+_PIECES = {"pcs", "pc", "piece", "pieces", "buah", "biji", "butir", "lembar", "sheet", "sheets", "cup", "cups", "sachet"}
+
+
+def lost_thousands(cell, unit: str) -> bool:
+    """A count Excel itself changed: a typed "1.500" (or "1,500" in an Indonesian
+    Excel) reaches us as the number 1.5, and "2.000" as 2. Text is never doubted,
+    it still shows what was typed. Only where the small reading makes no sense:
+    a stock of at most 50 g or ml, or a part of a piece. Half a kilo, 1,5 liter or
+    2,5 boxes are real, and 2 pcs cannot be told from 2.000, so those pass."""
+    if isinstance(cell, bool) or not isinstance(cell, numbers.Number) or pd.isna(cell):
+        return False
+    value = Decimal(str(cell))
+    if not 1 <= value < 1000 or value * 1000 % 1:   # "0.500" and "1234.5" are not thousands
+        return False
+    unit = unit.strip().lower()
+    return value <= 50 if unit in _SMALL_UNITS else unit in _PIECES and value % 1 != 0
+
+
 def suspiciously_low(value: Decimal | None, field: str, unit: str = "") -> bool:
     """A price that lost its thousands before it reached us: an English Excel
     turns a typed "12.500" into the number 12.5. It is told, not changed: the
@@ -91,6 +110,6 @@ def suspiciously_low(value: Decimal | None, field: str, unit: str = "") -> bool:
     if field != "cost_price":
         return value < 500
     unit = unit.strip().lower()
-    if unit in {"g", "gr", "gram", "ml", "cc", "mg"}:
+    if unit in _SMALL_UNITS:
         return False
     return value < (1000 if unit in {"kg", "kilo", "kilogram", "l", "lt", "ltr", "liter", "litre"} else 100)

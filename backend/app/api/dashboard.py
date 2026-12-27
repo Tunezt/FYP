@@ -1803,13 +1803,13 @@ async def catalog_import(request: Request, ctx: OwnerCtx):
         }
         raise HTTPException(status_code=422, detail=messages.get(reason, "Berkas tidak bisa dibaca — pakai template katalog"))
     except CatalogImportInvalid as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"Impor dibatalkan — {len(exc.errors)} masalah di {exc.rows} baris, tidak ada yang disimpan. "
-                + " | ".join(exc.errors)
-            ),
+        n = len(exc.errors)
+        head = (  # in the language of the rows below it
+            f"Import cancelled — {n} problem{'' if n == 1 else 's'} in {exc.rows} row{'' if exc.rows == 1 else 's'}, nothing saved. "
+            if business.language_preference == "en" else
+            f"Impor dibatalkan — {n} masalah di {exc.rows} baris, tidak ada yang disimpan. "
         )
+        raise HTTPException(status_code=422, detail=head + " | ".join(exc.errors))
     return result
 
 

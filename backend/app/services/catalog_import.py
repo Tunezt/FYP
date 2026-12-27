@@ -32,8 +32,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Business, Item, ItemVariant, Modifier, ModifierGroup, Uom
 from app.services import catalog, units
-from app.services.number_text import Kind, UnclearNumber, read_number, suspiciously_low, unclear_text
-from app.services.stock_import import HEADER_SYNONYMS, StockTemplateError, _map_headers, apply_stock_template, low_price_text
+from app.services.number_text import Kind, UnclearNumber, lost_thousands, read_number, suspiciously_low, unclear_text
+from app.services.stock_import import HEADER_SYNONYMS, StockTemplateError, _map_headers, apply_stock_template, lost_count_text, low_price_text
 
 SHEETS = {
     "items": {"barang", "stok", "items", "item", "stock", "produk"},
@@ -79,6 +79,12 @@ COLUMNS = {
 
 ITEM_NUMBERS: dict[str, Kind] = {
     "quantity": "quantity", "cost_price": "price", "sell_price": "price", "reorder_threshold": "quantity",
+}
+
+# One of these holds hundreds of grams or ml. A spoon, a shot or a sachet does not.
+BIG_UNITS = {
+    "kg", "liter", "dus", "box", "karton", "carton", "sak", "karung", "sack", "galon", "gallon", "jerigen", "ember",
+    "botol", "bottle", "kaleng", "can", "pouch", "pack",
 }
 
 YES = {"ya", "y", "yes", "true", "1", "1.0", "x", "✓", "utama", "default"}
@@ -251,12 +257,15 @@ def validate_catalog_workbook(wb: Workbook, existing: Existing, *, lang: str = "
     errors: list[str] = []
     S = wb.sheet_names
 
+    def at(kind: str, row: int) -> str:
+        return f"Sheet '{S.get(kind, kind)}' {'row' if en else 'baris'} {row}"
+
     def err(kind: str, row: int, message: str) -> None:
-        errors.append(f"Sheet '{S.get(kind, kind)}' {'row' if en else 'baris'} {row}: {message}")
+        errors.append(f"{at(kind, row)}: {message}")
 
     def low(kind: str, row: int, field_name: str, name: str, value: Decimal | None, unit: str = "") -> None:
         if suspiciously_low(value, field_name, unit):
-            wb.warnings.append(f"Sheet '{S.get(kind, kind)}' {'row' if en else 'baris'} {row}: {low_price_text(field_name, name, value, lang)}")
+            wb.warnings.append(f"{at(kind, row)}: {low_price_text(field_name, name, value, lang)}")
 
     sheet_items: dict[str, dict] = {}
     for r in wb.items:
@@ -265,6 +274,7 @@ def validate_catalog_workbook(wb: Workbook, existing: Existing, *, lang: str = "
             err("items", r["row"], f"item '{r['name']}' is listed twice" if en else f"barang '{r['name']}' ditulis dua kali")
             continue
         sheet_items[key] = r
+        r["at"] = at("items", r["row"])
         if why := _unclear(r["raw"]["quantity"], "quantity", lang):
             err("items", r["row"], f"stock quantity for '{r['name']}' {why}" if en else f"jumlah stok '{r['name']}' {why}")
         elif r["quantity"] is None or r["quantity"] < 0:
@@ -360,6 +370,9 @@ def validate_catalog_workbook(wb: Workbook, existing: Existing, *, lang: str = "
             err("conversions", r["row"], f"conversion factor {f or '?'}→{t or '?'} {why}" if en else f"faktor konversi {f or '?'}→{t or '?'} {why}")
         elif factor is None or factor <= 0:
             err("conversions", r["row"], f"conversion factor {f or '?'}→{t or '?'} must be greater than zero" if en else f"faktor konversi {f or '?'}→{t or '?'} harus lebih dari nol")
+        elif units._UNIT_ALIASES.get(f.lower(), f.lower()) in BIG_UNITS and lost_thousands(r["factor"], t):
+            what = f"conversion factor {f}→{t}" if en else f"faktor konversi {f}→{t}"
+            wb.warnings.append(f"{at('conversions', r['row'])}: {lost_count_text(what, r['factor'], '', lang)}")
 
     default_recipe_variant = "Regular" if en else catalog.DEFAULT_VARIANT_NAME
     seen_recipe: set[tuple[str, str, str]] = set()
@@ -422,10 +435,12 @@ async def apply_catalog_workbook(session: AsyncSession, business: Business, wb: 
     if wb.items:
         rows = [
             {"name": r["name"], "quantity": r["quantity"], "unit": r["unit"], "cost_price": r["cost_price"],
-             "sell_price": r["sell_price"], "reorder_threshold": r["reorder_threshold"]}
+             "sell_price": r["sell_price"], "reorder_threshold": r["reorder_threshold"],
+             "at": r["at"], "counts": {f: r["raw"][f] for f, kind in ITEM_NUMBERS.items() if kind == "quantity"}}
             for r in wb.items
         ]
         result = await apply_stock_template(session, business, rows)
+        wb.warnings += result["warnings"]
         counts["items_created"] = len(result.get("items_created", []))
         counts["items_updated"] = len(result.get("items_updated", []))
         # Link units to the items just written when the unit text is a known code.
