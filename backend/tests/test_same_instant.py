@@ -309,7 +309,8 @@ async def test_the_tills_wait_only_for_the_last_moment(shop, monkeypatch, change
                     await apply_stock_template(s, business, [_count(name, quantity, sell_price=D(21000)) for _, name in rows])
                 elif change == "catalogue":
                     await apply_catalog_workbook(s, business, Workbook(
-                        items=[{"row": 2, **_count(name, quantity, cost_price=D(9000))} for _, name in rows],
+                        items=[{"row": 2, "at": "Barang, baris 2", "raw": {"quantity": quantity, "reorder_threshold": 0},
+                                **_count(name, quantity, cost_price=D(9000))} for _, name in rows],
                         variants=[{"row": 2, "item": name, "name": "Standar", "sell_price": 22000 + quantity, "cost_price": "", "sku": "", "is_default": "ya"} for _, name in rows],
                         modifiers=[{"row": 2, "item": name, "group": "Gula", "selection": "single", "is_required": "", "name": "Normal", "price_delta": 0, "is_default": ""} for _, name in rows]))
                 elif change == "goods":
