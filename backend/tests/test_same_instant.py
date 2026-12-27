@@ -5,6 +5,7 @@ test here failed before its fix.
 Needs the local Postgres (roadmap §2). No skip marker: unreachable DB fails.
 """
 import asyncio
+import json
 import os
 import uuid
 from decimal import Decimal as D
@@ -13,6 +14,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.security import create_token, hash_pin
@@ -21,10 +23,12 @@ from app.models import Business, Item, Order, PurchaseOrder, Shift, Staff, Suppl
 from app.services.cash import record_cash_movement
 from app.services.catalog import ensure_default_variant
 from app.services.orders import OrderLineSpec, OrderNotReversible, PaymentSpec, _reverse, create_order
-from app.services.purchasing import PoLineSpec, create_purchase_order, lines_of, mark_ordered
+from app.services.purchasing import PoLineSpec, PurchaseOrderInvalid, cancel, create_purchase_order, lines_of, mark_ordered
+from app.services.receipts import commit_parse
 from app.services.receiving import GrLineSpec, ReceivingInvalid, receive_goods
 from app.services.shifts import ShiftInvalid, close_shift, current_shift, open_shift
 from app.services.stock import add_stock, open_item_stock, set_absolute_stock
+from app.services.stock_import import apply_stock_template
 
 from tests.conftest import seed_books
 
@@ -227,3 +231,74 @@ async def test_a_number_that_does_not_fit_is_named_not_a_crash(shop, path, body)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
         r = await c.post(path, headers=till, json=body)
     assert r.status_code == 422 and "terlalu besar" in r.json()["detail"], r.text
+
+
+@pytest.mark.parametrize("change", ["Excel count", "stock book photo", "nota", "goods"])
+async def test_a_sale_is_never_refused_because_stock_is_being_written(shop, change):
+    """Counts and goods came in the order of the sheet, each with its journal entry in
+    between; a sale takes stock first and the journal last. Each waited for the other."""
+    c = shop
+    async with c.till() as s:
+        for n in range(6):
+            item = Item(business_id=c.bid, name=f"Barang {n}", unit="cup", current_stock=D(500), cost_price=D(8000), sell_price=D(20000))
+            s.add(item)
+            await s.flush()
+            await open_item_stock(s, item, unit_cost=item.cost_price)
+            await ensure_default_variant(s, item)
+        ids = (await s.execute(text("select id, name from items where name like 'Barang%' order by id"))).all()
+        await s.commit()
+    down = list(reversed(ids))
+    entries = [{"name": name, "quantity": 400, "unit": "cup", "unit_price": 8000} for _, name in down]
+
+    async def write():
+        async with c.till() as s:
+            business = await s.get(Business, c.bid)
+            if change == "Excel count":
+                zero = dict.fromkeys(("cost_price", "sell_price", "reorder_threshold"), D(0))
+                await apply_stock_template(s, business, [{"name": name, "quantity": D(400), "unit": "cup", **zero} for _, name in down])
+            elif change == "goods":
+                await receive_goods(s, c.bid, lines=[GrLineSpec(item_id=i, quantity=D(1), unit_cost=D(9000)) for i, _ in down])
+            else:
+                kind = "stock_ledger" if change == "stock book photo" else "receipt"
+                await commit_parse(s, business, {"document_type": kind, "items": entries, "total_amount": 48000}, "r/x.jpg")
+            await s.commit()
+
+    async def sell():
+        async with c.till() as s:
+            await _sell(s, c, *[i for i, _ in ids])
+            await s.commit()
+
+    for _ in range(4):
+        done = await asyncio.gather(write(), sell(), write(), sell(), sell(), return_exceptions=True)
+        assert [d for d in done if d is not None] == []
+
+
+async def test_a_purchase_is_not_cancelled_while_its_goods_come_in(shop):
+    c = shop
+    async with c.till() as s:
+        po = await create_purchase_order(s, c.bid, supplier_id=c.supplier, lines=[PoLineSpec(item_id=c.kopi, quantity=D(10), unit_cost=D(8000))])
+        await mark_ordered(s, po)
+        line_id = (await lines_of(s, po.id))[0].id
+        await s.commit()
+    async with c.till() as a, c.till() as b:
+        same = await b.get(PurchaseOrder, po.id)
+        assert same.status == "ordered"                          # read before the goods arrive
+        await receive_goods(a, c.bid, po_id=po.id, lines=[GrLineSpec(item_id=c.kopi, quantity=D(4), unit_cost=D(8000), po_line_id=line_id)])
+        with pytest.raises(PurchaseOrderInvalid):
+            await _after(a, cancel(b, same))
+    async with c.till() as s:
+        assert (await s.get(PurchaseOrder, po.id)).status == "partially_received"
+
+
+async def test_two_people_in_each_others_way_get_a_sentence(shop):
+    """A real deadlock, through the handler the app has for it."""
+    c = shop
+    async with c.till() as a, c.till() as b:
+        lock = text("select 1 from items where id = :i for update")
+        await a.execute(lock, {"i": c.kopi})
+        await b.execute(lock, {"i": c.teh})
+        done = await asyncio.gather(a.execute(lock, {"i": c.teh}), b.execute(lock, {"i": c.kopi}), return_exceptions=True)
+        refused = [d for d in done if isinstance(d, DBAPIError)]
+    assert len(refused) == 1
+    answer = await app.exception_handlers[DBAPIError](None, refused[0])
+    assert answer.status_code == 409 and json.loads(answer.body) == {"detail": "Lagi dipakai barengan, coba sekali lagi"}

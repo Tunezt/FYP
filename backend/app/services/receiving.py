@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import GoodsReceipt, GoodsReceiptLine, Item, PoLine, PurchaseOrder, Supplier, Uom
 from app.services.ledger import one_at_a_time
 from app.services.purchasing import lines_of, refresh_status_from_lines
-from app.services.stock import add_stock
+from app.services.stock import add_stock, hold_stock
 from app.services.units import ItemHasNoUom, UnitConversionMissing, convert_quantity, to_ledger_precision
 
 MONEY = Decimal("0.01")
@@ -99,6 +99,7 @@ async def receive_goods(
         supplier_id = supplier_id or po.supplier_id
     if supplier_id is not None and await session.get(Supplier, supplier_id) is None:
         raise ReceivingInvalid("supplier")
+    await hold_stock(session, [spec.item_id for spec in lines])
 
     receipt = GoodsReceipt(
         business_id=business_id, supplier_id=supplier_id, po_id=po_id, number=await _next_number(session, business_id),

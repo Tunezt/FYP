@@ -17,12 +17,12 @@ from decimal import Decimal, InvalidOperation
 import openpyxl
 import pandas as pd
 from openpyxl.utils import get_column_letter
-from sqlalchemy import select
+from sqlalchemy import ARRAY, Text, any_, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Business, Item
 from app.services.catalog import ensure_default_variant, sync_default_from_item
-from app.services.stock import open_item_stock, set_absolute_stock
+from app.services.stock import hold_stock, open_item_stock, set_absolute_stock
 
 logger = logging.getLogger("stock_import")
 
@@ -193,6 +193,9 @@ async def apply_stock_template(
     session: AsyncSession, business: Business, rows: list[dict]
 ) -> dict:
     created, updated = [], []
+    names = literal([row["name"] for row in rows], ARRAY(Text))
+    known = (await session.execute(select(Item.id).where(Item.name.ilike(any_(names))))).scalars().all()
+    await hold_stock(session, known)
     for row in rows:
         existing = (
             await session.execute(

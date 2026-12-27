@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Business, Item, PendingConfirmation, Receipt
 from app.services.catalog import ensure_default_variant, sync_default_from_item
-from app.services.stock import add_stock, open_item_stock, set_absolute_stock
+from app.services.stock import add_stock, hold_stock, open_item_stock, set_absolute_stock
 
 logger = logging.getLogger("receipts")
 
@@ -149,6 +149,9 @@ async def commit_parse(
     from app.services.suppliers import link_receipt
 
     await link_receipt(session, receipt)
+
+    names = [(entry.get("name") or "").strip() for entry in parsed.get("items", [])]
+    await hold_stock(session, [item.id for name in names if name and (item := await find_item(session, name))])
 
     stock_effects: list[dict] = []
     skipped: list[str] = []

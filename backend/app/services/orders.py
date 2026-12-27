@@ -41,7 +41,7 @@ from app.services.promos import CartLine, apply_promos, load_rules
 from app.services.vouchers import check_voucher, redeem as redeem_voucher, reverse_for_order as reverse_voucher, voucher_by_code
 from app.services.sales import ATOMIC_DECREMENT, InsufficientStock, ItemNotFound
 from app.services.service_numbers import number_order, service_label
-from app.services.stock import record_movement
+from app.services.stock import hold_stock, record_movement
 from app.services.units import convert_quantity, to_ledger_precision
 
 TWO_PLACES = Decimal("0.01")
@@ -66,19 +66,6 @@ async def _active_recipe(session: AsyncSession, variant_id: uuid.UUID) -> list[R
             .order_by(RecipeLine.created_at)
         )
     ).scalars().all()
-
-
-async def hold_stock(session: AsyncSession, item_ids: list[uuid.UUID]) -> None:
-    """Take these items, and what their recipes use, always in the same order.
-    Two tills selling the same two dishes the other way round would otherwise
-    each wait for the other, and the database throws one sale away."""
-    used = (
-        select(RecipeLine.component_item_id).join(ItemVariant, ItemVariant.id == RecipeLine.variant_id)
-        .where(ItemVariant.item_id.in_(item_ids), RecipeLine.is_active.is_(True))
-    )
-    await session.execute(
-        select(Item.id).where(Item.id.in_(item_ids) | Item.id.in_(used)).order_by(Item.id).with_for_update(key_share=True)
-    )
 
 
 class ModifierSelectionInvalid(Exception):

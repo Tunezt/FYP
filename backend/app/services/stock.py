@@ -30,7 +30,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Item, StockMovement
+from app.models import Item, ItemVariant, RecipeLine, StockMovement
 
 MONEY = Decimal("0.01")
 
@@ -78,6 +78,21 @@ async def record_movement(
     session.add(movement)
     await session.flush()
     return movement
+
+
+async def hold_stock(session: AsyncSession, item_ids: list[uuid.UUID]) -> None:
+    """Take these items, and what their recipes use, always in the same order.
+    Two tills selling the same two dishes the other way round would otherwise
+    each wait for the other, and the database throws one sale away. Everything
+    that changes more than one item starts with this, before its first journal
+    entry: a sale also takes stock first and the journal after it."""
+    used = (
+        select(RecipeLine.component_item_id).join(ItemVariant, ItemVariant.id == RecipeLine.variant_id)
+        .where(ItemVariant.item_id.in_(item_ids), RecipeLine.is_active.is_(True))
+    )
+    await session.execute(
+        select(Item.id).where(Item.id.in_(item_ids) | Item.id.in_(used)).order_by(Item.id).with_for_update(key_share=True)
+    )
 
 
 async def stock_now(session: AsyncSession, item: Item) -> Decimal:
