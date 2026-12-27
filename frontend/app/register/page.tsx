@@ -10,6 +10,7 @@ import { useRouter } from "next/navigation";
 import { api, ApiError, OWNER_TOKEN_KEY } from "@/lib/api";
 import { BrandMark, CopyField, Landscape } from "@/components/ui";
 import { MoonSpinner } from "@/components/motion";
+import { useTitle } from "@/lib/useTitle";
 import {
   IconAlert,
   IconCamera,
@@ -87,10 +88,10 @@ export default function RegisterPage() {
     setRegToken(sessionStorage.getItem("wp_registration_token") ?? "missing");
   }, []);
 
+  useTitle(isEn ? "Register · Poernama" : "Daftar · Poernama");
   useEffect(() => {
-    document.title = isEn ? "Register · Poernama" : "Daftar · Poernama";
     setLanguage((prev) => (normalizeLang(prev) === lang ? prev : lang));
-  }, [isEn, lang]);
+  }, [lang]);
 
   if (regToken === null) return null;
 

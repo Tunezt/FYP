@@ -8,6 +8,7 @@ import { Till } from "@/components/pos/Till";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { BrandMark } from "@/components/ui";
 import { useLang } from "@/lib/i18n";
+import { useTitle } from "@/lib/useTitle";
 
 /** The till's own address (kasir-1). A tablet that has been set up goes
  *  straight to "Siapa yang jaga?". One that has not asks, once, for the
@@ -54,9 +55,7 @@ function SetUpTill({ onPaired }: { onPaired: (token: string) => void }) {
   const phoneRef = useRef<HTMLInputElement>(null);
   const pinRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    document.title = isEn ? "Poernama POS" : "Kasir Poernama";
-  }, [isEn]);
+  useTitle(isEn ? "Poernama POS" : "Kasir Poernama");
 
   const phoneDigits = phone.replace(/\D/g, "");
   const phoneInvalid = attempted && phoneDigits.length < 8;

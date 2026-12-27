@@ -562,6 +562,11 @@ export default function SettingsPage() {
                 {["Asia/Jakarta", "Asia/Makassar", "Asia/Jayapura"].includes(draft.timezone)
                   ? t("Jam di semua layar, struk, dan laporan ikut zona ini.", "Times on every screen, receipt and report follow this zone.")
                   : `${t("Sekarang", "Now")}: ${draft.timezone}`}
+                {draft.timezone !== storedProfile.timezone &&
+                  ` ${t(
+                    "Setelah disimpan, penjualan sekitar tengah malam, juga di hari-hari lama, bisa pindah ke hari lain.",
+                    "After saving, sales around midnight, also on past days, can move to another day."
+                  )}`}
               </p>
             </div>
             <label className="block">

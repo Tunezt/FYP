@@ -13,6 +13,7 @@ import { api, ApiError, OWNER_TOKEN_KEY } from "@/lib/api";
 import { demoAllowed, disableDemo, enableDemo } from "@/lib/demo";
 import { useSteadyTaps } from "@/components/taps";
 import { translateApiError, useLang } from "@/lib/i18n";
+import { useTitle } from "@/lib/useTitle";
 
 // Owner login is phone + owner PIN only. The WhatsApp code needs a Meta
 // Authentication template, which Meta gates behind business verification
@@ -48,9 +49,7 @@ export default function LoginPage() {
     }
   }, [router]);
 
-  useEffect(() => {
-    document.title = isEn ? "Sign in · Poernama" : "Masuk · Poernama";
-  }, [isEn]);
+  useTitle(isEn ? "Sign in · Poernama" : "Masuk · Poernama");
 
   function startDemo() {
     enableDemo();
