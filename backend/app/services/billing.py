@@ -125,6 +125,8 @@ async def price_bill(
         Application(g.promo_id, g.promo_name, None, config.round(g.unit_price * g.quantity), bonus_quantity=g.quantity, bonus_index=i)
         for i, g in enumerate(handed.given)
     ]
+    given = {g.promo_id for g in handed.given}
+    promo.short = [r for r in promo.short if r.id not in given]      # a free tea on the table is not a promo that went away
     inputs = [
         LineInput(unit_price=line.unit_price, quantity=line.quantity, line_discount=line.line_discount, promo_discount=off)
         for line, off in zip(lines, promo.line_discounts)
@@ -205,13 +207,18 @@ def line_money(bill: Bill, index: int) -> dict:
 
 
 async def bill_fields(session: AsyncSession, bill: Bill) -> dict:
-    """What the cart keeps from the bill: the rules its lines hold, the free items, and the ones
-    that are sold out."""
+    """What the cart keeps from the bill: the rules its lines hold, the free items, the ones that are
+    sold out, and the promos the bill is too small for."""
     return {
         "promo_rules": {k: r.held() for k, r in bill.rules.items()},
         "bonus": await free_lines(session, bill, bill.free.given),
         "bonus_out": await free_lines(session, bill, bill.free.out),
+        "promos_short": promos_short(bill),
     }
+
+
+def promos_short(bill: Bill) -> list[dict]:
+    return [{"name": r.name, "min_spend": str(r.min_spend)} for r in bill.promo.short]
 
 
 async def free_lines(session: AsyncSession, bill: Bill, given: list[BonusLine]) -> list[dict]:

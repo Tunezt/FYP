@@ -446,7 +446,7 @@ async def pos_quote(payload: QuoteIn, ctx: PosCtx):
     """Price the cart without selling it (M7-T4b): the kiosk shows the customer
     exactly what `POST /pos/orders` will charge, from the same pure function,
     so the screen and the ledger cannot disagree by a rupiah. Writes nothing."""
-    from app.services.billing import price_bill
+    from app.services.billing import price_bill, promos_short
     from app.services.catalog import default_variant
     from app.services.promos import CartLine
     from app.services.vouchers import normalize_code
@@ -509,7 +509,7 @@ async def pos_quote(payload: QuoteIn, ctx: PosCtx):
         tax_total=figures.tax_total, tax_inclusive=figures.tax_inclusive, rounding=figures.rounding, total=figures.total,
         discount_requires_pin=config.discount_requires_pin,
         tax_label=config.tax_label, tax_rate=config.tax_rate, priced_at=bill.at,
-        bonus_out=await _free_out(ctx.session, bill),
+        bonus_out=await _free_out(ctx.session, bill), promos_short=promos_short(bill),
         lines=[
             QuoteLineOut(item_id=iid, unit_price=pl.unit_price, quantity=pl.quantity, gross=pl.gross,
                          line_discount=pl.line_discount, line_total=pl.line_total, promo_discount=pl.promo_discount,
@@ -976,7 +976,9 @@ async def _active_views(session, orders, tickets_by_id=None):
             subtotal=o.subtotal, discount_total=o.discount_total, promo_total=o.promo_total,
             bonus=bonus_out(cart) if o.status == "open" else [],
             bonus_out=bonus_out(cart, "bonus_out") if o.status == "open" else [],
+            promos_short=cart.get("promos_short", []) if o.status == "open" else [],
             nota_total=next((b["total"] for b in reversed(cart.get("batches", [])) if b.get("total")), None),
+            nota_promos=next((b.get("promos", []) for b in reversed(cart.get("batches", [])) if b.get("total")), []),
             sent_batches=len(cart.get("batches", [])),
             unsent_count=sum(1 for l in cart.get("lines", []) if not l.get("sent_batch")) if o.status == "open" else 0,
             cancelled_lines=[

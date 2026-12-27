@@ -38,6 +38,7 @@ import {
   type ActiveOrder,
   type FreeOut,
   type PosItem,
+  type PromoShort,
 } from "@/lib/pos";
 import { OrderPanel, type PanelContext, type SentPanelLine } from "@/components/pos/OrderPanel";
 import { ActiveOrders, type ActiveActions } from "@/components/pos/ActiveOrders";
@@ -106,6 +107,7 @@ type Quote = {
   discount_requires_pin: boolean;
   priced_at?: string | null;
   bonus_out?: FreeOut[];
+  promos_short?: PromoShort[];
   /** The lines asked for, in the same order, then the free items a promo adds. */
   lines?: { item_id: string; unit_price: string; quantity: string; gross: string; is_bonus: boolean; promo_name: string | null }[];
 };
@@ -952,6 +954,9 @@ export function SellScreen({
   }
 
   // ── Taking a sent item off a bill (bill-1: a reason, no PIN) ─────────────
+  /** Why a promo is not on the bill any more, in words. */
+  const promosGone = (short: PromoShort[]) =>
+    short.map((p) => t(`promo ${p.name} butuh belanja ${formatRupiah(p.min_spend)}`, `promo ${p.name} needs ${formatRupiah(p.min_spend)} spent`)).join(", ");
   const [voiding, setVoiding] = useState<{ uid: string; title: string; max: number; qty: number; reason: string; error: string | null } | null>(null);
   const voidReasonRef = useRef<HTMLInputElement>(null);
   async function submitVoid() {
@@ -977,11 +982,13 @@ export function SellScreen({
         token,
         body: { rev: ctx.rev, quantity: voiding.qty, reason: voiding.reason.trim() },
       });
+      const had = new Set((ctx.seen.promos_short ?? []).map((p) => p.name));
+      const lost = promosGone((updated.promos_short ?? []).filter((p) => !had.has(p.name)));
       showToast(
         t(
           `${voiding.qty}× ${voiding.title} dibatalkan — slip BATAL ke dapur/bar`,
           `${voiding.qty}× ${voiding.title} voided — VOID slip sent to bar/kitchen`
-        )
+        ) + (lost ? `. ${lost[0].toUpperCase()}${lost.slice(1)}` : "")
       );
       setVoiding(null);
       loadIntoPanel(updated);
@@ -2594,6 +2601,7 @@ export function SellScreen({
                 ctx.kind === "open" && ctx.seen.cancelled_lines.length > 0 && t("item dibatalkan", "voided items"),
                 Number(billDiscount || 0) > 0 && t("diskon struk", "bill discount"),
                 Number(quote.voucher_total) > 0 && "voucher",
+                promosGone((quote.promos_short ?? []).filter((p) => ctx.kind === "open" && ctx.seen.nota_promos?.includes(p.name))),
               ].filter(Boolean).join(", ") || t("harga atau pajak diperbarui", "updated prices or tax")
             : null;
         const label = "mb-2 block text-[15px] font-semibold";

@@ -794,6 +794,9 @@ async def test_a_reprinted_slip_still_names_the_free_item(client, session_factor
     assert len(copies) == 2 and _slip_items(copies[0]) == _slip_items(copies[1]) == [("1", "Kopi", None), FREE]
 
 
+# ── 8. "Minimal belanja" counts the whole bill ──────────────────────────────
+
+
 NASI_50 = dict(name="Nasi 10% min 50rb", kind="percent_off", value=D("0.10"), item="nasi", conditions=[{"kind": "min_spend", "amount": 50000}])
 TEH_50 = dict(name="Nasi dapat teh min 50rb", kind="bonus_item", item="nasi", bonus="teh", conditions=[{"kind": "min_spend", "amount": 50000}])
 KOPI = L("kopi", size="standar", mods=("panas",))
@@ -804,6 +807,69 @@ async def _cancel(client, c, bill, name, qty=None):
     uid = next(l["uid"] for l in bill["lines"] if l["name"] == name and l["sent_batch"])
     return await _ok(await client.post(f"/pos/open-orders/{bill['id']}/lines/{uid}/cancel", headers=_auth(c["pos"]), json={
         "rev": bill["rev"], "quantity": qty, "reason": "tidak jadi"}))
+
+
+async def test_a_second_round_earns_the_promo_of_a_dish_from_the_first(client, session_factory, shop):
+    """Nasi 35.000 in happy hour, alone under the 50.000. After happy hour 2 teh: 65.000 on the bill, so the nasi, ordered
+    in time, gets its 10%: 65.000 − 3.500 = 61.500 · PB1 6.150 = 67.650. The teh cancelled: 35.000 · 3.500 = 38.500."""
+    c = shop
+    promo = await _promo(session_factory, c, **NASI_50)
+    bill = await _open(client, c, L("nasi"))
+    assert D(bill["total"]) == 38500
+    assert [(p["name"], D(p["min_spend"])) for p in bill["promos_short"]] == [("Nasi 10% min 50rb", 50000)] and bill["nota_promos"] == []
+    async def over(s):
+        await update_promo(s, await s.get(Promo, promo), conditions=[
+            {"kind": "min_spend", "amount": 50000}, {"kind": "date_range", "starts_at": None, "ends_at": ago(seconds=1)}])
+    await _db(session_factory, c, over)
+    bill = await _add(client, c, bill, L("teh", 2))
+    assert D(bill["total"]) == 67650 and bill["promos_short"] == [] and bill["nota_promos"] == ["Nasi 10% min 50rb"]
+    # The second table bill explains itself: what came before, this round, what came off.
+    nota = (await _docs(session_factory, c, bill["id"], "nota"))[1]
+    items, rows, total, added = add_up(nota)
+    assert (items, rows["Pesanan sebelumnya"], rows["Pesanan ini"], rows["Subtotal"], rows["Promo"], total, added) == \
+        (30000, 35000, 30000, 65000, -3500, 67650, 67650)
+    quote = await _quote(client, c, _as_loaded(bill), bill=bill)
+    assert D(quote["total"]) == 67650
+    # A nasi ordered now, after happy hour, pays in full: 100.000 − 3.500 = 96.500 · 9.650.
+    late = await _quote(client, c, _as_loaded(bill) + [_till(c, L("nasi"))], bill=bill)
+    assert D(late["total"]) == 106150
+    # Cancelled below the minimum: the promo goes, and the till can say why.
+    bill = await _cancel(client, c, bill, "Teh")
+    quote = await _quote(client, c, _as_loaded(bill), bill=bill)
+    for view in (bill, quote):
+        assert D(view["total"]) == 38500 and [p["name"] for p in view["promos_short"]] == ["Nasi 10% min 50rb"]
+    assert bill["nota_promos"] == ["Nasi 10% min 50rb"]         # it was on the paper the guest holds
+    assert D((await _ok(await _settle(client, c, bill, quote)))["total"]) == 38500
+
+
+async def test_a_free_item_from_a_minimum_comes_and_goes_with_the_bill(client, session_factory, shop):
+    """The second round takes the bill over 50.000: the free teh goes out with it. Cancelled under it: the bar is told."""
+    c = shop
+    await _promo(session_factory, c, **TEH_50)
+    bill = await _open(client, c, L("nasi"))
+    assert bill["bonus"] == [] and await _docs(session_factory, c, bill["id"], "bar_ticket") == []
+    bill = await _add(client, c, bill, KOPI)                       # 55.000 · PB1 5.500
+    free = ("1", "Teh", "promo: Nasi dapat teh min 50rb")
+    assert _slip_items((await _docs(session_factory, c, bill["id"], "bar_ticket"))[0]) == [("1", "Kopi", None), free]
+    assert D(bill["total"]) == 60500
+    await _take_all(client, session_factory, c)
+    bill = await _cancel(client, c, bill, "Kopi")
+    assert _slip_items((await _docs(session_factory, c, bill["id"], "bar_cancel"))[0]) == [("1", "Kopi", None), free]
+    assert D(bill["total"]) == 38500 and bill["bonus"] == []
+    quote = await _quote(client, c, _as_loaded(bill), bill=bill)
+    sold = await _ok(await _settle(client, c, bill, quote))
+    assert D(sold["total"]) == 38500 and [l["item_name"] for l in sold["lines"]] == ["Nasi"]
+
+
+async def test_a_paper_sale_counts_the_minimum_over_the_whole_slip(client, session_factory, shop):
+    c = shop
+    promo = await _promo(session_factory, c, **NASI_50)
+    async def was_there(s):
+        await s.execute(update(Promo).where(Promo.id == promo).values(created_at=ago(days=10)))
+    await _db(session_factory, c, was_there)
+    for lines, want in (((L("nasi"), L("teh", 2)), 67650), ((L("nasi"),), 38500)):
+        assert D((await _ok(await _paper_sale(client, c, *lines, at=ago(days=1), route="/api/backdated-sales/quote")))["total"]) == want
+        assert D((await _ok(await _paper_sale(client, c, *lines, at=ago(days=1)), 201))["total"]) == want
 
 
 # ── 9. A free item that went out stays free ─────────────────────────────────

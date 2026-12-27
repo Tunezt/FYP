@@ -20,8 +20,8 @@ Rewards (`promos.kind`):
 Conditions (`promo_conditions.kind`, ANDed): `date_range` (`starts_at`
 inclusive, `ends_at` exclusive, UTC instants), `day_of_week` (business-local,
 0 = Monday), `time_window` (business-local, `time_end` exclusive, may cross
-midnight), `min_spend` (net of the cashier's discounts, before promos), and
-`multiples` (how many of `item_id` earn one application).
+midnight), `min_spend` (the whole bill, net of the cashier's discounts, before
+promos, also for a promo on one item), and `multiples` (how many of `item_id` earn one application).
 
 A bonus unit is added to the order as a real line at its list price with a
 promo discount equal to that price: stock moves, cost of goods posts, revenue
@@ -182,6 +182,7 @@ class PromoResult:
     bill_discount: Decimal = Decimal("0.00")
     bonus_lines: list[BonusLine] = field(default_factory=list)
     applications: list[Application] = field(default_factory=list)
+    short: list[PromoRule] = field(default_factory=list)   # would count, were it not for their `min_spend`
 
     @property
     def total(self) -> Decimal:
@@ -230,7 +231,10 @@ def apply_promos(
     prices for bonus items that are not already in the cart. Item-level
     rewards go first, then bill-level ones on what remains; a line is never
     discounted below zero. A rule only sees the lines it counts for: on a bill
-    ordered in rounds, happy hour is the round's, not the table's."""
+    ordered in rounds, happy hour is the round's, not the table's. Its minimum
+    is held against the whole bill as it is now: a second round can earn the
+    promo for a dish of the first. `money` rounds a line as the bill does
+    (`PricingConfig.round`)."""
     local = at_utc.astimezone(ZoneInfo(tz))
     price_of = dict(price_of or {})
     for l in lines:
@@ -244,10 +248,9 @@ def apply_promos(
     for r in rules:
         opened, key = is_open(r, at_utc, local), r.key
         counts[id(r)] = [i for i, l in enumerate(lines) if (opened if l.promos is None else key in l.promos)]
-    open_rules = [
-        r for r in rules
-        if counts[id(r)] and min(net, q(sum((net_lines[i] for i in counts[id(r)]), Decimal(0)))) >= r.min_spend
-    ]
+    present = [r for r in rules if any(r.item_id in (None, lines[i].item_id) for i in counts[id(r)])]
+    open_rules = [r for r in present if net >= r.min_spend]
+    result.short = [r for r in present if net < r.min_spend]
     # Item-level first, in a stable order (name, id) so two tills agree.
     open_rules.sort(key=lambda r: (r.item_id is None, r.name, str(r.id), r.key))
     given: dict[uuid.UUID, int] = {}       # a promo changed mid-bill still has one `max_per_order`

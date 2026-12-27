@@ -279,7 +279,7 @@ async def _stamp_batch(session: AsyncSession, order: Order, going: list[dict], *
     batches.append({"n": n, "at": moment.isoformat(), "staff_id": str(staff_id) if staff_id else None,
                     "uids": sorted(going_uids), "nota": nota,
                     # what the paper on the table says
-                    **({"total": str(order.total)} if nota else {})})
+                    **({"total": str(order.total), "promos": sorted({a.promo_name for a in bill.promo.applications})} if nota else {})})
     fields = await bill_fields(session, bill)
     order.cart = {**cart, "lines": lines, **fields, "free": free_of(order) + free, "free_out": fields["bonus_out"],
                   "batches": batches, "rev": int(cart.get("rev", 0)) + 1}

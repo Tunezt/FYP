@@ -69,6 +69,13 @@ class BonusOut(BaseModel):
     promo_name: str
 
 
+class PromoShortOut(BaseModel):
+    """A promo the bill is too small for: it needs `min_spend` on the whole bill."""
+
+    name: str
+    min_spend: Decimal
+
+
 class FreeShownIn(BaseModel):
     item_id: uuid.UUID
     quantity: Decimal = Field(gt=0, le=Decimal("9999"))
@@ -318,7 +325,9 @@ class ActiveOrderOut(BaseModel):
     promo_total: Decimal = Decimal(0)
     bonus: list[BonusOut] = []            # free items a promo adds
     bonus_out: list[BonusOut] = []        # the ones that are sold out: staff may offer something else
+    promos_short: list[PromoShortOut] = []   # promos on its items that this bill is too small for
     nota_total: Decimal | None = None     # what the last bill printed for the table says
+    nota_promos: list[str] = []           # the promos that were on it, by name
     is_estimate: bool
     rev: int = 0
     staff_name: str | None = None

@@ -101,6 +101,9 @@ export type BonusLine = { item_id: string; name: string; size: string | null; qu
 /** A free item a promo would add, but it is sold out. */
 export type FreeOut = { name: string; quantity: string; promo_name: string };
 
+/** A promo the bill is too small for. */
+export type PromoShort = { name: string; min_spend: string };
+
 export type CancelledLine = { name: string; size: string | null; quantity: string; modifiers: string[]; sent_batch: number; reason: string; at: string };
 
 export type PriceChange = { name: string; was: string | null; now: string | null };
@@ -128,7 +131,9 @@ export type ActiveOrder = {
   promo_total?: string;
   bonus?: BonusLine[];
   bonus_out?: FreeOut[];
+  promos_short?: PromoShort[];
   nota_total?: string | null;      // what the last bill printed for the table says
+  nota_promos?: string[];          // the promos that were on it, by name
   is_estimate: boolean;
   rev: number;
   staff_name: string | null;

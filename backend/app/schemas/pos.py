@@ -208,6 +208,11 @@ class FreeItemOut(BaseModel):
     promo_name: str
 
 
+class PromoShort(BaseModel):
+    name: str
+    min_spend: Decimal
+
+
 class QuotePromoOut(BaseModel):
     promo_id: uuid.UUID
     name: str
@@ -235,6 +240,7 @@ class QuoteOut(BaseModel):
     tax_rate: Decimal = Decimal(0)
     priced_at: datetime | None = None   # sent back with the payment, so a promo that ends meanwhile still counts
     bonus_out: list[FreeItemOut] = []        # free items a promo would add, but they are sold out
+    promos_short: list[PromoShort] = []      # promos on these items that the bill is too small for
 
 
 class OrderLineOut(BaseModel):
