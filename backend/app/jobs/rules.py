@@ -45,6 +45,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.periods import business_day, period_range
 from app.metrics import compute, local_day_windows, series
 from app.models import Alert, Business, GoodsReceipt, GoodsReceiptLine, Order, Staff
+from app.services.velocity import stock_severity
 
 MARGIN_DROP_POINTS = Decimal(10)      # percentage points
 MARGIN_MIN_REVENUE = Decimal(500000)  # per window, or the margin is noise
@@ -174,9 +175,11 @@ async def rule_stockout_risk(session: AsyncSession, business: Business, now: dat
             if en else
             f"{r['name']}: sisa ±{days_s} hari ({stock_s} {r['unit']}, pakai {usage_s}/hari); kiriman biasa {horizon} hari. Pesan ulang sekarang."
         )
+        if r["stock"] <= 0:
+            msg = f"{r['name']}: out of stock. Reorder now." if en else f"{r['name']}: habis. Pesan ulang sekarang."
         found.append(RuleAlert(
             type="stockout_risk", rule_key=f"stock:{r['item_id']}:{local_day(business, moment)}", metric="days_remaining",
-            related_item_id=r["item_id"], severity="high" if days <= horizon / 2 else "medium",
+            related_item_id=r["item_id"], severity=stock_severity(days),
             message=msg,
             details={"days_remaining": days, "delivery_days": horizon, "stock": r["stock"], "daily_usage": r["daily_usage"]},
         ))

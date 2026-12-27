@@ -3,9 +3,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useOwnerData } from "@/lib/hooks";
+import { cafeHour, useCafeClock } from "@/lib/cafe-clock";
+import { longDayLabel, shortDateLabel } from "@/lib/dates";
 import { formatAlertText, formatCompactRupiah, formatQty } from "@/lib/format";
 import { useLang, type Lang } from "@/lib/i18n";
-import { runsOutBeforeDelivery, type AlertRow, type InventoryItem, type Overview, type PnlMonth, type StaffMember, type TrendPoint } from "@/lib/types";
+import { byStockUrgency, stockLevel, type AlertRow, type InventoryItem, type Overview, type PnlMonth, type StaffMember, type TrendPoint } from "@/lib/types";
 import { AlertIcon, EmptyState, ErrorState, Glass, ItemIcon, RowChevron, Segmented, Skeleton } from "@/components/ui";
 import {
   IconArrowUpRight,
@@ -40,9 +42,6 @@ const PERIODS_EN = [
 ] as const;
 type PeriodValue = (typeof PERIODS_ID)[number]["value"];
 
-/** A counter badge's level: out of stock is red, running low is pale red. */
-const stockLevel = (item: InventoryItem) => (Number(item.current_stock) <= 0 ? "high" : "medium");
-
 const severityWord = (severity: string, isEn: boolean) =>
   severity === "high" ? (isEn ? "high" : "penting") : severity === "medium" ? (isEn ? "medium" : "sedang") : "info";
 
@@ -63,7 +62,7 @@ function alertDestination(type: string, isEn: boolean): { href: string; label: s
 }
 
 function greeting(lang: Lang): string {
-  const h = new Date().getHours();
+  const h = cafeHour();
   if (lang === "en") {
     if (h < 12) return "Good morning";
     if (h < 18) return "Good afternoon";
@@ -82,6 +81,7 @@ const pane = (i: number) => ({ ["--i" as string]: i }) as React.CSSProperties;
 
 export default function OverviewPage() {
   const { lang, isEn, t } = useLang();
+  useCafeClock();
   const periods = isEn ? PERIODS_EN : PERIODS_ID;
   const [period, setPeriod] = useState<PeriodValue>("week");
   const overview = useOwnerData<Overview>("/api/overview");
@@ -122,14 +122,7 @@ export default function OverviewPage() {
     o !== null && hasZeroItems && o.today_revenue === 0 && o.month_net === 0 && visibleTotal === 0;
   const months = pnl.data ?? [];
 
-  const atRisk = (items.data ?? [])
-    .filter(
-      (i) =>
-        i.below_reorder_threshold ||
-        (i.days_remaining !== null && i.days_remaining <= 3) ||
-        runsOutBeforeDelivery(i),
-    )
-    .sort((a, b) => Number(a.current_stock) - Number(b.current_stock));
+  const atRisk = (items.data ?? []).filter((i) => stockLevel(i) !== null).sort(byStockUrgency);
   const unacked = (alerts.data ?? []).filter((a) => !a.is_acknowledged);
   const alertSeverity: "high" | "medium" | "low" | "none" = unacked.some((a) => a.severity === "high")
     ? "high"
@@ -221,6 +214,7 @@ export default function OverviewPage() {
             loading={items.loading || alerts.loading}
             firstRun={isFirstRun}
             lowStock={atRisk.length}
+            stockOut={atRisk.some((i) => stockLevel(i) === "high")}
             openAlerts={unacked.length}
             alertSeverity={alertSeverity}
             alertsCapped={(alerts.data?.length ?? 0) >= 100}
@@ -231,7 +225,7 @@ export default function OverviewPage() {
         <div className="ov-status">
           <span className="inline-flex items-center gap-[7px]">
             <MoonPhase date={new Date()} className="text-[15px]" />
-            {new Date().toLocaleDateString(isEn ? "en-GB" : "id-ID", { weekday: "long", day: "numeric", month: "long" })}
+            {longDayLabel(new Date(), undefined, lang)}
           </span>
           <span className="ov-online">
             <span className="ov-dot" aria-hidden />
@@ -391,7 +385,7 @@ export default function OverviewPage() {
           <div className="ov-row mb-3">
             <h2 className="section-title my-1">{t("Stok menipis", "Low stock")}</h2>
             {atRisk.length > 0 && (
-              <span className="badge">
+              <span className="badge" data-level={stockLevel(atRisk[0]) ?? undefined}>
                 {atRisk.length} {t("item", atRisk.length === 1 ? "item" : "items")}
               </span>
             )}
@@ -419,21 +413,27 @@ export default function OverviewPage() {
                   <span className="min-w-0">
                     <span className="block truncate">{item.name}</span>
                     <small>
-                      {item.days_remaining !== null
+                      {item.made_to_order
+                        ? t(`Bahan habis: ${item.limiting_ingredient ?? "–"}`, `Ingredient out: ${item.limiting_ingredient ?? "–"}`)
+                        : item.days_remaining !== null
                         ? t(
                             `±${formatQty(item.days_remaining, lang)} hari lagi di laju sekarang`,
                             `~${formatQty(item.days_remaining, lang)} days left at this pace`
                           )
-                        : t("jarang terjual", "low turnover")}
+                        : Number(item.sell_price) > 0
+                          ? t("jarang terjual", "low turnover")
+                          : t("bahan", "ingredient")}
                     </small>
                   </span>
                   <span className="left">
                     <b className="badge" data-level={stockLevel(item)}>
-                      {formatQty(Math.max(0, Number(item.current_stock)), lang)} {item.unit}
+                      {item.made_to_order ? 0 : formatQty(Math.max(0, Number(item.current_stock)), lang)} {item.unit}
                     </b>
-                    <small>
-                      {t("Minimum", "Minimum")} {formatQty(item.reorder_threshold, lang)} {item.unit}
-                    </small>
+                    {!item.made_to_order && (
+                      <small>
+                        {t("Minimum", "Minimum")} {formatQty(item.reorder_threshold, lang)} {item.unit}
+                      </small>
+                    )}
                   </span>
                   <IconChevronRight aria-hidden />
                 </Link>
@@ -481,10 +481,7 @@ export default function OverviewPage() {
                       <span className="min-w-0">
                         <span className="text">{formatAlertText(alert.message, isEn)}</span>
                         <small>
-                          {new Date(alert.created_at).toLocaleDateString(isEn ? "en-GB" : "id-ID", {
-                            day: "numeric",
-                            month: "short",
-                          })}{" "}
+                          {shortDateLabel(new Date(alert.created_at), undefined, lang)}{" "}
                           · {dest.label}
                         </small>
                       </span>
@@ -569,6 +566,7 @@ function OperationalSummary({
   loading,
   firstRun,
   lowStock,
+  stockOut,
   openAlerts,
   alertSeverity,
   alertsCapped,
@@ -578,6 +576,8 @@ function OperationalSummary({
   loading: boolean;
   firstRun: boolean;
   lowStock: number;
+  /** One of them is out, or lasts a day or less. */
+  stockOut: boolean;
   openAlerts: number;
   alertSeverity: "high" | "medium" | "low" | "none";
   alertsCapped: boolean;
@@ -616,7 +616,7 @@ function OperationalSummary({
     <div className="ov-summary">
       {lowStock > 0 ? (
         <Link href="/inventory">
-          {dot("var(--warn-mark)")}
+          {dot(stockOut ? "var(--bad-fill)" : "var(--warn-mark)")}
           {t(`${lowStock} barang stok menipis`, `${lowStock} ${lowStock === 1 ? "item" : "items"} low on stock`)}
         </Link>
       ) : (

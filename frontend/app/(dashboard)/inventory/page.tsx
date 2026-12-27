@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useMinWidth, useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { formatQty, formatRupiah } from "@/lib/format";
 import { useLang, type Lang } from "@/lib/i18n";
-import { PREP_STATION_LABEL, prepStationLabel, runsOutBeforeDelivery, type InventoryItem, type PrepStation } from "@/lib/types";
+import { byStockUrgency, PREP_STATION_LABEL, prepStationLabel, runsOutBeforeDelivery, stockLevel, type InventoryItem, type PrepStation } from "@/lib/types";
 import { EmptyState, ErrorState, Glass, ItemIcon, ListSkeleton, PaneHead, RowChevron, Sheet, Skeleton } from "@/components/ui";
 import { HelpTip } from "@/components/HelpTip";
 import { useSaveErrorText } from "@/components/SaveError";
@@ -39,14 +39,7 @@ const EMPTY_DRAFT: Draft = {
   menu_category: "",
 };
 
-function isAtRisk(item: InventoryItem): boolean {
-  if (item.made_to_order) return item.servings_left === 0;
-  return (
-    item.below_reorder_threshold ||
-    (item.days_remaining !== null && item.days_remaining <= 3) ||
-    runsOutBeforeDelivery(item)
-  );
-}
+const isAtRisk = (item: InventoryItem): boolean => stockLevel(item) !== null;
 
 function riskPill(item: InventoryItem, lang: Lang): { text: string; cls: string } {
   const en = lang === "en";
@@ -80,8 +73,7 @@ function stockMeter(item: InventoryItem): { pct: number; color: string } | null 
   const threshold = Number(item.reorder_threshold);
   if (stock <= 0) return { pct: 4, color: "var(--bad-fill)" };
   if (isAtRisk(item)) {
-    const urgent = item.days_remaining !== null && item.days_remaining <= 1; // where the label turns red too
-    const color = urgent ? "var(--bad-fill)" : "var(--warn-mark)";
+    const color = stockLevel(item) === "high" ? "var(--bad-fill)" : "var(--warn-mark)";
     if (item.below_reorder_threshold && threshold > 0) {
       return { pct: Math.max(8, Math.min(100, Math.round((stock / threshold) * 100))), color };
     }
@@ -114,7 +106,7 @@ export default function InventoryPage() {
     return {
       risky: all
         .filter(isAtRisk)
-        .sort((a, b) => (a.days_remaining ?? 99) - (b.days_remaining ?? 99)),
+        .sort(byStockUrgency),
       safe: all.filter((i) => !isAtRisk(i)),
     };
   }, [items.data]);
@@ -338,7 +330,9 @@ export default function InventoryPage() {
               <p className="figure mt-1.5 flex flex-wrap items-center gap-2 text-[1.625rem] sm:mt-2 sm:text-[1.875rem]">
                 {risky.length}
                 {risky.length > 0 ? (
-                  <span className="pill-warn font-sans tracking-normal">{t("segera isi ulang", "restock soon")}</span>
+                  <span className={`${risky.some((i) => stockLevel(i) === "high") ? "pill-bad" : "pill-warn"} font-sans tracking-normal`}>
+                    {t("segera isi ulang", "restock soon")}
+                  </span>
                 ) : (
                   <span className="pill-good font-sans tracking-normal">{t("aman semua", "all good")}</span>
                 )}
@@ -414,7 +408,9 @@ export default function InventoryPage() {
                 <section className="group-card min-w-0">
                   <PaneHead className="!justify-start !gap-x-2">
                     <h2 className="section-title">{t("Perlu perhatian", "Needs attention")}</h2>
-                    <span className="pill-warn tabular-nums">{filteredRisky.length}</span>
+                    <span className={`${filteredRisky.some((i) => stockLevel(i) === "high") ? "pill-bad" : "pill-warn"} tabular-nums`}>
+                      {filteredRisky.length}
+                    </span>
                   </PaneHead>
                   <ItemRows items={filteredRisky} onEdit={openEdit} splitMin={2} />
                 </section>

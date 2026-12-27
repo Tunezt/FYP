@@ -62,6 +62,23 @@ export function runsOutBeforeDelivery(item: InventoryItem): boolean {
   );
 }
 
+/** How red a stock warning is, the same rule as the server's alerts and
+ * messages: out, or a day and less left = high (red); three days and less, out
+ * before the next delivery, or under the minimum = medium (light red). */
+export function stockLevel(item: InventoryItem): "high" | "medium" | null {
+  if (item.made_to_order) return item.servings_left === 0 ? "high" : null;
+  const days = item.days_remaining;
+  if (Number(item.current_stock) <= 0 || (days !== null && days <= 1)) return "high";
+  return (days !== null && days <= 3) || runsOutBeforeDelivery(item) || item.below_reorder_threshold ? "medium" : null;
+}
+
+/** The most urgent first; a drink whose ingredients ran out comes after the
+ * ingredients themselves. */
+export function byStockUrgency(a: InventoryItem, b: InventoryItem): number {
+  const rank = (i: InventoryItem) => (stockLevel(i) === "high" ? (i.made_to_order ? 1 : 0) : 2);
+  return rank(a) - rank(b) || (a.days_remaining ?? 99) - (b.days_remaining ?? 99) || Number(a.current_stock) - Number(b.current_stock);
+}
+
 export type PrepStation = "bar" | "kitchen" | "none";
 export const PREP_STATION_LABEL: Record<PrepStation, string> = {
   bar: "Bar (depan)",

@@ -7,7 +7,8 @@ nothing. Three policies sit between a rule's finding and an `alerts` row:
   suppress        the same *subject* alerted within SUPPRESS_WINDOW_DAYS —
                   acknowledged or not — is the same alert as yesterday and is
                   not said again; when the window passes and the condition
-                  still holds, it is said once more
+                  still holds, it is said once more. Only a warning at least
+                  as urgent counts: one that got worse always comes through
   rate limit      at most MAX_NEW_PER_NIGHT new alerts per business per local
                   day (a re-run after a crash does not double it), highest
                   severity first; what does not fit is not lost — a condition
@@ -26,10 +27,10 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Alert, Business
+from app.services.velocity import STOCK_ALERTS, answer_milder, urgency
 
 SUPPRESS_WINDOW_DAYS = 7
 MAX_NEW_PER_NIGHT = 5
-_SEVERITY_RANK = {"high": 0, "medium": 1, "low": 2}
 
 
 def subject_of(rule_key: str) -> str:
@@ -58,21 +59,32 @@ async def apply_policy(session: AsyncSession, business: Business, findings: list
     if not findings:
         return result
 
+    def loudest(rows, key=lambda k: k) -> dict[str, int]:
+        out: dict[str, int] = {}
+        for rule_key, severity, details in rows:
+            out[key(rule_key)] = min(out.get(key(rule_key), 9), urgency(severity, details))
+        return out
+
     keys = [f.rule_key for f in findings]
-    existing_keys = set((await session.execute(select(Alert.rule_key).where(Alert.rule_key.in_(keys)))).scalars().all())
+    existing = loudest((await session.execute(
+        select(Alert.rule_key, Alert.severity, Alert.details).where(Alert.rule_key.in_(keys))
+    )).all())
     since = moment - timedelta(days=SUPPRESS_WINDOW_DAYS)
-    recent = (await session.execute(
-        select(Alert.rule_key).where(Alert.rule_key.is_not(None), Alert.created_at >= since, Alert.created_at <= moment)
-    )).scalars().all()
-    recent_subjects = {subject_of(k) for k in recent}
+    # The night may report on a day that ended a moment ago (jobs/nightly); what
+    # the till wrote since then is still the same conversation.
+    recent = loudest((await session.execute(
+        select(Alert.rule_key, Alert.severity, Alert.details).where(
+            Alert.rule_key.is_not(None), Alert.created_at >= since, Alert.created_at <= moment + timedelta(hours=12))
+    )).all(), subject_of)
 
     candidates = []
     seen_now: set[str] = set()
     for f in findings:
-        if f.rule_key in existing_keys or f.rule_key in seen_now:
+        rank = urgency(f.severity, f.details)
+        if existing.get(f.rule_key, 99) <= rank or f.rule_key in seen_now:
             result.duplicates += 1
             continue
-        if subject_of(f.rule_key) in recent_subjects:
+        if recent.get(subject_of(f.rule_key), 99) <= rank:
             result.suppressed += 1
             continue
         seen_now.add(f.rule_key)
@@ -89,10 +101,12 @@ async def apply_policy(session: AsyncSession, business: Business, findings: list
         select(func.count(Alert.id)).where(Alert.rule_key.is_not(None), Alert.created_at >= day_start, Alert.created_at <= moment)
     )).scalar_one())
     room = max(0, MAX_NEW_PER_NIGHT - already_today)
-    candidates.sort(key=lambda f: (_SEVERITY_RANK.get(f.severity, 9), f.rule_key))
+    candidates.sort(key=lambda f: (urgency(f.severity, f.details), f.rule_key))
     kept, deferred = candidates[:room], candidates[room:]
     result.deferred = len(deferred)
     for f in kept:
+        if f.type in STOCK_ALERTS and f.related_item_id is not None:
+            await answer_milder(session, f.related_item_id, f.severity, f.details)
         alert = Alert(
             business_id=business.id, type=f.type, metric=f.metric, severity=f.severity, message=f.message,
             related_item_id=f.related_item_id, rule_key=f.rule_key, details=f.details, created_at=moment,

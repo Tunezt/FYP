@@ -323,19 +323,26 @@ async def correct_stock(session: AsyncSession, business: Business, args: dict) -
 )
 async def get_low_stock(session: AsyncSession, business: Business, args: dict) -> dict:
     # The registry's reorder list (one grouped query, the locked velocity
-    # formula); this tool only decides what "at risk" means: below the reorder
-    # threshold, or three days or less of stock at the current rate.
+    # formula); this tool only decides what "at risk" means, the same as the
+    # stock page: below the reorder threshold, three days or less of stock at the
+    # current rate, or out before the next delivery.
+    from app.jobs.rules import _typical_delivery_days
+    from app.services.velocity import stock_severity
+
     reading = await compute(session, business, "stock_days_remaining")
     risky = []
     for r in sorted(reading.rows, key=lambda x: x["name"]):
-        low_days = r["days_remaining"] is not None and r["days_remaining"] <= 3
-        if r["below_reorder_threshold"] or low_days:
+        days = r["days_remaining"]
+        if r["below_reorder_threshold"] or (
+            days is not None and (days <= 3 or days < await _typical_delivery_days(session, r["item_id"]))
+        ):
             risky.append(
                 {
                     "name": r["name"],
                     "current_stock": r["stock"],
                     "unit": r["unit"],
                     "days_remaining": r["days_remaining"],
+                    "urgent": r["stock"] <= 0 or (days is not None and stock_severity(days) == "high"),
                     "reorder_threshold": r["reorder_threshold"],
                     "below_reorder_threshold": r["below_reorder_threshold"],
                 }

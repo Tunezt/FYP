@@ -29,6 +29,7 @@ def format_low_stock(facts: dict, _user_message: str, lang: str, _tz_name: str) 
     risky = sorted(
         list(facts.get("at_risk_items") or []),
         key=lambda x: (
+            not x.get("urgent"),
             x.get("days_remaining") is None,
             x.get("days_remaining") if x.get("days_remaining") is not None else 9999,
             str(x.get("name") or ""),
@@ -39,6 +40,7 @@ def format_low_stock(facts: dict, _user_message: str, lang: str, _tz_name: str) 
 
     if len(risky) == 1:
         r = risky[0]
+        mark = "🔴" if r.get("urgent") else "⚠️"
         unit = str(r.get("unit") or "")
         qty_s = fmt_qty(r.get("current_stock"), unit, lang)
         th = _dec(r.get("reorder_threshold"))
@@ -48,9 +50,9 @@ def format_low_stock(facts: dict, _user_message: str, lang: str, _tz_name: str) 
         if days is not None:
             lead = _t(
                 lang,
-                f"⚠️ *{r['name']}* tinggal *{qty_s}* (±{fmt_num(days, lang)} hr).",
-                f"⚠️ *{r['name']}* — *{qty_s}* left (~{fmt_num(days, lang)}d).",
-                f"⚠️ *{r['name']}* tinggal *{qty_s}* (±{fmt_num(days, lang)} hr).",
+                f"{mark} *{r['name']}* tinggal *{qty_s}* (±{fmt_num(days, lang)} hr).",
+                f"{mark} *{r['name']}* — *{qty_s}* left (~{fmt_num(days, lang)}d).",
+                f"{mark} *{r['name']}* tinggal *{qty_s}* (±{fmt_num(days, lang)} hr).",
             )
             min_bit = f"min. {fmt_qty(th, unit, lang)} · " if th is not None and th > 0 else ""
             sub = _t(
@@ -62,9 +64,9 @@ def format_low_stock(facts: dict, _user_message: str, lang: str, _tz_name: str) 
         elif th_tag:
             lead = _t(
                 lang,
-                f"⚠️ *{r['name']}* tinggal *{qty_s}*{th_tag}.",
-                f"⚠️ *{r['name']}* — *{qty_s}* left{th_tag}.",
-                f"⚠️ *{r['name']}* tinggal *{qty_s}*{th_tag}.",
+                f"{mark} *{r['name']}* tinggal *{qty_s}*{th_tag}.",
+                f"{mark} *{r['name']}* — *{qty_s}* left{th_tag}.",
+                f"{mark} *{r['name']}* tinggal *{qty_s}*{th_tag}.",
             )
             sub = _t(
                 lang,
@@ -75,9 +77,9 @@ def format_low_stock(facts: dict, _user_message: str, lang: str, _tz_name: str) 
         else:
             lead = _t(
                 lang,
-                f"⚠️ *{r['name']}* tinggal *{qty_s}*.",
-                f"⚠️ *{r['name']}* — *{qty_s}* left.",
-                f"⚠️ *{r['name']}* tinggal *{qty_s}*.",
+                f"{mark} *{r['name']}* tinggal *{qty_s}*.",
+                f"{mark} *{r['name']}* — *{qty_s}* left.",
+                f"{mark} *{r['name']}* tinggal *{qty_s}*.",
             )
             sub = _t(
                 lang,
@@ -99,7 +101,8 @@ def format_low_stock(facts: dict, _user_message: str, lang: str, _tz_name: str) 
             tag = f"min. {fmt_qty(th, unit, lang)}"
         else:
             tag = "min"
-        lines.append(f"⚠️ {r['name']}")
+        mark = "🔴" if r.get("urgent") else "⚠️"
+        lines.append(f"{mark} {r['name']}")
         lines.append(f"_{qty_s} · {tag}_")
 
     n = len(risky)
