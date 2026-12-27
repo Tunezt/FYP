@@ -279,7 +279,8 @@ async def _answer(session: AsyncSession, business: Business, text: str, call, *,
         )
         return RoutedReply(intent="clarify", reply=reply)
 
-    facts = await executor(session, business, dict(call.args or {}))
+    # The receipt search also gets the owner's own words: the model's query may drop "terakhir".
+    facts = await executor(session, business, {**(call.args or {}), **({"asked": text} if call.name == "search_history" else {})})
     if facts.get("receipt_check_failed"):
         # Deterministic: "no receipt found" here would be a silent false negative (fin-rag-judge).
         en = resolve_reply_language(text, getattr(business, "language_preference", "id") or "id") == "en"

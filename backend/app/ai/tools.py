@@ -16,6 +16,7 @@ reads, so the assistant and the dashboard cannot disagree. A static test keeps
 this file free of its own sums.
 """
 import uuid
+from functools import partial
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Awaitable, Callable
@@ -25,6 +26,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.periods import PERIODS, pct_change, previous_range
+from app.core.db import release
 from app.metrics import compute
 from app.models import Business, Item
 
@@ -433,7 +435,10 @@ async def search_history(session: AsyncSession, business: Business, args: dict) 
 
     tz_name = getattr(business, "timezone", None) or "Asia/Jakarta"
     try:
-        documents = await search_receipts(session, business.id, args.get("query", ""), tz_name=tz_name)
+        documents = await search_receipts(
+            session, business.id, args.get("query", ""), tz_name=tz_name, asked=args.get("asked"),
+            before_judge=None if session is None else partial(release, session, business.id),
+        )
     except ReceiptCheckFailed:
         # the router answers this with a fixed "can't check right now" line, never "not found"
         return {"matches": [], "receipt_check_failed": True}
