@@ -599,6 +599,12 @@ def _when(receipt: Receipt) -> tuple[float, float]:
     return tuple(d.timestamp() if isinstance(d, datetime) else 0.0 for d in (receipt.occurred_at, getattr(receipt, "created_at", None)))
 
 
+def _condition(parsed: ParsedReceiptQuery) -> bool:
+    """Does the question name anything besides "the newest": a thing, a shop, a day, an amount, a "not"?"""
+    rest = parsed.unordered or parsed
+    return parsed.has_date_or_amount or rest.has_negation_or_modifier or any(w not in _STOP for w in rest.residual_words)
+
+
 def _named(
     parsed: ParsedReceiptQuery,
     hits: dict[uuid.UUID, tuple[int, float]],
@@ -681,6 +687,16 @@ async def search_receipts(
         matched = await _fetch_structured_receipts(session, business_id, parsed, tz_name=tz_name, pure=True)
         return [_to_document(r, receipt_to_document_text(r), None) for r in matched[: max(k, 20)]]
 
+    said = [parsed] if asked is None else [parsed, parse_receipt_query(asked, now=now, tz_name=tz_name)]
+    newest_first = any(p.newest_first for p in said)
+    if newest_first and not any(_condition(p) for p in said):
+        # "Nota terakhir": the dates alone answer it. Neither the meaning search nor the judge knows what is new.
+        rows = await session.execute(
+            select(Receipt).where(Receipt.business_id == business_id)
+            .order_by(Receipt.occurred_at.desc().nulls_last(), Receipt.created_at.desc()).limit(k)
+        )
+        return [_to_document(r, receipt_to_document_text(r), None) for r in rows.scalars()]
+
     # Vector retrieval (semantic neighbours within cut-off).
     query_vec = await embed_text(query)
     distance = Receipt.embedding.cosine_distance(query_vec).label("distance")
@@ -711,7 +727,6 @@ async def search_receipts(
     # these candidates still go through verify(), so a word close to nothing real adds nothing.
     names = parsed.unordered or parsed
     lex_hits, lex_receipts = await _typo_hits(session, business_id, names)
-    newest_first = parsed.newest_first or (asked is not None and parse_receipt_query(asked, now=now, tz_name=tz_name).newest_first)
     # Newest first before any cut, or the last purchase is lost among thirty of the same item.
     by_date = [r.id for r in _named(names, lex_hits, lex_receipts, tz_name, k)] if newest_first else []
     for rid in (by_date or best_matches(lex_hits))[:TYPO_CANDIDATES]:

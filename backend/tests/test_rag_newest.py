@@ -171,3 +171,35 @@ async def test_the_router_hands_the_owners_words_to_the_search(monkeypatch):
     call = SimpleNamespace(name="search_history", args={"query": "susu uht"})
     await router._answer(None, SimpleNamespace(id="x", language_preference="id"), "kapan terakhir beli susu uht", call)
     assert seen == {"query": "susu uht", "asked": "kapan terakhir beli susu uht"}
+
+
+@pytest.mark.parametrize(("asked", "model_wrote"), [
+    ("nota terakhir", "nota terakhir"), ("nota terakhir apa ya", "nota"), ("belanja terakhir kapan", "belanja terakhir"), ("show me the last receipt", "last receipt"),
+])
+async def test_without_a_name_the_newest_notas_come_straight_from_the_database(cafe, monkeypatch, asked, model_wrote):
+    """No model has a say in it: a judge that refuses everything, or a nota without a vector, changes nothing."""
+    async def no(*_, **__):
+        raise AssertionError("nobody needs to judge a date")
+
+    monkeypatch.setattr(rag, "judge", no)
+    monkeypatch.setattr(rag, "embed_text", no)
+    top = datetime(2026, 12, 26, 2, tzinfo=timezone.utc)
+    await _keep(cafe, [{"supplier": f"Toko {i}", "total_amount": 1000 + i, "parsed_data": SUSU, "occurred_at": top - timedelta(days=i)} for i in range(12)]
+                + [{"supplier": "Tanpa tanggal", "total_amount": 5, "parsed_data": SUSU, "occurred_at": None}])
+    async with tenant_session(cafe.id) as s:
+        docs = await rag.search_receipts(s, cafe.id, model_wrote, asked=asked)
+    assert [d.metadata["supplier"] for d in docs][:3] == ["Toko 0", "Toko 1", "Toko 2"]
+
+
+async def test_a_name_the_model_dropped_is_still_a_name(cafe, monkeypatch):
+    async def right(query, texts):
+        return ["Susu" in t for t in texts]
+
+    monkeypatch.setattr(rag, "judge", right)
+    top = datetime(2026, 12, 26, 2, tzinfo=timezone.utc)
+    gas = {"supplier": "Agen Gas", "items": [{"name": "Gas 12 kg", "quantity": 1, "unit": "tabung", "line_total": 200000}]}
+    await _keep(cafe, [{"supplier": "Agen Gas", "parsed_data": gas, "occurred_at": top, "embedding": newest.fake_embed("Gas")},
+                       {"supplier": "Toko Supply", "parsed_data": SUSU, "occurred_at": top - timedelta(days=3), "embedding": newest.fake_embed("Susu UHT")}])
+    async with tenant_session(cafe.id) as s:
+        docs = await rag.search_receipts(s, cafe.id, "nota terakhir", asked="nota terakhir susu uht")
+    assert docs[0].metadata["supplier"] == "Toko Supply"
