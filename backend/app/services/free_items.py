@@ -218,7 +218,15 @@ class Shelf:
         needs = await self._needs(item_id, None, want)
         if needs is None:
             return NONE
-        share = min((max(self.left.get(i, NONE), NONE) / n for i, n in needs.items() if n > 0), default=Decimal(1))
-        if share >= 1:
+        if self._holds(needs):
             return want
-        return (want * share / portion).to_integral_value(rounding=ROUND_FLOOR) * portion
+        # Multiplied before it is divided: a third of three is one, not 0,999.
+        portions = min(max(self.left.get(i, NONE), NONE) * want / (n * portion) for i, n in needs.items() if n > 0)
+        there = portions.to_integral_value(rounding=ROUND_FLOOR) * portion
+        # What a recipe takes is rounded to the gram, and more so for one than for all of them.
+        while there + portion < want and self._holds(await self._needs(item_id, None, there + portion) or {}):
+            there += portion
+        return there
+
+    def _holds(self, needs: dict[uuid.UUID, Decimal]) -> bool:
+        return all(self.left.get(i, NONE) >= n for i, n in needs.items() if n > 0)

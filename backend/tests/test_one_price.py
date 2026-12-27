@@ -1649,3 +1649,46 @@ async def test_a_free_item_that_ended_is_not_called_sold_out(client, session_fac
     refused = await _confirm(client, c, L("nasi"), quote=shown, where={"table_label": "7"})
     assert refused.status_code == 409 and refused.json()["detail"].startswith("Teh gratis sudah tidak berlaku") and "habis" not in refused.json()["detail"]
     assert await _db(session_factory, c, lambda s: _count_orders(s)) == 0
+
+
+# ── 16. Every whole free portion that is there ──────────────────────────────
+
+
+async def test_every_whole_portion_that_is_there_is_given():
+    """By whole numbers: with `there` thousandths on the shelf, `there // portion` portions go out."""
+    from app.services.free_items import Shelf
+
+    item = uuid.uuid4()
+    for portion in (1000, 2000, 500, 333):
+        for times in range(1, 13):
+            for there in {*range(0, portion * times + 1, portion), *(portion * k - 1 for k in range(1, times + 1)), *(portion * k + 1 for k in range(times))}:
+                got = await Shelf(None, {item: D(there) / 1000}, {}, {}).room(item, D(portion * times) / 1000, portion=D(portion) / 1000)
+                assert got == D(there // portion * portion) / 1000, (portion, times, there)
+
+
+async def test_three_free_items_earned_and_one_left(client, session_factory, shop):
+    """3 nasi 105.000 · 115.500 with one teh for free; 9 nasi and one left the same."""
+    c = shop
+    await _promo(session_factory, c, **NASI_TEH)
+    for table, n in (("1", 3), ("2", 9)):
+        await _set_stock(session_factory, c, "teh", 1)
+        quote = await _ask(client, c, L("nasi", n), table_label=table)
+        bill = await _open(client, c, L("nasi", n), table=table)
+        for view in (quote, bill):
+            assert _names(view["bonus"]) == [("Teh", 1)] and _names(view["bonus_out"]) == [("Teh", n - 1)] and D(view["total"]) == n * 38500
+        await _ok(await client.post(f"/pos/tickets/{bill['id']}/cancel", headers=_auth(c["pos"]), json={"reason": "tidak jadi"}))
+
+
+async def test_free_half_cups_made_from_beans(client, session_factory, shop):
+    """Half a kopi is free with every nasi, 25 g of beans per kopi. 3 nasi earn 3 halves (37,5 g). With 25 g there are two."""
+    c = shop
+    from app.models import ItemVariant
+    from app.services.catalog import set_recipe_line
+
+    async def recipe(s):
+        await set_recipe_line(s, await s.get(ItemVariant, c["standar"]), await s.get(Item, c["kacang"]), quantity=D("0.025"))
+    await _db(session_factory, c, recipe)
+    await _promo(session_factory, c, name="Nasi gratis setengah kopi", kind="bonus_item", item="nasi", bonus="kopi", bonus_quantity=D("0.5"))
+    await _set_stock(session_factory, c, "kacang", "0.025")
+    bill = await _open(client, c, L("nasi", 3))
+    assert _names(bill["bonus"]) == [("Kopi", 1)] and _names(bill["bonus_out"]) == [("Kopi", D("0.5"))]
