@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 
 from app.core.config import get_settings, is_placeholder
+from app.whatsapp.client import normalize_phone, to_international_phone
 
 logger = logging.getLogger("whatsapp.watch")
 
@@ -25,6 +26,7 @@ NEEDS_PERSON = ("needs_link", "blocked")  # does not come back by itself
 TELL_AFTER = {"needs_link": timedelta(minutes=4), "blocked": timedelta(minutes=4)}
 TELL_AFTER_ELSE = timedelta(minutes=15)   # an update or a short drop is not news
 TELL_AGAIN = timedelta(hours=24)
+LINK_SETTING = "WHATSAPP_LINK_BUSINESS_IDS"
 
 _NOTHING = {"since": None, "last_connected_at": None, "pairing_code": None, "pairing_code_at": None}
 _seen: tuple[float, dict] | None = None
@@ -33,7 +35,8 @@ _asking = asyncio.Lock()
 
 
 class PairRefused(RuntimeError):
-    """`why`: still_linked (the old session is still being tried), no_code, down."""
+    """`why`: still_linked (the old session is still being tried), connected (it works,
+    so it is not dropped), no_code, down."""
 
     def __init__(self, why: str):
         super().__init__(why)
@@ -49,6 +52,22 @@ def _set_up() -> bool:
     if _on_gateway():
         return bool(s.whatsapp_gateway_url) and not is_placeholder(s.whatsapp_gateway_token)
     return not is_placeholder(s.whatsapp_access_token)
+
+
+def _named() -> set[str]:
+    return {x.strip() for x in get_settings().whatsapp_link_business_ids.split(",") if x.strip()}
+
+
+def missing_setting() -> str | None:
+    """The setting without which nobody can link the number again, while it is empty."""
+    return LINK_SETTING if _on_gateway() and _set_up() and not _named() else None
+
+
+def may_link(business_id, owner_phone: str) -> bool:
+    """One gateway serves every cafe, so being the owner of some cafe is not enough."""
+    return any(
+        x == str(business_id) or to_international_phone(normalize_phone(x)) == owner_phone for x in _named()
+    )
 
 
 async def _gateway(method: str, path: str, *, timeout: float, body: dict | None = None) -> httpx.Response:
@@ -103,8 +122,14 @@ async def status() -> dict:
 
 
 async def pair(force: bool = False) -> dict:
-    """A code to link the assistant's own phone again."""
+    """A code to link the assistant's own phone again. `force` drops the saved link first,
+    so it is passed on only after the gateway itself has said that the link does not work."""
     global _seen
+    if force:
+        _seen = None
+        state = (await status())["state"]
+        if state in ("connected", "down"):
+            raise PairRefused(state)
     try:
         res = await _gateway("POST", "/pair", timeout=40, body={"force": force})
         answer = res.json()
@@ -186,4 +211,7 @@ async def watch() -> None:
 
 
 def start() -> asyncio.Task | None:
+    if missing := missing_setting():
+        logger.warning("%s is not set: nobody can link the WhatsApp assistant again from the dashboard. "
+                       "Set it to the business id or owner phone of the cafe that may.", missing)
     return asyncio.create_task(watch()) if _on_gateway() and _set_up() else None

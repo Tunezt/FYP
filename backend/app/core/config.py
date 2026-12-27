@@ -58,6 +58,10 @@ class Settings(BaseSettings):
     # siap-wa: where the owner hears that WhatsApp itself is down, e.g.
     # https://ntfy.sh/<long-secret-topic>. Empty: only the dashboard says it.
     owner_push_url: str = ""
+    # siap-wa2: which cafes may link the assistant's number again or drop the link
+    # (business ids or owner phones, comma-separated). All cafes share the one gateway,
+    # and anybody can register a cafe: empty means nobody.
+    whatsapp_link_business_ids: str = ""
 
     # Auth
     jwt_secret: str = "dev-secret-do-not-use-in-production"

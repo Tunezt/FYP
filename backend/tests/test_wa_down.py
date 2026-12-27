@@ -191,7 +191,8 @@ async def web(gateway):
         yield client
 
 
-async def test_the_dashboard_asks_and_gets_a_code(web, gateway, cafe):
+async def test_the_dashboard_asks_and_gets_a_code(web, gateway, cafe, monkeypatch):
+    monkeypatch.setattr(get_settings(), "whatsapp_link_business_ids", str(cafe.id))  # siap-wa2: only a named cafe
     me = {"Authorization": f"Bearer {create_token(business_id=str(cafe.id), scope='owner')}"}
     assert (await web.get("/api/whatsapp/status")).status_code == 401
     gateway.state = "needs_link"

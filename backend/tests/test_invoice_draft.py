@@ -16,6 +16,7 @@ import pytest
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+import app.ai.router  # noqa: F401  loaded before a test patches compose_reply, or it keeps the stand-in for every later test
 from app.core.db import engine as app_engine
 from app.models import Business, Expense, GoodsReceipt, GoodsReceiptLine, Item, PendingConfirmation, Receipt, StockMovement
 from app.services.catalog import ensure_default_variant
