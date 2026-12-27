@@ -60,7 +60,7 @@ from app.services.orders import (
 )
 from app.services import free_items
 from app.services.billing import Bill, apply_to_order, bill_fields, cart_line, line_money, price_bill
-from app.services.promos import CartLine
+from app.services.promos import BonusLine, CartLine, apply_promos
 from app.services.service_numbers import number_order
 
 MAX_OPEN_TICKETS = 50   # a public endpoint: the queue cannot grow without bound
@@ -83,6 +83,9 @@ class QueueFull(Exception):
 
 class QuoteMoved(Exception):
     """The guest was shown one total and would be asked another (svc-5)."""
+
+    def __init__(self, now: Decimal, shown: Decimal):
+        self.now, self.shown = now, shown
 
 
 class TicketNotFound(Exception):
@@ -234,6 +237,7 @@ async def place_ticket(
     placed_at: datetime | None = None,
     client_ref: str | None = None,
     external_ref: str | None = None,
+    expected_total: Decimal | None = None,
     expected_free: dict[uuid.UUID, Decimal] | None = None,
 ) -> Order:
     """A guest's order: validate, estimate, write the open row."""
@@ -249,7 +253,8 @@ async def place_ticket(
     if waiting >= MAX_OPEN_TICKETS:
         raise QueueFull()
     cart_lines, bill = await price_cart(session, business_id=business_id, lines=lines, order_type=order_type)
-    await free_items.as_shown(session, bill.free, expected_free)
+    check_total(bill.total, expected_total)
+    await free_items.as_shown(session, bill.free.given, bill.free.out, expected_free)
     cart_lines = [{**l, "round": 1} for l in cart_lines]
     access_key = secrets.token_urlsafe(18)
     mine = guest_ref(access_key)
@@ -295,7 +300,7 @@ def key_ref_for(order: Order, key: str | None) -> str | None:
     cart = order.cart or {}
     keys = [cart.get("access_key")] + [g.get("key") for g in cart.get("guests", [])]
     for k in keys:
-        if k and secrets.compare_digest(k, key):
+        if k and secrets.compare_digest(k.encode(), key.encode()):
             return guest_ref(k)
     return None
 
@@ -333,6 +338,102 @@ async def guest_backlog(session: AsyncSession) -> int:
     return n
 
 
+@dataclass
+class Round:
+    """What a guest's items do to the bill they join. Every figure is the difference they make on the whole bill, so
+    `total` is what it rises by (below zero when they earn it a promo worth more than they cost)."""
+
+    lines: list[dict]            # the whole bill's cart lines with the new ones at the end
+    new: list[dict]              # the new ones
+    bill: Bill                   # the whole bill
+    bonus: list[BonusLine]       # the free items these items bring
+    bonus_out: list[BonusLine]   # and the ones that are sold out
+    promos: list[str]
+    subtotal: Decimal            # the new items and `bonus`
+    promo_total: Decimal
+    service_charge: Decimal
+    tax_total: Decimal
+    rounding: Decimal
+    total: Decimal
+
+
+def _as_it_stands(line: dict) -> OrderLineSpec:
+    """A line somebody already confirmed, at the price they confirmed. Not sent yet and the menu price moved:
+    `price_changes` tells the cashier, who asks that guest. Nobody else's order or cancel changes it."""
+    from app.services.bills import spec_of
+
+    return replace(spec_of(line), sent=line)
+
+
+async def price_round(session: AsyncSession, *, business_id: uuid.UUID, lines: list[OrderLineSpec], order_type: str,
+                      order: Order | None = None, own: bool = True) -> Round:
+    """Price a guest's items together with the bill they join (`order`; None: a new one). The cart and the check at
+    sending both ask here. `own` false: the phone does not hold a key to this bill, so it is told amounts, and the
+    promos and free items of what it orders itself, not those of what others ordered."""
+    cart = (order.cart or {}) if order is not None else {}
+    before = list(cart.get("lines", []))
+    priced, bill = await price_cart(session, business_id=business_id, lines=[_as_it_stands(l) for l in before] + lines,
+                                    order_type=order_type, cart=cart, order_id=order.id if order is not None else None)
+    new = priced[len(before):]
+    ordered = {uuid.UUID(l["item_id"]) for l in new}
+    theirs = {r.id for r in bill.rules.values() if own or r.item_id is None or r.item_id in ordered}
+
+    def brought(now: list[BonusLine], stood: list[dict]) -> list[BonusLine]:
+        had: dict[tuple, Decimal] = {}
+        for b in map(free_items.stored, stood):
+            had[free_items.of(b)] = had.get(free_items.of(b), Decimal(0)) + b.quantity
+        out = []
+        for b in now:
+            old = min(had.get(free_items.of(b), Decimal(0)), b.quantity)
+            had[free_items.of(b)] = had.get(free_items.of(b), Decimal(0)) - old
+            if b.quantity > old and b.promo_id in theirs:
+                out.append(replace(b, quantity=b.quantity - old))
+        return out
+
+    def by_promo(applications) -> dict[uuid.UUID, Decimal]:
+        out: dict[uuid.UUID, Decimal] = {}
+        for a in applications:
+            if a.bonus_index is None:
+                out[a.promo_id] = out.get(a.promo_id, Decimal(0)) + a.amount
+        return out
+
+    was = by_promo(apply_promos(bill.lines[:len(before)], list(bill.rules.values()), at_utc=bill.at, tz="UTC", money=bill.config.round).applications)
+    more = {p for p, amount in by_promo(bill.promo.applications).items() if amount > was.get(p, 0) and p in theirs}
+    bonus = brought(bill.free.given, cart.get("bonus", []))
+    p = bill.priced
+    old = {k: Decimal((getattr(order, k) if order is not None else 0) or 0)
+           for k in ("subtotal", "discount_total", "promo_total", "service_charge", "tax_total", "rounding", "total")}
+    subtotal = sum((bill.priced.lines[len(before) + i].gross for i in range(len(new))), Decimal(0))
+    subtotal += sum((bill.config.round(b.unit_price * b.quantity) for b in bonus), Decimal(0))
+    rises = (p.subtotal - p.discount_total - p.promo_total) - (old["subtotal"] - old["discount_total"] - old["promo_total"])
+    return Round(
+        lines=priced, new=new, bill=bill, bonus=bonus, bonus_out=brought(bill.free.out, cart.get("bonus_out", [])),
+        promos=list(dict.fromkeys([a.promo_name for a in bill.promo.applications if a.promo_id in more] + [b.promo_name for b in bonus])),
+        subtotal=subtotal, promo_total=subtotal - rises, service_charge=p.service_charge - old["service_charge"],
+        tax_total=p.tax_total - old["tax_total"], rounding=p.rounding - old["rounding"], total=p.total - old["total"],
+    )
+
+
+async def bill_to_join(session: AsyncSession, *, order_type: str, table_label: str | None = None, order_id: uuid.UUID | None = None,
+                       key: str | None = None) -> tuple[Order, bool] | None:
+    """The open bill a guest's items would go on, and whether this phone holds a key to it. The same choice as at
+    sending: the phone's own bill, or the one of its table. None: they are an order of their own."""
+    from app.services.bills import open_bill_for_table
+
+    if order_id is not None:
+        order = await session.get(Order, order_id)
+        own = order is not None and is_open_order(order) and order.status == "open" and key_ref_for(order, key) is not None
+        return (order, True) if own else None
+    bill = await open_bill_for_table(session, table_label) if order_type == "dine_in" else None
+    return (bill, False) if bill is not None else None
+
+
+def check_total(now: Decimal, shown: Decimal | None) -> None:
+    """Shown one total and asked another: refused, nothing is written."""
+    if shown is not None and Decimal(now) != Decimal(shown).quantize(TWO_PLACES):
+        raise QuoteMoved(Decimal(now), Decimal(shown))
+
+
 async def add_guest_lines(
     session: AsyncSession,
     *,
@@ -351,8 +452,9 @@ async def add_guest_lines(
     new key (`key=None`), or adding more with the key they already hold. The
     lines are unsent: they wait for the cashier, whose *Kirim* is the
     acceptance, exactly like items the cashier typed. Nothing is made, printed
-    or charged before that."""
-    from app.services.bills import carry_meta, lock_order, spec_of
+    or charged before that. What the phone showed is held against what the bill
+    rises by, under its lock: another phone that was faster changes that."""
+    from app.services.bills import carry_meta, lock_order
 
     order = await lock_order(session, order)
     if order.status != "open" or not is_open_order(order):
@@ -361,10 +463,9 @@ async def add_guest_lines(
     existing = list(cart.get("lines", []))
     if len(existing) + len(lines) > MAX_BILL_LINES:
         raise QueueFull()
-    new_lines, own = await price_cart(session, business_id=business_id, lines=lines, order_type=order.order_type)
-    await free_items.as_shown(session, own.free, expected_free)
-    if expected_total is not None and Decimal(own.total) != Decimal(expected_total).quantize(Decimal("0.01")):
-        raise QuoteMoved()
+    joining = await price_round(session, business_id=business_id, lines=lines, order_type=order.order_type, order=order, own=key is not None)
+    check_total(joining.total, expected_total)
+    await free_items.as_shown(session, joining.bonus, joining.bonus_out, expected_free)
     moment = now or datetime.now(timezone.utc)
     joined = key is None
     key = key or secrets.token_urlsafe(18)
@@ -375,23 +476,20 @@ async def add_guest_lines(
     next_round = max(prev_rounds + prev_batches + [1]) + 1
     metas = existing + [
         {"uid": l["uid"], "guest_ref": ref, "guest_name": name, "round": next_round}
-        for l in new_lines
+        for l in joining.new
     ]
-    held = {**(cart.get("promo_rules") or {}), **(await bill_fields(session, own))["promo_rules"]}
-    priced, bill = await price_cart(session, business_id=business_id, lines=[spec_of(l) for l in existing + new_lines],
-                                    order_type=order.order_type, check_stock=False, cart={**cart, "promo_rules": held}, order_id=order.id)
     guests = list(cart.get("guests", []))
     if joined:
         guests.append({"key": key, "guest_name": name, "at": moment.isoformat()})
     adds = list(cart.get("guest_adds", []))
-    adds.append({"client_ref": client_ref, "key_ref": ref, "at": moment.isoformat(), "lines": len(new_lines)})
+    adds.append({"client_ref": client_ref, "key_ref": ref, "at": moment.isoformat(), "lines": len(joining.new)})
     extra = (note or "").strip()
     merged_note = cart.get("note")
     if extra:
         merged_note = f"{merged_note}; {extra}"[:200] if merged_note else extra[:200]
-    order.cart = {**cart, "lines": carry_meta(priced, metas), **await bill_fields(session, bill), "guests": guests,
+    order.cart = {**cart, "lines": carry_meta(joining.lines, metas), **await bill_fields(session, joining.bill), "guests": guests,
                   "guest_adds": adds[-50:], "note": merged_note, "rev": int(cart.get("rev", 0)) + 1}
-    apply_to_order(order, bill)
+    apply_to_order(order, joining.bill)
     await session.flush()
     return order, key
 
@@ -436,10 +534,9 @@ async def place_or_join(
             )
     ticket = await place_ticket(
         session, business_id=business_id, lines=lines, order_type=kind, table_label=table_label,
-        guest_name=guest_name, guest_phone=guest_phone, note=note, client_ref=client_ref, expected_free=expected_free,
+        guest_name=guest_name, guest_phone=guest_phone, note=note, client_ref=client_ref,
+        expected_total=expected_total, expected_free=expected_free,
     )
-    if expected_total is not None and Decimal(ticket.total) != Decimal(expected_total).quantize(Decimal("0.01")):
-        raise QuoteMoved()
     return ticket, ticket.cart.get("access_key")
 
 

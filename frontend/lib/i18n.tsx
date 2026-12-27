@@ -477,6 +477,14 @@ const PATTERN_API_ERRORS: [RegExp, (...m: string[]) => string][] = [
     (_all, names) => `The free ${names.replace(/ dan /g, " and ")} just sold out — your total stays the same. Check again, then send if you want to go on.`,
   ],
   [
+    /^(.+?) gratis sudah tidak berlaku/i,
+    (_all, names) => `The free ${names.replace(/ dan /g, " and ")} no longer applies to this order — your total stays the same. Check again, then send if you want to go on.`,
+  ],
+  [
+    /^Total pesananmu berubah: sekarang (−?Rp\s*[\d.]+), tadi (−?Rp\s*\d[\d.]*?)\. /i,
+    (_all, now, was) => `Your total changed: it is ${_rpEn(now)} now, it was ${_rpEn(was)}. Check again, then send if you want to go on.`,
+  ],
+  [
     /^Stok tidak cukup\s*[—-]\s*(.+?)\s+tersisa\s+([\d.,]+)\s*(.*)$/i,
     (_all, name, left, unit) => `Not enough stock — ${name} has ${left.replace(",", ".")}${unit ? ` ${unit.trim()}` : ""} left.`,
   ],

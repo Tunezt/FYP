@@ -288,6 +288,18 @@ export default function MenuPage() {
     [cart]
   );
 
+  // The bill these dishes go on: this phone's own, or the one of its table. The
+  // price is asked together with it, so what is shown is what that bill rises by.
+  const where = useMemo(
+    () =>
+      adding && placed?.key
+        ? { order_id: placed.id, key: placed.key }
+        : !adding && orderType === "dine_in" && table.trim()
+          ? { table_label: table.trim() }
+          : {},
+    [adding, placed, orderType, table]
+  );
+
   // The real total, from the server, before sending.
   useEffect(() => {
     if (!checkout || cart.length === 0) {
@@ -309,7 +321,7 @@ export default function MenuPage() {
         later(QUOTE_RETRY_MS, ask);
       };
       later(QUOTE_GIVE_UP_MS, () => !answered && again());
-      api<Quote>(`/menu/${token}/quote`, { body: { lines: body, order_type: adding ? "dine_in" : orderType } })
+      api<Quote>(`/menu/${token}/quote`, { body: { lines: body, order_type: adding ? "dine_in" : orderType, ...where } })
         .then((q) => {
           if (cancelled || answered) return;
           answered = true;
@@ -359,7 +371,7 @@ export default function MenuPage() {
       cancelled = true;
       timers.forEach(clearTimeout);
     };
-  }, [checkout, body, orderType, token, loadMenu, rebuild, refreshCart, cart, adding, t, quoteTick]);
+  }, [checkout, body, orderType, token, loadMenu, rebuild, refreshCart, cart, adding, where, t, quoteTick]);
 
   // What promos take off the bag, for the bar at the foot of the menu. Only the
   // server knows it, and it is asked only when a dish in the bag has a promo.
@@ -370,7 +382,7 @@ export default function MenuPage() {
     if (checkout) return;
     let off = false;
     const h = window.setTimeout(() => {
-      api<Quote>(`/menu/${token}/quote`, { body: { lines: body, order_type: adding ? "dine_in" : orderType } })
+      api<Quote>(`/menu/${token}/quote`, { body: { lines: body, order_type: adding ? "dine_in" : orderType, ...where } })
         .then((q) => !off && setBagOff(Number(q.promo_total ?? 0) - (q.bonus ?? []).reduce((n, b) => n + Number(b.unit_price) * Number(b.quantity), 0)))
         .catch(() => undefined); // the bag itself says so when it cannot be priced
     }, 200);
@@ -378,17 +390,18 @@ export default function MenuPage() {
       off = true;
       window.clearTimeout(h);
     };
-  }, [promoInBag, checkout, body, orderType, adding, token]);
-  /** What promos take off one choice on the dish page. */
+  }, [promoInBag, checkout, body, orderType, adding, where, token]);
+  /** What promos take off one choice on the dish page: never more than its own price, the rest is another dish's. */
   const promoOff = useCallback(
     (item: MenuItem, sel: Selection) =>
       api<Quote>(`/menu/${token}/quote`, {
         body: {
           lines: [{ item_id: item.id, variant_id: selectedVariant(item, sel)?.id ?? null, modifier_ids: selectedModifiers(item, sel).map((m) => m.id), quantity: sel.qty, notes: null }],
-          order_type: orderType,
+          order_type: adding ? "dine_in" : orderType,
+          ...where,
         },
-      }).then((q) => Number(q.promo_total ?? 0) - (q.bonus ?? []).reduce((n, b) => n + Number(b.unit_price) * Number(b.quantity), 0)),
-    [token, orderType]
+      }).then((q) => Math.min(Number(q.lines?.[0]?.unit_price ?? Infinity) * sel.qty, Number(q.promo_total ?? 0) - (q.bonus ?? []).reduce((n, b) => n + Number(b.unit_price) * Number(b.quantity), 0))),
+    [token, orderType, adding, where]
   );
 
   async function send() {
@@ -410,7 +423,7 @@ export default function MenuPage() {
       const tk =
         adding && placed?.key
           ? await api<Ticket>(`/menu/${token}/orders/${placed.id}/lines`, {
-              body: { key: placed.key, lines: body, note: note.trim() || null, client_ref: submitRef.current, expected_total: quote.total, expected_free: shownFree },
+              body: { key: placed.key, lines: body, note: note.trim() || null, client_ref: submitRef.current, expected_total: quote.total, expected_free: shownFree, whole_bill: true },
             })
           : await api<Ticket>(`/menu/${token}/orders`, {
               body: {
@@ -422,6 +435,7 @@ export default function MenuPage() {
                 client_ref: submitRef.current,
                 expected_total: quote.total,
                 expected_free: shownFree,
+                whole_bill: true,
               },
             });
       const saved = adding && placed ? placed : { id: tk.id, key: tk.access_key };
@@ -458,7 +472,7 @@ export default function MenuPage() {
           setPlaced(null);
           submitRef.current = null;
         } else if (e.status === 409) {
-          // A price or availability moved: re-quote with the cart intact.
+          // A price, a dish or the bill itself moved: re-quote with the cart intact.
           submitRef.current = null;
           setQuote(null);
           const m = await loadMenu();
@@ -473,7 +487,7 @@ export default function MenuPage() {
                 )
               );
             else if (moved.length) setNotice(t(`Harga berubah: ${moved.join(", ")}.`, `Price changed: ${moved.join(", ")}.`));
-          }
+          } else setQuoteTick((n) => n + 1);
         }
       } else {
         setSubmitError(

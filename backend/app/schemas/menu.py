@@ -93,15 +93,24 @@ class TicketIn(BaseModel):
     client_ref: str | None = Field(default=None, min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     # svc-5: the total the guest was shown (from /quote). If the server now
     # prices the same cart differently the order is refused and re-quoted.
-    expected_total: Decimal | None = Field(default=None, ge=0)
+    # Joining a bill, it is what the bill rises by: below zero when the round earns a promo.
+    expected_total: Decimal | None = Field(default=None, ge=-999999999, le=999999999)
+    # This page asked for the price together with the bill it joins. An older
+    # page asked for its new items alone, and is refused in the words it knows.
+    whole_bill: bool = False
     # The free items the phone showed. One that sold out meanwhile is said
     # before the order goes; an older page does not send this.
     expected_free: list[FreeShownIn] | None = Field(default=None, max_length=60)
 
 
 class MenuQuoteIn(BaseModel):
+    """Which bill the items join: this phone's own (`order_id` with its `key`), or the one of its table."""
+
     lines: list[GuestLineIn] = Field(min_length=1, max_length=30)
     order_type: MenuOrderType = "dine_in"
+    table_label: str | None = Field(default=None, max_length=20)
+    order_id: uuid.UUID | None = None
+    key: str | None = Field(default=None, max_length=64)
 
 
 class MenuQuoteLineOut(BaseModel):
@@ -113,9 +122,11 @@ class MenuQuoteLineOut(BaseModel):
 
 class MenuQuoteOut(BaseModel):
     """The estimate a guest confirms before sending (svc-5): the same pricing
-    the cashier will run, tax and service included."""
+    the cashier will run, tax and service included. On a bill that is already open
+    (`joins`) every figure is what these items add to it."""
 
     lines: list[MenuQuoteLineOut]
+    joins: bool = False
     bonus: list[BonusOut] = []
     bonus_out: list[BonusOut] = []    # free items a promo would add, but they are sold out
     promos: list[str] = []            # by name, what makes up promo_total
@@ -204,7 +215,8 @@ class GuestAddIn(BaseModel):
     lines: list[GuestLineIn] = Field(min_length=1, max_length=30)
     note: str | None = Field(default=None, max_length=200)
     client_ref: str | None = Field(default=None, min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
-    expected_total: Decimal | None = Field(default=None, ge=0)
+    expected_total: Decimal | None = Field(default=None, ge=-999999999, le=999999999)   # what the bill rises by, see TicketIn
+    whole_bill: bool = False
     expected_free: list[FreeShownIn] | None = Field(default=None, max_length=60)
 
 

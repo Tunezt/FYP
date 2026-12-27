@@ -329,7 +329,7 @@ async def cancel_sent_line(session: AsyncSession, *, business_id: uuid.UUID, ord
     from app.services.printing import cancel_cart_lines
     from app.services.billing import apply_to_order, bill_fields, cart_line, price_bill
     from app.services.promos import whole
-    from app.services.tickets import OrderChanged, cart_rev, is_open_order, price_cart
+    from app.services.tickets import OrderChanged, _as_it_stands, cart_rev, is_open_order, price_cart
 
     reason = (reason or "").strip()
     if not reason:
@@ -365,7 +365,7 @@ async def cancel_sent_line(session: AsyncSession, *, business_id: uuid.UUID, ord
     left = dict(still.free.earned)
     free, no_longer = _still_earned(free_of(order), left)
     cart = {**cart, "free": free, "free_out": _still_earned(cart.get("free_out", []), left)[0]}
-    priced, bill = await price_cart(session, business_id=business_id, lines=[spec_of(l) for l in kept],
+    priced, bill = await price_cart(session, business_id=business_id, lines=[_as_it_stands(l) for l in kept],
                                     order_type=order.order_type, check_stock=False, cart=cart, order_id=order.id)
     kept = carry_meta(priced, kept)
     voids = list(cart.get("voids", []))

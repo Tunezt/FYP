@@ -82,9 +82,9 @@ export function MenuCartSheet({
   const priced = quote ?? (quoteError ? null : lastQuote.current);
   const hasExtras =
     priced !== null &&
-    (Number(priced.promo_total ?? 0) > 0 ||
-      Number(priced.service_charge) > 0 ||
-      Number(priced.tax_total) > 0 ||
+    (Number(priced.promo_total ?? 0) !== 0 ||
+      Number(priced.service_charge) !== 0 ||
+      Number(priced.tax_total) !== 0 ||
       Number(priced.rounding) !== 0);
 
   function handlePrimaryClick() {
@@ -102,6 +102,9 @@ export function MenuCartSheet({
     onSubmit();
   }
 
+  // On a bill that goes down, its tax goes down too.
+  const money = (amount: string) => (Number(amount) < 0 ? signedRupiah(amount) : formatRupiah(amount));
+  const total = Number(quote?.total ?? 0);
   const row = (label: string, value: string, saving = false) => (
     <div className="flex justify-between gap-3">
       <dt className="min-w-0 text-[#555860]">{label}</dt>
@@ -122,25 +125,25 @@ export function MenuCartSheet({
           style={{ opacity: quote ? 1 : 0.55 }}
         >
           {row("Subtotal", formatRupiah(priced.subtotal))}
-          {Number(priced.promo_total ?? 0) > 0 &&
-            row(["Promo", priced.promos?.join(", ")].filter(Boolean).join(" · "), signedRupiah(-Number(priced.promo_total)), true)}
-          {Number(priced.service_charge) > 0 && row("Service", formatRupiah(priced.service_charge))}
-          {Number(priced.tax_total) > 0 &&
+          {Number(priced.promo_total ?? 0) !== 0 &&
+            row(["Promo", priced.promos?.join(", ")].filter(Boolean).join(" · "), signedRupiah(-Number(priced.promo_total)), Number(priced.promo_total) > 0)}
+          {Number(priced.service_charge) !== 0 && row("Service", money(priced.service_charge))}
+          {Number(priced.tax_total) !== 0 &&
             row(
               taxLineLabel(priced.tax_label, priced.tax_rate, priced.tax_inclusive, lang),
-              formatRupiah(priced.tax_total)
+              money(priced.tax_total)
             )}
           {Number(priced.rounding) !== 0 && row(t("Pembulatan", "Rounding"), signedRupiah(priced.rounding))}
         </dl>
       )}
       <div className="flex items-baseline justify-between gap-3">
-        <span className="text-[17px] font-[650]">Total</span>
+        <span className="text-[17px] font-[650]">{total < 0 ? t("Tagihan meja turun", "Table bill goes down") : "Total"}</span>
         <span
           className="gm-sum"
           data-stale={!quote ? "true" : "false"}
         >
           {quote ? (
-            <Figure value={Number(quote.total)} quick />
+            <Figure value={Math.abs(total)} quick />
           ) : (
             // Only the server's total, tax and all, is ever written here.
             <span className="text-[17px] font-medium tracking-normal text-[#555860]">{t("Menghitung…", "Calculating…")}</span>
@@ -149,7 +152,7 @@ export function MenuCartSheet({
       </div>
 
       {submitError ? (
-        <p role="alert" className="gm-notice mt-2.5" data-tone={/gratis baru saja habis|just sold out/i.test(submitError) ? "warn" : "bad"}>
+        <p role="alert" className="gm-notice mt-2.5" data-tone={/gratis (baru saja habis|sudah tidak berlaku)|just sold out|no longer applies|^Total pesananmu berubah|^Your total changed/i.test(submitError) ? "warn" : "bad"}>
           {submitError}
         </p>
       ) : quoteError ? (
@@ -383,6 +386,14 @@ export function MenuCartSheet({
                       aria-label={t("Nama", "Name")}
                     />
                   </div>
+                  {priced?.joins && orderType === "dine_in" && table.trim() && (
+                    <p role="status" className="mt-2 rounded-2xl bg-[#f5f6f8] px-4 py-3 text-[14.5px] font-medium text-[#555860]">
+                      {t(
+                        `Ditambahkan ke tagihan ${tableName(table.trim(), false)} yang masih terbuka.`,
+                        `Added to the open bill of ${tableName(table.trim(), true)}.`
+                      )}
+                    </p>
+                  )}
                 </>
               )}
 

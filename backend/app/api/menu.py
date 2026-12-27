@@ -232,8 +232,8 @@ async def place(menu_token: str, payload: TicketIn):
             raise HTTPException(status_code=409, detail=_sold_out_since(exc))
         except PricingInvalid:
             raise HTTPException(status_code=422, detail=_CANNOT_PRICE)
-        except QuoteMoved:
-            raise HTTPException(status_code=409, detail="Harga menu baru saja berubah — periksa lagi total pesananmu sebelum mengirim")
+        except QuoteMoved as exc:
+            raise HTTPException(status_code=409, detail=_moved(exc, payload.whole_bill))
         except QueueFull:
             raise HTTPException(status_code=429, detail="Antrean pesanan sedang penuh — silakan pesan langsung ke kasir ya")
         except ItemNotFound:
@@ -324,8 +324,8 @@ async def add_more(menu_token: str, order_id: uuid.UUID, payload: GuestAddIn):
             raise HTTPException(status_code=404, detail="Pesanan tidak ditemukan")
         except TicketNotOpen as exc:
             raise HTTPException(status_code=409, detail=_CLOSED_FOR_GUEST.get(exc.status, "Pesanan ini sudah selesai — pesan lagi dari menu ya"))
-        except QuoteMoved:
-            raise HTTPException(status_code=409, detail="Harga menu baru saja berubah — periksa lagi total pesananmu sebelum mengirim")
+        except QuoteMoved as exc:
+            raise HTTPException(status_code=409, detail=_moved(exc, payload.whole_bill))
         except QueueFull:
             raise HTTPException(status_code=429, detail="Pesanan meja ini sudah panjang sekali — tambah pesanan langsung di kasir ya")
         except TicketUnavailable as exc:
@@ -364,7 +364,16 @@ def _shown(free) -> dict[uuid.UUID, Decimal] | None:
 
 def _sold_out_since(exc: SoldOutSince) -> str:
     """The total stays the same: a free item never counted in it."""
-    return f"{' dan '.join(exc.names)} gratis baru saja habis — total pesananmu tetap sama. Periksa lagi, lalu kirim kalau mau lanjut"
+    why = "baru saja habis" if exc.sold_out else "sudah tidak berlaku untuk pesanan ini"
+    return f"{' dan '.join(exc.names)} gratis {why} — total pesananmu tetap sama. Periksa lagi, lalu kirim kalau mau lanjut"
+
+
+def _moved(exc: QuoteMoved, whole_bill: bool) -> str:
+    """The menu changed, or the bill did because somebody else at the table was faster."""
+    if not whole_bill:
+        return "Harga menu baru saja berubah — periksa lagi total pesananmu sebelum mengirim"
+    now, shown = (f"{'−' if n < 0 else ''}Rp {abs(n):,.0f}".replace(",", ".") for n in (exc.now, exc.shown))
+    return f"Total pesananmu berubah: sekarang {now}, tadi {shown}. Periksa lagi, lalu kirim kalau mau lanjut"
 
 
 def _specs(lines) -> list[OrderLineSpec]:
@@ -377,17 +386,16 @@ def _specs(lines) -> list[OrderLineSpec]:
 @router.post("/{menu_token}/quote", response_model=MenuQuoteOut)
 async def quote(menu_token: str, payload: MenuQuoteIn):
     """Price a guest's cart without placing it (svc-5): the total they confirm
-    is the one the order will carry. Writes nothing."""
-    from app.services.tickets import price_cart
+    is what their bill will rise by. Writes nothing."""
+    from app.services.tickets import bill_to_join, price_round
 
     business_id = _menu_business_id(menu_token)
     async with tenant_session(business_id) as session:
         try:
-            cart_lines, bill = await price_cart(
-                session, business_id=business_id, order_type=payload.order_type,
-                lines=[OrderLineSpec(item_id=l.item_id, variant_id=l.variant_id, modifier_ids=list(l.modifier_ids),
-                                     quantity=l.quantity, notes=l.notes) for l in payload.lines],
-            )
+            order, own = await bill_to_join(session, order_type=payload.order_type, table_label=payload.table_label,
+                                            order_id=payload.order_id, key=payload.key) or (None, True)
+            now = await price_round(session, business_id=business_id, lines=_specs(payload.lines), order=order, own=own,
+                                    order_type=order.order_type if order is not None else payload.order_type)
         except ItemNotFound:
             raise HTTPException(status_code=404, detail="Menu tidak ditemukan — coba muat ulang halaman")
         except VariantNotFound:
@@ -402,15 +410,15 @@ async def quote(menu_token: str, payload: MenuQuoteIn):
             raise HTTPException(status_code=409, detail=f"{exc.item_name} sedang tidak tersedia — hapus dari pesanan atau pilih menu lain ya")
         except PricingInvalid:
             raise HTTPException(status_code=422, detail=_CANNOT_PRICE)
-        figures, config = bill.priced, bill.config
+        config = now.bill.config
         return MenuQuoteOut(
+            joins=order is not None,
             lines=[MenuQuoteLineOut(item_id=uuid.UUID(l["item_id"]), unit_price=l["unit_price"], line_total=l["line_total"],
-                                    promo_discount=l["promo_discount"]) for l in cart_lines],
-            bonus=bonus_out({"bonus": await free_lines(session, bill, bill.free.given)}),
-            bonus_out=bonus_out({"bonus": await free_lines(session, bill, bill.free.out)}), promo_total=figures.promo_total,
-            promos=list(dict.fromkeys(a.promo_name for a in bill.promo.applications)),
-            subtotal=figures.subtotal, service_charge=figures.service_charge, tax_total=figures.tax_total,
-            tax_inclusive=config.tax_inclusive, rounding=figures.rounding, total=figures.total,
+                                    promo_discount=l["promo_discount"]) for l in now.new],
+            bonus=bonus_out({"bonus": await free_lines(session, now.bill, now.bonus)}),
+            bonus_out=bonus_out({"bonus": await free_lines(session, now.bill, now.bonus_out)}),
+            promos=now.promos, promo_total=now.promo_total, subtotal=now.subtotal, service_charge=now.service_charge,
+            tax_total=now.tax_total, tax_inclusive=config.tax_inclusive, rounding=now.rounding, total=now.total,
             tax_label=config.tax_label, tax_rate=config.tax_rate,
         )
 

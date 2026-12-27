@@ -251,8 +251,13 @@ def apply_promos(
     present = [r for r in rules if any(r.item_id in (None, lines[i].item_id) for i in counts[id(r)])]
     open_rules = [r for r in present if net >= r.min_spend]
     result.short = [r for r in present if net < r.min_spend]
-    # Item-level first, in a stable order (name, id) so two tills agree.
-    open_rules.sort(key=lambda r: (r.item_id is None, r.name, str(r.id), r.key))
+    # Item-level first, in a stable order (name, id) so two tills agree. Of a promo changed mid-bill the version
+    # that was ordered first goes first: what a guest was given is not used up by a later round.
+    open_rules.sort(key=lambda r: (counts[id(r)][0], r.key))
+    named: dict[uuid.UUID, str] = {}
+    for r in open_rules:
+        named.setdefault(r.id, r.name)
+    open_rules.sort(key=lambda r: (r.item_id is None, named[r.id], str(r.id)))
     given: dict[uuid.UUID, int] = {}       # a promo changed mid-bill still has one `max_per_order`
 
     for rule in open_rules:

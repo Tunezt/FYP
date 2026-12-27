@@ -107,20 +107,22 @@ async def hand_out(
 
 
 class SoldOutSince(Exception):
-    """The guest's screen still showed a free item that is not there any more."""
+    """The guest's screen still showed a free item that this order does not get any more: sold out, or
+    (`sold_out` false) the promo is over or used up on the bill."""
 
-    def __init__(self, names: list[str]):
-        self.names = names
+    def __init__(self, names: list[str], sold_out: bool = True):
+        self.names, self.sold_out = names, sold_out
 
 
-async def as_shown(session: AsyncSession, items: FreeItems, shown: dict[uuid.UUID, Decimal] | None) -> None:
+async def as_shown(session: AsyncSession, given: list[BonusLine], out: list[BonusLine], shown: dict[uuid.UUID, Decimal] | None) -> None:
     """Before a guest's order goes: is every free item they were shown still there? None: the phone did not say."""
     now: dict[uuid.UUID, Decimal] = {}
-    for b in items.given:
+    for b in given:
         now[b.item_id] = now.get(b.item_id, NONE) + b.quantity
-    gone = [i for i, n in (shown or {}).items() if now.get(i, NONE) < n]
+    gone = {i for i, n in (shown or {}).items() if now.get(i, NONE) < n}
     if gone:
-        raise SoldOutSince(list((await session.execute(select(Item.name).where(Item.id.in_(gone)).order_by(Item.name))).scalars().all()))
+        names = (await session.execute(select(Item.name).where(Item.id.in_(gone)).order_by(Item.name))).scalars().all()
+        raise SoldOutSince(list(names), sold_out=gone <= {b.item_id for b in out})
 
 
 async def promise(session: AsyncSession, rules: list[PromoRule]) -> dict[str, uuid.UUID]:

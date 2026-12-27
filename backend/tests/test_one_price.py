@@ -1385,3 +1385,267 @@ async def test_a_reprinted_old_receipt_keeps_its_own_tax_words_on_paper(client, 
     await _ok(await client.post(f"/pos/orders/{sold['id']}/receipt-choice", headers=pos, json={"choice": "paper"}))
     items, rows, total, added = add_up((await _docs(session_factory, c, sold["id"], "receipt"))[0])
     assert rows == {"Subtotal": 35000, "PB1 10%": 3500} and (total, added) == (38500, 38500)
+
+
+# ── 15. What the guest confirms is what the bill rises by ───────────────────
+
+
+def _on(placed):
+    """This phone adds to its own bill."""
+    return {"order_id": placed["id"], "key": placed["access_key"]}
+
+
+async def _ask(client, c, *lines, **where):
+    """The cart asks for the price of a round together with the bill it joins."""
+    return await _ok(await client.post(f"/menu/{c['menu']}/quote", json={"lines": [_body(c, l) for l in lines], "order_type": "dine_in", **where}))
+
+
+async def _confirm(client, c, *lines, quote, where, **extra):
+    """The guest sends what the cart showed: on their own bill with its key, otherwise as an order for the table."""
+    body = {"lines": [_body(c, l) for l in lines], "expected_total": quote["total"], "whole_bill": True,
+            "expected_free": [{"item_id": b["item_id"], "quantity": b["quantity"]} for b in quote["bonus"]], **extra}
+    if "key" in where:
+        return await client.post(f"/menu/{c['menu']}/orders/{where['order_id']}/lines", json={**body, "key": where["key"]})
+    return await client.post(f"/menu/{c['menu']}/orders", json={**body, "order_type": "dine_in", **where})
+
+
+async def _bill(client, c, order_id):
+    return await _ok(await client.get(f"/pos/open-orders/{order_id}", headers=_auth(c["pos"])))
+
+
+async def _send(client, c, order_id):
+    bill = await _bill(client, c, order_id)
+    return await _ok(await client.post(f"/pos/open-orders/{order_id}/send", headers=_auth(c["pos"]), json={"rev": bill["rev"]}))
+
+
+def _rows_add_up(quote):
+    """The rows under the cart make its total (PB1 on top of the price)."""
+    return D(quote["subtotal"]) - D(quote["promo_total"]) + D(quote["service_charge"]) + D(quote["tax_total"]) + D(quote["rounding"]) == D(quote["total"])
+
+
+OFF_20 = dict(name="Potong 20rb", kind="amount_off", value=D(20000))
+OFF_20_50 = dict(OFF_20, name="Potong 20rb min 50rb", conditions=[{"kind": "min_spend", "amount": 50000}])
+
+ROUNDS = {
+    # 35.000 − 20.000 = 15.000 · 16.500. Once per bill, so the next nasi is 35.000 · PB1 3.500.
+    "off the bill, used up": ([OFF_20], {}, [L("nasi")], 16500, [L("nasi")], 38500, []),
+    # 35.000 · 38.500. With the teh exactly 50.000: 30.000 · 33.000. The bill goes down by 5.500.
+    "minimum reached by this round": ([OFF_20_50], {}, [L("nasi")], 38500, [L("teh")], -5500, []),
+    # 35.000 · 38.500. With the kopi 55.000 − 20.000 = 35.000 · 38.500: nothing is added.
+    "minimum passed by this round": ([OFF_20_50], {}, [L("nasi")], 38500, [KOPI], 0, []),
+    # The free teh went with the first nasi.
+    "free item, used up": ([dict(NASI_TEH, max_per_order=1)], {}, [L("nasi")], 38500, [L("nasi")], 38500, []),
+    "free item, no limit": ([NASI_TEH], {}, [L("nasi")], 38500, [L("nasi", 2)], 77000, [("Teh", 2)]),
+    # 15.000 · 16.500. Two teh: 30.000 − 4.000 = 26.000 · 28.600. The second one adds 12.100.
+    "off for every two": ([dict(name="Teh hemat", kind="amount_off", value=D(4000), item="teh", conditions=[{"kind": "multiples", "quantity": 2}])], {},
+                          [L("teh")], 16500, [L("teh")], 12100, []),
+    # 15.000 · service 750 · PB1 1.575 = 17.325 → 17.000. Two: 30.000 · 1.500 · 3.150 = 34.650 → 35.000. The second adds 18.000.
+    "service, tax and rounding of the whole bill": ([], dict(service_charge_rate=D("0.05"), service_before_tax=True, rounding_unit=D(1000)),
+                                                    [L("teh")], 17000, [L("teh")], 18000, []),
+}
+
+
+@pytest.mark.parametrize("name", ROUNDS)
+async def test_a_round_costs_what_the_cart_says_on_every_road(client, session_factory, shop, name):
+    """The same phone (before and after the first round went to the kitchen), a second phone, a phone at a table the
+    cashier opened, and the cashier: all see before they send what the bill then rises by."""
+    c = shop
+    promos, settings, first, start, second, rise, free = ROUNDS[name]
+    await _prepare(session_factory, c, Case(name, first, 0, 0, promos=promos, settings=settings))
+    for table, road in enumerate(("same phone", "same phone, sent", "second phone", "opened at the counter", "cashier"), 1):
+        table = {"table_label": f"Meja {table}"}
+        if road in ("opened at the counter", "cashier"):
+            order_id, where = (await _open(client, c, *first, table=table["table_label"]))["id"], table
+        else:
+            quote = await _ask(client, c, *first, **table)
+            assert D(quote["total"]) == start and quote["joins"] is False, road
+            placed = await _ok(await _confirm(client, c, *first, quote=quote, where=table), 201)
+            order_id, where = placed["id"], table if road == "second phone" else _on(placed)
+            if road == "same phone, sent":
+                await _send(client, c, order_id)
+        before = await _bill(client, c, order_id)
+        assert D(before["total"]) == start, road
+        if road == "cashier":
+            till = await _quote(client, c, _as_loaded(before) + [_till(c, l) for l in second], bill=before)
+            after = await _add(client, c, before, *second)
+            assert D(till["total"]) == D(after["total"]) == start + rise
+            continue
+        quote = await _ask(client, c, *second, **where)
+        assert (D(quote["total"]), _names(quote["bonus"]), quote["joins"]) == (rise, free, True), road
+        assert _rows_add_up(quote), (road, quote)
+        await _ok(await _confirm(client, c, *second, quote=quote, where=where), 200 if "key" in where else 201)
+        after = await _bill(client, c, order_id)
+        assert D(after["total"]) - D(before["total"]) == rise, road
+        given = {n: q for n, q in _names(after["bonus"])}
+        for n, q in _names(before["bonus"]):
+            given[n] -= q
+        assert {n: q for n, q in given.items() if q} == dict(free), road
+        assert D((await _send(client, c, order_id))["total"]) == start + rise, road
+
+
+async def test_happy_hour_over_or_a_promo_changed_or_stopped_between_the_rounds(client, session_factory, shop):
+    """Nasi 35.000 with 10% off: 31.500 · 34.650. Then the promo ends, says 50%, or is stopped. The first nasi keeps its
+    3.500 off; the second costs 38.500, or 17.500 · 19.250 at 50%."""
+    c = shop
+    async def change(s, promo, **kw):
+        await update_promo(s, await s.get(Promo, promo), **kw)
+    for table, kw, rise in (("1", dict(conditions=[{"kind": "date_range", "starts_at": None, "ends_at": ago(seconds=1)}]), 38500),
+                            ("2", dict(value=D("0.50")), 19250), ("3", dict(is_active=False), 38500)):
+        promo = await _promo(session_factory, c, name="Nasi 10%", kind="percent_off", value=D("0.10"), item="nasi")
+        where = {"table_label": table}
+        placed = await _ok(await _confirm(client, c, L("nasi"), quote=await _ask(client, c, L("nasi"), **where), where=where), 201)
+        assert D(placed["total"]) == 34650
+        shown = await _ask(client, c, L("nasi"), **_on(placed))
+        assert D(shown["total"]) == 34650
+        await _db(session_factory, c, lambda s: change(s, promo, **kw))
+        # Between the cart and the tap: refused with the new amount, nothing on the bill.
+        refused = await _confirm(client, c, L("nasi"), quote=shown, where=_on(placed))
+        assert refused.status_code == 409 and _rp_text(rise) in refused.json()["detail"] and _rp_text(34650) in refused.json()["detail"]
+        assert D((await _bill(client, c, placed["id"]))["total"]) == 34650
+        quote = await _ask(client, c, L("nasi"), **_on(placed))
+        assert D(quote["total"]) == rise and _rows_add_up(quote)
+        grown = await _ok(await _confirm(client, c, L("nasi"), quote=quote, where=_on(placed)))
+        assert D(grown["total"]) == 34650 + rise
+        await _db(session_factory, c, lambda s: change(s, promo, is_active=False))
+
+
+def _rp_text(n):
+    return f"Rp {n:,}".replace(",", ".")
+
+
+def test_a_promo_changed_during_the_meal_does_not_take_the_first_rounds_discount():
+    """5.000 off one nasi per bill; the owner makes it 10.000 and gives it another name. The nasi ordered under the old
+    terms keeps its 5.000 and has used the one time, whichever version sorts first."""
+    from app.services.promos import CartLine, PromoRule, apply_promos
+
+    nasi, promo = uuid.uuid4(), uuid.uuid4()
+    for new_name in ("Nasi hemat", "AAA", "ZZZ"):
+        for value in range(6000, 6020):
+            old = PromoRule(promo, "Nasi hemat", "amount_off", D(5000), nasi, max_per_order=1)
+            new = PromoRule(promo, new_name, "amount_off", D(value), nasi, max_per_order=1)
+            lines = [CartLine(nasi, D(35000), D(1), promos=frozenset({r.key})) for r in (old, new)]
+            off = apply_promos(lines, [new, old], at_utc=datetime.now(timezone.utc), tz="UTC").line_discounts
+            assert off == [5000, 0], (new_name, value)
+
+
+async def test_another_phone_was_faster(client, session_factory, shop):
+    """Nasi on the table, 38.500; 20.000 off from 50.000. Phone A is shown 0 for a kopi (55.000 − 20.000 = 35.000). Phone B
+    orders a teh first: 50.000 − 20.000 = 30.000 · 33.000. The kopi now adds its full 20.000 · 22.000: A reads that and
+    confirms again."""
+    c = shop
+    await _promo(session_factory, c, **OFF_20_50)
+    bill = await _open(client, c, L("nasi"))
+    where = {"table_label": "7"}
+    a, b = await _ask(client, c, KOPI, **where), await _ask(client, c, L("teh"), **where)
+    assert (D(a["total"]), D(b["total"])) == (0, -5500)
+    await _ok(await _confirm(client, c, L("teh"), quote=b, where=where), 201)
+    refused = await _confirm(client, c, KOPI, quote=a, where=where)
+    assert refused.status_code == 409 and refused.json()["detail"].startswith("Total pesananmu berubah: sekarang Rp 22.000, tadi Rp 0.")
+    now = await _bill(client, c, bill["id"])
+    assert D(now["total"]) == 33000 and len(now["lines"]) == 2
+    a = await _ask(client, c, KOPI, **where)
+    assert D(a["total"]) == 22000
+    await _ok(await _confirm(client, c, KOPI, quote=a, where=where), 201)
+    assert D((await _bill(client, c, bill["id"]))["total"]) == 55000
+
+
+async def test_two_phones_at_an_empty_table(client, session_factory, shop):
+    """Both are shown 16.500 (35.000 − 20.000 · PB1). The promo is for one of them; the other is asked again, at 38.500."""
+    c = shop
+    await _promo(session_factory, c, **OFF_20)
+    where = {"table_label": "7"}
+    quotes = [await _ask(client, c, L("nasi"), **where) for _ in range(2)]
+    assert [D(q["total"]) for q in quotes] == [16500, 16500]
+    first = await _ok(await _confirm(client, c, L("nasi"), quote=quotes[0], where=where), 201)
+    refused = await _confirm(client, c, L("nasi"), quote=quotes[1], where=where)
+    assert refused.status_code == 409 and "sekarang Rp 38.500, tadi Rp 16.500" in refused.json()["detail"]
+    assert D((await _bill(client, c, first["id"]))["total"]) == 16500
+
+
+async def test_the_table_paid_before_the_round_was_sent(client, session_factory, shop):
+    """Shown 0 on the open bill (55.000 − 20.000 = 35.000, the nasi alone was that too). The table pays: the kopi is an order
+    of its own now, 20.000 · 22.000, and not one rupiah of that without asking."""
+    c = shop
+    await _promo(session_factory, c, **OFF_20_50)
+    bill = await _open(client, c, L("nasi"))
+    where = {"table_label": "7"}
+    quote = await _ask(client, c, KOPI, **where)
+    assert (D(quote["total"]), quote["joins"]) == (0, True)
+    await _ok(await client.post(f"/pos/tickets/{bill['id']}/settle", headers=_auth(c["pos"]), json={"rev": bill["rev"], "payments": [{"method": "cash", "amount": "38500"}]}))
+    refused = await _confirm(client, c, KOPI, quote=quote, where=where)
+    assert refused.status_code == 409 and "sekarang Rp 22.000, tadi Rp 0." in refused.json()["detail"]
+    quote = await _ask(client, c, KOPI, **where)
+    assert (D(quote["total"]), quote["joins"]) == (22000, False)
+    placed = await _ok(await _confirm(client, c, KOPI, quote=quote, where=where), 201)
+    assert D(placed["total"]) == 22000 and placed["id"] != bill["id"]
+
+
+async def test_a_page_from_before_this_is_never_charged_more_than_it_showed(client, session_factory, shop):
+    """It asks for the price of the new items alone. Right: it orders. Not right: refused in the words it knows."""
+    c = shop
+    placed = await _ok(await _guest_order(client, c, L("nasi"), quote=await _guest_quote(client, c, L("nasi"))), 201)
+    alone = await _guest_quote(client, c, L("teh"))
+    old = {"lines": [_body(c, L("teh"))], "expected_total": alone["total"]}
+    grown = await _ok(await client.post(f"/menu/{c['menu']}/orders/{placed['id']}/lines", json={**old, "key": placed["access_key"]}))
+    assert (D(alone["total"]), D(grown["total"])) == (16500, 55000)
+    await _promo(session_factory, c, **dict(OFF_20, value=D(5000)))
+    table = await _ok(await _guest_order(client, c, L("nasi"), quote=await _guest_quote(client, c, L("nasi")), table="8"), 201)
+    alone = await _guest_quote(client, c, L("teh"))
+    assert (D(table["total"]), D(alone["total"])) == (33000, 11000)      # on the bill the teh would add 16.500
+    old = {"lines": [_body(c, L("teh"))], "expected_total": alone["total"]}
+    for path, extra in ((f"/orders/{table['id']}/lines", {"key": table["access_key"]}), ("/orders", {"table_label": "8", "order_type": "dine_in"})):
+        refused = await client.post(f"/menu/{c['menu']}{path}", json={**old, **extra})
+        assert refused.status_code == 409 and refused.json()["detail"] == "Harga menu baru saja berubah — periksa lagi total pesananmu sebelum mengirim"
+    assert D((await _bill(client, c, table["id"]))["total"]) == 33000
+
+
+async def test_a_phone_that_only_knows_the_table_learns_amounts(client, session_factory, shop):
+    """Someone's nasi is on the table. The kopi takes the bill to 55.000: the nasi gets its 10% (3.500) and a free teh.
+    The bill rises by 20.000 − 3.500 = 16.500 · 18.150. The other phone reads that, and not that there is a nasi."""
+    c = shop
+    await _promo(session_factory, c, **NASI_50)
+    await _promo(session_factory, c, **TEH_50)
+    where = {"table_label": "7"}
+    placed = await _ok(await _confirm(client, c, L("nasi"), quote=await _ask(client, c, L("nasi"), **where), where=where), 201)
+    other = await _ask(client, c, KOPI, **where)
+    assert (D(other["total"]), D(other["subtotal"]), D(other["promo_total"]), other["promos"], other["bonus"]) == (18150, 20000, 3500, [], [])
+    own = await _ask(client, c, KOPI, **_on(placed))
+    assert (D(own["total"]), D(own["subtotal"]), D(own["promo_total"])) == (18150, 35000, 18500)
+    assert own["promos"] == ["Nasi 10% min 50rb", "Nasi dapat teh min 50rb"] and _names(own["bonus"]) == [("Teh", 1)]
+    # Without the right key, or once the bill is closed, a bill says nothing: the price is that of the kopi alone.
+    for nowhere in ({"order_id": placed["id"], "key": "bukan-kuncinya"}, {"order_id": placed["id"]}, {"order_id": str(uuid.uuid4()), "key": placed["access_key"]}):
+        alone = await _ask(client, c, KOPI, **nowhere)
+        assert D(alone["total"]) == 22000 and alone["joins"] is False
+    await _ok(await client.post(f"/pos/tickets/{placed['id']}/cancel", headers=_auth(c["pos"]), json={"reason": "tidak jadi"}))
+    for closed in (where, _on(placed)):
+        assert D((await _ask(client, c, KOPI, **closed))["total"]) == 22000
+
+
+async def test_a_price_raised_while_a_round_waits_is_not_charged_through_someone_elses(client, session_factory, shop):
+    """A guest confirmed nasi at 35.000 and it waits for the cashier. The owner makes it 40.000. A kopi by another phone
+    adds 22.000 and a cancelled teh takes 16.500 off; the nasi stays at the price confirmed until the cashier updates it."""
+    c = shop
+    bill = await _open(client, c, L("teh"))                                                     # 16.500
+    where = {"table_label": "7"}
+    await _ok(await _confirm(client, c, L("nasi"), quote=await _ask(client, c, L("nasi"), **where), where=where), 201)
+    await _price(session_factory, c, "nasi", 40000)
+    quote = await _ask(client, c, KOPI, **where)
+    assert D(quote["total"]) == 22000
+    await _ok(await _confirm(client, c, KOPI, quote=quote, where=where), 201)
+    bill = await _bill(client, c, bill["id"])
+    assert D(bill["total"]) == 77000 and [(p["name"], D(p["now"])) for p in bill["price_changes"]] == [("Nasi", 40000)]
+    bill = await _cancel(client, c, bill, "Teh")
+    assert D(bill["total"]) == 60500 and len(bill["price_changes"]) == 1
+
+
+async def test_a_free_item_that_ended_is_not_called_sold_out(client, session_factory, shop):
+    """The free teh was on the screen, then the promo stops. The total is the same; the guest reads that the teh is not included."""
+    c = shop
+    promo = await _promo(session_factory, c, **NASI_TEH)
+    shown = await _ask(client, c, L("nasi"), table_label="7")
+    async def stop(s):
+        await update_promo(s, await s.get(Promo, promo), is_active=False)
+    await _db(session_factory, c, stop)
+    refused = await _confirm(client, c, L("nasi"), quote=shown, where={"table_label": "7"})
+    assert refused.status_code == 409 and refused.json()["detail"].startswith("Teh gratis sudah tidak berlaku") and "habis" not in refused.json()["detail"]
+    assert await _db(session_factory, c, lambda s: _count_orders(s)) == 0

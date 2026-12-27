@@ -55,6 +55,8 @@ export type SavedLine = {
 export type Quote = {
   /** The lines asked for, in the same order. */
   lines?: { unit_price: string }[];
+  /** They go on a bill that is already open: every figure is what they add to it, below zero when they earn it a promo. */
+  joins?: boolean;
   bonus?: Bonus[];
   /** Free items a promo would add, but they are sold out. */
   bonus_out?: Bonus[];
