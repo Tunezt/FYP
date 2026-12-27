@@ -598,6 +598,7 @@ async def test_a_voucher_after_the_table_bill_is_named_on_the_till(client, sessi
     c, pos = shop, _auth(shop["pos"])
     await _db(session_factory, c, lambda s: create_vouchers(s, c["bid"], code="HEMAT", kind="amount_off", value=D(5000)))
     bill = await _open(client, c, L("nasi"))
+    assert D(bill.get("nota_total") or 0) == 38500             # what the paper on the table says
     quote = await _quote(client, c, _as_loaded(bill), bill=bill, voucher_code="HEMAT", bill_discount="1000")
     # 35.000 − 1.000 − 5.000 = 29.000 · PB1 2.900
     assert (D(quote["discount_total"]), D(quote["voucher_total"]), D(quote["total"])) == (1000, 5000, 31900)

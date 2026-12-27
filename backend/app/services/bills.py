@@ -238,7 +238,8 @@ async def _stamp_batch(session: AsyncSession, order: Order, going: list[dict], *
         for l in cart.get("lines", [])
     ]
     batches.append({"n": n, "at": moment.isoformat(), "staff_id": str(staff_id) if staff_id else None,
-                    "uids": sorted(going_uids), "nota": nota})
+                    "uids": sorted(going_uids), "nota": nota,
+                    **({"total": str(order.total)} if nota else {})})   # what the paper on the table says
     order.cart = {**cart, "lines": lines, "batches": batches, "rev": int(cart.get("rev", 0)) + 1}
     await session.flush()
     await enqueue_for_send(session, order, n=n, lines=[l for l in lines if l.get("uid") in going_uids],

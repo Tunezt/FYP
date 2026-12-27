@@ -120,8 +120,13 @@ async def _local(session: AsyncSession, business_id: uuid.UUID, at: datetime) ->
     return at.astimezone(ZoneInfo(business.timezone if business else "Asia/Jakarta"))
 
 
+def _whole(amount) -> Decimal:
+    """Rupiah as paper writes it: half goes up, as in the calculation."""
+    return Decimal(amount or 0).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+
+
 def _rp(amount, lang: str = "id") -> str:
-    d = Decimal(amount)
+    d = _whole(amount)
     sign = "-" if d < 0 else ""
     formatted = f"{sign}Rp {abs(d):,.0f}"
     return formatted if lang == "en" else formatted.replace(",", ".")
@@ -296,16 +301,25 @@ def charge_blocks(order: Order, tax_label: str, *, lang: str = "id") -> list[dic
     """Subtotal, what came off, what was added, the tax by its name — each only
     when it is not zero; Subtotal only when it differs from the total."""
     en = lang == "en"
+    without_tax = Decimal(order.subtotal) - (order.discount_total or 0) - (order.promo_total or 0) - (order.voucher_total or 0) \
+        + (order.service_charge or 0) + (order.delivery_fee or 0) + (order.rounding or 0)
+    inclusive = without_tax == Decimal(order.total)      # the tax is in the prices, so its row is not added
+    # A café that rounds its totals keeps cents in the tax. Paper has none, so its
+    # Pembulatan is what is left between the rows as printed and the total.
+    rounding = _whole(order.total) - (
+        _whole(order.subtotal) - _whole(order.discount_total) - _whole(order.promo_total) - _whole(order.voucher_total)
+        + _whole(order.service_charge) + _whole(order.delivery_fee) + (0 if inclusive else _whole(order.tax_total))
+    ) if Decimal(order.rounding or 0) else Decimal(0)
     rows = (
         (("Subtotal", order.subtotal, ""), ("Discount", order.discount_total, "-"), ("Promo", order.promo_total, "-"),
          ("Voucher", order.voucher_total, "-"), ("Service", order.service_charge, ""),
          ("Delivery fee", order.delivery_fee, ""), (tax_label, order.tax_total, ""),
-         ("Rounding", order.rounding, ""))
+         ("Rounding", rounding, ""))
         if en else
         (("Subtotal", order.subtotal, ""), ("Diskon", order.discount_total, "-"), ("Promo", order.promo_total, "-"),
          ("Voucher", order.voucher_total, "-"), ("Service", order.service_charge, ""),
          ("Ongkos kirim", order.delivery_fee, ""), (tax_label, order.tax_total, ""),
-         ("Pembulatan", order.rounding, ""))
+         ("Pembulatan", rounding, ""))
     )
     out: list[dict] = []
     for label, value, sign in rows:
@@ -316,7 +330,7 @@ def charge_blocks(order: Order, tax_label: str, *, lang: str = "id") -> list[dic
 
 def _num(amount, lang: str = "id") -> str:
     """Money without 'Rp', for item lines: '15.000' (id) or '15,000' (en)."""
-    formatted = f"{Decimal(amount):,.0f}"
+    formatted = f"{_whole(amount):,.0f}"
     return formatted if lang == "en" else formatted.replace(",", ".")
 
 
