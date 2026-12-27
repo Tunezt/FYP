@@ -878,6 +878,17 @@ export function SellScreen({
     setPinAsk({ order, pin: "", tried: false, error: pin ? e.detail : null });
     return true;
   }
+  /** What the yes is for: the discounts that are about to go out, by name and amount. */
+  function pinFor(order: ActiveOrder | null): string {
+    const off = (
+      order
+        ? (order.lines ?? []).filter((l) => !l.sent_batch).map((l) => ({ name: l.size ? `${l.name} · ${l.size}` : l.name, amount: Number(l.line_discount ?? 0) }))
+        : cart.map((l) => ({ name: lineName(l), amount: l.discount }))
+    ).filter((l) => l.amount > 0);
+    const more = off.length > 3 ? t(`, +${off.length - 2} lagi`, `, +${off.length - 2} more`) : "";
+    const named = off.slice(0, more ? 2 : 3).map((l) => `${l.name} ${formatRupiah(l.amount)}`).join(", ");
+    return `${t("Diskon", "Discount")} ${named}${more}${off.length > 1 ? ` · Total ${formatRupiah(off.reduce((s, l) => s + l.amount, 0))}` : ""}`;
+  }
   function submitPin() {
     if (!pinAsk || busy || busyId) return;
     if (pinAsk.pin.length < 4) {
@@ -3570,7 +3581,7 @@ export function SellScreen({
         <Sheet
           z={60}
           title={t("PIN untuk diskon", "PIN for the discount")}
-          sub={t("Pesanan ini ada diskonnya. Minta pemilik atau manajer mengisi PIN, lalu dikirim.", "This order has a discount. Ask the owner or manager for their PIN, then it is sent.")}
+          sub={t("Minta pemilik atau manajer mengisi PIN, lalu dikirim.", "Ask the owner or manager for their PIN, then it is sent.")}
           onClose={() => !busy && !busyId && setPinAsk(null)}
           footer={
             <>
@@ -3587,6 +3598,7 @@ export function SellScreen({
           }
         >
           <SheetBody>
+            <p className="mb-4 break-words text-[17px] font-bold leading-snug">{pinFor(pinAsk.order)}</p>
             <label className="mb-2 block text-[16px] font-semibold" htmlFor="send-pin">
               {t("PIN pemilik / manajer", "Owner / manager PIN")}
             </label>
