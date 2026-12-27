@@ -1692,3 +1692,94 @@ async def test_free_half_cups_made_from_beans(client, session_factory, shop):
     await _set_stock(session_factory, c, "kacang", "0.025")
     bill = await _open(client, c, L("nasi", 3))
     assert _names(bill["bonus"]) == [("Kopi", 1)] and _names(bill["bonus_out"]) == [("Kopi", D("0.5"))]
+
+
+# ── 17. One at a time for the last free item ────────────────────────────────
+
+
+@pytest.mark.parametrize("road", ["send", "add and send", "new table", "counter", "payment"])
+async def test_whoever_gives_the_last_free_item_away_waits_its_turn(client, session_factory, shop, road):
+    """One teh left. A first send has given it away and is not finished. The second waits for it, on every road that can
+    give something away: let through, it would give the same teh again. The order of events is forced, not timed: the first
+    finishes only once the second is seen waiting, or is done without having waited."""
+    from sqlalchemy import text
+
+    from app.services import bills
+    from app.services.free_items import take_turn
+
+    c, pos = shop, _auth(shop["pos"])
+    await _promo(session_factory, c, **NASI_TEH)
+    await _set_stock(session_factory, c, "teh", 1)
+    first = await _open(client, c, L("nasi"), table="1", send=False)
+    nasi = {"lines": [_till(c, L("nasi"))]}
+    paid = {"payments": [{"method": "cash", "amount": "38500"}]}
+    if road == "send":
+        path = f"/pos/open-orders/{(await _open(client, c, L('nasi'), table='2', send=False))['id']}/send"
+        go = lambda: client.post(path, headers=pos, json={"rev": 0})
+    elif road == "add and send":
+        second = await _open(client, c, KOPI, table="2")
+        go = lambda: client.put(f"/pos/open-orders/{second['id']}", headers=pos, json={**nasi, "rev": second["rev"], "send": True})
+    elif road == "new table":
+        go = lambda: client.post("/pos/drafts", headers=pos, json={**nasi, "order_type": "dine_in", "table_label": "2", "send": True})
+    elif road == "counter":
+        go = lambda: client.post("/pos/orders", headers=pos, json={**nasi, **paid})
+    else:
+        away = await _ok(await client.post("/pos/drafts", headers=pos, json={**nasi, "order_type": "takeaway"}), 201)
+        go = lambda: client.post(f"/pos/tickets/{away['id']}/settle", headers=pos, json={**paid, "rev": away["rev"]})
+
+    async def someone_waits():
+        async with session_factory() as s:
+            return (await s.execute(text(
+                "select count(*) from pg_locks where not granted and database = (select oid from pg_database where datname = current_database())"))).scalar_one()
+
+    async with session_factory() as s:
+        await _set_tenant(s, c["bid"])
+        await take_turn(s, c["bid"])
+        sent = await bills.send(s, order=await s.get(Order, uuid.UUID(first["id"])), expected_rev=0, staff_id=c["sari"])
+        assert [f["item_name"] for f in sent.cart["free"]] == ["Teh"]
+        other = asyncio.create_task(go())
+        while not other.done() and not await someone_waits():
+            await asyncio.sleep(0)
+        await s.commit()
+    answer = await other
+    assert answer.status_code in (200, 201), answer.text
+    second = answer.json()
+    assert _names(second["bonus_out"]) == [("Teh", 1)]
+    assert second.get("bonus", []) == [] and "Teh" not in [l.get("name") or l.get("item_name") for l in second["lines"]]
+
+
+# ── 18. Three more pieces that could be undone without a test noticing ──────
+
+
+async def test_a_minimum_counts_from_the_very_amount(client, session_factory, shop):
+    """From 50.000: at 50.000 it counts (−20.000 = 30.000 · 33.000), at 49.999 it does not (49.999 + 5.000)."""
+    c = shop
+    await _promo(session_factory, c, **OFF_20_50)
+    assert D((await _quote(client, c, [_till(c, L("nasi")), _till(c, L("teh"))]))["total"]) == 33000
+    assert D((await _quote(client, c, [_till(c, L("nasi")), _till(c, L("teh", off=1))]))["total"]) == 54999
+
+
+async def test_half_a_free_portion_is_not_given(client, session_factory, shop):
+    """Every nasi brings two teh. 2 nasi earn 4, three are left: one pair goes out, the third teh stays on the shelf."""
+    c = shop
+    await _promo(session_factory, c, **dict(NASI_TEH, bonus_quantity=D(2)))
+    await _set_stock(session_factory, c, "teh", 3)
+    bill = await _open(client, c, L("nasi", 2))
+    assert _names(bill["bonus"]) == [("Teh", 2)] and _names(bill["bonus_out"]) == [("Teh", 2)]
+    assert _slip_items((await _docs(session_factory, c, bill["id"], "bar_ticket"))[0]) == [("2", "Teh", "promo: Beli nasi gratis teh")]
+
+
+async def test_what_waits_unsent_does_not_hold_on_to_a_cancelled_free_item(client, session_factory, shop):
+    """2 nasi and their 2 teh went out, a third nasi waits. One nasi is cancelled: the bar hears that one teh goes too.
+    The waiting nasi brings its own teh when it is sent."""
+    c = shop
+    await _promo(session_factory, c, **NASI_TEH)
+    bill = await _open(client, c, L("nasi", 2))
+    await _take_all(client, session_factory, c)
+    bill = await _add(client, c, bill, L("nasi"), send=False)
+    bill = await _cancel(client, c, bill, "Nasi", "1")
+    teh = [("1", "Teh", "promo: Beli nasi gratis teh")]
+    assert [_slip_items(d) for d in await _docs(session_factory, c, bill["id"], "bar_cancel")] == [teh]
+    bill = await _send(client, c, bill["id"])
+    assert [_slip_items(d) for d in await _docs(session_factory, c, bill["id"], "bar_ticket")][1:] == [teh]
+    assert _names(bill["bonus"]) == [("Teh", 2)] and D(bill["total"]) == 77000
