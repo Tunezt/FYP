@@ -13,6 +13,8 @@ this module adds is the idea of *sending*:
     told on paper (BATAL). The cancellation is kept in `cart.voids`.
   * A dine-in table has at most one open bill. Table labels are compared the
     way people say them ("Meja 7", "meja7" and "7" are one table).
+  * A free item a promo gives goes out with the send that earns it
+    (`cart.free`), and is cancelled on paper when what earned it is cancelled.
   * Paying a bill that was sent sends whatever is still unsent first, then the
     ordinary sale runs (create_order): stock, costs, payments and the journal
     are written at payment, exactly as for every other order.
@@ -173,6 +175,41 @@ async def ensure_table_free(session: AsyncSession, business_id: uuid.UUID, *, or
         raise TableBusy(other)
 
 
+def free_of(order: Order) -> list[dict]:
+    """The free items a promo gave that already went out to be made. They stand
+    apart from the lines: nobody ordered them and nobody can change them."""
+    return list((order.cart or {}).get("free", []))
+
+
+async def _earned(session: AsyncSession, order: Order, lines: list[dict]) -> dict[tuple[str, str], dict]:
+    """The free items these sent lines earn together, by promo and item. Lines
+    from before promos were kept on the bill are judged at payment, as they were."""
+    from app.services.billing import cart_line, free_items, price_bill
+
+    counted = [cart_line(l) for l in lines if l.get("promos") is not None]
+    if not counted:
+        return {}
+    bill = await price_bill(session, order.business_id, counted, at=datetime.now(timezone.utc), order_type=order.order_type,
+                            held=(order.cart or {}).get("promo_rules"))
+    return {(f["promo"], f["item_id"]): f for f in await free_items(session, bill)}
+
+
+async def _new_free(session: AsyncSession, order: Order, going: list[dict]) -> list[dict]:
+    """The free items this send earns on top of what already went out."""
+    out = []
+    for key, f in (await _earned(session, order, sent_lines(order) + going)).items():
+        more = Decimal(f["quantity"]) - sum((Decimal(o["quantity"]) for o in free_of(order) if (o["promo"], o["item_id"]) == key), Decimal(0))
+        if more > 0:
+            out.append({**f, "uid": new_uid(), **_free_quantity(f, more)})
+    return out
+
+
+def _free_quantity(f: dict, quantity: Decimal) -> dict:
+    from app.services.promos import whole
+
+    return {"quantity": f"{quantity.normalize():f}", "line_total": str(whole(Decimal(f["unit_price"]) * quantity))}
+
+
 async def _check_stock(session: AsyncSession, order: Order, lines: list[dict]) -> None:
     """Counted items only (a made-to-order drink takes its components at
     payment, as it always has). What this batch needs, plus what every open
@@ -189,8 +226,8 @@ async def _check_stock(session: AsyncSession, order: Order, lines: list[dict]) -
     promised: dict[str, Decimal] = {}
     others = (await session.execute(select(Order).where(Order.status == "open", Order.cart.is_not(None)))).scalars().all()
     for o in others:
-        for l in (o.cart or {}).get("lines", []):
-            if l.get("sent_batch") and l["item_id"] in wanted:
+        for l in sent_lines(o) + free_of(o):
+            if l["item_id"] in wanted:
                 promised[l["item_id"]] = promised.get(l["item_id"], Decimal(0)) + Decimal(l["quantity"])
     for item_id, qty in wanted.items():
         item = await session.get(Item, uuid.UUID(item_id))
@@ -220,11 +257,12 @@ async def send(session: AsyncSession, *, order: Order, expected_rev: int | None,
     going = unsent_lines(order)
     if not going:
         raise NotSendable("nothing")
-    await _check_stock(session, order, going)
-    return await _stamp_batch(session, order, going, staff_id=staff_id, nota=nota, now=now)
+    free = await _new_free(session, order, going)
+    await _check_stock(session, order, going + free)
+    return await _stamp_batch(session, order, going, free, staff_id=staff_id, nota=nota, now=now)
 
 
-async def _stamp_batch(session: AsyncSession, order: Order, going: list[dict], *, staff_id, nota: bool,
+async def _stamp_batch(session: AsyncSession, order: Order, going: list[dict], free: list[dict], *, staff_id, nota: bool,
                        now: datetime | None) -> Order:
     from app.services.printing import enqueue_for_send
 
@@ -240,9 +278,10 @@ async def _stamp_batch(session: AsyncSession, order: Order, going: list[dict], *
     batches.append({"n": n, "at": moment.isoformat(), "staff_id": str(staff_id) if staff_id else None,
                     "uids": sorted(going_uids), "nota": nota,
                     **({"total": str(order.total)} if nota else {})})   # what the paper on the table says
-    order.cart = {**cart, "lines": lines, "batches": batches, "rev": int(cart.get("rev", 0)) + 1}
+    free = [{**f, "sent_batch": n} for f in free]
+    order.cart = {**cart, "lines": lines, "free": free_of(order) + free, "batches": batches, "rev": int(cart.get("rev", 0)) + 1}
     await session.flush()
-    await enqueue_for_send(session, order, n=n, lines=[l for l in lines if l.get("uid") in going_uids],
+    await enqueue_for_send(session, order, n=n, lines=[l for l in lines if l.get("uid") in going_uids] + free,
                            staff_id=staff_id, nota=nota)
     return order
 
@@ -255,7 +294,7 @@ async def send_remainder_before_payment(session: AsyncSession, order: Order, *, 
     going = unsent_lines(order)
     if not going:
         return order
-    return await _stamp_batch(session, order, going, staff_id=staff_id, nota=False, now=None)
+    return await _stamp_batch(session, order, going, await _new_free(session, order, going), staff_id=staff_id, nota=False, now=None)
 
 
 async def cancel_sent_line(session: AsyncSession, *, business_id: uuid.UUID, order: Order, uid: str,
@@ -306,10 +345,24 @@ async def cancel_sent_line(session: AsyncSession, *, business_id: uuid.UUID, ord
         "unit_price": target.get("unit_price"), "reason": reason[:200], "at": moment.isoformat(),
         "staff_id": str(staff_id) if staff_id else None,
     })
-    order.cart = {**cart, "lines": kept, **await bill_fields(session, bill), "voids": voids, "rev": int(cart.get("rev", 0)) + 1}
+    # A free item that is no longer earned goes with it, the last one given first.
+    earned = await _earned(session, order, [l for l in kept if l.get("sent_batch")])
+    free, no_longer = [], []
+    for f in free_of(order):
+        key, have = (f["promo"], f["item_id"]), Decimal(f["quantity"])
+        left = Decimal(earned[key]["quantity"]) if key in earned else Decimal(0)
+        stays = min(have, max(left - sum((Decimal(o["quantity"]) for o in free if (o["promo"], o["item_id"]) == key), Decimal(0)), Decimal(0)))
+        if stays > 0:
+            free.append({**f, **_free_quantity(f, stays)})
+        if stays < have:
+            no_longer.append((f, have - stays))
+    order.cart = {
+        **cart, "lines": kept, **await bill_fields(session, bill), "voids": voids, "free": free, "rev": int(cart.get("rev", 0)) + 1,
+        "free_cancelled": list(cart.get("free_cancelled", [])) + [{**f, **_free_quantity(f, n), "with": uid, "at": moment.isoformat()} for f, n in no_longer],
+    }
     apply_to_order(order, bill)
     await session.flush()
-    await cancel_cart_lines(session, order, [(target, take)], kept, key=f"void:{len(voids)}", staff_id=staff_id, reason=reason)
+    await cancel_cart_lines(session, order, [(target, take)] + no_longer, kept + free, key=f"void:{len(voids)}", staff_id=staff_id, reason=reason)
     return order
 
 
@@ -318,6 +371,6 @@ async def cancel_bill_prints(session: AsyncSession, order: Order, *, reason: str
     slip is cancelled on paper, per station."""
     from app.services.printing import cancel_cart_lines
 
-    going = [(l, Decimal(l["quantity"])) for l in sent_lines(order)]
+    going = [(l, Decimal(l["quantity"])) for l in sent_lines(order) + free_of(order)]
     if going:
         await cancel_cart_lines(session, order, going, [], key="cancel", staff_id=staff_id, reason=reason)

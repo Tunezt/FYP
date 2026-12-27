@@ -332,6 +332,9 @@ async def test_every_place_says_the_same_price(client, session_factory, shop, ca
             lines = [{**loaded, "line_discount": str(l["off"])} for loaded, l in zip(_as_loaded(bill), case.lines)]
             bill = await _ok(await client.put(f"/pos/open-orders/{bill['id']}", headers=pos, json={"rev": bill["rev"], "lines": lines}))
         bill = await _ok(await client.post(f"/pos/open-orders/{bill['id']}/send", headers=pos, json={"rev": bill["rev"]}))
+        nota = (await _docs(session_factory, c, bill["id"], "nota"))[0]
+        items, rows, total, added = add_up(nota)
+        assert total == D(bill["total"]) == added and rows.get("Subtotal", total) == items
         till = await _quote(client, c, _as_loaded(bill), bill=bill, **extras)
         assert D(till["total"]) == case.total
         sold = await _ok(await client.post(f"/pos/tickets/{bill['id']}/settle", headers=pos, json={
@@ -685,3 +688,106 @@ async def test_a_paper_sale_of_an_item_with_a_required_choice(client, session_fa
     await _db(session_factory, c, was_there)
     row = await _ok(await _paper_sale(client, c, L("kopi", 2), at=ago(days=1)), 201)
     assert D(row["total"]) == 44000 and row["item_count"] == 4
+
+
+# ── 7. Paper: the table bill, the free item and the receipt ─────────────────
+
+
+def _slip_items(doc):
+    return [(b["qty"], b["name"], b["notes"]) for b in doc["blocks"] if b["t"] == "item"]
+
+
+async def _take_all(client, session_factory, c):
+    """Both printers take what waits for them, as the bridge does: from here on it is on paper."""
+    async def run(s):
+        await s.execute(update(PrintJob).where(PrintJob.status == "pending").values(status="printed"))
+    await _db(session_factory, c, run)
+
+
+FREE = ("1", "Kopi", "promo: Kopi 1+1")
+
+
+async def test_the_free_item_goes_to_the_bar_once_with_the_send_that_earns_it(client, session_factory, shop):
+    c, pos = shop, _auth(shop["pos"])
+    promo = await _promo(session_factory, c, name="Kopi 1+1", kind="bonus_item", item="kopi")
+    kopi = L("kopi", size="standar", mods=("panas",))
+    # Ordered from the table's QR, accepted by the cashier.
+    placed = await _ok(await client.post(f"/menu/{c['menu']}/orders", json={"lines": [_body(c, kopi)], "order_type": "dine_in", "table_label": "7"}), 201)
+    assert await _docs(session_factory, c, placed["id"]) == []
+    bill = await _ok(await client.post(f"/pos/open-orders/{placed['id']}/send", headers=pos, json={"rev": 0}))
+    assert _slip_items((await _docs(session_factory, c, bill["id"], "bar_ticket"))[0]) == [("1", "Kopi", None), FREE]
+    # The nota lists it and takes its price off again: 40.000 − 20.000 · PB1 2.000.
+    nota = (await _docs(session_factory, c, bill["id"], "nota"))[0]
+    items, rows, total, added = add_up(nota)
+    assert (items, rows["Subtotal"], rows["Promo"], total, added) == (40000, 40000, -20000, 22000, 22000)
+    # A second round earns another one; a round without coffee earns nothing.
+    bill = await _add(client, c, bill, kopi)
+    assert _slip_items((await _docs(session_factory, c, bill["id"], "bar_ticket"))[1]) == [("1", "Kopi", None), FREE]
+    bill = await _add(client, c, bill, L("nasi"))
+    assert len(await _docs(session_factory, c, bill["id"], "bar_ticket")) == 2
+    # The promo ends before they pay: what was made stays free, and nothing prints again.
+    await _promo_window(session_factory, c, promo, ends=ago(seconds=1))
+    quote = await _quote(client, c, _as_loaded(bill), bill=bill)
+    sold = await _ok(await _settle(client, c, bill, quote))
+    assert (D(sold["promo_total"]), D(sold["total"])) == (40000, 82500)       # 40.000 + 35.000 = 75.000 · PB1 7.500
+    kinds = [j.kind for j in await _db(session_factory, c, lambda s: _jobs_of(s, bill["id"]))]
+    assert sorted(kinds) == ["bar_ticket", "bar_ticket", "kitchen_ticket", "nota", "nota", "nota", "receipt"]
+
+
+async def test_buy_two_get_one_when_the_two_come_in_different_rounds(client, session_factory, shop):
+    c, pos = shop, _auth(shop["pos"])
+    await _promo(session_factory, c, name="Teh 2+1", kind="bonus_item", item="teh", conditions=[{"kind": "multiples", "quantity": 2}])
+    bill = await _open(client, c, L("teh"))
+    assert _slip_items((await _docs(session_factory, c, bill["id"], "bar_ticket"))[0]) == [("1", "Teh", None)]
+    bill = await _add(client, c, bill, L("teh"))
+    assert _slip_items((await _docs(session_factory, c, bill["id"], "bar_ticket"))[1]) == [("1", "Teh", None), ("1", "Teh", "promo: Teh 2+1")]
+    # One of the two paid ones is cancelled after the slips printed: the bar is told about the free one too.
+    await _take_all(client, session_factory, c)
+    uid = bill["lines"][0]["uid"]
+    bill = await _ok(await client.post(f"/pos/open-orders/{bill['id']}/lines/{uid}/cancel", headers=pos, json={"rev": bill["rev"], "reason": "tidak jadi"}))
+    assert _slip_items((await _docs(session_factory, c, bill["id"], "bar_cancel"))[0]) == [("1", "Teh", None), ("1", "Teh", "promo: Teh 2+1")]
+    assert D(bill["total"]) == 16500
+    # Another teh earns it again, and it prints again.
+    bill = await _add(client, c, bill, L("teh"))
+    assert _slip_items((await _docs(session_factory, c, bill["id"], "bar_ticket"))[2]) == [("1", "Teh", None), ("1", "Teh", "promo: Teh 2+1")]
+    quote = await _quote(client, c, _as_loaded(bill), bill=bill)
+    assert D((await _ok(await _settle(client, c, bill, quote)))["total"]) == 33000
+
+
+async def test_the_free_item_is_cancelled_with_the_bill_and_after_payment(client, session_factory, shop):
+    c, pos = shop, _auth(shop["pos"])
+    await _promo(session_factory, c, name="Beli nasi gratis teh", kind="bonus_item", item="nasi", bonus="teh")
+    free = ("1", "Teh", "promo: Beli nasi gratis teh")
+    # The free tea is made at the bar, the nasi in the kitchen: each station hears its own part.
+    bill = await _open(client, c, L("nasi"), table="1")
+    assert _slip_items((await _docs(session_factory, c, bill["id"], "bar_ticket"))[0]) == [free]
+    await _take_all(client, session_factory, c)
+    await _ok(await client.post(f"/pos/tickets/{bill['id']}/cancel", headers=pos, json={"reason": "tamu pergi"}))
+    assert _slip_items((await _docs(session_factory, c, bill["id"], "bar_cancel"))[0]) == [free]
+    assert _slip_items((await _docs(session_factory, c, bill["id"], "kitchen_cancel"))[0]) == [("1", "Nasi", None)]
+    paid = await _open(client, c, L("nasi"), table="2")
+    quote = await _quote(client, c, _as_loaded(paid), bill=paid)
+    await _ok(await _settle(client, c, paid, quote))
+    await _take_all(client, session_factory, c)
+    await _ok(await client.post(f"/pos/orders/{paid['id']}/void", headers=pos, json={"manager_pin": "1234"}))
+    assert _slip_items((await _docs(session_factory, c, paid["id"], "bar_cancel"))[0]) == [free]
+
+
+async def test_a_reprinted_slip_still_names_the_free_item(client, session_factory, shop):
+    c, pos = shop, _auth(shop["pos"])
+    await _promo(session_factory, c, name="Kopi 1+1", kind="bonus_item", item="kopi")
+    bill = await _open(client, c, L("kopi", size="standar", mods=("panas",)))
+    job = next(j for j in await _db(session_factory, c, lambda s: _jobs_of(s, bill["id"])) if j.kind == "bar_ticket")
+    await _ok(await client.post(f"/pos/print-jobs/{job.id}/reprint", headers=pos), 201)
+    copies = await _docs(session_factory, c, bill["id"], "bar_ticket")
+    assert len(copies) == 2 and _slip_items(copies[0]) == _slip_items(copies[1]) == [("1", "Kopi", None), FREE]
+
+
+async def test_a_send_that_cannot_give_the_free_item_is_refused_before_it_prints(client, session_factory, shop):
+    c, pos = shop, _auth(shop["pos"])
+    await _promo(session_factory, c, name="Teh 1+1", kind="bonus_item", item="teh")
+    async def one_left(s):
+        await s.execute(update(Item).where(Item.id == c["teh"]).values(current_stock=D(1)))
+    await _db(session_factory, c, one_left)
+    refused = await client.post("/pos/drafts", headers=pos, json={"lines": [_till(c, L("teh"))], "order_type": "dine_in", "table_label": "7", "send": True})
+    assert refused.status_code == 409 and "Teh" in refused.json()["detail"]

@@ -449,7 +449,8 @@ async def on_order_reversed(session: AsyncSession, order: Order, *, staff_id: uu
     if (order.cart or {}).get("batches"):
         # An open bill has one slip per send and station: cancel item by item.
         return await cancel_cart_lines(
-            session, order, [(l, Decimal(l["quantity"])) for l in order.cart.get("lines", []) if l.get("sent_batch")], [],
+            session, order,
+            [(l, Decimal(l["quantity"])) for l in order.cart.get("lines", []) + order.cart.get("free", []) if l.get("sent_batch")], [],
             key="reversed", staff_id=staff_id,
         )
     notices: list[PrintJob] = []
