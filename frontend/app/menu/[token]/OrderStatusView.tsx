@@ -146,17 +146,23 @@ export function OrderStatusView({
   token,
   placed,
   brand,
+  note,
   onAgain,
   onAdd,
   onPaid,
+  staleMs,
 }: {
   token: string;
   /** `paid`: this phone has seen the order paid. */
   placed: { id: string; key: string | null; paid?: boolean };
   brand: string | null;
+  /** Something to know about this order, above everything else. */
+  note?: string | null;
   onAgain: () => void;
   onAdd: (table: string | null, orderNo?: string | null) => void;
   onPaid: () => void;
+  /** Opened again this long after a finished order: that is another visit. */
+  staleMs: number;
 }) {
   const { lang, isEn, t } = useLang();
   const [ticket, setTicket] = useState<Ticket | null>(null);
@@ -221,10 +227,16 @@ export function OrderStatusView({
   }, [load, over, quiet]);
 
   // Remembered, so that a cancellation later on speaks of the money.
+  const opened = useRef(false);
   const paidNow = ticket?.stage === "paid" && !placed.paid;
   useEffect(() => {
-    if (paidNow) onPaid();
-  }, [paidNow, onPaid]);
+    if (!ticket) return;
+    const first = !opened.current;
+    opened.current = true;
+    // One or the other: `onPaid` would bring back what `onAgain` just put away.
+    if (first && finished && Date.now() - new Date(ticket.closed_at ?? ticket.placed_at).getTime() > staleMs) onAgain();
+    else if (paidNow) onPaid();
+  }, [ticket, finished, staleMs, onAgain, paidNow, onPaid]);
 
   // The moment it turns ready, a phone lying on the table buzzes once.
   const lastKitchen = useRef<string | null | undefined>(undefined);
@@ -400,6 +412,11 @@ export function OrderStatusView({
             <span className="gm-bone block h-6 w-[117px] !rounded-full" />
           )}
         </div>
+        {note && (
+          <p role="status" className="gm-notice mt-2" data-tone="warn">
+            {note}
+          </p>
+        )}
         {!ticket ? (
           <section aria-busy="true" aria-label={headline}>
             <div className="gm-bone mt-6 h-4 w-28 !rounded-full" />
@@ -563,7 +580,7 @@ export function OrderStatusView({
                         <DishPhoto name={l.name} size={56} dim={cancelled} className="h-14 w-14 rounded-[15px]" />
                         <div className="min-w-0 flex-1 self-center text-[13.5px] font-medium leading-[18px] text-[#555860]">
                           <div className="flex justify-between gap-2 text-[16px] font-semibold leading-[20px] tracking-[-0.01em] text-[color:var(--ink)]">
-                            <p className="min-w-0">
+                            <p className="min-w-0 [overflow-wrap:anywhere]">
                               <span className="font-bold text-[color:var(--accent)]">
                                 {formatQty(l.quantityNum, lang)}×
                               </span>{" "}

@@ -14,10 +14,11 @@ import uuid
 from decimal import Decimal
 
 import jwt as pyjwt
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Path
 from sqlalchemy import select
 
 from app.core.db import tenant_session
+from app.core.once import REF_PATTERN
 from app.core.security import decode_token
 from app.models import Business, Item, ItemVariant, Order
 from app.schemas.menu import (
@@ -30,7 +31,7 @@ from app.services.orders import ChoiceMissing, ItemNotFound, ModifierSelectionIn
 from app.services.pricing import PricingConfig, PricingInvalid
 from app.services.service_numbers import service_label
 from app.services.tickets import (
-    QueueFull, QuoteMoved, TicketNotFound, TicketUnavailable, add_guest_lines, get_open_order, guest_ref, key_ref_for,
+    QueueFull, QuoteMoved, TicketNotFound, TicketUnavailable, add_guest_lines, find_guest_submission, get_open_order, guest_ref, key_ref_for,
     place_or_join, ticket_code,
 )
 
@@ -134,6 +135,7 @@ def ticket_out(order: Order, model=TicketOut, kitchen_state: str | None = None, 
         guest_phone=order.guest_phone if private else None,
         note=cart.get("note") if private else None,
         placed_at=order.created_at,
+        closed_at=None if order.status == "open" else (cart.get("cancelled") or {}).get("at") or order.sold_at,
         lines=[
             TicketLineOut(
                 item_id=uuid.UUID(l["item_id"]),
@@ -260,6 +262,24 @@ async def place(menu_token: str, payload: TicketIn):
         config = await pricing_config(session, business_id)
         ref = guest_ref(key) if key else None
         return ticket_out(ticket, with_key=key or False, viewer_ref=ref, private=ref is not None and key == (ticket.cart or {}).get("access_key"), config=config)
+
+
+@router.get("/{menu_token}/sent/{client_ref}", response_model=TicketOut | None)
+async def sent(menu_token: str, client_ref: str = Path(pattern=REF_PATTERN)):
+    """Did this phone's order arrive? It asks after a lost answer, before it
+    sends anything else. Knowing the reference is the proof that it is this
+    phone's, exactly as when it sends the order again. Null: it never came."""
+    from app.services.pricing import pricing_config
+
+    business_id = _menu_business_id(menu_token)
+    async with tenant_session(business_id) as session:
+        found = await find_guest_submission(session, business_id, client_ref)
+        if found is None:
+            return None
+        ticket, key = found
+        config = await pricing_config(session, business_id)
+        return ticket_out(ticket, with_key=key or False, viewer_ref=guest_ref(key) if key else None,
+                          private=key is not None and key == (ticket.cart or {}).get("access_key"), config=config)
 
 
 @router.get("/{menu_token}/orders/{order_id}", response_model=TicketOut)

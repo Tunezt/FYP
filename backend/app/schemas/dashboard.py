@@ -1,10 +1,17 @@
 import uuid
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from zoneinfo import available_timezones
 
 from pydantic import AfterValidator, BaseModel, Field
+
+
+class Was(BaseModel):
+    """For saving a form that was open for a while: what the changed fields
+    said when it was opened (core/stale.py). An old page does not send it."""
+
+    was: dict[str, Any] | None = Field(default=None, exclude=True)
 
 
 class OverviewOut(BaseModel):
@@ -87,7 +94,7 @@ class ItemCreateIn(BaseModel):
     menu_category: str | None = Field(default=None, max_length=40)   # till-10; "" = none
 
 
-class ItemUpdateIn(BaseModel):
+class ItemUpdateIn(Was):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     unit: str | None = None
     current_stock: Decimal | None = Field(default=None, ge=0)
@@ -152,7 +159,7 @@ class SupplierCreateIn(BaseModel):
     notes: str | None = Field(default=None, max_length=500)
 
 
-class SupplierUpdateIn(BaseModel):
+class SupplierUpdateIn(Was):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     phone: str | None = Field(default=None, max_length=30)
     address: str | None = Field(default=None, max_length=300)
@@ -416,7 +423,7 @@ class VariantCreateIn(BaseModel):
     is_default: bool = False
 
 
-class VariantUpdateIn(BaseModel):
+class VariantUpdateIn(Was):
     name: str | None = Field(default=None, min_length=1, max_length=60)
     sku: str | None = Field(default=None, max_length=60)
     sell_price: Decimal | None = Field(default=None, ge=0)
@@ -481,7 +488,7 @@ class ModifierCreateIn(BaseModel):
     sort_order: int = 0
 
 
-class ModifierUpdateIn(BaseModel):
+class ModifierUpdateIn(Was):
     name: str | None = Field(default=None, min_length=1, max_length=60)
     price_delta: Decimal | None = Field(default=None, ge=0)
     is_default: bool | None = None
@@ -608,7 +615,7 @@ def _real_time_zone(name: str) -> str:
 TimeZoneName = Annotated[str, AfterValidator(_real_time_zone)]
 
 
-class BusinessUpdateIn(BaseModel):
+class BusinessUpdateIn(Was):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     business_type: str | None = None
     language_preference: Literal["id", "en"] | None = None
@@ -652,7 +659,7 @@ class PricingSettingsOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
-class PricingSettingsPatch(BaseModel):
+class PricingSettingsPatch(Was):
     """Rates are fractions (0.11 = 11%), never percentages; the kiosk and the
     ledger read them as-is."""
 
@@ -694,7 +701,7 @@ class CustomerCreateIn(BaseModel):
     notes: str | None = Field(default=None, max_length=500)
 
 
-class CustomerUpdateIn(BaseModel):
+class CustomerUpdateIn(Was):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     phone: str | None = Field(default=None, max_length=32)   # "" clears it
     address: str | None = Field(default=None, max_length=300)
@@ -722,7 +729,7 @@ class LoyaltySettingsOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
-class LoyaltySettingsPatch(BaseModel):
+class LoyaltySettingsPatch(Was):
     is_active: bool | None = None
     rupiah_per_point: Decimal | None = Field(default=None, gt=0, le=Decimal("100000000"))
     point_value: Decimal | None = Field(default=None, ge=0, le=Decimal("100000000"))
@@ -777,7 +784,7 @@ class PromoCreateIn(BaseModel):
     conditions: list[PromoConditionIn] = Field(default_factory=list, max_length=10)
 
 
-class PromoUpdateIn(BaseModel):
+class PromoUpdateIn(Was):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     value: Decimal | None = Field(default=None, ge=0)
     bonus_quantity: Decimal | None = Field(default=None, gt=0)

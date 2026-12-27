@@ -1,4 +1,5 @@
-import { translateApiError } from "@/lib/i18n";
+import { getActiveLang, translateApiError } from "@/lib/i18n";
+import { type Ask, type Mark, personOf, press, type Sent } from "@/lib/once";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
@@ -37,41 +38,211 @@ export class ApiError extends Error {
   openBillId: string | null;
   /** `detail` before it was put in the language of that moment. */
   said: string;
+  /** Our own server decided this. False for anything a proxy in between says,
+   *  and for a server in trouble: then the request may have arrived all the same. */
+  decided: boolean;
+  /** What the form's fields hold now, when somebody else changed them (409). */
+  now: Record<string, unknown> | null;
+  /** `X-Once`: "conflict", "ended", or "undone" for a payment that was undone since. */
+  once: string | null;
 
-  constructor(status: number, detail: string, openBillId: string | null = null, said: string = detail) {
+  constructor(status: number, detail: string, openBillId: string | null = null, said: string = detail, decided = true, now: Record<string, unknown> | null = null, once: string | null = null) {
     super(detail);
     this.status = status;
     this.detail = detail;
     this.said = said;
     this.openBillId = openBillId;
+    this.decided = decided;
+    this.now = now;
+    this.once = once;
   }
 }
 
+/** No answer at all. `message` says so in plain words. */
+export class NoAnswer extends Error {}
+
+/** What to show for a failure: the server's own words, or ours when it had none. */
+export const sayFailure = (e: unknown, fallback: string) => (e instanceof ApiError ? e.detail : e instanceof NoAnswer ? e.message : fallback);
+
+const GIVE_UP_MS = 30_000;
+const SLOW_ROUTES = /^\/api\/(catalog-import|receipts\/|expenses$)/; // a photo or a workbook on a slow line
+/** This server recognises a save that arrives twice. An older one does not say so. */
+let knowsRepeats = false;
+
+function lostText(save: boolean, noAnswer: boolean, safe: boolean): string {
+  const en = getActiveLang() === "en";
+  if (!save)
+    return noAnswer
+      ? en
+        ? "Could not connect to the server. Check the internet, then try again."
+        : "Tidak bisa terhubung ke server. Periksa internet, lalu coba lagi."
+      : en
+        ? "The server is not answering right now. Wait a moment, then try again."
+        : "Server sedang tidak menjawab. Tunggu sebentar, lalu coba lagi.";
+  if (safe)
+    return en
+      ? "Connection lost, it may not have been saved. Tap once more. It will not be recorded twice."
+      : "Koneksi terputus, belum pasti tersimpan. Tekan sekali lagi. Tidak akan tercatat dua kali.";
+  return en
+    ? "Connection lost, it may not have been saved. Check the list first, then repeat it if it is not there."
+    : "Koneksi terputus, belum pasti tersimpan. Cek dulu daftarnya, lalu ulangi kalau belum ada.";
+}
+// ── A save that an earlier press had stored already ──────────────────────────
+
+/** Something changed in what is known about saves without an answer (lib/once.ts). */
+export const EARLIER = "wp:earlier";
+/** What is on the screen is from before a save that turned out to be stored. */
+export const LOOK_AGAIN = "wp:look-again";
+const tell = (what: string) => window.dispatchEvent(new Event(what));
+
+const answers = new WeakMap<object, string>();
+/** When this answer was stored, if that was by an earlier press; otherwise null. */
+export const already = (answer: unknown): string | null => (typeof answer === "object" && answer !== null ? answers.get(answer) ?? null : null);
+
+/** "14.32", with the date in front when that was another day. */
+export function whenAt(iso: string): string {
+  const [at, en] = [new Date(iso), getActiveLang() === "en"];
+  const time = at.toLocaleTimeString(en ? "en-GB" : "id-ID", { hour: "2-digit", minute: "2-digit", hour12: false });
+  if (at.toDateString() === new Date().toDateString()) return time;
+  return `${time} (${at.toLocaleDateString(en ? "en-GB" : "id-ID", { day: "numeric", month: "short" })})`;
+}
+
+const STORED = "Yang tadi ternyata sudah tersimpan. Isian yang sekarang belum. Kalau ini memang catatan baru, tekan sekali lagi.";
+const withTime = (words: string, iso: string) =>
+  words.replace(/sudah tersimpan/, `sudah tersimpan pukul ${whenAt(iso)}`).replace(/saved after all/, `saved after all, at ${whenAt(iso)}`);
+
+/** The same thing is typed again while the first one is there, or may be. */
+function thereAlready(m: Mark): ApiError {
+  const at = m.saved ?? new Date(m.at).toISOString();
+  const words =
+    m.end === "stored"
+      ? withTime(translateApiError(STORED), at)
+      : getActiveLang() === "en"
+        ? `It is not certain that the earlier one, at ${whenAt(at)}, was saved. Check the list first. If it is not there, tap once more.`
+        : `Yang tadi pukul ${whenAt(at)} belum pasti tersimpan. Cek dulu daftarnya. Kalau belum ada, tekan sekali lagi.`;
+  return new ApiError(409, words, null, words, true, null, "conflict");
+}
+
+/** Ask what became of a save whose form is gone, and end its reference: the
+ *  server will not store a copy that still arrives after this. Fails while the
+ *  server cannot be asked. null: an older server, which cannot say. */
+export const askEnd: Ask = async (m) => {
+  const till = m.key.includes(" /pos/");
+  const token = till ? getPosToken() : getOwnerToken();
+  if (!token || personOf(token) !== m.who) throw new NoAnswer(lostText(true, true, true));
+  let end: { at: string | null; adds: boolean; busy: boolean };
+  try {
+    end = await api(`${till ? "/pos" : "/api"}/once/${m.ref}/end`, { method: "POST", token });
+  } catch (e) {
+    // Only when our own server says so: a proxy without a server behind it answers 404 too.
+    if (e instanceof ApiError && e.decided && (e.status === 404 || e.status === 405)) return null;
+    throw e;
+  }
+  if (end.busy) throw new NoAnswer(lostText(true, true, true));
+  if (end.at) tell(LOOK_AGAIN);
+  return end;
+};
+
+/** The server no longer takes this login: it ended, or the person was switched
+ *  off. Whoever drew the screen decides what happens to what is on it. */
+export const SIGNED_OUT = "wp:signed-out";
+export type SignedOut = { token: string; why: string };
+
+/** Answers that say "later", not "no". */
+const passing = (status: number) => status >= 500 || status === 408 || status === 429;
+
+/** These say for themselves whether they arrived: a payment and an order carry
+ *  a `client_ref`, a kitchen ticket cannot take the same step twice. */
+const ownRef = (path: string, body: unknown) =>
+  path.startsWith("/pos/kitchen/") || (typeof body === "object" && body !== null && "client_ref" in body);
+
+/** Ask our server. It always comes to an end: an answer, or an error whose
+ *  words can be shown as they are. A save sent again after a lost answer is
+ *  recognised by the server (lib/once.ts). */
 export async function api<T>(
   path: string,
-  opts: { method?: string; body?: unknown; token?: string | null } = {}
+  /** `ref`: "once more" (lib/once.ts), with the reference it was offered with. */
+  opts: { method?: string; body?: unknown; file?: Blob; token?: string | null; ref?: string } = {}
 ): Promise<T> {
   const device = path.startsWith("/pos/") ? tillDeviceKey() : null;
-  const res = await fetch(`${API_URL}${path}`, {
-    method: opts.method ?? (opts.body !== undefined ? "POST" : "GET"),
-    headers: {
-      "Content-Type": "application/json",
-      ...(opts.token ? { Authorization: `Bearer ${opts.token}` } : {}),
-      ...(device ? { "X-Till-Device": device } : {}),
-    },
-    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-  });
-  if (!res.ok) {
-    let detail = res.statusText;
-    try {
-      const data = await res.json();
-      detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail);
-    } catch {
-      /* non-JSON error body */
-    }
-    throw new ApiError(res.status, translateApiError(detail), res.headers.get("X-Open-Bill-Id"), detail);
+  const method = opts.method ?? (opts.body !== undefined || opts.file ? "POST" : "GET");
+  const text = opts.body !== undefined ? JSON.stringify(opts.body) : undefined;
+  const own = ownRef(path, opts.body);
+  const save = method !== "GET" && !/\/quote$|\/once\/[\w-]+\/end$/.test(path) && (own || !!opts.token);
+  let once: Sent | null = null;
+  if (save && opts.token && !own) {
+    const typed = text ?? (opts.file ? `file ${opts.file.size}` : "");
+    const go = await press(method, path, typed, askEnd, { who: personOf(opts.token), blind: !knowsRepeats, ref: opts.ref });
+    tell(EARLIER);
+    if ("stop" in go) throw thereAlready(go.stop);
+    once = go;
   }
-  return res.json() as Promise<T>;
+  /** Pressing again cannot store it twice. */
+  const safe = own || once?.blind === false;
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), SLOW_ROUTES.test(path) ? 4 * GIVE_UP_MS : GIVE_UP_MS);
+  let answered: Parameters<Sent["over"]>[0] = false;
+  try {
+    let res: Response;
+    let data: unknown;
+    let json = true;
+    try {
+      res = await fetch(`${API_URL}${path}`, {
+        method,
+        signal: stop.signal,
+        headers: {
+          "Content-Type": opts.file ? "application/octet-stream" : "application/json",
+          ...(opts.token ? { Authorization: `Bearer ${opts.token}` } : {}),
+          ...(device ? { "X-Till-Device": device } : {}),
+          ...(once ? { "X-Client-Ref": once.ref, "X-Client-Try": String(once.tries) } : {}),
+        },
+        body: opts.file ?? text,
+      });
+      const raw = await res.text();
+      try {
+        data = raw ? JSON.parse(raw) : null;
+      } catch {
+        json = false;
+      }
+    } catch {
+      throw new NoAnswer(lostText(save, true, safe));
+    }
+    const mine = res.headers.get("X-Once");
+    if (mine !== null) knowsRepeats = true;
+    else if (res.ok && json) knowsRepeats = false;
+    if (res.ok && json) {
+      answered = true;
+      const at = mine === "replayed" ? res.headers.get("X-Once-At") : null;
+      if (at) {
+        if (typeof data === "object" && data !== null) answers.set(data, at);
+        if (once) {
+          once.again(at, res.headers.get("X-Once-Adds") && !opts.file ? (ref) => api(path, { ...opts, ref }) : null);
+          tell(LOOK_AGAIN);
+        }
+      }
+      return data as T;
+    }
+    const body = (typeof data === "object" && data !== null ? data : {}) as { detail?: unknown; now?: Record<string, unknown> };
+    const detail = typeof body.detail === "string" ? body.detail : body.detail !== undefined ? JSON.stringify(body.detail) : null;
+    // A page of a proxy, or a wifi login page answering in the server's place.
+    if (res.ok || detail === null || (passing(res.status) && !detail)) {
+      const status = res.ok ? 502 : res.status;
+      const words = lostText(save, false, safe);
+      throw new ApiError(status, words, null, words, false);
+    }
+    answered = mine === "conflict" ? true : mine === "ended" ? "ended" : res.status < 500 ? "refused" : false;
+    const stored = mine === "conflict" ? res.headers.get("X-Once-At") : null;
+    const words = stored ? withTime(translateApiError(detail), stored) : translateApiError(detail);
+    if (res.status === 401 && opts.token)
+      window.dispatchEvent(new CustomEvent<SignedOut>(SIGNED_OUT, { detail: { token: opts.token, why: translateApiError(detail) } }));
+    throw new ApiError(res.status, words, res.headers.get("X-Open-Bill-Id"), detail, res.status < 500, body.now ?? null, mine);
+  } finally {
+    clearTimeout(timer);
+    if (once) {
+      once.over(answered);
+      tell(EARLIER);
+    }
+  }
 }
 
 type PinLogin = {

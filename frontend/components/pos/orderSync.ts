@@ -9,7 +9,7 @@ import { tableName } from "@/components/pos/parts";
  *  is typed, on the till and on the server alike, so whether a line went out is
  *  looked up and never guessed. */
 
-type Line = { uid: string; qty: number; discount: number };
+type Line = { uid: string; qty: number; discount?: number };
 
 export type Change = {
   /** sent      typed here, and it turns out to have gone out

@@ -176,6 +176,7 @@ class TicketOut(BaseModel):
     guest_name: str | None
     note: str | None = None
     placed_at: datetime
+    closed_at: datetime | None = None  # paid, or cancelled before it was paid
     lines: list[TicketLineOut]
     bonus: list[BonusOut] = []
     bonus_out: list[BonusOut] = []    # sold out: not on this order, and nothing was charged for it

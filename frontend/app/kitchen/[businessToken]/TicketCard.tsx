@@ -246,7 +246,7 @@ export function TicketCard({
 
               <span className={`min-w-0 flex-1 ${isDone ? styles.lineTextDone : ""}`}>
                 <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[18.5px] font-semibold leading-[1.2] tracking-[-0.012em] xl:text-[19.5px] 2xl:text-[20.5px]">
-                  <span className={isDone ? "line-through decoration-2" : ""}>
+                  <span className={`min-w-0 [overflow-wrap:anywhere] ${isDone ? "line-through decoration-2" : ""}`}>
                     {l.item_name || l.name}
                   </span>
                   {l.size ? (

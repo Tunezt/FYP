@@ -324,6 +324,15 @@ async def _guest_add_replay(session: AsyncSession, client_ref: str | None) -> tu
     return None
 
 
+async def find_guest_submission(session: AsyncSession, business_id: uuid.UUID, client_ref: str) -> tuple[Order, str | None] | None:
+    """What a phone sent with this reference, on whichever bill it ended up,
+    and the key that phone holds. A copy still being stored is waited for."""
+    order = await find_by_client_ref(session, business_id, client_ref)
+    if order is not None:
+        return (order, (order.cart or {}).get("access_key")) if order.source == "menu" else None
+    return await _guest_add_replay(session, client_ref)
+
+
 async def guest_backlog(session: AsyncSession) -> int:
     """Guest submissions still waiting for the cashier: every QR ticket and
     every join or add-more on an open order that has an unsent guest line. The

@@ -13,13 +13,15 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo, available_timezones
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import aliased
 
 from app.ai.periods import business_day, day_bounds
 from app.core.deps import OwnerCtx
+from app.core.once import REF_PATTERN, OnceRoute, SaveEndOut, end_ref, reads, sets
+from app.core.stale import locked, refuse_if_changed
 from app.models import (
     Account, Alert, Approval, Business, Expense, GoodsReceipt, Item, ItemVariant, Modifier, ModifierGroup, PoLine, PostingRule,
     PurchaseOrder, Receipt, RecipeLine, Sale, Staff, Supplier, Uom, UomConversion,
@@ -50,6 +52,7 @@ from app.schemas.dashboard import (
     PointsMovementOut,
     PromoCreateIn,
     PromoOut,
+    PromoConditionIn,
     PromoUpdateIn,
     VoucherCreateIn,
     VoucherOut,
@@ -113,7 +116,7 @@ from app.schemas.dashboard import (
 from app.schemas.auth import BusinessOut
 from app.whatsapp.storage import create_signed_url
 
-router = APIRouter(prefix="/api", tags=["dashboard"])
+router = APIRouter(prefix="/api", tags=["dashboard"], route_class=OnceRoute)
 
 
 async def _business(ctx) -> Business:
@@ -304,6 +307,13 @@ async def _own_uom(ctx: OwnerCtx, uom_id: uuid.UUID | None) -> None:
         raise HTTPException(status_code=404, detail="Satuan tidak ditemukan")
 
 
+@router.post("/once/{ref}/end", response_model=SaveEndOut)
+async def end_save(ctx: OwnerCtx, ref: str = Path(pattern=REF_PATTERN)):
+    """The page never heard back about a save: was it stored, and when? After
+    this the reference is over (core/once.py)."""
+    return await end_ref(ctx, ref)
+
+
 @router.post("/items", response_model=InventoryItem, status_code=201)
 async def create_item(payload: ItemCreateIn, ctx: OwnerCtx):
     from app.services.catalog import clean_menu_category
@@ -353,6 +363,8 @@ async def update_item(item_id: uuid.UUID, payload: ItemUpdateIn, ctx: OwnerCtx):
     if item is None:
         raise HTTPException(status_code=404, detail="Barang tidak ditemukan")
     changes = payload.model_dump(exclude_none=True)
+    if payload.was:
+        refuse_if_changed(payload.was, changes, await locked(ctx.session, item))
     if "menu_category" in changes:   # till-10: "" takes the item out of any section
         from app.services.catalog import clean_menu_category
 
@@ -439,6 +451,8 @@ async def edit_variant(variant_id: uuid.UUID, payload: VariantUpdateIn, ctx: Own
     if variant is None:
         raise HTTPException(status_code=404, detail="Varian barang tidak ditemukan")
     item = await ctx.session.get(Item, variant.item_id)
+    if payload.was:
+        refuse_if_changed(payload.was, payload.model_dump(exclude_none=True), await locked(ctx.session, variant))
     try:
         variant = await update_variant(ctx.session, variant, item, **payload.model_dump(exclude_none=True))
     except VariantInvalid as exc:
@@ -530,6 +544,8 @@ async def edit_supplier(supplier_id: uuid.UUID, payload: SupplierUpdateIn, ctx: 
     supplier = await ctx.session.get(Supplier, supplier_id)
     if supplier is None:
         raise HTTPException(status_code=404, detail="Supplier tidak ditemukan")
+    if payload.was:
+        refuse_if_changed(payload.was, payload.model_dump(exclude_none=True), await locked(ctx.session, supplier))
     try:
         supplier = await update_supplier(ctx.session, supplier, **payload.model_dump(exclude_none=True))
     except SupplierInvalid as exc:
@@ -683,6 +699,7 @@ async def delete_po_line(po_id: uuid.UUID, line_id: uuid.UUID, ctx: OwnerCtx):
 
 
 @router.post("/purchase-orders/{po_id}/order", response_model=PurchaseOrderOut)
+@sets
 async def order_po(po_id: uuid.UUID, ctx: OwnerCtx):
     from app.services.purchasing import PurchaseOrderInvalid, mark_ordered
 
@@ -695,6 +712,7 @@ async def order_po(po_id: uuid.UUID, ctx: OwnerCtx):
 
 
 @router.post("/purchase-orders/{po_id}/cancel", response_model=PurchaseOrderOut)
+@sets
 async def cancel_po(po_id: uuid.UUID, ctx: OwnerCtx):
     from app.services.purchasing import PurchaseOrderInvalid, cancel
 
@@ -940,6 +958,7 @@ async def get_recipe(variant_id: uuid.UUID, ctx: OwnerCtx):
 
 
 @router.post("/variants/{variant_id}/recipe", response_model=RecipeLineOut, status_code=201)
+@sets
 async def put_recipe_line(variant_id: uuid.UUID, payload: RecipeLineIn, ctx: OwnerCtx):
     """Upsert one component of the variant's recipe (M4-T4)."""
     from app.services.catalog import RecipeInvalid, set_recipe_line
@@ -1069,6 +1088,8 @@ async def edit_modifier(modifier_id: uuid.UUID, payload: ModifierUpdateIn, ctx: 
     modifier = await ctx.session.get(Modifier, modifier_id)
     if modifier is None:
         raise HTTPException(status_code=404, detail="Pilihan tidak ditemukan")
+    if payload.was:
+        refuse_if_changed(payload.was, payload.model_dump(exclude_none=True), await locked(ctx.session, modifier))
     try:
         modifier = await update_modifier(ctx.session, modifier, **payload.model_dump(exclude_none=True))
     except ModifierInvalid as exc:
@@ -1220,6 +1241,7 @@ async def create_expense(payload: ExpenseCreateIn, ctx: OwnerCtx):
 
 
 @router.post("/receipts/scan", response_model=NotaScanOut)
+@reads
 async def scan_nota(payload: NotaScanIn, ctx: OwnerCtx):
     """Photo → stored privately → read → matched to the catalogue. Writes
     nothing to stock or the books: the result is a draft for the owner to check."""
@@ -1353,6 +1375,7 @@ async def alerts(
 
 
 @router.post("/alerts/{alert_id}/ack", response_model=AlertRow)
+@sets
 async def acknowledge_alert(alert_id: uuid.UUID, ctx: OwnerCtx):
     alert = await ctx.session.get(Alert, alert_id)
     if alert is None:
@@ -1426,6 +1449,9 @@ async def update_business(payload: BusinessUpdateIn, ctx: OwnerCtx):
     changes = payload.model_dump(exclude_none=True)
     if "timezone" in changes and changes["timezone"] not in available_timezones():
         raise HTTPException(status_code=422, detail="Zona waktu tidak dikenal. Pilih WIB, WITA, atau WIT")
+    if payload.was:
+        stored = await locked(ctx.session, business)
+        refuse_if_changed(payload.was, changes, stored | {"receipt_logo": bool(stored["receipt_logo"])})
     if "receipt_logo" in changes:   # till-12: the café's wordmark on its receipts, or its name in text
         from app.services.business_profile import wordmark_logo
 
@@ -1455,6 +1481,7 @@ _OWNER_NUMBER_ERRORS = {
 
 
 @router.post("/business/owner-numbers", response_model=BusinessOut)
+@sets
 async def add_business_owner_number(payload: OwnerNumberIn, ctx: OwnerCtx):
     from app.services.owner_numbers import OwnerNumberInvalid, add_owner_number
 
@@ -1529,6 +1556,8 @@ async def edit_customer(customer_id: uuid.UUID, payload: CustomerUpdateIn, ctx: 
     if row is None:
         status, detail = _CUSTOMER_ERRORS["not_found"]
         raise HTTPException(status_code=status, detail=detail)
+    if payload.was:
+        refuse_if_changed(payload.was, payload.model_dump(exclude_unset=True), await locked(ctx.session, row))
     try:
         row = await update_customer(ctx.session, row, **payload.model_dump(exclude_unset=True))
     except CustomerInvalid as exc:
@@ -1555,6 +1584,8 @@ async def update_loyalty_settings(payload: LoyaltySettingsPatch, ctx: OwnerCtx):
     from app.services.points import ensure_loyalty_settings
 
     row = await ensure_loyalty_settings(ctx.session, ctx.business_id)
+    if payload.was:
+        refuse_if_changed(payload.was, payload.model_dump(exclude_none=True), await locked(ctx.session, row))
     for field, value in payload.model_dump(exclude_none=True).items():
         setattr(row, field, value)
     row.updated_at = datetime.now(timezone.utc)
@@ -1645,6 +1676,14 @@ async def add_promo(payload: PromoCreateIn, ctx: OwnerCtx):
     return await _promo_out(ctx.session, promo)
 
 
+def _plain_conditions(rows) -> list[dict]:
+    """Two sets of conditions that mean the same look the same, whoever wrote them."""
+    try:
+        return [PromoConditionIn.model_validate(r, from_attributes=True).model_dump(mode="json", exclude_none=True) for r in rows or []]
+    except ValueError:
+        return []
+
+
 @router.patch("/promos/{promo_id}", response_model=PromoOut)
 async def edit_promo(promo_id: uuid.UUID, payload: PromoUpdateIn, ctx: OwnerCtx):
     from app.models import Promo
@@ -1655,6 +1694,14 @@ async def edit_promo(promo_id: uuid.UUID, payload: PromoUpdateIn, ctx: OwnerCtx)
         status, detail = _PROMO_ERRORS["not_found"]
         raise HTTPException(status_code=status, detail=detail)
     data = payload.model_dump(exclude_unset=True)
+    if payload.was:
+        was, stored = dict(payload.was), await locked(ctx.session, promo)
+        if "conditions" in was and "conditions" in data:
+            from app.services.promos import promo_view
+
+            stored["conditions"] = _plain_conditions((await promo_view(ctx.session, promo))["conditions"])
+            was["conditions"] = _plain_conditions(was["conditions"])
+        refuse_if_changed(was, data | ({"conditions": _plain_conditions(data["conditions"])} if data.get("conditions") is not None else {}), stored)
     conditions = data.pop("conditions", None)
     try:
         promo = await update_promo(ctx.session, promo, conditions=conditions, **data)
@@ -1775,6 +1822,8 @@ async def update_pricing_settings(payload: PricingSettingsPatch, ctx: OwnerCtx):
     from app.services.pricing import ensure_pricing_settings
 
     row = await ensure_pricing_settings(ctx.session, ctx.business_id)
+    if payload.was:
+        refuse_if_changed(payload.was, payload.model_dump(exclude_none=True), await locked(ctx.session, row))
     for field, value in payload.model_dump(exclude_none=True).items():
         setattr(row, field, value)
     row.updated_at = datetime.now(timezone.utc)
@@ -1783,6 +1832,7 @@ async def update_pricing_settings(payload: PricingSettingsPatch, ctx: OwnerCtx):
 
 
 @router.post("/business/complete-onboarding", response_model=BusinessOut)
+@sets
 async def complete_onboarding(ctx: OwnerCtx):
     business = await _business(ctx)
     if business.onboarding_completed_at is None:
@@ -2076,6 +2126,7 @@ async def owner_receipt(order_id: uuid.UUID, ctx: OwnerCtx):
 
 
 @router.post("/orders/{order_id}/void", response_model=ReversalOut)
+@sets
 async def owner_void_order(order_id: uuid.UUID, payload: ReversalIn, ctx: OwnerCtx):
     """Manager-PIN gated, exactly like the till (M15-T11).
 
@@ -2093,6 +2144,7 @@ async def owner_void_order(order_id: uuid.UUID, payload: ReversalIn, ctx: OwnerC
 
 
 @router.post("/orders/{order_id}/refund", response_model=ReversalOut)
+@sets
 async def owner_refund_order(order_id: uuid.UUID, payload: RefundIn, ctx: OwnerCtx):
     """Like void, but `restock=false` keeps stock down when the goods are not
     coming back (eaten, spoiled, thrown away)."""

@@ -499,7 +499,7 @@ export function OrderPanel({
                           <button
                             type="button"
                             onClick={() => onEdit(l.uid)}
-                            className="-mt-1.5 min-w-0 flex-1 rounded-lg pt-1.5 text-left text-[17px] font-semibold leading-snug"
+                            className="-mt-1.5 min-w-0 flex-1 rounded-lg pt-1.5 text-left text-[17px] font-semibold leading-snug [overflow-wrap:anywhere]"
                             aria-label={t(`Ubah ${l.title}`, `Edit ${l.title}`)}
                           >
                             {l.title}

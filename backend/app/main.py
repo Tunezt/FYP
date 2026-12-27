@@ -25,6 +25,7 @@ otp_fallback.announce(settings)
 
 from app.core.body_limit import BodyLimit  # noqa: E402
 from app.core.live_check import KeepKeysOut, refuse_role_without_row_security, refuse_unsafe_live  # noqa: E402
+from app.core.once import forget_old_forever  # noqa: E402
 
 refuse_unsafe_live(settings)
 logging.getLogger("uvicorn.access").addFilter(KeepKeysOut())
@@ -33,15 +34,19 @@ logging.getLogger("uvicorn.access").addFilter(KeepKeysOut())
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     await refuse_role_without_row_security(settings)
+    clearing = asyncio.create_task(forget_old_forever())
     yield
+    clearing.cancel()
 
 
 # The list of every route with its fields is for whoever builds this, not for visitors.
 _docs = {} if runs_on_this_machine(settings) else {"docs_url": None, "redoc_url": None, "openapi_url": None}
 app = FastAPI(title="Warung Pintar API", version="0.1.0", lifespan=lifespan, **_docs)
 
-app.add_middleware(BodyLimit)   # inside CORS, so the page can read the refusal
+from app.core.db_errors import PlainFailures  # noqa: E402
 
+app.add_middleware(PlainFailures)   # added first = innermost, inside CORS
+app.add_middleware(BodyLimit)   # inside CORS too, so the page can read the refusal
 app.add_middleware(
     CORSMiddleware,
     allow_origins=(
@@ -58,7 +63,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
     # bill-1: a 409 for a busy table names the open bill so the till can open it
-    expose_headers=["X-Open-Bill-Id"],
+    # core/once.py: says that a repeated save is recognised here, and when it was stored
+    expose_headers=["X-Open-Bill-Id", "X-Once", "X-Once-At", "X-Once-Adds"],
 )
 
 
@@ -76,6 +82,10 @@ app.add_exception_handler(RequestValidationError, validation_handler)
 app.add_exception_handler(InvalidOperation, number_too_big)
 app.add_exception_handler(DBAPIError, database_refused)
 
+from app.core.stale import ChangedElsewhere, changed_elsewhere_handler  # noqa: E402
+
+app.add_exception_handler(ChangedElsewhere, changed_elsewhere_handler)
+
 
 @app.middleware("http")
 async def latency_header(request: Request, call_next):
@@ -90,10 +100,11 @@ async def latency_header(request: Request, call_next):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers.setdefault("Cache-Control", "no-store")   # takings and names do not stay in a shared browser
+    response.headers.setdefault("X-Once", "1")
 
     business_id = getattr(request.state, "business_id", None)
     path = request.url.path
-    if business_id is not None and path.startswith("/api") and path != "/api/stock-template":
+    if business_id is not None and path.startswith("/api") and path != "/api/stock-template" and response.status_code != 503:
         try:
             from app.core.db import tenant_session
             from app.models import RequestLog

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { api, ApiError } from "@/lib/api";
+import { api, sayFailure } from "@/lib/api";
 import { IconDots, Sheet, tableName } from "@/components/pos/parts";
 import { getActiveLang, translateApiError, useLang, type Lang } from "@/lib/i18n";
 import { clockTime, printKindLabel } from "@/lib/pos";
@@ -158,7 +158,7 @@ export function usePrintQueue(token: string | null) {
       if (seen) setDevices(currentDevices(seen));
       setError(null);
     } catch (e: unknown) {
-      setError(e instanceof ApiError ? e.detail : t("Antrean cetak tidak bisa dimuat", "Could not load print queue"));
+      setError(sayFailure(e, t("Antrean cetak tidak bisa dimuat", "Could not load print queue")));
     }
   }, [token, t]);
   useEffect(() => {
@@ -212,7 +212,7 @@ export function PrintJobRow({
       await api(`/pos/print-jobs/${job.id}/${path}`, { token, body: {} });
       onChanged();
     } catch (e: unknown) {
-      setError(e instanceof ApiError ? e.detail : t("Belum tersimpan — coba lagi.", "Not saved — try again."));
+      setError(sayFailure(e, t("Belum tersimpan — coba lagi.", "Not saved — try again.")));
       onChanged();
     } finally {
       setBusy(false);
@@ -531,7 +531,7 @@ export function BrowserPrintSheet({
         setDoc(j.document);
         setMeta({ printer: j.printer, kind: j.kind ?? j.document.kind, kind_label: j.kind_label, order_label: j.order_label, moved: j.moved });
       })
-      .catch((e: unknown) => setError(e instanceof ApiError ? e.detail : t("Slip tidak bisa diambil", "Could not load slip")));
+      .catch((e: unknown) => setError(sayFailure(e, t("Slip tidak bisa diambil", "Could not load slip"))));
   }, [jobId, token, t]);
 
   async function openDialog() {
@@ -542,7 +542,7 @@ export function BrowserPrintSheet({
       window.print();
       setAsked(true);
     } catch (e: unknown) {
-      setError(e instanceof ApiError ? e.detail : t("Slip tidak bisa diambil — coba lagi", "Could not load slip — try again"));
+      setError(sayFailure(e, t("Slip tidak bisa diambil — coba lagi", "Could not load slip — try again")));
     } finally {
       setBusy(false);
     }
@@ -554,7 +554,7 @@ export function BrowserPrintSheet({
       await api(`/pos/print-jobs/${jobId}/browser-result`, { token, body: { ok } });
       onDone();
     } catch (e: unknown) {
-      setError(e instanceof ApiError ? e.detail : t("Belum tersimpan — coba lagi", "Not saved — try again"));
+      setError(sayFailure(e, t("Belum tersimpan — coba lagi", "Not saved — try again")));
       setBusy(false);
     }
   }

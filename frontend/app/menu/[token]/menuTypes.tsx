@@ -74,6 +74,9 @@ export type Quote = {
 };
 
 export type TicketLine = {
+  item_id: string;
+  variant_id?: string | null;
+  modifier_ids?: string[];
   name: string;
   modifiers: string[];
   quantity: string;
@@ -95,6 +98,8 @@ export type Ticket = {
   guest_name: string | null;
   note: string | null;
   placed_at: string;
+  /** Paid or cancelled at. Not there: still open, or an older server. */
+  closed_at?: string | null;
   lines: TicketLine[];
   bonus?: Bonus[];
   bonus_out?: Bonus[];

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { api, ApiError } from "@/lib/api";
+import { api, sayFailure } from "@/lib/api";
 import { dateTimeLabel } from "@/lib/dates";
 import { formatQty, formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
@@ -165,7 +165,7 @@ export function TransactionsView({
         .catch((e: unknown) => {
           if (!current) return;
           setResult({ total: 0, rows: [], query });
-          setError(e instanceof ApiError ? e.detail : t("Tidak bisa memuat transaksi.", "Could not load transactions."));
+          setError(sayFailure(e, t("Tidak bisa memuat transaksi.", "Could not load transactions.")));
         });
     }, query ? 250 : 0);
     return () => {
@@ -199,7 +199,7 @@ export function TransactionsView({
       setRestock(true);
       setAttempted(false);
     } catch (e) {
-      setError(e instanceof ApiError ? e.detail : t("Tidak bisa membuka struk.", "Could not open receipt."));
+      setError(sayFailure(e, t("Tidak bisa membuka struk.", "Could not open receipt.")));
     } finally {
       setLoadingDetail(false);
     }
@@ -229,7 +229,7 @@ export function TransactionsView({
       onReversed();
       setRevision((n) => n + 1);
     } catch (e) {
-      setError(e instanceof ApiError ? e.detail : t("Gagal memproses — coba lagi.", "Could not process — please try again."));
+      setError(sayFailure(e, t("Gagal memproses — coba lagi.", "Could not process — please try again.")));
     } finally {
       setBusy(false);
     }
@@ -381,7 +381,7 @@ export function TransactionsView({
                 <li key={i} className="flex items-start gap-3 border-b border-[color:var(--border)] py-3 text-[17px] font-semibold leading-snug">
                   <span className="w-7 shrink-0 tabular-nums">{formatQty(l.quantity)}×</span>
                   <div className="min-w-0 flex-1">
-                    <p>{withSize(l.name, l.size)}</p>
+                    <p className="[overflow-wrap:anywhere]">{withSize(l.name, l.size)}</p>
                     {(l.modifiers.length > 0 || l.notes) && (
                       <p className="ink-soft text-[14px] font-medium">
                         {l.modifiers.map((m) => m.name).join(", ")}

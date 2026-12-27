@@ -462,6 +462,7 @@ class ShiftOpenIn(BaseModel):
 class ShiftCloseIn(BaseModel):
     counted_cash: Decimal = Field(ge=0)
     notes: str | None = Field(default=None, max_length=300)
+    shift_id: uuid.UUID | None = None   # the shift that was counted; an older page does not say it
 
 
 class ShiftOut(BaseModel):

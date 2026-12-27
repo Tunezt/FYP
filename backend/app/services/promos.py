@@ -432,8 +432,8 @@ async def update_promo(session: AsyncSession, promo: Promo, *, conditions: list[
         if value < 0 or (promo.kind == "percent_off" and value > 1):
             raise PromoInvalid("value")
         promo.value = value
-    if changes.get("max_per_order") is not None:
-        if changes["max_per_order"] <= 0:
+    if "max_per_order" in changes:   # sent empty: no limit any more
+        if changes["max_per_order"] is not None and changes["max_per_order"] <= 0:
             raise PromoInvalid("max_per_order")
         promo.max_per_order = changes["max_per_order"]
     if changes.get("bonus_quantity") is not None:

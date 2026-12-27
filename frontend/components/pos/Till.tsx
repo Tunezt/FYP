@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError, POS_PAIRING_KEY, POS_TOKEN_KEY } from "@/lib/api";
+import { api, ApiError, POS_PAIRING_KEY, POS_TOKEN_KEY, sayFailure, SIGNED_OUT, type SignedOut } from "@/lib/api";
 import { setCafeClock } from "@/lib/cafe-clock";
-import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
+import { useTryAgain } from "@/lib/hooks";
+import { normalizeLang, useLang } from "@/lib/i18n";
 import { IconPlugOff } from "@/components/icons";
 import { MoonSpinner } from "@/components/motion";
 import { BrandMark } from "@/components/ui";
@@ -14,8 +15,9 @@ import type { PosBusiness, StaffLite } from "@/components/pos/StaffDoor";
 
 type Screen =
   | { kind: "loading" }
-  | { kind: "error"; message: string }
-  | { kind: "pick-staff"; business: PosBusiness }
+  // `wait`: the server could not be reached. Asked again by itself.
+  | { kind: "error"; message: string; wait: boolean; note?: string }
+  | { kind: "pick-staff"; business: PosBusiness; note?: string }
   // `notice` (M15-T12) is a 429 cooldown that says how long to wait.
   // `error` is a crisp inline line for a 401 wrong PIN so the pad never
   // clears silently while a cashier looks away.
@@ -29,28 +31,50 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
   const [screen, setScreen] = useState<Screen>({ kind: "loading" });
   const [posToken, setPosToken] = useState<string | null>(null);
 
+  /** To the door: who is on? `note` says why, when nobody asked for it. */
+  const openDoor = useCallback(
+    async (note?: string) => {
+      let next: Screen;
+      try {
+        const business = await api<PosBusiness>(`/pos/business/${pairingToken}`);
+        syncLang(business.language_preference);
+        setCafeClock(business);
+        const en = normalizeLang(business.language_preference) === "en";
+        document.title = en ? `${business.business_name} POS` : `Kasir ${business.business_name}`;
+        next = { kind: "pick-staff", business, note };
+      } catch (e: unknown) {
+        next = { kind: "error", message: sayFailure(e, t("Tidak bisa terhubung ke server.", "Could not connect to the server.")), wait: !(e instanceof ApiError && e.decided), note };
+      }
+      // The token goes together with the till's screen. Dropped first, the till
+      // would ask for everything once more without one, all refused.
+      localStorage.removeItem(POS_TOKEN_KEY);
+      setPosToken(null);
+      setScreen(next);
+    },
+    [pairingToken, syncLang, t]
+  );
   useEffect(() => {
     // Persist the pairing so this kiosk always boots into this business.
     localStorage.setItem(POS_PAIRING_KEY, pairingToken);
-    api<PosBusiness>(`/pos/business/${pairingToken}`)
-      .then((business) => {
-        syncLang(business.language_preference); setCafeClock(business);
-        const en = normalizeLang(business.language_preference) === "en";
-        document.title = en ? `${business.business_name} POS` : `Kasir ${business.business_name}`;
-        setScreen({ kind: "pick-staff", business });
-      })
-      .catch((e: unknown) =>
-        setScreen({
-          kind: "error",
-          message:
-            e instanceof ApiError
-              ? e.detail
-              : getActiveLang() === "en"
-                ? "Could not connect to the server."
-                : "Tidak bisa terhubung ke server.",
-        })
-      );
-  }, [pairingToken, syncLang]);
+    void openDoor();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pairingToken]);
+  useTryAgain(screen.kind === "error" && screen.wait, () => void openDoor(screen.kind === "error" ? screen.note : undefined));
+
+  // The login ended, or this cashier was switched off. The order being typed is
+  // kept on the tablet (tillDraft) and comes back after the next PIN.
+  useEffect(() => {
+    if (screen.kind !== "sell" || !posToken) return;
+    let once = false;
+    const out = (e: Event) => {
+      const { token, why } = (e as CustomEvent<SignedOut>).detail;
+      if (once || token !== posToken) return;
+      once = true;
+      void openDoor(`${why.replace(/[.\s]*$/, ".")} ${t("Pesanan yang belum selesai tetap tersimpan di sini.", "The unfinished order is kept here.")}`);
+    };
+    window.addEventListener(SIGNED_OUT, out);
+    return () => window.removeEventListener(SIGNED_OUT, out);
+  }, [screen.kind, posToken, openDoor, t]);
 
   const tryPin = useCallback(
     async (staff: StaffLite, business: PosBusiness, pin: string) => {
@@ -66,16 +90,14 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
         if (e instanceof ApiError && e.status === 401 && /^(Perangkat ini|This device)/i.test(e.detail)) {
           // Re-paired while this kiosk was open (M15-T8): no PIN will work here
           // again, so stop shaking the pad and say so.
-          setScreen({ kind: "error", message: e.detail });
+          setScreen({ kind: "error", message: e.detail, wait: false });
           return;
         }
         const isCooldown = e instanceof ApiError && e.status === 429;
         const notice = isCooldown ? e.detail : undefined;
-        const error = isCooldown
-          ? undefined
-          : getActiveLang() === "en"
-            ? "Wrong PIN — try again"
-            : "PIN salah — coba lagi";
+        // Only a PIN that was looked at can be wrong: no connection is not.
+        const wrong = t("PIN salah — coba lagi", "Wrong PIN — try again");
+        const error = isCooldown ? undefined : e instanceof ApiError && e.status === 401 ? wrong : sayFailure(e, t("Belum bisa masuk. Coba lagi.", "Could not sign in. Try again."));
         // The POS endpoint supplies the wait only in its localized message.
         const wait = notice?.match(/(\d+)\s+(detik|seconds?|menit|minutes?)\b/i);
         const retryAt = wait ? Date.now() + Number(wait[1]) * (/^m/i.test(wait[2]) ? 60000 : 1000) : undefined;
@@ -86,7 +108,7 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
         );
       }
     },
-    [pairingToken]
+    [pairingToken, t]
   );
 
   if (screen.kind === "loading") {
@@ -132,6 +154,7 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
       <PosStaffPicker
         business={screen.business}
         title={t("Siapa yang jaga?", "Who's on shift?")}
+        note={screen.note}
         onPick={(s) => setScreen({ kind: "pin", business: screen.business, staff: s, pin: "", shake: false })}
       />
     );
@@ -168,21 +191,7 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
       staffId={screen.staffId}
       staffName={screen.staffName}
       businessName={screen.businessName}
-      onLock={() => {
-        localStorage.removeItem(POS_TOKEN_KEY);
-        // The token goes together with the till's screen. Dropped first, the till
-        // would ask for everything once more without one, all refused.
-        const leave = (next: Screen) => {
-          setPosToken(null);
-          setScreen(next);
-        };
-        api<PosBusiness>(`/pos/business/${pairingToken}`)
-          .then((business) => {
-            syncLang(business.language_preference); setCafeClock(business);
-            leave({ kind: "pick-staff", business });
-          })
-          .catch((e: unknown) => leave({ kind: "error", message: e instanceof ApiError ? e.detail : t("Koneksi terputus.", "Connection lost.") }));
-      }}
+      onLock={() => void openDoor()}
     />
   );
 }

@@ -1,5 +1,7 @@
 "use client";
 
+import { api, getOwnerToken } from "@/lib/api";
+import { changesOnly, useSeen } from "@/lib/changes";
 import { Wordmark } from "@/components/Wordmark";
 import { useState } from "react";
 import QRCode from "qrcode";
@@ -130,6 +132,9 @@ export default function SettingsPage() {
   const mutate = useOwnerMutation();
   const errorText = useSaveErrorText();
   const now = usePressSave(); // buttons that save the moment they are pressed
+  const seenProfile = useSeen();
+  const seenPricing = useSeen();
+  const seenLoyalty = useSeen();
 
   const [profileDraft, setProfileDraft] = useState<{
     name: string;
@@ -175,20 +180,7 @@ export default function SettingsPage() {
     setImportBusy(true);
     setImportResult(null);
     try {
-      const token = localStorage.getItem("wp_owner_token");
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"}/api/catalog-import`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/octet-stream" },
-        body: file,
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        const said = typeof data.detail === "string" ? translateApiError(data.detail, lang) : t("Impor gagal.", "Import failed.");
-        // "… nothing saved. Sheet A row 2: … | Sheet A row 4: …": the outcome, then every problem.
-        const parts = /^(.*?(?:disimpan|saved)\.)\s+(.+)$/s.exec(said);
-        setImportResult({ tone: "bad", message: parts?.[1] ?? said, problems: parts?.[2].split(" | ") });
-        return;
-      }
+      const data = await api<Record<string, number> & { warnings?: string[] }>("/api/catalog-import", { file, token: getOwnerToken() });
       const counts = [
         data.items_created, data.items_updated, data.variants, data.modifier_groups,
         data.modifiers, data.uoms, data.conversions, data.recipe_lines,
@@ -215,8 +207,11 @@ export default function SettingsPage() {
             `${data.variants} varian, ${data.modifier_groups} kelompok pilihan (${data.modifiers} pilihan), ` +
             `${data.uoms} satuan, ${data.conversions} konversi, ${data.recipe_lines} baris resep.`,
       });
-    } catch {
-      setImportResult({ tone: "bad", message: t("Tidak bisa terhubung ke server.", "Could not connect to the server.") });
+    } catch (e) {
+      const said = errorText(e, t("Impor gagal.", "Import failed."));
+      // "… nothing saved. Sheet A row 2: … | Sheet A row 4: …": the outcome, then every problem.
+      const parts = /^(.*?(?:disimpan|saved)\.)\s+(.+)$/s.exec(said);
+      setImportResult({ tone: "bad", message: parts?.[1] ?? said, problems: parts?.[2].split(" | ") });
     } finally {
       setImportBusy(false);
     }
@@ -284,6 +279,12 @@ export default function SettingsPage() {
   async function saveLoyalty() {
     setLoyaltyBusy(true);
     setLoyaltyError(null);
+    const bodyOf = (f: LoyaltyForm) => ({
+      is_active: f.is_active,
+      rupiah_per_point: Number(f.rupiah_per_point).toFixed(2),
+      point_value: Number(f.point_value).toFixed(2),
+      min_redeem_points: Math.round(Number(f.min_redeem_points)),
+    });
     try {
       const per = Number(loyaltyForm.rupiah_per_point);
       const value = Number(loyaltyForm.point_value);
@@ -299,12 +300,14 @@ export default function SettingsPage() {
       }
       await mutate(
         "/api/loyalty-settings",
-        { is_active: loyaltyForm.is_active, rupiah_per_point: per.toFixed(2), point_value: value.toFixed(2), min_redeem_points: Math.round(min) },
+        changesOnly(bodyOf(storedLoyalty), bodyOf(loyaltyForm), seenLoyalty.over(loyalty.data)),
         "PATCH",
       );
+      seenLoyalty.forget();
       setLoyaltyDraft(null);
       loyalty.reload();
     } catch (e) {
+      seenLoyalty.learn(e);
       setLoyaltyError(errorText(e));
     } finally {
       setLoyaltyBusy(false);
@@ -327,25 +330,28 @@ export default function SettingsPage() {
         );
         return;
       }
+      const bodyOf = (f: PricingForm) => ({
+        tax_rate: (Number(f.tax_percent) / 100).toFixed(4),
+        tax_inclusive: f.tax_inclusive,
+        service_charge_rate: (Number(f.service_percent) / 100).toFixed(4),
+        service_before_tax: f.service_before_tax,
+        rounding_unit: Number(f.rounding_unit).toFixed(2),
+        rounding_mode: f.rounding_mode,
+        discount_requires_pin: f.discount_requires_pin,
+        service_applies_to: f.service_types,
+        delivery_fee: Math.max(0, Number(f.delivery_fee) || 0).toFixed(2),
+        tax_label: f.tax_label.trim(),
+      });
       await mutate(
         "/api/pricing-settings",
-        {
-          tax_rate: (tax / 100).toFixed(4),
-          tax_inclusive: pricingForm.tax_inclusive,
-          service_charge_rate: (service / 100).toFixed(4),
-          service_before_tax: pricingForm.service_before_tax,
-          rounding_unit: unit.toFixed(2),
-          rounding_mode: pricingForm.rounding_mode,
-          discount_requires_pin: pricingForm.discount_requires_pin,
-          service_applies_to: pricingForm.service_types,
-          delivery_fee: Math.max(0, Number(pricingForm.delivery_fee) || 0).toFixed(2),
-          tax_label: pricingForm.tax_label.trim(),
-        },
+        changesOnly(bodyOf(storedPricing), bodyOf(pricingForm), seenPricing.over(pricing.data)),
         "PATCH",
       );
+      seenPricing.forget();
       setPricingDraft(null);
       pricing.reload();
     } catch (e) {
+      seenPricing.learn(e);
       setPricingError(errorText(e));
     } finally {
       setPricingBusy(false);
@@ -354,7 +360,11 @@ export default function SettingsPage() {
 
   const saveProfile = () =>
     now.press("profile", async () => {
-      await mutate("/api/business", draft, "PATCH");
+      await mutate("/api/business", changesOnly(storedProfile, draft, seenProfile.over(b)), "PATCH").catch((e) => {
+        seenProfile.learn(e);
+        throw e;
+      });
+      seenProfile.forget();
       setLang(normalizeLang(draft.language_preference));
       setCafeClock(draft);
       setProfileDraft(null);
@@ -1860,6 +1870,7 @@ function ReceiptDetails({
     receipt_footer: business?.receipt_footer ?? "",
   };
   const current = draft ?? stored;
+  const seen = useSeen();
   const changed = !sameDraft(current, stored);
   useUnsaved(changed);
   // The receipt needs an address and a number; Instagram is a bonus.
@@ -1876,12 +1887,12 @@ function ReceiptDetails({
       return;
     }
     await press("details", async () => {
-      await mutate("/api/business", {
-        address: current.address.trim(),
-        contact_phone: current.contact_phone.trim(),
-        instagram: current.instagram.trim(),
-        receipt_footer: current.receipt_footer.trim(),
-      }, "PATCH");
+      const typed = Object.fromEntries(Object.entries(current).map(([k, v]) => [k, v.trim()]));
+      await mutate("/api/business", changesOnly(stored, typed, seen.over(business)), "PATCH").catch((e) => {
+        seen.learn(e);
+        throw e;
+      });
+      seen.forget();
       setDraft(null);
       setTried(false);
       onSaved();

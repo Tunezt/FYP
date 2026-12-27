@@ -16,7 +16,7 @@ from decimal import Decimal
 import uuid
 
 import jwt as pyjwt
-from fastapi import APIRouter, Header, HTTPException, Path, Query
+from fastapi import APIRouter, Header, HTTPException, Path, Query, Response
 from sqlalchemy import select, update
 
 from app.core.db import tenant_session
@@ -25,6 +25,7 @@ from app.services import pin_guard
 from app.services.billing import price_moment, tax_terms
 from app.services.free_items import take_turn
 from app.core.deps import PosCtx
+from app.core.once import REF_PATTERN, OnceRoute, SaveEndOut, end_ref, not_remembered, said_again, sets
 from app.schemas.pos import CashMovementIn, CashMovementOut, PosConfigOut, PosSupplierOut, ShiftCloseIn, ShiftOpenIn, ShiftOut
 from app.schemas.pos import ReceiptChoiceIn, ReceiptChoiceOut
 from app.schemas.menu import (
@@ -99,7 +100,7 @@ from app.services.sales import InsufficientStock, ItemNotFound, record_sale
 from app.services.service_numbers import service_label
 from app.services.velocity import check_low_stock_for_item
 
-router = APIRouter(prefix="/pos", tags=["pos"])
+router = APIRouter(prefix="/pos", tags=["pos"], route_class=OnceRoute)
 
 
 STALE_PAIRING = "Perangkat ini sudah tidak dipasangkan — minta tautan kasir baru ke pemilik ya"
@@ -333,6 +334,7 @@ _RECEIPT_CHOICE_ERRORS = {
 
 
 @router.post("/orders/{order_id}/receipt-choice", response_model=ReceiptChoiceOut)
+@sets
 async def pos_receipt_choice(order_id: uuid.UUID, payload: ReceiptChoiceIn, ctx: PosCtx):
     """till-5b: what the customer asked for after paying. Kertas prints (once),
     QR and WhatsApp hand back a code to show, Tidak perlu prints nothing. The
@@ -446,6 +448,7 @@ async def _free_out(session, bill) -> list[FreeItemOut]:
 
 
 @router.post("/quote", response_model=QuoteOut)
+@not_remembered   # stores nothing
 async def pos_quote(payload: QuoteIn, ctx: PosCtx):
     """Price the cart without selling it (M7-T4b): the kiosk shows the customer
     exactly what `POST /pos/orders` will charge, from the same pure function,
@@ -526,8 +529,25 @@ async def pos_quote(payload: QuoteIn, ctx: PosCtx):
     )
 
 
+def _say_again(response: Response | None, at: datetime) -> None:
+    if response is not None:   # None: called by our own code, not over HTTP
+        response.headers.update(said_again(at))
+
+
+def _undone(status: str) -> HTTPException:
+    """The payment did arrive once and was undone since. Answering it again as
+    paid would send the customer away without paying."""
+    return HTTPException(status_code=409, detail=_UNDONE[status], headers={"X-Once": "undone"})
+
+
+_UNDONE = {
+    "voided": "Penjualan ini tadi sudah tercatat, lalu dibatalkan. Jadi belum lunas. Kalau tetap beli, catat sebagai penjualan baru.",
+    "refunded": "Penjualan ini tadi sudah tercatat, lalu uangnya dikembalikan. Jadi belum lunas. Kalau tetap beli, catat sebagai penjualan baru.",
+}
+
+
 @router.post("/orders", response_model=OrderOut, status_code=201)
-async def pos_create_order(payload: OrderIn, ctx: PosCtx):
+async def pos_create_order(payload: OrderIn, ctx: PosCtx, response: Response = None):
     """A multi-line order with one or more payments (M3-T3). All-or-nothing:
     an out-of-stock line or payments that do not add up leave nothing behind."""
     start = time.perf_counter()
@@ -544,6 +564,9 @@ async def pos_create_order(payload: OrderIn, ctx: PosCtx):
     if replayed is not None:
         if replayed.status == "open":
             raise HTTPException(status_code=409, detail="Kode transaksi ini dipakai pesanan yang belum dibayar — muat ulang kasir")
+        if replayed.status in _UNDONE:
+            raise _undone(replayed.status)
+        _say_again(response, replayed.sold_at)
         return await _order_out(ctx.session, await replay_created(ctx.session, replayed))
     # A replay of a sale already made is answered above; new money needs a shift.
     await require_open_shift(ctx)
@@ -696,20 +719,26 @@ async def pos_tickets(ctx: PosCtx):
 
 
 @router.post("/tickets/{order_id}/settle", response_model=OrderOut)
-async def pos_settle_ticket(order_id: uuid.UUID, payload: TicketSettleIn, ctx: PosCtx):
+async def pos_settle_ticket(order_id: uuid.UUID, payload: TicketSettleIn, ctx: PosCtx, response: Response = None):
     """Payment for a guest's ticket: exactly what `POST /pos/orders` does, on
     the ticket's own row. All-or-nothing; a second till gets 409."""
     from app.services.orders import TicketNotOpen
     from app.services.tickets import OrderChanged, PricesChanged, TicketNotFound, find_by_client_ref, get_open_order, settle_ticket
 
     start = time.perf_counter()
-    await require_open_shift(ctx)
     await take_turn(ctx.session, ctx.business_id, sale=True)
     try:
         # The lock on the reference comes before the row is read, so a second
         # copy of the same tap waits for the first and then replays it (svc-2).
         await find_by_client_ref(ctx.session, ctx.business_id, payload.client_ref)
         ticket = await get_open_order(ctx.session, order_id)
+        # A payment already taken is answered again; new money needs a shift.
+        if payload.client_ref and (ticket.cart or {}).get("paid_ref") == payload.client_ref:
+            if ticket.status in _UNDONE:
+                raise _undone(ticket.status)
+            _say_again(response, ticket.sold_at)
+        else:
+            await require_open_shift(ctx)
         created = await settle_ticket(
             ctx.session, business_id=ctx.business_id, ticket=ticket, staff_id=ctx.staff_id,
             payments=[PaymentSpec(method=p.method, amount=p.amount, reference=p.reference, tendered=p.tendered) for p in payload.payments],
@@ -772,6 +801,7 @@ _TICKET_CLOSED = {
 
 
 @router.post("/tickets/{order_id}/cancel", response_model=PosTicketOut)
+@sets
 async def pos_cancel_ticket(order_id: uuid.UUID, payload: TicketCancelIn, ctx: PosCtx):
     from app.api.menu import ticket_out
     from app.services.orders import TicketNotOpen
@@ -1060,11 +1090,15 @@ async def pos_open_order(order_id: uuid.UUID, ctx: PosCtx):
 
 
 @router.post("/drafts", response_model=ActiveOrderOut, status_code=201)
-async def pos_hold_draft(payload: DraftIn, ctx: PosCtx):
+async def pos_hold_draft(payload: DraftIn, ctx: PosCtx, response: Response = None):
     """Park an unpaid order on the server (svc-2). Replaying `client_ref`
     returns the draft already held."""
     from app.services import bills
-    from app.services.tickets import hold_draft
+    from app.services.tickets import find_by_client_ref, hold_draft
+
+    held = await find_by_client_ref(ctx.session, ctx.business_id, payload.client_ref)
+    if held is not None:
+        _say_again(response, held.created_at)
 
     if payload.send:
         await take_turn(ctx.session, ctx.business_id)
@@ -1124,6 +1158,7 @@ async def pos_update_open_order(order_id: uuid.UUID, payload: OpenOrderUpdateIn,
 
 
 @router.post("/open-orders/{order_id}/reprice", response_model=ActiveOrderOut)
+@sets
 async def pos_reprice_open_order(order_id: uuid.UUID, payload: RepriceIn, ctx: PosCtx):
     """Bring an unpaid order to today's prices without changing what is in it
     (svc-5). A line whose product, size or option is gone cannot be re-priced;
@@ -1150,6 +1185,7 @@ async def pos_reprice_open_order(order_id: uuid.UUID, payload: RepriceIn, ctx: P
 
 
 @router.post("/open-orders/{order_id}/send", response_model=ActiveOrderOut)
+@sets
 async def pos_send_open_order(order_id: uuid.UUID, payload: SendIn, ctx: PosCtx):
     """Send a table's unsent items to be made (bill-1): the Bar and Dapur slips
     carry only these items, and the front printer gives the table's nota. Only
@@ -1168,6 +1204,7 @@ async def pos_send_open_order(order_id: uuid.UUID, payload: SendIn, ctx: PosCtx)
 
 
 @router.post("/open-orders/{order_id}/lines/{uid}/cancel", response_model=ActiveOrderOut)
+@sets
 async def pos_cancel_sent_line(order_id: uuid.UUID, uid: str, payload: LineCancelIn, ctx: PosCtx):
     """Take a sent item off a table's bill (bill-1). The cashier's call, no PIN;
     the reason is kept and printed for the station that may be making it."""
@@ -1295,6 +1332,13 @@ async def pos_recent_orders(
     return OrdersPage(total=total, rows=[OrderSummaryOut(**vars(r)) for r in rows])
 
 
+@router.post("/once/{ref}/end", response_model=SaveEndOut)
+async def pos_end_save(ctx: PosCtx, ref: str = Path(pattern=REF_PATTERN)):
+    """The page never heard back about a save: was it stored, and when? After
+    this the reference is over (core/once.py)."""
+    return await end_ref(ctx, ref)
+
+
 @router.get("/orders/by-ref/{client_ref}", response_model=SubmissionOut | None)
 async def pos_submission(ctx: PosCtx, client_ref: str = Path(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")):
     """Did this submission arrive? (kasir-5) The till asks before it empties an
@@ -1360,6 +1404,7 @@ async def run_reversal(ctx, order_id: uuid.UUID, fn, path: str, *, channel: str 
 
 
 @router.post("/orders/{order_id}/void", response_model=ReversalOut)
+@sets
 async def pos_void_order(order_id: uuid.UUID, payload: ReversalIn, ctx: PosCtx):
     """Manager-PIN gated. Writes reversing lines, payments and stock movements;
     the original order stays readable in full (M3-T4)."""
@@ -1369,6 +1414,7 @@ async def pos_void_order(order_id: uuid.UUID, payload: ReversalIn, ctx: PosCtx):
 
 
 @router.post("/orders/{order_id}/refund", response_model=ReversalOut)
+@sets
 async def pos_refund_order(order_id: uuid.UUID, payload: RefundIn, ctx: PosCtx):
     """Manager-PIN gated. Like void, but `restock=false` keeps stock down when
     the goods are not coming back."""
@@ -1476,6 +1522,7 @@ async def pos_current_shift(ctx: PosCtx):
 
 
 @router.post("/shift/open", response_model=ShiftOut, status_code=201)
+@sets
 async def pos_open_shift(payload: ShiftOpenIn, ctx: PosCtx):
     from app.services.shifts import ShiftInvalid, open_shift, shift_view
 
@@ -1488,6 +1535,7 @@ async def pos_open_shift(payload: ShiftOpenIn, ctx: PosCtx):
 
 
 @router.post("/shift/close", response_model=ShiftOut)
+@sets
 async def pos_close_shift(payload: ShiftCloseIn, ctx: PosCtx):
     """Close the cashier's open shift: expected, counted and variance are written once."""
     from app.services.shifts import ShiftInvalid, close_shift, current_shift, shift_view
@@ -1495,6 +1543,9 @@ async def pos_close_shift(payload: ShiftCloseIn, ctx: PosCtx):
     shift = await current_shift(ctx.session, ctx.staff_id)
     if shift is None:
         status, detail = _SHIFT_ERRORS["not_open"]
+        raise HTTPException(status_code=status, detail=detail)
+    if payload.shift_id is not None and payload.shift_id != shift.id:
+        status, detail = _SHIFT_ERRORS["closed"]
         raise HTTPException(status_code=status, detail=detail)
     try:
         shift = await close_shift(ctx.session, shift, counted_cash=payload.counted_cash, closed_by=ctx.staff_id, notes=payload.notes)
@@ -1638,6 +1689,7 @@ def _kitchen_error(exc) -> HTTPException:
 
 
 @router.post("/kitchen/{order_id}/state", response_model=KitchenTicketOut)
+@sets
 async def pos_kitchen_state(order_id: uuid.UUID, payload: KitchenStateIn, ctx: PosCtx):
     from app.services.kitchen import KitchenInvalid, set_state
 
@@ -1650,6 +1702,7 @@ async def pos_kitchen_state(order_id: uuid.UUID, payload: KitchenStateIn, ctx: P
 
 
 @router.post("/kitchen/{order_id}/lines/{line_id}", response_model=KitchenTicketOut)
+@sets
 async def pos_kitchen_line(order_id: uuid.UUID, line_id: uuid.UUID, payload: KitchenLineIn, ctx: PosCtx):
     """Tick or untick one line of a paid ticket (svc-4)."""
     from app.services.kitchen import KitchenInvalid, set_line_done

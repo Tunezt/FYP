@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { Select } from "@/components/Select";
+import { changesOnly, useSeen } from "@/lib/changes";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { formatCompactRupiah, formatQty, formatRupiah, initials } from "@/lib/format";
 import { dayLabel } from "@/lib/dates";
@@ -53,6 +54,7 @@ export default function CustomersPage() {
   const [editing, setEditing] = useState<CustomerRow | "new" | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [was, setWas] = useState<Draft>(EMPTY); // as the sheet opened
+  const seen = useSeen();
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -94,6 +96,7 @@ export default function CustomersPage() {
         : { name: c.name, phone: c.phone ?? "", address: c.address ?? "", birthday: c.birthday ?? "", notes: c.notes ?? "" };
     setDraft(now);
     setWas(now);
+    seen.forget();
   }
 
   async function save() {
@@ -105,20 +108,21 @@ export default function CustomersPage() {
     setBusy(true);
     setError(null);
     setAdjustError(null);
-    const body = {
-      name: draft.name.trim(),
-      phone: draft.phone.trim(),
-      address: draft.address.trim() || null,
-      birthday: draft.birthday || null,
-      notes: draft.notes.trim() || null,
-    };
+    const bodyOf = (d: Draft) => ({
+      name: d.name.trim(),
+      phone: d.phone.trim(),
+      address: d.address.trim() || null,
+      birthday: d.birthday || null,
+      notes: d.notes.trim() || null,
+    });
     try {
-      if (editing === "new") await mutate("/api/customers", body);
-      else if (editing) await mutate(`/api/customers/${editing.id}`, body, "PATCH");
+      if (editing === "new") await mutate("/api/customers", bodyOf(draft));
+      else if (editing) await mutate(`/api/customers/${editing.id}`, changesOnly(bodyOf(was), bodyOf(draft), seen.over(editing)), "PATCH");
       setSubmitted(false);
       setEditing(null);
       customers.reload();
     } catch (e: unknown) {
+      seen.learn(e);
       setError(errorText(e));
     } finally {
       setBusy(false);

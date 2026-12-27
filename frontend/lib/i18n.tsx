@@ -93,6 +93,23 @@ export function useLang() {
 // ── Backend API error translation (keeps backend Indonesian AST contract intact) ──
 
 const EXACT_API_ERRORS: Record<string, string> = {
+  // The server itself, and a save that arrived twice (siap-putus)
+  "Data kafe sedang tidak bisa dibuka. Tunggu sebentar, lalu coba lagi.": "The café's data cannot be opened right now. Wait a moment, then try again.",
+  "Ada gangguan di server. Tunggu sebentar, lalu coba lagi.": "Something went wrong on the server. Wait a moment, then try again.",
+  "Angkanya terlalu besar untuk disimpan. Periksa lagi, lalu simpan.": "That number is too big to save. Check it, then save again.",
+  "Ada isian yang tidak bisa disimpan. Periksa angka dan tulisannya, lalu simpan lagi.": "Something typed here cannot be saved. Check the numbers and the text, then save again.",
+  "Yang tadi ternyata sudah tersimpan. Isian yang sekarang belum. Kalau ini memang catatan baru, tekan sekali lagi.":
+    "The earlier one was saved after all. What is typed now was not. If this is a new entry, tap once more.",
+  "Yang tadi ternyata sudah tersimpan atas nama orang lain. Kalau ini memang catatanmu sendiri, tekan sekali lagi.":
+    "The earlier one was saved after all, under somebody else's name. If this is your own entry, tap once more.",
+  "Kiriman ini terlambat sampai, jadi tidak dicatat. Tekan sekali lagi kalau masih perlu.":
+    "This arrived too late, so it was not recorded. Tap once more if it is still needed.",
+  "Penjualan ini tadi sudah tercatat, lalu dibatalkan. Jadi belum lunas. Kalau tetap beli, catat sebagai penjualan baru.":
+    "This sale was recorded earlier and then voided, so it is not paid. If they still want it, record it as a new sale.",
+  "Penjualan ini tadi sudah tercatat, lalu uangnya dikembalikan. Jadi belum lunas. Kalau tetap beli, catat sebagai penjualan baru.":
+    "This sale was recorded earlier and then refunded, so it is not paid. If they still want it, record it as a new sale.",
+  "Akun kasir ini sudah dinonaktifkan — masuk dengan nama lain, atau minta pemilik mengaktifkannya lagi":
+    "This cashier account was switched off — sign in with another name, or ask the owner to switch it on again.",
   // Auth & PINs
   "PIN salah": "Incorrect PIN.",
   "PIN salah — coba lagi": "Incorrect PIN — try again.",
@@ -419,6 +436,22 @@ const _PREP_EN: Record<string, string> = {
 const _VALIDATION_FIELDS_EN: [RegExp, string][] = [
   [/\bZona waktu tidak dikenali\b/gi, "unknown time zone"],
   [/\btimezone\b/gi, "time zone"],
+  [/\btambahan harga\b/gi, "extra price"],
+  [/\bnama pajak\b/gi, "tax label"],
+  [/\bpajak\b/gi, "tax"],
+  [/\bongkir\b/gi, "delivery fee"],
+  [/\bpembulatan\b/gi, "rounding"],
+  [/\bbelanja per poin\b/gi, "spend per point"],
+  [/\bnilai poin\b/gi, "point value"],
+  [/\bminimal tukar poin\b/gi, "minimum redeem"],
+  [/\bnomor telepon\b/gi, "phone number"],
+  [/\bulang tahun\b/gi, "birthday"],
+  [/\bsyarat promo\b/gi, "promo conditions"],
+  [/\bbatas per pesanan\b/gi, "limit per order"],
+  [/\bjumlah bonus\b/gi, "bonus quantity"],
+  [/\btempat disiapkan\b/gi, "prep station"],
+  [/\bjam mulai hari\b/gi, "day start hour"],
+  [/\balamat\b/gi, "address"],
   [/\buang diterima hanya untuk tunai dan tidak boleh kurang dari jumlahnya\b/gi, "cash tendered is only for cash payments and cannot be less than the amount"],
   [/\bcatatan di bawah struk\b/gi, "receipt footer"],
   [/\balamat pengantaran\b/gi, "delivery address"],
@@ -671,8 +704,10 @@ const PATTERN_API_ERRORS: [RegExp, (...m: string[]) => string][] = [
     (_all, fields) => `Invalid input: ${_translateValidationFields(fields)} — check and try saving again.`,
   ],
   [
-    /^Database tidak dapat dihubungi/i,
-    () => "Could not reach the database. Make sure local PostgreSQL is running and DATABASE_URL in backend/.env is valid.",
+    /^Sudah diubah di layar lain: (.+)\. Tekan Simpan sekali lagi/i,
+    // The numbers as this screen writes them: "Rp17.000" is "Rp 17,000", "10,5%" is "10.5%".
+    (_all, fields) =>
+      `Already changed on another screen: ${_rpEn(_translateValidationFields(fields).replace(/ sekarang kosong/g, " is now empty").replace(/ sekarang /g, " is now ").replace(/(\d),(?=\d)/g, "$1."))}. Tap Save once more if you still want to use what you typed.`,
   ],
   [
     /^Fitur ini khusus/i,

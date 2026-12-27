@@ -40,6 +40,7 @@ import {
   type Selection,
 } from "@/lib/choices";
 import { groupByCategory, newRef } from "@/lib/pos";
+import { takeOut } from "@/components/pos/orderSync";
 
 // The QR menu (M11-T1, svc-8, bill-2): the customer's side of the same system.
 // A guest scans the code on the table, chooses, sees the real total, and sends.
@@ -54,9 +55,22 @@ import { groupByCategory, newRef } from "@/lib/pos";
 type SavedCart = {
   lines: SavedLine[];
   ref: string | null;
+  at?: number;
   form?: { orderType: OrderType; table: string; name: string; note: string };
 };
 type Placed = { id: string; key: string | null; paid?: boolean };
+
+/** Longer ago than this is another visit: a bag nobody sent is not kept for it,
+ *  and what was ordered then has nothing to do with what is ordered now. */
+const VISIT_MS = 4 * 60 * 60 * 1000;
+const longAgo = (at: string | number) => Date.now() - new Date(at).getTime() > VISIT_MS;
+/** Paid or cancelled at; an older server only says when it was ordered. */
+const endOf = (tk: Ticket) => tk.closed_at ?? tk.placed_at;
+/** After a lost answer the phone asks this often whether its order arrived. */
+const ASK_MS = 4000;
+
+const lineBody = (bag: CartLine[]) =>
+  bag.map((l) => ({ item_id: l.item.id, variant_id: l.variant?.id ?? null, modifier_ids: l.modifiers.map((m) => m.id), quantity: l.qty, notes: l.notes || null }));
 
 /** No total by then: the one on screen may no longer be true. */
 const QUOTE_SLOW_MS = 700;
@@ -136,7 +150,11 @@ export default function MenuPage() {
     const h = setTimeout(() => setJustAdded(null), 2400);
     return () => clearTimeout(h);
   }, [justAdded]);
+  // Set from the first try until the café answers it: also while the bag changes.
   const submitRef = useRef<string | null>(null);
+  /** Such a try is waiting for its answer, and nobody is sending. */
+  const [unanswered, setUnanswered] = useState(false);
+  const [changedLate, setChangedLate] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const tabRowRef = useRef<HTMLDivElement>(null);
 
@@ -215,6 +233,7 @@ export default function MenuPage() {
     restored.current = true;
     const saved = recall<SavedCart>(CART_KEY);
     if (!saved) return;
+    if (saved.at && longAgo(saved.at)) return store(CART_KEY, null);
     if (saved.form) {
       setOrderType(saved.form.orderType);
       setTable(saved.form.table);
@@ -224,6 +243,7 @@ export default function MenuPage() {
     const { kept, dropped } = rebuild(saved.lines, menu);
     setCart(kept);
     submitRef.current = saved.ref;
+    setUnanswered(saved.ref !== null);
     if (dropped.length)
       setNotice(
         t(
@@ -232,20 +252,20 @@ export default function MenuPage() {
         )
       );
   }, [menu, CART_KEY, rebuild, t]);
-  const keepCart = useCallback(() => {
+  const keepCart = useCallback((bag: CartLine[] = cart) => {
     const saved: SavedCart = {
-      lines: cart.map((l) => ({ item_id: l.item.id, variant_id: l.variant?.id ?? null, modifier_ids: l.modifiers.map((m) => m.id), qty: l.qty, notes: l.notes })),
+      at: Date.now(),
+      lines: bag.map((l) => ({ item_id: l.item.id, variant_id: l.variant?.id ?? null, modifier_ids: l.modifiers.map((m) => m.id), qty: l.qty, notes: l.notes })),
       ref: submitRef.current,
       form: { orderType, table, name, note },
     };
-    store(CART_KEY, cart.length ? saved : null);
+    store(CART_KEY, bag.length || saved.ref ? saved : null);
   }, [cart, orderType, table, name, note, CART_KEY]);
   useEffect(() => {
     if (restored.current) keepCart();
   }, [keepCart]);
 
   function putLine(item: MenuItem, sel: Selection, replaceUid: string | null) {
-    submitRef.current = null; // a changed cart is a new submission
     setCart((prev) => {
       const base = replaceUid ? prev.filter((l) => l.uid !== replaceUid) : prev;
       const draft: CartLine = {
@@ -265,7 +285,6 @@ export default function MenuPage() {
   }
 
   function changeQty(uid: string, delta: number) {
-    submitRef.current = null;
     // A row that goes brings the next one under the finger.
     if (cart.some((l) => l.uid === uid && l.qty + delta <= 0)) settleTaps();
     setCart((prev) => prev.map((l) => (l.uid === uid ? { ...l, qty: Math.min(99, l.qty + delta) } : l)).filter((l) => l.qty > 0));
@@ -285,10 +304,7 @@ export default function MenuPage() {
   }, [rebuild]);
   const movedKey = useRef("");
 
-  const body = useMemo(
-    () => cart.map((l) => ({ item_id: l.item.id, variant_id: l.variant?.id ?? null, modifier_ids: l.modifiers.map((m) => m.id), quantity: l.qty, notes: l.notes || null })),
-    [cart]
-  );
+  const body = useMemo(() => lineBody(cart), [cart]);
 
   // The bill these dishes go on: this phone's own, or the one of its table. The
   // price is asked together with it, so what is shown is what that bill rises by.
@@ -344,7 +360,7 @@ export default function MenuPage() {
         })
         .catch(async (e: unknown) => {
           if (cancelled || answered) return;
-          if (!(e instanceof ApiError)) return again();
+          if (!(e instanceof ApiError) || !e.decided) return again();
           answered = true;
           setQuote(null);
           setQuoteError(e.detail);
@@ -406,6 +422,24 @@ export default function MenuPage() {
     [token, orderType, adding, where]
   );
 
+  /** A repeated send is answered with what the first one brought: this phone's
+   *  newest round on the order. `rest` is in the bag but not on the order,
+   *  `extra` says that the order holds something the bag no longer does. */
+  function compareSent(tk: Ticket, bag: CartLine[]) {
+    const mine = tk.lines.filter((l) => l.mine);
+    const round = Math.max(1, ...mine.map((l) => l.round ?? 1));
+    const key = (item: string, variant: string | null | undefined, mods: string[] | undefined, notes: string | null) =>
+      JSON.stringify([item, variant ?? null, [...(mods ?? [])].sort(), (notes ?? "").trim()]);
+    // A dish with one size goes by its name alone.
+    const oneSize = new Set(bag.filter((l) => l.item.variants.length <= 1).map((l) => l.item.id));
+    const there = mine
+      .filter((l) => (l.round ?? 1) === round)
+      .map((l) => ({ key: key(l.item_id, oneSize.has(l.item_id) ? null : l.variant_id, l.modifier_ids, l.notes), qty: Number(l.quantity) }));
+    const rest = takeOut(bag, (l) => key(l.item.id, oneSize.has(l.item.id) ? null : l.variant?.id, l.modifiers.map((m) => m.id), l.notes), there, () => `m${++lineSeq}`);
+    const pieces = (rows: { qty: number }[]) => rows.reduce((n, l) => n + l.qty, 0);
+    return { rest, extra: pieces(there) > pieces(bag) - pieces(rest) };
+  }
+
   async function send() {
     if (cart.length === 0 || busy || !quote) return;
     if (!adding && orderType === "dine_in" && !table.trim()) {
@@ -416,41 +450,72 @@ export default function MenuPage() {
     setSubmitError(null);
     // One reference per submission, kept across retries and refreshes: if the
     // first try reached the café before the signal dropped, the retry returns
-    // that same order instead of a second one.
+    // that same order instead of a second one. A cart changed in between keeps
+    // it too: what the first try did not bring goes along right after it.
+    const again = submitRef.current !== null;
     if (!submitRef.current) submitRef.current = newRef();
+    setUnanswered(false);
     keepCart();
-    // The free items on this screen: one that sold out meanwhile is said before the order goes.
-    const shownFree = (quote.bonus ?? []).map((b) => ({ item_id: b.item_id, quantity: b.quantity }));
+    let onto = adding && placed?.key ? placed : null;
+    const post = (bag: CartLine[], shown: Quote, said = note.trim() || null) => {
+      const agreed = {
+        lines: lineBody(bag),
+        note: said,
+        client_ref: submitRef.current,
+        expected_total: shown.total,
+        // The free items on this screen: one that sold out meanwhile is said before the order goes.
+        expected_free: (shown.bonus ?? []).map((b) => ({ item_id: b.item_id, quantity: b.quantity })),
+        whole_bill: true,
+      };
+      return onto
+        ? api<Ticket>(`/menu/${token}/orders/${onto.id}/lines`, { body: { ...agreed, key: onto.key } })
+        : api<Ticket>(`/menu/${token}/orders`, {
+            body: {
+              ...agreed,
+              order_type: orderType,
+              table_label: orderType === "dine_in" ? table.trim() : null,
+              guest_name: name.trim() || null,
+            },
+          });
+    };
+    // The first try did arrive, and this is what is still to be sent.
+    let left: CartLine[] | null = null;
     try {
-      const tk =
-        adding && placed?.key
-          ? await api<Ticket>(`/menu/${token}/orders/${placed.id}/lines`, {
-              body: { key: placed.key, lines: body, note: note.trim() || null, client_ref: submitRef.current, expected_total: quote.total, expected_free: shownFree, whole_bill: true },
-            })
-          : await api<Ticket>(`/menu/${token}/orders`, {
-              body: {
-                lines: body,
-                order_type: orderType,
-                table_label: orderType === "dine_in" ? table.trim() : null,
-                guest_name: name.trim() || null,
-                note: note.trim() || null,
-                client_ref: submitRef.current,
-                expected_total: quote.total,
-                expected_free: shownFree,
-                whole_bill: true,
-              },
-            });
-      const saved = adding && placed ? placed : { id: tk.id, key: tk.access_key };
+      let tk = await post(cart, quote);
+      let late = false;
+      if (again) {
+        const over = tk.status !== "open";
+        const { rest, extra } = compareSent(tk, cart);
+        if (over && tk.stage === "cancelled" && !longAgo(endOf(tk))) {
+          submitRef.current = null;
+          keepCart();
+          setAdding(null);
+          store(ORDER_KEY, null);
+          setPlaced(null);
+          setSubmitError(cancelledText);
+          return;
+        }
+        late = extra;
+        // Another visit: what is in the bag now is all meant for today.
+        const today = over && longAgo(endOf(tk)) ? cart : rest;
+        if (today.length) {
+          left = today;
+          if (over) onto = null;
+          else if (!onto) onto = { id: tk.id, key: tk.access_key };
+          submitRef.current = newRef();
+          store(ORDER_KEY, onto);
+          keepCart(today);
+          late = false;
+          const shown = today === cart ? quote : await api<Quote>(`/menu/${token}/quote`, { body: { lines: lineBody(today), order_type: tk.order_type, ...(onto ? { order_id: onto.id, key: onto.key } : where) } });
+          tk = await post(today, shown, today === cart ? undefined : null);   // the note went with the first try
+        }
+      }
+      const saved = onto ?? { id: tk.id, key: tk.access_key };
       setAdding(null);
       store(ORDER_KEY, saved);
-      store(CART_KEY, null);
       submitRef.current = null;
-      setCart([]);
-      setOrderType("dine_in");
-      setTable("");
-      setName("");
-      setNote("");
-      setCheckout(false);
+      setChangedLate(late);
+      emptyBag();
       setLanded({
         number: tk.order_no ?? tk.code,
         place:
@@ -464,9 +529,15 @@ export default function MenuPage() {
       setTab(null);
       window.scrollTo(0, 0);
     } catch (e: unknown) {
+      if (left) {
+        // Only these are still to be sent, and the page shows it that way.
+        setCart(left);
+        setPlaced(onto);
+        setAdding(onto ? { table: table.trim() || null, orderNo: null } : null);
+      }
       if (e instanceof ApiError) {
         setSubmitError(e.detail);
-        if (e.status === 409 && adding && /dibayar|dibatalkan|paid|cancelled/i.test(e.detail)) {
+        if (e.status === 409 && onto && /dibayar|dibatalkan|paid|cancelled/i.test(e.detail)) {
           // The table paid (or the bill was cancelled) meanwhile: this round
           // becomes a new order. The cart stays; the guest sends it again.
           setAdding(null);
@@ -479,7 +550,7 @@ export default function MenuPage() {
           setQuote(null);
           const m = await loadMenu();
           if (m) {
-            const { kept, dropped, moved } = refreshCart(cart, m);
+            const { kept, dropped, moved } = refreshCart(left ?? cart, m);
             setCart(kept);
             if (dropped.length)
               setNotice(
@@ -493,7 +564,7 @@ export default function MenuPage() {
         }
       } else {
         setSubmitError(
-          adding
+          onto
             ? t(
                 'Sinyal terputus. Tekan "Tambahkan ke pesanan" lagi — pesananmu tidak akan terkirim dua kali.',
                 'Signal lost. Tap "Add to order" again — your order will not be submitted twice.'
@@ -506,8 +577,79 @@ export default function MenuPage() {
       }
     } finally {
       setBusy(false);
+      setUnanswered(submitRef.current !== null);
     }
   }
+
+  const cancelledText = t(
+    "Pesanan yang tadi sudah masuk, lalu dibatalkan di kasir. Kalau masih mau, kirim lagi: jadi pesanan baru.",
+    "Your earlier order went through and was then cancelled at the counter. If you still want it, send it again as a new order."
+  );
+  function emptyBag() {
+    setNotice(null);
+    store(CART_KEY, null);
+    setCart([]);
+    setOrderType("dine_in");
+    setTable("");
+    setName("");
+    setNote("");
+    setCheckout(false);
+  }
+
+  /** The answer to the last try was lost. As soon as the phone has a signal it
+   *  asks what became of it, so the bag of an order that did arrive is not sent
+   *  a second time, today or on another visit. */
+  async function askArrived() {
+    const ref = submitRef.current;
+    if (!ref || busy) return;
+    const tk = await api<Ticket | null>(`/menu/${token}/sent/${ref}`).catch(() => null);   // also an older server
+    const now = live.current;
+    if (!tk || submitRef.current !== ref || now.busy) return;
+    const over = tk.status !== "open";
+    const { rest, extra } = compareSent(tk, now.cart);
+    // Not under the finger of someone who is about to send the rest: that tap settles it.
+    if (now.checkout && !over && rest.length) return;
+    submitRef.current = null;
+    setUnanswered(false);
+    setSubmitError(null);
+    if (over && longAgo(endOf(tk))) return emptyBag();
+    if (over && tk.stage === "cancelled") {
+      setAdding(null);
+      store(ORDER_KEY, null);
+      setPlaced(null);
+      keepCart(now.cart);
+      return setNotice(cancelledText);
+    }
+    const saved = { id: tk.id, key: tk.access_key };
+    setChangedLate(extra && !rest.length);
+    if (!rest.length) emptyBag();
+    else {
+      setCart(rest);
+      keepCart(rest);
+      const names = rest.map((l) => `${l.qty}× ${displayName(l.item, l.variant)}`).join(", ");
+      setNotice(
+        t(
+          `Pesanan yang tadi sudah masuk${over ? " dan sudah dibayar" : ""}. Belum ikut: ${names}. Kirim kalau masih mau.`,
+          `Your earlier order went through${over ? " and is paid" : ""}. Not included yet: ${names}. Send it if you still want it.`
+        )
+      );
+    }
+    // Paid, with something left in the bag: that is an order of its own.
+    const show = over && rest.length ? null : saved;
+    store(ORDER_KEY, show);
+    setPlaced(show);
+    setAdding(show && rest.length ? { table: tk.table_label, orderNo: tk.order_no ?? null } : null);
+  }
+  const live = useRef({ cart, busy, checkout });
+  live.current = { cart, busy, checkout };
+  const askNow = useRef(askArrived);
+  askNow.current = askArrived;
+  useEffect(() => {
+    if (!unanswered) return;
+    void askNow.current();
+    const id = window.setInterval(() => void askNow.current(), ASK_MS);
+    return () => window.clearInterval(id);
+  }, [unanswered]);
 
   function orderAgain() {
     store(ORDER_KEY, null);
@@ -587,8 +729,16 @@ export default function MenuPage() {
           brand={brand}
           onAgain={orderAgain}
           onPaid={seenPaid}
+          staleMs={VISIT_MS}
+          note={
+            changedLate
+              ? t(
+                  "Pesanan ini sudah masuk sebelum kamu ubah. Kalau ada yang tidak jadi, bilang ke kasir.",
+                  "This order went through before you changed it. If something should come off, tell the cashier."
+                )
+              : null
+          }
           onAdd={(tableLabel, orderNo) => {
-            submitRef.current = null;
             setSubmitError(null);
             setAdding({ table: tableLabel, orderNo: orderNo ?? null });
             window.scrollTo(0, 0);

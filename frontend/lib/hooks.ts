@@ -2,9 +2,23 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { api, ApiError, getOwnerToken, OWNER_TOKEN_KEY } from "@/lib/api";
+import { api, ApiError, getOwnerToken, LOOK_AGAIN, OWNER_TOKEN_KEY, sayFailure } from "@/lib/api";
 import { demoData, isDemo } from "@/lib/demo";
 import { getActiveLang } from "@/lib/i18n";
+import { hasUnsaved } from "@/lib/unsaved";
+
+/** The owner's login ended. With nothing half typed: to the login page. With a
+ *  form open the page stays, because leaving would throw it away; a login in
+ *  another tab counts here too, so Simpan then simply works. */
+function loginEnded(router: { replace: (to: string) => void }, to: string, typed = hasUnsaved()): string {
+  if (!typed) {
+    localStorage.removeItem(OWNER_TOKEN_KEY);
+    router.replace(to);
+  }
+  return getActiveLang() === "en"
+    ? "Your login has ended. Open the login page in a new tab and sign in, then come back here and save again. What you typed stays."
+    : "Sesi masuk sudah berakhir. Buka halaman masuk di tab baru dan masuk lagi, lalu kembali ke sini dan simpan lagi. Isianmu tetap ada.";
+}
 
 /** Owner-scoped GET with auth redirect. Multiple hooks on one page fetch in
  * parallel (each fires its own request immediately on mount — no waterfall). */
@@ -49,17 +63,10 @@ export function useOwnerData<T>(path: string | null) {
       .catch((e: unknown) => {
         if (generation.current !== current) return;
         if (e instanceof ApiError && e.status === 401) {
-          localStorage.removeItem(OWNER_TOKEN_KEY);
-          router.replace("/login?expired=1");
+          setError(loginEnded(router, "/login?expired=1"));
           return;
         }
-        setError(
-          e instanceof ApiError
-            ? e.detail
-            : getActiveLang() === "en"
-              ? "Failed to load data"
-              : "Gagal memuat data"
-        );
+        setError(sayFailure(e, getActiveLang() === "en" ? "Failed to load data" : "Gagal memuat data"));
       })
       .finally(() => {
         if (generation.current === current) setLoading(false);
@@ -67,6 +74,10 @@ export function useOwnerData<T>(path: string | null) {
   }, [path, router]);
 
   useEffect(load, [load]);
+  useEffect(() => {
+    window.addEventListener(LOOK_AGAIN, load);
+    return () => window.removeEventListener(LOOK_AGAIN, load);
+  }, [load]);
 
   /** Show what a save just answered. An older answer still on its way is dropped. */
   const put = useCallback((value: T) => {
@@ -87,23 +98,30 @@ export function useOwnerMutation() {
         // Accept-and-discard: the UI flow completes, fixtures stay unchanged.
         return {} as T;
       }
+      const typed = hasUnsaved(); // asked now: a sheet that is saving no longer counts as half typed
       const token = getOwnerToken();
-      if (!token) {
-        router.replace("/login");
-        throw new ApiError(401, "Not logged in");
-      }
+      if (!token) throw new ApiError(401, loginEnded(router, "/login", typed));
       try {
         return await api<T>(path, { token, body, method: method ?? "POST" });
       } catch (e) {
-        if (e instanceof ApiError && e.status === 401) {
-          localStorage.removeItem(OWNER_TOKEN_KEY);
-          router.replace("/login?expired=1");
-        }
+        if (e instanceof ApiError && e.status === 401) throw new ApiError(401, loginEnded(router, "/login?expired=1", typed));
         throw e;
       }
     },
     [router]
   );
+}
+
+/** While `on`, try again every few seconds: a screen that could not reach the
+ *  server comes back by itself when the connection does. */
+export function useTryAgain(on: boolean, again: () => void) {
+  const now = useRef(again);
+  now.current = again;
+  useEffect(() => {
+    if (!on) return;
+    const id = window.setInterval(() => now.current(), 5000);
+    return () => window.clearInterval(id);
+  }, [on]);
 }
 
 /** True once the viewport is at least `px` wide. For the few layouts CSS

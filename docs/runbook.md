@@ -32,7 +32,14 @@ customers waiting.
 ### The internet is down
 
 The till needs the internet. There is no offline mode yet — that is M14, and it is not built — so
-when the connection drops the kiosk stops accepting sales.
+when the connection drops the kiosk stops accepting sales. What was typed stays on the screen, also
+after a reload.
+
+**First, the order that was being paid or sent when it dropped.** The screen says *Pembayaran tadi
+terputus, belum pasti masuk* (or the same about the order). Leave that order on the screen and do not write
+it on paper: it may already be in the system. When the connection is back, press the same button
+again (**Terima**, or **Kirim**). The app looks first, and never records it twice. If the
+customer cannot wait, let them go and write "cek dulu" beside their name on the sheet.
 
 1. **Check it is really the internet.** Open any website on the tablet. If that fails too, it is
    the connection, not the app.
@@ -45,7 +52,8 @@ when the connection drops the kiosk stops accepting sales.
    Penjualan → **Catat nota**. One slip at a time: the date and hour from the sheet, who served,
    what they bought, how it was paid. Each one goes into the books dated when it actually happened,
    so the day's takings and the shift are right, and it is tagged "dari nota kertas" in the
-   transaction list so you can see later which rows were typed rather than rung up.
+   transaction list so you can see later which rows were typed rather than rung up. Skip a line
+   marked "cek dulu" when Riwayat transaksi on the till already shows that sale.
 5. **Stock will be wrong until you do step 4**, because nothing came off the shelf in the system.
    Do not "fix" the stock number by hand as well or you will subtract it twice — entering the
    slips moves the stock for you.
@@ -366,6 +374,15 @@ the evening before each presentation. Re-running deletes and recreates the demo:
 log in again afterwards and re-pair any till on it.
 
 ---
+
+## Putting a new version live
+
+1. **The server first, the website after it.** While a new website still talks to an old server, the
+   screen cannot promise that a save is never recorded twice, and says *Cek dulu daftarnya* instead.
+2. **Reload the till and the dashboard once**, when nobody is paying.
+3. **Going back to an older version: only when nobody is saving**, so before opening or after closing.
+   An older server does not know which saves it has already stored, so a button pressed again at that
+   moment can record it twice.
 
 ## Backups
 
