@@ -2,16 +2,13 @@
 
 The basis, stated once so every consumer inherits it:
 
-  * Sales figures read the `sales` view — one row per order line, reversing
-    lines included — so a void nets to zero and a refund shows as a negative
-    line in its own period. `revenue` is the sum of line totals (list price
-    net of the cashier's line discount); bill-level discounts, promos,
-    vouchers, tax and service charge are their own metrics or the ledger's
-    business. This is the basis the assistant and the dashboard have used
-    since M3, and M9-T2/T3 must be zero-diff refactors onto it.
+  * What counts as sales, and on which day, is `sales_basis`: the goods after
+    every reduction, without tax, service, delivery fee and rounding; a void
+    nowhere; a refund on the day the money went back.
   * Cost of goods is the cost snapshotted on each line at sale time (M4-T5);
     a pre-order line without a snapshot falls back to today's cost, and the
-    result says how many such lines there were.
+    result says how many such lines there were. Goods that did not come back
+    with a refund stay a cost.
   * `transaction_count` counts orders, not lines, and not voids.
   * Instant metrics (stock on hand, days remaining) describe now.
 """
@@ -25,6 +22,7 @@ from sqlalchemy import DateTime, case, desc, func, literal, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.metrics.registry import MetricContext, MetricResult, metric, series_buckets
+from app.metrics.sales_basis import refunds, sales_events, sales_lines
 from app.models import (
     Customer, Expense, GoodsReceipt, GoodsReceiptLine, Item, ItemVariant, Order, OrderLine, Promo, PromoApplication, Sale, Shift,
     StockMovement, Supplier,
@@ -38,10 +36,6 @@ def _money(v) -> Decimal:
     return Decimal(v or 0).quantize(MONEY, rounding=ROUND_HALF_UP)
 
 
-def _in_window(ctx: MetricContext):
-    return (Sale.sold_at >= ctx.since, Sale.sold_at < ctx.until)
-
-
 def _item_filter(ctx: MetricContext, column):
     return [column == ctx.item_id] if ctx.item_id is not None else []
 
@@ -50,20 +44,20 @@ def _item_filter(ctx: MetricContext, column):
 
 
 async def _revenue(session: AsyncSession, ctx: MetricContext) -> Decimal:
-    return _money((await session.execute(
-        select(func.coalesce(func.sum(Sale.total_price), 0)).where(*_in_window(ctx), *_item_filter(ctx, Sale.item_id))
-    )).scalar_one())
+    if ctx.item_id is None:
+        amount = sales_events(ctx.since, ctx.until).c.amount
+        stmt = select(func.coalesce(func.sum(amount), 0))
+    else:
+        lines = sales_lines(ctx.since, ctx.until).c
+        stmt = select(func.coalesce(func.sum(lines.amount), 0)).where(lines.item_id == ctx.item_id)
+    return _money((await session.execute(stmt)).scalar_one())
 
 
 async def _cogs(session: AsyncSession, ctx: MetricContext) -> tuple[Decimal, int]:
+    lines = sales_lines(ctx.since, ctx.until).c
     cogs, unknown = (await session.execute(
-        select(
-            func.coalesce(func.sum(Sale.quantity * func.coalesce(OrderLine.unit_cost_at_sale, Item.cost_price)), 0),
-            func.count(Sale.id).filter(OrderLine.unit_cost_at_sale.is_(None)),
-        )
-        .join(OrderLine, OrderLine.id == Sale.id)
-        .join(Item, Item.id == Sale.item_id)
-        .where(*_in_window(ctx), *_item_filter(ctx, Sale.item_id))
+        select(func.coalesce(func.sum(lines.cost), 0), func.count(lines.line_id).filter(lines.cost_guessed))
+        .where(*_item_filter(ctx, lines.item_id))
     )).one()
     return _money(cogs), int(unknown or 0)
 
@@ -90,7 +84,8 @@ async def _bucket_totals(session: AsyncSession, column, aggregate, filters, star
 
 @series_buckets("revenue")
 async def _revenue_buckets(session: AsyncSession, start: datetime, width: timedelta, n: int) -> list[Decimal]:
-    totals = await _bucket_totals(session, Sale.sold_at, func.sum(Sale.total_price), (), start, width, n)
+    events = sales_events(start, start + width * n).c
+    totals = await _bucket_totals(session, events.at, func.sum(events.amount), (), start, width, n)
     return [_money(totals.get(i)) for i in range(n)]
 
 
@@ -102,10 +97,28 @@ async def _transaction_buckets(session: AsyncSession, start: datetime, width: ti
     return [int(counts.get(i) or 0) for i in range(n)]
 
 
-@metric("revenue", description_id="Total penjualan (harga jual bersih diskon baris) dalam periode",
-        description_en="Total sales (line prices net of line discounts) in the period", unit="rupiah", dimensions=("item",))
+@metric("revenue", description_id="Penjualan: harga barang setelah semua potongan (diskon, promo, voucher, poin), tanpa pajak, service, ongkir dan pembulatan; refund dikurangi di hari uangnya dikembalikan",
+        description_en="Sales: goods after every reduction (discounts, promos, vouchers, points), without tax, service, delivery fee and rounding; refunds come off on the day the money went back", unit="rupiah", dimensions=("item",))
 async def revenue(session: AsyncSession, ctx: MetricContext) -> MetricResult:
     return MetricResult(name="revenue", unit="rupiah", value=await _revenue(session, ctx))
+
+
+@metric("refunds_of_earlier_sales", description_id="Uang yang dikembalikan dalam periode untuk penjualan dari sebelum periode itu: alasan penjualan hari ini bisa turun, bahkan minus",
+        description_en="Money given back in the period for sales made before it: why a day's sales can be lower, even below zero", unit="rupiah")
+async def refunds_of_earlier_sales(session: AsyncSession, ctx: MetricContext) -> MetricResult:
+    rows = (await session.execute(refunds(ctx.since, ctx.until))).all()
+    return MetricResult(name="refunds_of_earlier_sales", unit="rupiah",
+                        value=_money(sum((Decimal(a) for _back, sold, a in rows if sold < ctx.since), Decimal(0))))
+
+
+@series_buckets("refunds_of_earlier_sales")
+async def _earlier_refund_buckets(session: AsyncSession, start: datetime, width: timedelta, n: int) -> list[Decimal]:
+    totals = [Decimal(0)] * n
+    for back, sold, amount in (await session.execute(refunds(start, start + width * n))).all():
+        i = (back - start) // width
+        if sold < start + width * i:
+            totals[i] += Decimal(amount)
+    return [_money(v) for v in totals]
 
 
 @metric("cogs", description_id="Harga pokok penjualan: biaya bahan dari barang yang terjual, dicatat saat jual",
@@ -129,7 +142,8 @@ async def gross_profit(session: AsyncSession, ctx: MetricContext) -> MetricResul
 async def gross_margin_pct(session: AsyncSession, ctx: MetricContext) -> MetricResult:
     rev = await _revenue(session, ctx)
     cost, _ = await _cogs(session, ctx)
-    value = ((rev - cost) / rev * 100).quantize(PCT, rounding=ROUND_HALF_UP) if rev else None
+    # A period that gave back more than it sold has no margin: a share of less than nothing.
+    value = ((rev - cost) / rev * 100).quantize(PCT, rounding=ROUND_HALF_UP) if rev > 0 else None
     return MetricResult(name="gross_margin_pct", unit="pct", value=value)
 
 
@@ -150,16 +164,17 @@ async def average_ticket(session: AsyncSession, ctx: MetricContext) -> MetricRes
 @metric("item_units_sold", description_id="Jumlah unit terjual dalam periode (per barang bila dipilih)",
         description_en="Units sold in the period (for one item when given)", unit="qty", dimensions=("item",))
 async def item_units_sold(session: AsyncSession, ctx: MetricContext) -> MetricResult:
+    lines = sales_lines(ctx.since, ctx.until).c
     total = (await session.execute(
-        select(func.coalesce(func.sum(Sale.quantity), 0)).where(*_in_window(ctx), *_item_filter(ctx, Sale.item_id))
+        select(func.coalesce(func.sum(lines.quantity), 0)).where(*_item_filter(ctx, lines.item_id))
     )).scalar_one()
     rows = []
     if ctx.item_id is None:
         rows = [
             {"item_id": iid, "name": name, "quantity": float(q)}
             for iid, name, q in (await session.execute(
-                select(Item.id, Item.name, func.sum(Sale.quantity)).join(Item, Item.id == Sale.item_id)
-                .where(*_in_window(ctx)).group_by(Item.id, Item.name).order_by(desc(func.sum(Sale.quantity))).limit(ctx.limit)
+                select(Item.id, Item.name, func.sum(lines.quantity)).join(Item, Item.id == lines.item_id)
+                .group_by(Item.id, Item.name).order_by(desc(func.sum(lines.quantity))).limit(ctx.limit)
             )).all()
         ]
     return MetricResult(name="item_units_sold", unit="qty", value=Decimal(total).quantize(Decimal("0.001")), rows=rows)
@@ -168,10 +183,11 @@ async def item_units_sold(session: AsyncSession, ctx: MetricContext) -> MetricRe
 @metric("top_items_by_revenue", description_id="Barang terlaris dalam periode: urut jumlah terjual, seri diurut omzet (rows memuat jumlah dan omzet)",
         description_en="Best sellers in the period: ranked by units sold, ties by revenue (rows carry both)", unit="list")
 async def top_items_by_revenue(session: AsyncSession, ctx: MetricContext) -> MetricResult:
+    lines = sales_lines(ctx.since, ctx.until).c
     rows = (await session.execute(
-        select(Item.id, Item.name, func.sum(Sale.quantity).label("qty"), func.sum(Sale.total_price).label("amount"))
-        .join(Item, Item.id == Sale.item_id).where(*_in_window(ctx))
-        .group_by(Item.id, Item.name).order_by(desc("qty"), desc("amount")).limit(ctx.limit)
+        select(Item.id, Item.name, func.sum(lines.quantity).label("qty"), func.sum(lines.amount).label("amount"))
+        .join(Item, Item.id == lines.item_id)
+        .group_by(Item.id, Item.name).having(func.sum(lines.quantity) > 0).order_by(desc("qty"), desc("amount")).limit(ctx.limit)
     )).all()
     return MetricResult(name="top_items_by_revenue", unit="list", rows=[
         {"item_id": iid, "name": name, "quantity": float(q), "revenue": float(_money(a))} for iid, name, q, a in rows
@@ -181,11 +197,11 @@ async def top_items_by_revenue(session: AsyncSession, ctx: MetricContext) -> Met
 @metric("top_items_by_margin", description_id="Barang dengan laba kotor tertinggi dalam periode",
         description_en="Items ranked by gross profit in the period", unit="list")
 async def top_items_by_margin(session: AsyncSession, ctx: MetricContext) -> MetricResult:
-    cost_expr = Sale.quantity * func.coalesce(OrderLine.unit_cost_at_sale, Item.cost_price)
+    lines = sales_lines(ctx.since, ctx.until).c
     rows = (await session.execute(
-        select(Item.id, Item.name, func.sum(Sale.quantity), func.sum(Sale.total_price), func.sum(cost_expr))
-        .join(OrderLine, OrderLine.id == Sale.id).join(Item, Item.id == Sale.item_id).where(*_in_window(ctx))
-        .group_by(Item.id, Item.name).order_by(desc(func.sum(Sale.total_price) - func.sum(cost_expr))).limit(ctx.limit)
+        select(Item.id, Item.name, func.sum(lines.quantity), func.sum(lines.amount), func.sum(lines.cost))
+        .join(Item, Item.id == lines.item_id)
+        .group_by(Item.id, Item.name).order_by(desc(func.sum(lines.amount) - func.sum(lines.cost))).limit(ctx.limit)
     )).all()
     return MetricResult(name="top_items_by_margin", unit="list", rows=[
         {"item_id": iid, "name": name, "quantity": float(q), "revenue": float(_money(a)), "cogs": float(_money(c)),
@@ -204,10 +220,11 @@ async def peak_hour(session: AsyncSession, ctx: MetricContext) -> MetricResult:
     from zoneinfo import ZoneInfo
 
     offset = ctx.since.astimezone(ZoneInfo(ctx.tz)).utcoffset() or timedelta(0)
-    local_hour = func.extract("hour", Sale.sold_at + offset)
+    lines = sales_lines(ctx.since, ctx.until).c
+    local_hour = func.extract("hour", lines.at + offset)
     rows = (await session.execute(
-        select(local_hour.label("h"), func.sum(Sale.total_price), func.count(Sale.id))
-        .where(*_in_window(ctx)).group_by("h").order_by("h")
+        select(local_hour.label("h"), func.sum(lines.amount), func.count(lines.line_id))
+        .group_by("h").order_by("h")
     )).all()
     by_hour = [{"hour": int(h), "revenue": float(_money(a)), "lines": int(n)} for h, a, n in rows]
     best = max(by_hour, key=lambda r: r["revenue"]) if by_hour else None

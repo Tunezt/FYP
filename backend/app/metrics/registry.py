@@ -297,7 +297,9 @@ class Comparison:
 
     @property
     def pct(self) -> float | None:
-        return pct_change(self.current.value, self.previous.value) if self.previous else None
+        if self.previous is None or (self.current.name == "revenue" and (self.previous.value or 0) <= 0):
+            return None   # sales up from below zero (a day of refunds) is not a percentage
+        return pct_change(self.current.value, self.previous.value)
 
 
 async def compare_with_previous(

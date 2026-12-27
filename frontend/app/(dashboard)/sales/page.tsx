@@ -195,8 +195,8 @@ export default function SalesPage() {
               </h2>
             <p className="ink-soft mt-1 text-[13px]">
               {t(
-                "Total tiap struk dan tiap hari di bawah ini adalah yang dibayar pelanggan, sudah termasuk pajak.",
-                "Receipt and daily totals below reflect customer-paid amounts, including tax."
+                "Total tiap struk dan tiap hari di bawah ini adalah yang dibayar pelanggan, sudah termasuk pajak. Uang refund dikurangi di hari uangnya dikembalikan.",
+                "Receipt and daily totals below reflect customer-paid amounts, including tax. Refunds come off on the day the money went back."
               )}
             </p>
             <HistoryFilters
@@ -223,6 +223,7 @@ export default function SalesPage() {
           <TransactionHistory
             orders={sales.data?.rows ?? []}
             days={sales.data?.days}
+            details={sales.data?.day_details}
             loading={sales.loading}
             error={sales.error}
             onRetry={sales.reload}

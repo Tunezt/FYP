@@ -74,18 +74,17 @@ async def build_summary(session: AsyncSession, business: Business, now: datetime
     parts: list[str] = []
 
     revenue, count = await _revenue_and_count(session, business, period="today", now=now)
-    if count:
+    refunded = (await compute(session, business, "refunds_of_earlier_sales", period="today", now=now)).value or Decimal(0)
+    if count or refunded:
         # Yesterday up to the same hour: the message goes out while the day is still running.
         yest_cmp = await compare_with_previous(session, business, "revenue", period="today", now=now)
         yest = yest_cmp.previous.value if yest_cmp.previous else 0
-        avg = revenue / count
         if en:
             lines = [
                 f"*Daily summary, {days[today.weekday()]} {_date(today, lang='en')}*",
                 f"_{business.name}_",
                 "",
                 f"> *{rp(revenue, 'en')} from {count} {'order' if count == 1 else 'orders'}*",
-                f"> Avg {rp(avg, 'en')} per order",
             ]
         else:
             lines = [
@@ -93,11 +92,19 @@ async def build_summary(session: AsyncSession, business: Business, now: datetime
                 f"_{business.name}_",
                 "",
                 f"> *{rp(revenue)} dari {count} transaksi*",
-                f"> Rata-rata {rp(avg)}/transaksi",
             ]
+        if count and revenue > 0:
+            lines.append(f"> Avg {rp(revenue / count, 'en')} per order" if en else f"> Rata-rata {rp(revenue / count)}/transaksi")
+        if refunded:
+            lines.append(
+                f"> Already less a refund of {rp(refunded, 'en')} for sales from earlier days"
+                if en else f"> Sudah dikurangi refund {rp(refunded)} dari penjualan hari sebelumnya"
+            )
         change = _change(revenue, yest, lang=lang)
         expense = await compute(session, business, "expense_total", period="today", now=now)
-        profit = await compute(session, business, "net_profit", period="today", now=now)
+        # The same "untung" as the dashboard and the WhatsApp answer. What the goods
+        # cost is not taken off again: buying them is already an expense.
+        profit = revenue - Decimal(expense.value or 0)
         if change or expense.value:
             lines.append("")
         if change:
@@ -108,10 +115,10 @@ async def build_summary(session: AsyncSession, business: Business, now: datetime
         if expense.value:
             if en:
                 lines.append(f"Expenses: {rp(expense.value, 'en')}")
-                lines.append(f"Net profit: *{rp(profit.value, 'en')}*")
+                lines.append(f"Net profit: *{rp(profit, 'en')}*")
             else:
                 lines.append(f"Pengeluaran: {rp(expense.value)}")
-                lines.append(f"Laba bersih: *{rp(profit.value)}*")
+                lines.append(f"Laba bersih: *{rp(profit)}*")
         top = await compute(session, business, "top_items_by_revenue", period="today", limit=3, now=now)
         if top.rows:
             prefix = "Best sellers: " if en else "Terlaris: "

@@ -24,7 +24,7 @@ from app.models import (
     Account, Alert, Approval, Business, Expense, GoodsReceipt, Item, ItemVariant, Modifier, ModifierGroup, PoLine, PostingRule,
     PurchaseOrder, Receipt, RecipeLine, Sale, Staff, Supplier, Uom, UomConversion,
 )
-from app.schemas.pos import DayTotal, OrderSummaryOut, OrdersPage, OwnerOrdersPage, ReceiptOut, RefundIn, ReversalIn, ReversalOut
+from app.schemas.pos import DayDetail, DayTotal, OrderSummaryOut, OrdersPage, OwnerOrdersPage, ReceiptOut, RefundIn, ReversalIn, ReversalOut
 from app.schemas.dashboard import (
     ApprovalRow,
     BackdatedSaleIn,
@@ -139,6 +139,7 @@ async def overview(ctx: OwnerCtx):
     )
     today_revenue = await compute(ctx.session, business, "revenue", period="today")
     today_tx = await compute(ctx.session, business, "transaction_count", period="today")
+    today_refunds = await compute(ctx.session, business, "refunds_of_earlier_sales", period="today")
     yesterday_revenue = await compute(ctx.session, business, "revenue", period="yesterday")
     month_revenue = await compute(ctx.session, business, "revenue", period="this_month")
     month_expenses = await compute(ctx.session, business, "expense_total", period="this_month")
@@ -159,6 +160,7 @@ async def overview(ctx: OwnerCtx):
         month_net=float(month_revenue.value or 0) - float(month_expenses.value or 0),
         today_compare_revenue=float(today_cmp.previous.value or 0) if today_cmp.previous else 0.0,
         today_delta_pct=today_cmp.pct,
+        today_refunds_earlier=float(today_refunds.value or 0),
         today_compare_label=today_cmp.label,
         month_compare_net=prev_net,
         month_net_delta_pct=pct_change(float(month_revenue.value or 0) - float(month_expenses.value or 0), prev_net),
@@ -184,9 +186,10 @@ async def sales_trend(ctx: OwnerCtx, days: int = Query(default=30, ge=1, le=730)
     windows = local_day_windows(business, days)
     revenue = await series(ctx.session, business, "revenue", windows)
     orders = await series(ctx.session, business, "transaction_count", windows)
+    back = await series(ctx.session, business, "refunds_of_earlier_sales", windows)
     return [
-        TrendPoint(date=key, revenue=float(r.value or 0), transactions=int(o.value or 0))
-        for (key, r), (_k, o) in zip(revenue, orders)
+        TrendPoint(date=key, revenue=float(r.value or 0), transactions=int(o.value or 0), refunds_earlier=float(b.value or 0))
+        for (key, r), (_k, o), (_b, b) in zip(revenue, orders, back)
     ]
 
 
@@ -1944,37 +1947,48 @@ async def owner_orders(
     rows, total = await list_orders(
         ctx.session, q=q, limit=limit, offset=offset, staff_id=staff_id, since=start, until=end,
     )
+    days, details = await _day_totals(ctx.session, business, rows, q=q, staff_id=staff_id)
     return OwnerOrdersPage(
-        total=total,
-        rows=[OrderSummaryOut(**vars(r)) for r in rows],
-        days=await _day_totals(ctx.session, business, rows, q=q, staff_id=staff_id),
+        total=total, rows=[OrderSummaryOut(**vars(r)) for r in rows], days=days, day_details=details,
     )
 
 
-async def _day_totals(session, business, rows, *, q: str, staff_id) -> dict[str, DayTotal]:
+async def _day_totals(session, business, rows, *, q: str, staff_id) -> tuple[dict[str, DayTotal], dict[str, DayDetail]]:
     """Whole-day count and takings for every business day that shows on this
     page, under the same cashier/search filter, so the header is the day's
-    number and not the sum of the rows that happened to load (fin-p0-8)."""
-    from app.services.orders import list_orders
+    number and not the sum of the rows that happened to load (fin-p0-8).
+    A refund comes off on the day the money went back, like the drawer."""
+    from app.services.orders import bills_by_day
 
     if not rows:
-        return {}
-    keys = {business_day(r.sold_at, business.timezone, business.day_start_hour) for r in rows}
+        return {}, {}
+
+    def day_of(moment) -> date:
+        return business_day(moment, business.timezone, business.day_start_hour)
+
+    keys = {day_of(r.sold_at) for r in rows}
     start = day_bounds(min(keys), business.timezone, business.day_start_hour)[0]
     end = day_bounds(max(keys), business.timezone, business.day_start_hour)[1]
-    # shortcut: one fetch of the shown days' orders; a day over 5000 bills would
-    # undercount, far beyond a cafe's day.
-    everything, _ = await list_orders(session, q=q, staff_id=staff_id, since=start, until=end, limit=5000)
-    days: dict[str, DayTotal] = {}
-    for r in everything:
-        key = business_day(r.sold_at, business.timezone, business.day_start_hour)
-        if key not in keys:
+    sold, refunds = await bills_by_day(session, since=start, until=end, q=q, staff_id=staff_id)
+    days = {k.isoformat(): DayTotal(count=0, total=Decimal(0)) for k in sorted(keys, reverse=True)}
+    details = {k: DayDetail() for k in days}
+    for sold_at, status, total in sold:
+        key = day_of(sold_at).isoformat()
+        if key not in days:
             continue
-        d = days.setdefault(key.isoformat(), DayTotal(count=0, total=Decimal(0)))
-        d.count += 1
-        if r.status != "voided":
-            d.total += r.total
-    return days
+        days[key].count += 1
+        if status == "voided":
+            details[key].voided += 1
+        else:
+            days[key].total += total
+    for back_at, sold_at, total in refunds:
+        key = day_of(back_at).isoformat()
+        if key not in days:
+            continue
+        days[key].total -= total
+        if day_of(sold_at) != day_of(back_at):
+            details[key].refunded_earlier += total
+    return days, details
 
 
 @router.get("/orders/{order_id}/receipt", response_model=ReceiptOut)

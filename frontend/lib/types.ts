@@ -9,6 +9,7 @@ export type Overview = {
   // "vs before" as the server rules it: the same stretch of the previous period.
   today_compare_revenue: number;
   today_delta_pct: number | null;
+  today_refunds_earlier?: number; // given back today for sales of other days
   today_compare_label: string;
   month_compare_net: number;
   month_net_delta_pct: number | null;
@@ -18,7 +19,12 @@ export type Overview = {
   onboarding_completed: boolean;
 };
 
-export type TrendPoint = { date: string; revenue: number; transactions: number };
+export type TrendPoint = {
+  date: string;
+  revenue: number;
+  transactions: number;
+  refunds_earlier?: number; // given back that day for sales of other days
+};
 
 export type SaleRow = {
   id: string;
@@ -31,6 +37,12 @@ export type SaleRow = {
 };
 
 export type Page<T> = { total: number; page: number; page_size: number; rows: T[] };
+
+/** The totals cover everything the filter matches and whole days, not only this page. */
+export type ExpensesPage = Page<ExpenseRow> & {
+  amount_total?: string;
+  days?: Record<string, { count: number; total: string }>;
+};
 
 export type InventoryItem = {
   id: string;
@@ -161,7 +173,11 @@ export type ShiftRow = {
   counted_cash: string | null;
   variance: string | null;
   notes: string | null;
+  movements?: CashMovementRow[]; // the cash that went in and out of this drawer
 };
+
+/** Over every shift there ever was, not only the ones on the page. */
+export type ShiftTotals = { total: number; closed: number; off: number; short: number; variance: string };
 
 /** One manager authorisation (M15-T7): a void, a refund, or a discount that
  *  needed a PIN. `approver_role` is the role held when it was approved. */
@@ -201,6 +217,7 @@ export type OrderRow = {
   entry_source: "live" | "manual_backdated";
   order_no?: string; // prt-1: daily service number, "" for orders before it existed
   service_date?: string | null;
+  reversed_at?: string | null; // when it was voided or refunded
 };
 
 export type OrdersPage = {
@@ -208,6 +225,8 @@ export type OrdersPage = {
   rows: OrderRow[];
   /** Whole-day figures per business day (YYYY-MM-DD) for the days on this page. */
   days?: Record<string, { count: number; total: string }>;
+  /** What the day's figures already leave out: voided bills, and money given back for other days' bills. */
+  day_details?: Record<string, { voided: number; refunded_earlier: string }>;
 };
 
 export type ReceiptLine = {

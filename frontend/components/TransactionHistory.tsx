@@ -3,24 +3,37 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useOwnerData } from "@/lib/hooks";
-import { daySubLabel, groupByDay, isRecentDayLabel, timeLabel } from "@/lib/dates";
+import { dayKey, daySubLabel, groupByDay, isRecentDayLabel, shortDateLabel, timeLabel } from "@/lib/dates";
 import { formatQty, formatRupiah } from "@/lib/format";
 import { useLang, type Lang } from "@/lib/i18n";
 import { itemsOn, type OrderRow, type OrdersPage, type Receipt } from "@/lib/types";
 import { DayGroup, DayList, EmptyState, ErrorState, ItemIcon, ListSkeleton, Skeleton } from "@/components/ui";
 import { IconChevronDown, IconReceipt } from "@/components/icons";
 
-function statusChip(order: OrderRow, lang: Lang) {
+/** The business day the money went back, when that is not the day of the sale. */
+function refundedLater(order: OrderRow, tz: string | undefined, dayStart: number): string | null {
+  if (order.status !== "refunded" || !order.reversed_at) return null;
+  const back = dayKey(new Date(order.reversed_at), tz, dayStart);
+  return back === dayKey(new Date(order.sold_at), tz, dayStart) ? null : back;
+}
+
+function statusChip(order: OrderRow, lang: Lang, later: string | null) {
   if (order.status === "voided") return { text: lang === "en" ? "voided" : "dibatalkan", cls: "pill-bad" };
-  if (order.status === "refunded") return { text: lang === "en" ? "refunded" : "dikembalikan", cls: "pill-quiet" };
+  if (order.status === "refunded") {
+    const on = later ? ` ${shortDateLabel(new Date(`${later}T12:00:00Z`), "UTC", lang)}` : "";
+    return { text: `${lang === "en" ? "refunded" : "dikembalikan"}${on}`, cls: "pill-quiet" };
+  }
   return null;
 }
 
-function TransactionRow({ order, tz }: { order: OrderRow; tz?: string }) {
+function TransactionRow({ order, tz, dayStart }: { order: OrderRow; tz?: string; dayStart: number }) {
   const { lang, t } = useLang();
   const [open, setOpen] = useState(false);
   const receipt = useOwnerData<Receipt>(open ? `/api/orders/${order.id}/receipt` : null);
-  const chip = statusChip(order, lang);
+  const later = refundedLater(order, tz, dayStart);
+  const chip = statusChip(order, lang, later);
+  // Struck through = not in this day's total: voided, or given back the same day.
+  const outOfTotal = order.status === "voided" || (order.status === "refunded" && !!order.reversed_at && !later);
 
   return (
     <li>
@@ -53,7 +66,7 @@ function TransactionRow({ order, tz }: { order: OrderRow; tz?: string }) {
         </div>
         <span
           className={`shrink-0 text-sm font-semibold tabular-nums ${
-            order.status === "voided" ? "ink-faint line-through" : ""
+            outOfTotal ? "ink-faint line-through" : ""
           }`}
         >
           {formatRupiah(order.total, lang)}
@@ -230,6 +243,7 @@ function TransactionRow({ order, tz }: { order: OrderRow; tz?: string }) {
 export function TransactionHistory({
   orders,
   days,
+  details,
   loading,
   error,
   onRetry,
@@ -240,6 +254,7 @@ export function TransactionHistory({
 }: {
   orders: OrderRow[];
   days?: OrdersPage["days"];
+  details?: OrdersPage["day_details"];
   loading: boolean;
   error: string | null;
   onRetry: () => void;
@@ -294,7 +309,9 @@ export function TransactionHistory({
     <DayList>
       {groups.map((group) => {
         const whole = days?.[group.key];
-        const dayCount = whole?.count ?? group.rows.length;
+        const detail = details?.[group.key];
+        const dayCount = (whole?.count ?? group.rows.length) - (detail?.voided ?? 0);
+        const givenBack = Number(detail?.refunded_earlier ?? 0);
         const dayTotal =
           whole !== undefined
             ? Number(whole.total)
@@ -317,8 +334,16 @@ export function TransactionHistory({
             onToggle={() => toggle(group.key, group.label)}
             count={group.rows.length}
           >
+            {givenBack > 0 && (
+              <li className="list-row row-plain">
+                <p className="ink-soft min-w-0 flex-1 text-[13px]">
+                  {t("Refund untuk struk dari hari lain", "Refunds for receipts from other days")}
+                </p>
+                <span className="shrink-0 text-sm font-semibold tabular-nums">− {formatRupiah(givenBack, lang)}</span>
+              </li>
+            )}
             {group.rows.map((order) => (
-              <TransactionRow key={order.id} order={order} tz={tz} />
+              <TransactionRow key={order.id} order={order} tz={tz} dayStart={dayStart} />
             ))}
           </DayGroup>
         );

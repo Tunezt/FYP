@@ -31,7 +31,7 @@ function onBusinessDay(d: Date, dayStartHour = 0): Date {
 }
 
 /** YYYY-MM-DD of the business day (en-CA gives ISO-like ordering). */
-function dayKey(d: Date, tz?: string, dayStartHour = 0): string {
+export function dayKey(d: Date, tz?: string, dayStartHour = 0): string {
   return new Intl.DateTimeFormat("en-CA", {
     ...(tz ? { timeZone: tz } : {}),
     year: "numeric",

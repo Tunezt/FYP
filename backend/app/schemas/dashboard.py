@@ -18,6 +18,7 @@ class OverviewOut(BaseModel):
     # previous period (yesterday until the same hour; 1-24 Oct for 1-24 Nov).
     today_compare_revenue: float
     today_delta_pct: float | None
+    today_refunds_earlier: float = 0   # given back today for sales of other days: why today is lower
     today_compare_label: str
     month_compare_net: float
     month_net_delta_pct: float | None
@@ -31,6 +32,7 @@ class TrendPoint(BaseModel):
     date: str  # YYYY-MM-DD (business-local day)
     revenue: float
     transactions: int
+    refunds_earlier: float = 0   # given back that day for sales of other days
 
 
 class SaleRow(BaseModel):

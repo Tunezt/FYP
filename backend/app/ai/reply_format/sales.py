@@ -109,12 +109,21 @@ def format_sales_summary(facts: dict, user_message: str, lang: str, _tz_name: st
         f"Jualan {label}: *{fmt_rp(rev, lang)}*.",
     )
     sub = f"{fmt_int(tx, lang)} {tx_word} · {fmt_num(units, lang)} {unit_word}"
+    refunded = _dec(facts.get("refunds_of_earlier_sales")) or Decimal(0)
+    if refunded:
+        # Why the figure is lower than the bills of the day, or even below zero.
+        sub += "\n" + _t(
+            lang,
+            f"_Sudah dikurangi refund {fmt_rp(refunded, lang)} dari penjualan sebelumnya_",
+            f"_Already less a refund of {fmt_rp(refunded, lang)} for earlier sales_",
+            f"_Sudah ditolak bayaran balik {fmt_rp(refunded, lang)} untuk jualan sebelumnya_",
+        )
     block = _fmt_top_items_block(top_items, lang, show_header=True) if top_items else ""
     contract = LeadContract(
         allowed_rp=(rev,),
         required_rp=rev,
         allowed_plain=(Decimal(tx), units, Decimal(7), Decimal(30)),
-        polarity="nonneg",
+        polarity="nonneg" if rev >= 0 else None,
         forbidden_labels=(r"\buntung\b", r"\bprofit\b", r"\bpengeluaran\b", r"\bperbelanjaan\b", r"\bexpense\w*\b", r"\bhpp\b", r"\bcogs\b"),
     )
     hint = "Lead with the total sales figure for the period in *bold*. Never repeat counts or invent 'pcs'."

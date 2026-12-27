@@ -145,12 +145,15 @@ async def _sales_facts(
     orders = await compute(session, business, "transaction_count", **where)
     units = await compute(session, business, "item_units_sold", **where)
     top = await compute(session, business, "top_items_by_revenue", limit=5, **where)
+    refunded = await compute(session, business, "refunds_of_earlier_sales", **where)
     return {
         "period": period,
         "period_label": window[2] if window else revenue.period_label,
         "revenue": _num(revenue.value),
         "transactions": int(orders.value or 0),
         "units_sold": _num(units.value),
+        # Only when there is one: money given back now for sales made before this period.
+        **({"refunds_of_earlier_sales": _num(refunded.value)} if refunded.value else {}),
         "top_items": [
             {"name": r["name"], "quantity": r["quantity"], "revenue": r["revenue"]} for r in top.rows
         ],
@@ -207,7 +210,8 @@ async def compare_periods(session: AsyncSession, business: Business, args: dict)
     a = await _sales_facts(session, business, pa, window_a)
     b = await _sales_facts(session, business, pb, window_b)
     delta = (a["revenue"] or 0) - (b["revenue"] or 0)
-    out = {"period_a": a, "period_b": b, "revenue_delta": delta, "revenue_delta_pct": pct_change(a["revenue"], b["revenue"])}
+    pct = pct_change(a["revenue"], b["revenue"]) if (b["revenue"] or 0) > 0 else None
+    out = {"period_a": a, "period_b": b, "revenue_delta": delta, "revenue_delta_pct": pct}
     if window_a or window_b:
         out["note"] = "the earlier period is cut to the same stretch as the running one, so the two are comparable"
     return out

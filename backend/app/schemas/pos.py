@@ -348,6 +348,7 @@ class OrderSummaryOut(BaseModel):
     entry_source: str = "live"        # M15-T10: 'manual_backdated' was typed from paper
     order_no: str = ""                # prt-1
     service_date: date | None = None  # the day that number belongs to
+    reversed_at: datetime | None = None   # when it was voided or refunded
 
 
 class OrdersPage(BaseModel):
@@ -369,7 +370,12 @@ class SubmissionOut(BaseModel):
 
 class DayTotal(BaseModel):
     count: int          # every bill of the day, voided ones included
-    total: Decimal      # takings: voided bills left out
+    total: Decimal      # what guests paid that day, less what was given back that day
+
+
+class DayDetail(BaseModel):
+    voided: int = 0                       # of the day's bills: never became a sale
+    refunded_earlier: Decimal = Decimal(0)   # given back that day for bills of other days: not in the rows under it
 
 
 class OwnerOrdersPage(OrdersPage):
@@ -377,6 +383,7 @@ class OwnerOrdersPage(OrdersPage):
     day header never sums only the rows that fit on this page (fin-p0-8).
     Keys are business days, YYYY-MM-DD."""
     days: dict[str, DayTotal] = {}
+    day_details: dict[str, DayDetail] = {}
 
 
 class ReversalIn(BaseModel):
