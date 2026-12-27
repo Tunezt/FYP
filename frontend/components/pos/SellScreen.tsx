@@ -887,7 +887,7 @@ export function SellScreen({
     ).filter((l) => l.amount > 0);
     const more = off.length > 3 ? t(`, +${off.length - 2} lagi`, `, +${off.length - 2} more`) : "";
     const named = off.slice(0, more ? 2 : 3).map((l) => `${l.name} ${formatRupiah(l.amount)}`).join(", ");
-    return `${t("Diskon", "Discount")} ${named}${more}${off.length > 1 ? ` · Total ${formatRupiah(off.reduce((s, l) => s + l.amount, 0))}` : ""}`;
+    return `${t("Diskon", "Discount")} ${named}${more}${off.length > 1 ? ` · Total\u00a0${formatRupiah(off.reduce((s, l) => s + l.amount, 0))}` : ""}`;
   }
   function submitPin() {
     if (!pinAsk || busy || busyId) return;
