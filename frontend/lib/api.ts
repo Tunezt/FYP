@@ -1,5 +1,5 @@
 import { getActiveLang, translateApiError } from "@/lib/i18n";
-import { drop, goneMarks, type Mark, sameAs, takeRef } from "@/lib/once";
+import { type Ask, type Mark, personOf, press, type Sent } from "@/lib/once";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
@@ -76,7 +76,7 @@ function lostText(save: boolean, noAnswer: boolean, safe: boolean): string {
       : en
         ? "The server is not answering right now. Wait a moment, then try again."
         : "Server sedang tidak menjawab. Tunggu sebentar, lalu coba lagi.";
-  if (safe || knowsRepeats)
+  if (safe)
     return en
       ? "Connection lost, it may not have been saved. Tap once more. It will not be recorded twice."
       : "Koneksi terputus, belum pasti tersimpan. Tekan sekali lagi. Tidak akan tercatat dua kali.";
@@ -86,13 +86,11 @@ function lostText(save: boolean, noAnswer: boolean, safe: boolean): string {
 }
 // ── A save that an earlier press had stored already ──────────────────────────
 
-/** What became of a save the page never heard about. `again`: pressed once more,
- *  and the server gave the first answer back. `stored` and `lost`: asked later. */
+/** Something changed in what is known about saves without an answer (lib/once.ts). */
 export const EARLIER = "wp:earlier";
 /** What is on the screen is from before a save that turned out to be stored. */
 export const LOOK_AGAIN = "wp:look-again";
-export type Earlier = { kind: "again" | "stored" | "lost"; method: string; path: string; at: string; redo: (() => Promise<unknown>) | null };
-const say = (e: Earlier) => window.dispatchEvent(new CustomEvent<Earlier>(EARLIER, { detail: e }));
+const tell = (what: string) => window.dispatchEvent(new Event(what));
 
 const answers = new WeakMap<object, string>();
 /** When this answer was stored, if that was by an earlier press; otherwise null. */
@@ -110,49 +108,37 @@ const STORED = "Yang tadi ternyata sudah tersimpan. Isian yang sekarang belum. K
 const withTime = (words: string, iso: string) =>
   words.replace(/sudah tersimpan/, `sudah tersimpan pukul ${whenAt(iso)}`).replace(/saved after all/, `saved after all, at ${whenAt(iso)}`);
 
-type Ended = { at: string | null; adds: boolean; busy: boolean };
-const asking = new Map<string, Promise<Ended | null>>();
+/** The same thing is typed again while the first one is there, or may be. */
+function thereAlready(m: Mark): ApiError {
+  const at = m.saved ?? new Date(m.at).toISOString();
+  const words =
+    m.end === "stored"
+      ? withTime(translateApiError(STORED), at)
+      : getActiveLang() === "en"
+        ? `It is not certain that the earlier one, at ${whenAt(at)}, was saved. Check the list first. If it is not there, tap once more.`
+        : `Yang tadi pukul ${whenAt(at)} belum pasti tersimpan. Cek dulu daftarnya. Kalau belum ada, tekan sekali lagi.`;
+  return new ApiError(409, words, null, words, true, null, "conflict");
+}
+
 /** Ask what became of a save whose form is gone, and end its reference: the
  *  server will not store a copy that still arrives after this. Fails while the
  *  server cannot be asked. null: an older server, which cannot say. */
-export function settle(m: Mark): Promise<Ended | null> {
+export const askEnd: Ask = async (m) => {
   const till = m.key.includes(" /pos/");
-  const ask = async () => {
-    const token = till ? getPosToken() : getOwnerToken();
-    let end: Ended | null = null;
-    try {
-      if (token) end = await api<Ended>(`${till ? "/pos" : "/api"}/once/${m.ref}/end`, { method: "POST", token });
-    } catch (e) {
-      if (!(e instanceof ApiError && (e.status === 404 || e.status === 405))) throw e;
-      drop(m.ref);
-      return null;
-    }
-    if (!end || end.busy) throw new NoAnswer(lostText(true, true, true));
-    drop(m.ref);
-    return end;
-  };
-  const going = asking.get(m.ref) ?? ask().finally(() => asking.delete(m.ref));
-  asking.set(m.ref, going);
-  return going;
-}
-export function sayEnded(m: Mark, end: Ended) {
-  const [method, path] = m.key.split(" ");
-  say({ kind: end.at ? "stored" : "lost", method, path, at: end.at ?? new Date(m.at).toISOString(), redo: null });
-}
-/** Before a new save starts, an old one on the same route is over. */
-async function clearTheWay(key: string, body: string) {
-  for (const m of goneMarks(key)) {
-    const same = sameAs(m, body);
-    const end = await settle(m);
-    if (!end) continue;
-    if (same === false) sayEnded(m, end);
-    else if (end.at && end.adds) {
-      // Perhaps the very same one. Only the person knows, so ask them.
-      const words = withTime(translateApiError(STORED), end.at);
-      throw new ApiError(409, words, null, words, true, null, "conflict");
-    }
+  const token = till ? getPosToken() : getOwnerToken();
+  if (!token || personOf(token) !== m.who) throw new NoAnswer(lostText(true, true, true));
+  let end: { at: string | null; adds: boolean; busy: boolean };
+  try {
+    end = await api(`${till ? "/pos" : "/api"}/once/${m.ref}/end`, { method: "POST", token });
+  } catch (e) {
+    // Only when our own server says so: a proxy without a server behind it answers 404 too.
+    if (e instanceof ApiError && e.decided && (e.status === 404 || e.status === 405)) return null;
+    throw e;
   }
-}
+  if (end.busy) throw new NoAnswer(lostText(true, true, true));
+  if (end.at) tell(LOOK_AGAIN);
+  return end;
+};
 
 /** The server no longer takes this login: it ended, or the person was switched
  *  off. Whoever drew the screen decides what happens to what is on it. */
@@ -172,18 +158,27 @@ const ownRef = (path: string, body: unknown) =>
  *  recognised by the server (lib/once.ts). */
 export async function api<T>(
   path: string,
-  opts: { method?: string; body?: unknown; file?: Blob; token?: string | null } = {}
+  /** `ref`: "once more" (lib/once.ts), with the reference it was offered with. */
+  opts: { method?: string; body?: unknown; file?: Blob; token?: string | null; ref?: string } = {}
 ): Promise<T> {
   const device = path.startsWith("/pos/") ? tillDeviceKey() : null;
   const method = opts.method ?? (opts.body !== undefined || opts.file ? "POST" : "GET");
   const text = opts.body !== undefined ? JSON.stringify(opts.body) : undefined;
   const own = ownRef(path, opts.body);
   const save = method !== "GET" && !/\/quote$|\/once\/[\w-]+\/end$/.test(path) && (own || !!opts.token);
-  if (save && opts.token && !own) await clearTheWay(`${method} ${path}`, text ?? "");
-  const once = save && opts.token && !own ? takeRef(method, path, text ?? "") : null;
+  let once: Sent | null = null;
+  if (save && opts.token && !own) {
+    const typed = text ?? (opts.file ? `file ${opts.file.size}` : "");
+    const go = await press(method, path, typed, askEnd, { who: personOf(opts.token), blind: !knowsRepeats, ref: opts.ref });
+    tell(EARLIER);
+    if ("stop" in go) throw thereAlready(go.stop);
+    once = go;
+  }
+  /** Pressing again cannot store it twice. */
+  const safe = own || once?.blind === false;
   const stop = new AbortController();
   const timer = setTimeout(() => stop.abort(), SLOW_ROUTES.test(path) ? 4 * GIVE_UP_MS : GIVE_UP_MS);
-  let answered = false;
+  let answered: Parameters<Sent["over"]>[0] = false;
   try {
     let res: Response;
     let data: unknown;
@@ -196,7 +191,7 @@ export async function api<T>(
           "Content-Type": opts.file ? "application/octet-stream" : "application/json",
           ...(opts.token ? { Authorization: `Bearer ${opts.token}` } : {}),
           ...(device ? { "X-Till-Device": device } : {}),
-          ...(once ? { "X-Client-Ref": once.ref } : {}),
+          ...(once ? { "X-Client-Ref": once.ref, "X-Client-Try": String(once.tries) } : {}),
         },
         body: opts.file ?? text,
       });
@@ -207,7 +202,7 @@ export async function api<T>(
         json = false;
       }
     } catch {
-      throw new NoAnswer(lostText(save, true, own));
+      throw new NoAnswer(lostText(save, true, safe));
     }
     const mine = res.headers.get("X-Once");
     if (mine !== null) knowsRepeats = true;
@@ -217,8 +212,10 @@ export async function api<T>(
       const at = mine === "replayed" ? res.headers.get("X-Once-At") : null;
       if (at) {
         if (typeof data === "object" && data !== null) answers.set(data, at);
-        // `api` once more is a reference of its own, because this one is over.
-        if (once) say({ kind: "again", method, path, at, redo: res.headers.get("X-Once-Adds") && !opts.file ? () => api(path, opts) : null });
+        if (once) {
+          once.again(at, res.headers.get("X-Once-Adds") && !opts.file ? (ref) => api(path, { ...opts, ref }) : null);
+          tell(LOOK_AGAIN);
+        }
       }
       return data as T;
     }
@@ -227,10 +224,10 @@ export async function api<T>(
     // A page of a proxy, or a wifi login page answering in the server's place.
     if (res.ok || detail === null || (passing(res.status) && !detail)) {
       const status = res.ok ? 502 : res.status;
-      const words = lostText(save, false, own);
+      const words = lostText(save, false, safe);
       throw new ApiError(status, words, null, words, false);
     }
-    if (mine === "conflict" || mine === "ended") answered = true;
+    answered = mine === "conflict" ? true : mine === "ended" ? "ended" : res.status < 500 ? "refused" : false;
     const stored = mine === "conflict" ? res.headers.get("X-Once-At") : null;
     const words = stored ? withTime(translateApiError(detail), stored) : translateApiError(detail);
     if (res.status === 401 && opts.token)
@@ -238,7 +235,10 @@ export async function api<T>(
     throw new ApiError(res.status, words, res.headers.get("X-Open-Bill-Id"), detail, res.status < 500, body.now ?? null, mine);
   } finally {
     clearTimeout(timer);
-    once?.over(answered);
+    if (once) {
+      once.over(answered);
+      tell(EARLIER);
+    }
   }
 }
 

@@ -4,7 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { freeTaps } from "@/components/taps";
 import { Sheet } from "@/components/ui";
+import { getOwnerToken } from "@/lib/api";
 import { useLang } from "@/lib/i18n";
+import { personOf, unanswered } from "@/lib/once";
 import { hasUnsaved, onUnsavedChange, setGate } from "@/lib/unsaved";
 
 /** The one question before something typed is thrown away. It hears the ways
@@ -14,6 +16,8 @@ export function UnsavedGate() {
   const { t } = useLang();
   const router = useRouter();
   const [leave, setLeave] = useState<{ then: () => void } | null>(null);
+  // Pressed, but no answer came: it may be stored, so "not saved" would be a guess.
+  const unsure = leave !== null && unanswered(personOf(getOwnerToken() ?? ""));
   const asking = useRef(false);
   asking.current = leave !== null;
   /** Is this step of the history the spare one? Is a step back our own? */
@@ -95,7 +99,7 @@ export function UnsavedGate() {
     <Sheet
       open={leave !== null}
       onClose={() => setLeave(null)}
-      title={t("Tutup tanpa menyimpan?", "Close without saving?")}
+      title={unsure ? t("Tutup formulir ini?", "Close this form?") : t("Tutup tanpa menyimpan?", "Close without saving?")}
       footer={
         <div className="flex flex-col gap-2 sm:flex-row-reverse">
           <button type="button" autoFocus onClick={() => setLeave(null)} className="btn-accent flex-1 py-3">
@@ -110,13 +114,18 @@ export function UnsavedGate() {
             }}
             className="btn-quiet flex-1 px-4 py-3 hover:!text-[color:var(--bad)]"
           >
-            {t("Tutup saja", "Discard")}
+            {t("Tutup saja", unsure ? "Close anyway" : "Discard")}
           </button>
         </div>
       }
     >
       <p className="ink-soft pb-1 text-sm leading-relaxed">
-        {t("Yang baru kamu isi belum disimpan, jadi akan hilang.", "What you just filled in has not been saved and will be lost.")}
+        {unsure
+          ? t(
+              "Belum pasti tersimpan. Kalau ditutup, halaman ini mengecek sendiri dan memberi tahu hasilnya.",
+              "It may not have been saved. If you close it, this page checks by itself and tells you."
+            )
+          : t("Yang baru kamu isi belum disimpan, jadi akan hilang.", "What you just filled in has not been saved and will be lost.")}
       </p>
     </Sheet>
   );
