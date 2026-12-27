@@ -68,6 +68,14 @@ def format_vision_confirm(facts: dict, _user_message: str, lang: str, _tz_name: 
             f"⚠️ Not added to stock: {names}.\n_To add them: {how}._",
             f"⚠️ Belum masuk stok: {names}.\n_Caranya: {how}._",
         )
+    doubt = ", ".join(str(x) for x in facts.get("left_out_in_doubt") or [])
+    if doubt:
+        foot = "\n".join(x for x in (foot, _t(
+            lang,
+            f"⚠️ Belum pasti, jadi tidak diubah: {doubt}.\n_Tulis saja di chat, misalnya: stok gula jadi 5 kg._",
+            f"⚠️ Not certain, so not changed: {doubt}.\n_Just type it here, for example: stock sugar is 5 kg._",
+            f"⚠️ Belum pasti, jadi tidak diubah: {doubt}.\n_Tulis saja di chat, misalnya: stok gula jadi 5 kg._",
+        )) if x)
     return ReplySpec(fallback_lead=lead, subline=sub, block=block, footnote=foot, lock_lead=True)
 
 

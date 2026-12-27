@@ -13,16 +13,21 @@ owner's language, offering what the assistant can answer instead.
 import logging
 import re
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 
 from google.genai import types
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai import tools as tools_module
+from app.ai.chat_writes import WRITES, Plan, lang_of, one_at_a_time, plan_write, thing_named
 from app.ai.composer import VOICE_RULE, compose_reply, resolve_reply_language
-from app.ai.gemini import force_tool_call
+from app.ai.gemini import AiKeyProblem, QuotaExhausted, force_tool_call
 from app.ai.memory import with_history
+from app.ai.periods import as_asked_at, business_day
 from app.ai.refusal import looks_like_a_figure, refusal_reply
-from app.ai.write_check import asks, each_said, said_it
+from app.ai.reply_format.ask import change_question, when_sent
+from app.ai.reply_format.core import fmt_date
+from app.ai.write_check import each_said
 from app.core.db import release
 from app.models import Business
 from app.whatsapp.answer_copy import LOOKUP_HELP
@@ -118,7 +123,7 @@ separate things ("jualan kemarin brp sama stok susu tinggal berapa", "tadi beli 
 sama telur 50rb"), call one function for each of them, in the order written. One thing
 asked is one call: never add a call for something the message does not ask."""
 _MOST_CALLS = 3
-_WRITES = {"correct_stock": "new_quantity", "record_expense": "amount"}
+_CHECKED = (*WRITES, "draft_purchase_order")
 
 
 @dataclass
@@ -127,6 +132,8 @@ class RoutedReply:
     reply: str
     tool: str = ""
     args: dict = field(default_factory=dict)
+    changes: list[dict] = field(default_factory=list)   # asked in `reply`, written after a YA
+    asked: bool = False                                 # `reply` asks to complete a change
 
 
 def _declarations() -> list[types.FunctionDeclaration]:
@@ -160,93 +167,148 @@ def _classifier_system(business: Business, text: str = "", history: list[dict] |
 
 
 async def handle_text(
-    session: AsyncSession, business: Business, text: str, history: list[dict] | None = None
+    session: AsyncSession, business: Business, text: str, history: list[dict] | None = None, sent: datetime | None = None
 ) -> RoutedReply:
-    """`history`: the chat's last turns (app/ai/memory.py), for follow-ups."""
+    """`history`: the chat's last turns (app/ai/memory.py), for follow-ups. `sent`: when the
+    message was written, if it reached us late; then nothing is written without asking and
+    "hari ini" is that day."""
     system = _classifier_system(business, text, history)
     await _let_go(session, business)
     picked = await force_tool_call(
         system=system + _MANY_RULE, message=with_history(text, history or []), tools=_declarations(), many=True,
     )
-    calls = _separate(picked)
-    if len(calls) > 1:
-        return await _answer_each(session, business, text, calls)
-    call = calls[0] if calls else None
-    routed = _not_said(business, text, call, history or []) or await _answer(session, business, text, call)
-    if call is not None:
-        routed.tool, routed.args = call.name, dict(call.args or {})
+    calls, left = _separate(picked)
+    another_day = sent is not None and _day(business, sent) != _day(business, datetime.now(timezone.utc))
+    with as_asked_at(sent if another_day else None):
+        routed = await _answer_all(session, business, text, calls, left, (history or [None])[-1], sent, another_day)
+    if calls:
+        routed.tool, routed.args = calls[0].name, dict(calls[0].args or {})
     return routed
 
 
-def _separate(picked) -> list:
-    """What was picked, each thing once; a greeting next to a question is not a second one."""
+def _day(business: Business, at: datetime):
+    return business_day(at, getattr(business, "timezone", None) or "Asia/Jakarta", getattr(business, "day_start_hour", 0) or 0)
+
+
+def _separate(picked) -> tuple[list, list]:
+    """(what is answered, what is too much for one message), each thing once; a greeting next to
+    a question is not a second one."""
     calls: list = []
     for call in picked if isinstance(picked, list) else [picked]:
         if call is not None and all((call.name, call.args) != (c.name, c.args) for c in calls):
             calls.append(call)
     asked = [c for c in calls if c.name not in ("clarify", "out_of_scope")]
-    return (asked + [c for c in calls if c.name == "out_of_scope"])[:_MOST_CALLS] if asked else calls[:1]
+    if not asked:
+        return calls[:1], []
+    asked += [c for c in calls if c.name == "out_of_scope"]
+    return asked[:_MOST_CALLS], asked[_MOST_CALLS:]
 
 
-async def _answer_each(session: AsyncSession, business: Business, text: str, calls: list) -> RoutedReply:
-    """Two or three things in one message: an answer to each, in one reply."""
-    writes = [c for c in calls if c.name in _WRITES]
-    if len(writes) > 1 and not each_said([(c.args or {}).get(_WRITES[c.name]) for c in writes], text):
+class _ToolFailed(Exception):
+    """A tool broke before anything was saved."""
+
+
+async def _answer_all(
+    session: AsyncSession, business: Business, text: str, calls: list, left: list, last: dict | None,
+    sent: datetime | None, another_day: bool,
+) -> RoutedReply:
+    """An answer to each thing in the message, in one reply. What may be written is decided for
+    all of them before the first one is: a question about a change stands at the end."""
+    many = len(calls) + len(left) > 1
+    lang = lang_of(business, text)
+    writes = [c for c in [*calls, *left] if c.name in WRITES]
+    if len(writes) > 1 and not each_said([(c.args or {}).get(WRITES[c.name]) for c in writes], text):
         # Nothing halfway: which figure belongs to what is not certain, so none is written.
         logger.warning("%d changes in one message, not each with a figure of its own", len(writes))
-        en = resolve_reply_language(text, getattr(business, "language_preference", "id") or "id") == "en"
-        return RoutedReply(intent="write_not_stated", reply=(
-            "Nothing was changed.\n\nSend them one at a time, each with its number."
-            if en else "Belum ada yang kucatat.\n\nKirim satu-satu ya, masing-masing dengan angkanya."
-        ))
+        return RoutedReply(intent="write_not_stated", reply=one_at_a_time(lang))
+    plans: list[Plan | None] = [
+        await plan_write(session, business, text, c, many=many, last=last, sent=sent) if c.name in _CHECKED else None for c in calls
+    ]
+    if calls and not (calls[0].name in WRITES and plans[0].run):
+        await _let_go(session, business)      # the next tool may ask a model: hold nothing meanwhile
+    ids = [p.item_id for p in plans if p and p.item_id]
+    if len(ids) != len(set(ids)):
+        return RoutedReply(intent="write_not_stated", reply=one_at_a_time(lang))
+
     done: list[RoutedReply] = []
-    for call in calls:
+    changes: list[dict] = []
+    for call, plan in zip(calls or [None], plans or [None]):
+        if plan is not None and plan.change is not None:
+            changes.append(plan.change)
+            continue
+        if plan is not None and not plan.run:
+            logger.warning("%s not run: the message does not ask for it", call.name)
+            if all(plan.text != d.reply for d in done):
+                done.append(RoutedReply(intent="write_not_stated", reply=plan.text, asked=plan.asked))
+            continue
         try:
-            done.append(_not_said(business, text, call, []) or await _answer(session, business, text, call, one_of_many=True))
+            answer = await _answer(session, business, text, call, one_of_many=many)
+        except (QuotaExhausted, AiKeyProblem):
+            if not done:
+                raise
+            answer = await _failed(session, lang, first=False)
+        except _ToolFailed as exc:
+            if not many:
+                raise exc.__cause__ or exc
+            logger.exception("%s failed after %d answers in one message", call.name, len(done))
+            answer = await _failed(session, lang, first=not done)
         except Exception:
             if not done:
                 raise
             # What is answered may be booked already: a bare "something went wrong" would have it sent twice.
             logger.exception("%s failed after %d answers in one message", call.name, len(done))
-            if session is not None:
-                await session.rollback()
-            en = resolve_reply_language(text, getattr(business, "language_preference", "id") or "id") == "en"
-            done.append(RoutedReply(intent="partly_failed", reply=(
-                "The rest of your message failed. Send only that part again."
-                if en else "Sisa pesanmu gagal kuproses. Kirim ulang bagian itu saja ya."
-            )))
+            answer = await _failed(session, lang, first=False)
+        answer.asked = bool(plan and plan.asked)
+        done.append(answer)
+        if answer.intent == "partly_failed":
+            changes = []
             break
-    first = calls[0]
+    failed = bool(done) and done[-1].intent == "partly_failed"
+    parts = [d.reply for d in done]
+    late = sent if sent is not None and any(c.name not in (*_CHECKED, "clarify", "out_of_scope") for c in calls) else None
+    if late is not None and done:
+        parts.insert(0, _late_note(business, late, another_day, lang))
+    if left and not failed:
+        names = ", ".join(thing_named(c, lang) for c in left)
+        parts.append(f"_Not done yet: {names}. Send that again on its own._" if lang == "en" else
+                     f"_Belum kukerjakan: {names}. Kirim lagi sendiri ya._")
+    if changes:
+        zone = getattr(business, "timezone", None) or "Asia/Jakarta"
+        parts.append(change_question(changes, lang, zone, None if late is not None and done else sent))
     return RoutedReply(
-        intent=done[0].intent, reply="\n\n".join(d.reply for d in done), tool=first.name, args=dict(first.args or {}),
+        intent=done[0].intent if done else "write_asked", reply="\n\n".join(parts), changes=changes, asked=any(d.asked for d in done),
     )
+
+
+async def _failed(session: AsyncSession | None, lang: str, *, first: bool) -> RoutedReply:
+    if session is not None:
+        await session.rollback()
+    if first:
+        reply = (
+            "Something broke on my side. *Nothing was recorded.* Send your message again."
+            if lang == "en" else "Ada yang gagal di sistemku. *Belum ada yang kucatat.* Kirim ulang pesanmu ya."
+        )
+    else:
+        reply = (
+            "The rest of your message failed. Send only that part again."
+            if lang == "en" else "Sisa pesanmu gagal kuproses. Kirim ulang bagian itu saja ya."
+        )
+    return RoutedReply(intent="partly_failed", reply=reply)
+
+
+def _late_note(business: Business, sent: datetime, another_day: bool, lang: str) -> str:
+    zone = getattr(business, "timezone", None) or "Asia/Jakarta"
+    at = when_sent(sent, zone, lang)
+    day = fmt_date(f"{_day(business, sent):%Y-%m-%d}", zone, lang)
+    if lang == "en":
+        return f"⏰ You wrote this {at}, it only arrived now." + (f' "Today" below is *{day}*; stock is as it is now.' if another_day else "")
+    return f"⏰ Pesan ini kamu tulis {at}, baru sampai sekarang." + (f' "Hari ini" di bawah = *{day}*; stok = keadaan sekarang.' if another_day else "")
 
 
 async def _let_go(session: AsyncSession | None, business: Business) -> None:
     """Whatever a tool wrote is saved, and no row or connection is held, before a model is asked."""
     if session is not None:
         await release(session, business.id)
-
-
-def _not_said(business: Business, text: str, call, history: list[dict]) -> RoutedReply | None:
-    """A change the owner did not spell out is not made; they are asked to say it in full."""
-    if call is None or call.name not in ("correct_stock", "record_expense"):
-        return None
-    args = dict(call.args or {})
-    stock = call.name == "correct_stock"
-    number = args.get("new_quantity" if stock else "amount")
-    if not asks(text) and said_it(number, [text, *(t["said"] for t in history)]):
-        return None
-    logger.warning("%s not run: %r is not stated in the message", call.name, number)
-    lang = resolve_reply_language(text, getattr(business, "language_preference", "id") or "id")
-    item = str(args.get("item_name") or "").strip()
-    if lang == "en":
-        example = f"stock {item or 'sugar'} is 5 kg" if stock else "bought gas 88,000"
-        reply = f"Nothing was changed.\n\nTo record it, write it with the number, for example: *{example}*"
-    else:
-        example = f"stok {item or 'gula'} jadi 5 kg" if stock else "beli gas 88 ribu"
-        reply = f"Belum ada yang kucatat.\n\nKalau mau dicatat, tulis lengkap dengan angkanya, misalnya: *{example}*"
-    return RoutedReply(intent="write_not_stated", reply=reply)
 
 
 async def _answer(session: AsyncSession, business: Business, text: str, call, *, one_of_many: bool = False) -> RoutedReply:
@@ -279,7 +341,12 @@ async def _answer(session: AsyncSession, business: Business, text: str, call, *,
         )
         return RoutedReply(intent="clarify", reply=reply)
 
-    facts = await executor(session, business, dict(call.args or {}))
+    try:
+        facts = await executor(session, business, dict(call.args or {}))
+    except (QuotaExhausted, AiKeyProblem):
+        raise
+    except Exception as exc:
+        raise _ToolFailed from exc
     if facts.get("receipt_check_failed"):
         # Deterministic: "no receipt found" here would be a silent false negative (fin-rag-judge).
         en = resolve_reply_language(text, getattr(business, "language_preference", "id") or "id") == "en"

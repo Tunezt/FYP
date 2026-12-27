@@ -13,6 +13,7 @@ import re
 import time
 import weakref
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
@@ -38,10 +39,39 @@ _ai_slots = asyncio.Semaphore(3)
 # loses it, and the owner just resends.
 _PHOTO_WAIT_SECONDS = 15 * 60
 _held_photos: dict[str, tuple[float, dict]] = {}
+# The same for the question that made us ask which cafe: answered after the pick, not typed again.
+_held_questions: dict[str, tuple[float, dict]] = {}
+_GREETING = set("""halo hallo hai hi hello hei hey hy pagi siang sore malam malem selamat assalamualaikum ass p tes test ping bot
+    kak min permisi good morning afternoon evening there""".split())
+_UNCLEAR = ("Belum jelas yang mana", "Which business did you mean?")
+
+# A message can reach us long after it was written: the gateway passes on what waited while the
+# phone or the server was away. Then it is answered for that moment and nothing is written unasked.
+_LATE = timedelta(minutes=15)
+_DELAYED = timedelta(seconds=30)
 
 
-def _take_held_photo(phone: str) -> tuple[float, dict] | None:
-    held = _held_photos.pop(phone, None)
+def _sent_at(message: dict, arrived: datetime) -> datetime:
+    """When the owner wrote it. A gateway from before this field sends no time: then it is now."""
+    try:
+        return min(datetime.fromtimestamp(int(message["timestamp"]), timezone.utc), arrived)
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        return arrived
+
+
+def _worth_keeping(text: str, *, unclear: bool) -> bool:
+    """A real question, not "halo" and not a reply to the list that named no cafe."""
+    from app.services.owner_numbers import SWITCH_COMMANDS
+    from app.services.receipts import classify_reply_keyword, is_thanks
+
+    words = re.findall(r"\w+", text.lower())
+    if not words or set(words) <= _GREETING or " ".join(words) in SWITCH_COMMANDS or is_thanks(text) or classify_reply_keyword(text) != "other":
+        return False
+    return not unclear or len(words) >= 3
+
+
+def _take_held_photo(phone: str, kept: dict | None = None) -> tuple[float, dict] | None:
+    held = (_held_photos if kept is None else kept).pop(phone, None)
     if held is None or time.monotonic() - held[0] > _PHOTO_WAIT_SECONDS:
         return None
     return held
@@ -188,7 +218,7 @@ async def _resolve_business(
                         f"Reply {choices}, or the business name and I'll read it right away.\n"
                         "_Type *switch business* anytime to change._", "en"
                     )
-                head = "Which business did you mean?" if is_unclear else "Which business are you using?"
+                head = _UNCLEAR[1] if is_unclear else "Which business are you using?"
                 options = "\n".join(f"*{i}*  {b.name}" for i, b in enumerate(found, 1))
                 return None, None, (
                     f"{head}\nReply with the number or name.\n\n"
@@ -203,7 +233,7 @@ async def _resolve_business(
                     "_Ketik *ganti toko* kapan saja untuk pindah._", "id"
                 )
             if is_unclear:
-                head = "Belum jelas yang mana — *pilih salah satu:*"
+                head = f"{_UNCLEAR[0]} — *pilih salah satu:*"
             else:
                 head = f"*Pilih usaha dulu*\nNomor ini terhubung ke {len(found)} usaha:"
             return None, None, (
@@ -264,7 +294,14 @@ async def _handle_message(message: dict, arrived: datetime, held_since: float | 
                 )
         await _send(sender, pick_text, lang=pick_lang)
         logger.info("Asked %s which cafe to use (type=%s)", sender, msg_type)
-        if msg_type == "text" and (held := _take_held_photo(phone)) is not None:
+        if msg_type != "text":
+            return
+        if (await _resolve_business(sender))[0] is not None:
+            if (asked := _take_held_photo(phone, _held_questions)) is not None:
+                await _handle_message(asked[1], arrived, held_since=asked[0])
+        elif phone not in _held_questions and _worth_keeping(text or "", unclear=_UNCLEAR[pick_lang == "en"] in pick_text):
+            _held_questions[phone] = (time.monotonic(), message)
+        if (held := _take_held_photo(phone)) is not None:
             # A real pick reads the photo now; an unclear reply parks it again, same clock.
             await _handle_message(held[1], arrived, held_since=held[0])
         return
@@ -280,7 +317,11 @@ async def _handle_message(message: dict, arrived: datetime, held_since: float | 
     lang = _lang(business)
     out_lang = _reply_lang(business, text) if msg_type == "text" else lang
     en = out_lang == "en"
-    start = time.perf_counter()
+    start, began = time.perf_counter(), datetime.now(timezone.utc)
+    if held_since is not None:
+        arrived -= timedelta(seconds=time.monotonic() - held_since)
+    sent = _sent_at(message, arrived)
+    late = sent if arrived - sent > _LATE else None
     raw_query: str | None = None
     intent = "unsupported"
     status = "ok"
@@ -289,11 +330,12 @@ async def _handle_message(message: dict, arrived: datetime, held_since: float | 
     try:
         if msg_type == "text":
             raw_query = message.get("text", {}).get("body", "")
-            intent, reply = await _handle_text(business, raw_query, phone=normalize_phone(sender), arrived=arrived)
+            written = sent if arrived - sent > _DELAYED else arrived
+            intent, reply = await _handle_text(business, raw_query, phone=normalize_phone(sender), arrived=written, late=late)
         elif msg_type == "image":
-            intent, reply = await _handle_image(business, message)
+            intent, reply = await _handle_image(business, message, late=late)
         elif msg_type == "document":
-            intent, reply = await _handle_document(business, message)
+            intent, reply = await _handle_document(business, message, late=late)
         else:
             reply = (
                 "*I can't read that message type yet*\n\n"
@@ -344,6 +386,10 @@ async def _handle_message(message: dict, arrived: datetime, held_since: float | 
     latency_ms = int((time.perf_counter() - start) * 1000)
     try:
         async with tenant_session(business.id) as session:
+            from app.services.receipts import talked_about_something_else
+
+            if (question := (await _waiting(session, business.id, normalize_phone(sender)))[2]) is not None:
+                talked_about_something_else(question, began)
             session.add(
                 RequestLog(
                     business_id=business.id,
@@ -420,6 +466,39 @@ def quota_reply(exc: QuotaExhausted, lang: str = "id") -> str:
     )
 
 
+def _ledger_prompt(plan: dict, parsed: dict, lang: str = "id") -> str:
+    """The stock-book question: which item gets which figure, what is left out and why.
+    A plain YA/YES leaves the new names out; YA SEMUA / YES ALL adds them (p2-6)."""
+    from app.ai.reply_format.core import fmt_qty
+
+    en = lang == "en"
+    parts = ["*What I read from the stock book*" if en else "*Yang kubaca dari buku stok*"]
+    lines = []
+    for line in plan["lines"]:
+        old, new = (fmt_qty(Decimal(line[k]), u, lang) for k, u in (("old", ""), ("new", line["unit"])))
+        read = "" if line["name_read"].lower() == line["item"].lower() else f"{line['name_read']} → "
+        lines.append(f"- {read}{line['item']}: {old} → *{new}*")
+    if lines:
+        parts.append("\n".join(lines))
+    if plan["doubt"]:
+        parts.append(("*Left out, not certain:*\n" if en else "*Kulewati, belum pasti:*\n") + "\n".join(f"❓ {d['name']}: {d['why']}" for d in plan["doubt"]))
+    if plan["new"]:
+        names = ", ".join(n["name"].strip() for n in plan["new"])
+        parts.append(f"⚠️ *Not in your item list yet:* {names}" if en else f"⚠️ *Belum ada di daftar barang:* {names}")
+    if parsed.get("ambiguities"):
+        parts.append("\n".join(f"⚠️ {a}" for a in parsed["ambiguities"]))
+    if plan["new"]:
+        parts.append("- Reply *YES* — update existing items only\n- Reply *YES ALL* — add the new items too" if en else
+                     "- Balas *YA* — perbarui yang sudah ada saja\n- Balas *YA SEMUA* — sekalian tambah barang baru")
+        parts.append("_Spot a mistake? Just type what to fix._" if en else "_Ada yang salah? Tulis saja koreksinya._")
+    elif plan["lines"]:
+        parts.append("Reply *YES* to save, or type what to fix." if en else "Balas *YA* untuk simpan, atau tulis koreksinya.")
+    else:
+        parts.append("Nothing here can be saved yet. Type what to fix, or reply *NO*." if en else
+                     "Belum ada yang bisa disimpan. Tulis koreksinya, atau balas *BATAL*.")
+    return "\n\n".join(parts)
+
+
 def _confirmation_prompt(parsed: dict, new_items: list[str] = (), lang: str = "id") -> str:
     """`new_items`: names on a stock-book photo not in the item list yet (p2-6).
     A plain YA/YES leaves them out; YA SEMUA / YES ALL adds them as new items."""
@@ -462,39 +541,67 @@ def _confirmation_prompt(parsed: dict, new_items: list[str] = (), lang: str = "i
     )
 
 
+async def _waiting(session, business_id, phone: str | None, *, lock: bool = False) -> tuple[list, object, object]:
+    """(photos, change, the one a YA is about now): a photo or a change from the chat, whichever
+    was asked last."""
+    from app.services.pending_changes import waiting_change
+    from app.services.receipts import too_late, waiting_photos
+
+    photos = await waiting_photos(session, business_id, phone, lock=lock)
+    change = await waiting_change(session, business_id, phone, lock=lock)
+    if change is None or not photos:
+        return photos, change, photos[0] if photos else change
+    newer = str(change.payload.get("read_out_at")) > str(photos[0].payload.get("read_out_at") or "")
+    return photos, change, change if newer and not too_late(change) else photos[0]
+
+
+def _question_name(pending, lang: str) -> str:
+    from app.ai.reply_format.ask import change_name
+    from app.services.pending_changes import KIND
+
+    return change_name(pending.payload["changes"], lang) if pending.kind == KIND else _photo_name(pending, lang)
+
+
+def _reminder(pending, lang: str) -> str:
+    name = _question_name(pending, lang)
+    name = name[0].upper() + name[1:]
+    return (f"{name} is not saved yet: reply *YES* to save it, or *NO*." if lang == "en" else
+            f"{name} belum disimpan: balas *YA* untuk menyimpan, atau *BATAL*.")
+
+
 async def _handle_text(
-    business: Business, text: str, phone: str | None = None, arrived: datetime | None = None
+    business: Business, text: str, phone: str | None = None, arrived: datetime | None = None, late: datetime | None = None
 ) -> tuple[str, str]:
     """`phone`: the sender, whose last turns with this cafe resolve follow-ups (p2-9)
-    and whose photos a YA is about. `arrived`: when the message came in.
+    and whose questions a YA is about. `arrived`: when the message came in, or was written
+    if it was held up on the way. `late`: when it was written, if that is long ago.
 
     No model is ever asked while a transaction is open: what the owner confirmed is
     saved first, and a slow or dead AI holds nothing a sale needs."""
     from app.ai.router import handle_text as route_text
     from app.ai.vision import revise_parse
-    from app.services.receipts import classify_reply_keyword, is_thanks, read_out_after, too_late, waiting_photos
+    from app.services.pending_changes import KIND, park_change
+    from app.services.receipts import asked_again, classify_reply_keyword, is_thanks, read_out_after, too_late, waiting_photos
 
     lang = _lang(business)
     verdict = classify_reply_keyword(text)
     if verdict != "other":
-        return await _answer_photo(business, text, verdict, phone, arrived)
+        return await _answer_question(business, text, verdict, phone, arrived, late)
 
+    said_lang = _reply_lang(business, text)
     async with tenant_session(business.id) as session:
-        waiting = await waiting_photos(session, business.id, phone)
-        asked = waiting[0] if waiting and not too_late(waiting[0]) and not read_out_after(waiting[0], arrived) else None
-
-    if is_thanks(text):
-        en = _reply_lang(business, text) == "en"
-        if asked is not None:
-            name = _photo_name(asked, "en" if en else "id")
-            return "thanks", (
-                f"You're welcome! {name[0].upper()}{name[1:]} is not saved yet: reply *YES* to save it, or *NO*."
-                if en else f"Sama-sama! {name[0].upper()}{name[1:]} belum disimpan: balas *YA* untuk menyimpan, atau *BATAL*."
-            )
-        return "thanks", "You're welcome! Ask me anything, anytime." if en else "Sama-sama! Kabari aja kalau mau cek yang lain."
+        *_, asked = await _waiting(session, business.id, phone)
+        if asked is not None and (too_late(asked) or read_out_after(asked, arrived)):
+            asked = None
+        if is_thanks(text):
+            en = said_lang == "en"
+            if asked is not None:
+                asked_again(asked)
+                return "thanks", ("You're welcome! " if en else "Sama-sama! ") + _reminder(asked, said_lang)
+            return "thanks", "You're welcome! Ask me anything, anytime." if en else "Sama-sama! Kabari aja kalau mau cek yang lain."
 
     async with _ai_slots:
-        if asked is not None:
+        if asked is not None and asked.kind != KIND and late is None:
             # Maybe a correction, maybe an unrelated question.
             before = asked.payload["parsed"]
             revision = await revise_parse(before, text, lang="en") if lang == "en" else await revise_parse(before, text)
@@ -512,96 +619,204 @@ async def _handle_text(
 
         key = memory.chat_key(phone, business.id) if phone else None
         async with tenant_session(business.id) as session:
-            routed = await route_text(session, business, text, history=memory.recent(key) if key else None)
+            routed = await route_text(session, business, text, history=memory.recent(key) if key else None, **({"sent": late} if late else {}))
+            if routed.changes:
+                await park_change(session, business.id, phone, routed.changes, said_lang)
+            else:
+                *_, still = await _waiting(session, business.id, phone)
+                if still is not None and not too_late(still) and not read_out_after(still, arrived):
+                    asked_again(still, "reminded")
+                    routed.reply += f"\n\n_{_reminder(still, said_lang)}_"
     if key and routed.tool:
-        memory.remember(key, text, routed.tool, routed.args, routed.reply)
+        memory.remember(key, text, routed.tool, routed.args, routed.reply, asked=routed.asked)
     return routed.intent, routed.reply
 
 
-async def _answer_photo(
-    business: Business, text: str, verdict: str, phone: str | None, arrived: datetime | None
+async def _answer_question(
+    business: Business, text: str, verdict: str, phone: str | None, arrived: datetime | None, late: datetime | None
 ) -> tuple[str, str]:
-    """YA / YA SEMUA / BATAL for the photo read out last, then the next one waiting."""
-    from app.ai.composer import compose_reply
-    from app.services.receipts import (
-        commit_parse,
-        discard_pending,
-        embed_saved,
-        read_out_after,
-        too_late,
-        waiting_photos,
-    )
+    """YA / BATAL for whatever was asked last: a photo, or a change from the chat. First the
+    reasons not to act on it yet."""
+    from app.ai.reply_format.ask import when_sent
+    from app.services.pending_changes import KIND, cafe_lock
+    from app.services.receipts import asked_again, is_weak_yes, read_out_after, too_late
 
     lang = _lang(business)
     en = lang == "en"
     async with tenant_session(business.id) as session:
-        waiting = await waiting_photos(session, business.id, phone, lock=True)
-        if not waiting and re.match(r"\W*(?:ok|oke|okay|sip|gas)\b", text, re.I):
+        if verdict != "deny":
+            await cafe_lock(session, business.id)       # two phones saying YA to the same nota: one after the other
+        photos, change, pending = await _waiting(session, business.id, phone, lock=True)
+        weak = verdict != "deny" and is_weak_yes(text)
+        if pending is not None and pending.kind == KIND and weak and too_late(pending):
+            pending = None
+        if pending is None and weak:
             return "nothing_waiting", "Okay. Ask me anything, anytime." if en else "Oke. Kabari aja kalau mau cek yang lain."
-        if not waiting:
+        if pending is None:
             return "nothing_waiting", (
                 "Okay. No photo is waiting for your answer right now."
                 if en else "Oke. Lagi nggak ada foto yang menunggu jawabanmu."
             )
-        pending, rest = waiting[0], waiting[1:]
-        payload = pending.payload
+        of_chat = pending.kind == KIND
+        if of_chat:
+            lang = pending.payload.get("lang") or lang
+            en = lang == "en"
 
-        if verdict != "deny" and read_out_after(pending, arrived):
+        if (verdict != "deny" or late is not None) and read_out_after(pending, arrived):
+            asked_again(pending)
+            if of_chat:
+                return "vision_unseen", (
+                    "Your reply came in before this question. " if en else "Balasanmu masuk sebelum pertanyaan ini. ") + _reminder(pending, lang)
             return "vision_unseen", (
                 "Your reply came in before I finished reading this photo. Check what I read above, then reply *YES* again."
                 if en else "Balasanmu masuk sebelum foto ini selesai kubaca. Cek dulu yang kubaca di atas, lalu balas *YA* sekali lagi."
             )
-        if verdict != "deny" and too_late(pending):
-            prompt = await _read_out(session, business, pending, lang=lang)
-            return "vision_late", (
-                "⏰ This photo waited over an hour, so *it has not been saved yet*. Check it once more:\n\n"
-                if en else "⏰ Foto ini sudah lewat satu jam, jadi *belum disimpan*. Cek sekali lagi ya:\n\n"
-            ) + prompt
-
-        if verdict == "deny":
-            await discard_pending(session, pending)
-            intent, facts = "vision_deny", None
-        elif pending.kind == "menu_draft":
-            # Menu photo (M5-T5): new products become items with variants.
-            from app.services.menu_draft import confirm_menu_draft
-
-            intent, facts = "vision_menu_confirm", await confirm_menu_draft(session, business, payload["draft"])
-            await discard_pending(session, pending)
+        if verdict != "deny":
+            head = ""
+            if late is not None:
+                at = when_sent(late, getattr(business, "timezone", None) or "Asia/Jakarta", lang)
+                head = (f"⏰ You wrote this reply {at}, it only arrived now, so *nothing has been saved yet*. Check once more:" if en else
+                        f"⏰ Balasan ini kamu tulis {at}, baru sampai sekarang, jadi *belum disimpan*. Cek sekali lagi ya:")
+            elif too_late(pending) and of_chat:
+                head = ("⏰ This question is over an hour old, so *nothing has been saved yet*. Check once more:" if en else
+                        "⏰ Pertanyaan ini sudah lewat satu jam, jadi *belum dicatat*. Cek sekali lagi ya:")
+            elif too_late(pending):
+                head = ("⏰ This photo waited over an hour, so *it has not been saved yet*. Check it once more:" if en else
+                        "⏰ Foto ini sudah lewat satu jam, jadi *belum disimpan*. Cek sekali lagi ya:")
+            if head:
+                return "vision_late", f"{head}\n\n{await _read_out(session, business, pending, lang=lang)}"
+            aside = pending.payload.get("aside")
+            if aside == "silent" or aside and weak:
+                asked_again(pending)
+                return "vision_remind", _reminder(pending, lang)
+        if of_chat:
+            intent, reply = await _answer_change(session, business, text, verdict, pending, lang)
+            facts, saved = None, intent == "change_confirm"
+            if not saved and verdict != "deny":
+                return intent, reply
         else:
-            intent = "vision_confirm"
-            if pending.kind == "goods_receipt":
-                # Supplier invoice (M5-T4): the matched lines become a goods
-                # receipt; questions were skipped and are named in the reply.
-                from app.services.invoice_draft import confirm_draft
-
-                facts = await confirm_draft(session, business, payload["draft"], payload["image_path"], payload["parsed"])
-            else:
-                facts = await commit_parse(
-                    session, business, payload["parsed"], payload["image_path"], add_new_items=verdict == "confirm_all",
-                )
-            await discard_pending(session, pending)
+            again = None if verdict == "deny" else await _no_longer_true(session, business, pending, lang)
+            if again:
+                return "vision_changed", again
+            intent, facts = await _answer_photo(session, business, verdict, pending)
+            reply = ""
     # Saved. Nothing below can undo it, so nothing below may sound as if it did.
 
-    if facts is None:
+    from app.ai.composer import compose_reply
+    from app.services.receipts import embed_saved
+
+    if not reply and facts is None:
         reply = (
             "Cancelled — nothing was saved. Send the photo again whenever you'd like to retry."
             if en else "Oke, dibatalkan — nggak ada yang disimpan. Kirim ulang fotonya kalau mau coba lagi."
         )
-    else:
+    elif not reply:
         reply = await compose_reply(business, text, intent, facts)
         if facts.get("receipt_id"):
             _later(embed_saved(business.id, facts["receipt_id"]))
-    if rest:
+    if len(photos) + (change is not None) > 1:
         async with tenant_session(business.id) as session:
-            waiting = await waiting_photos(session, business.id, phone, lock=True)
-            if waiting:
-                left = len(waiting)
+            photos, change, _ = await _waiting(session, business.id, phone, lock=True)
+            if photos and not of_chat:
+                left = len(photos)
                 head = (
                     f"📷 *{left} more photo{'s' if left > 1 else ''} waiting.* This one is next:"
                     if en else f"📷 *Masih ada {left} foto lagi.* Berikutnya:"
                 )
-                reply = f"{reply}\n\n{head}\n\n{await _read_out(session, business, waiting[0], lang=lang)}"
+                reply = f"{reply}\n\n{head}\n\n{await _read_out(session, business, photos[0], lang=lang)}"
+            elif photos or change is not None and not too_late(change):
+                head = "*Still waiting for your answer:*" if en else "*Ini masih menunggu jawabanmu:*"
+                reply = f"{reply}\n\n{head}\n\n{await _read_out(session, business, photos[0] if photos else change, lang=lang)}"
     return intent, reply
+
+
+async def _answer_change(session, business: Business, text: str, verdict: str, pending, lang: str) -> tuple[str, str]:
+    """A YA or a no to a change from the chat. Not written when the figures in the question are
+    no longer true: then it is asked again with the ones of now."""
+    from app.ai.chat_writes import expense_name
+    from app.ai.composer import compose_reply
+    from app.ai.reply_format.ask import change_question
+    from app.services.pending_changes import same_expenses, with_figures_of_now, write_changes
+    from app.services.receipts import read_out
+
+    en = lang == "en"
+    if verdict == "deny":
+        await session.delete(pending)
+        return "change_deny", "Okay, nothing was changed." if en else "Oke, tidak jadi. Tidak ada yang berubah."
+    changes = [dict(c) for c in pending.payload["changes"]]
+    booked_meanwhile = False
+    for c in changes:
+        if c["type"] == "expense":
+            already = await same_expenses(session, business, Decimal(c["amount"]), c.get("description"))
+            ids = [str(e.id) for e in already]
+            if not set(ids) <= set(c.get("repeat_ids", [])):        # one the question did not know of
+                c.update(repeats=expense_name(already[0], business, lang), repeat_ids=ids)
+                booked_meanwhile = True
+    written = None if booked_meanwhile else await write_changes(session, business, changes)
+    if written is None:
+        fresh = await with_figures_of_now(session, changes)
+        if not fresh:
+            await session.delete(pending)
+            return "change_gone", (
+                "*Nothing was recorded.* The stock has changed since I asked. Write it again with today's number."
+                if en else "*Belum ada yang kucatat.* Stoknya sudah berubah sejak kutanya. Tulis lagi dengan angka yang sekarang ya."
+            )
+        read_out(pending, changes=fresh)
+        head = ("⚠️ Something changed since I asked, so *nothing was recorded yet*:" if en else
+                "⚠️ Ada yang berubah sejak kutanya, jadi *belum kucatat*:")
+        return "change_asked_again", f"{head}\n\n{change_question(fresh, lang, getattr(business, 'timezone', None) or 'Asia/Jakarta')}"
+    await session.delete(pending)
+    return "change_confirm", "\n\n".join([await compose_reply(business, text, tool, facts, fixed=True) for tool, facts in written])
+
+
+async def _no_longer_true(session, business: Business, pending, lang: str) -> str | None:
+    """What was read out may be overtaken: the same nota saved from another phone, the stock
+    corrected meanwhile. Then it is shown again, with what is true now, and asked once more."""
+    from app.services.pending_changes import settle
+    from app.services.receipts import repeat_of
+
+    en = lang == "en"
+    payload = pending.payload
+    if pending.kind == "stock_import":
+        if payload.get("plan") is not None and await settle(session, payload["plan"]["lines"]) is not None:
+            return None
+        head = ("⚠️ The stock changed since I read this out, so *nothing was saved yet*. Check again:" if en else
+                "⚠️ Stoknya berubah sejak kubacakan, jadi *belum disimpan*. Cek lagi ya:")
+    elif pending.kind in ("goods_receipt", "receipt"):
+        repeat = await repeat_of(session, payload["parsed"], lang)
+        if repeat is None or set(repeat[0]) <= set(payload.get("warned", [])):
+            return None
+        head = ("⚠️ *Not saved yet:* this purchase was recorded in the meantime. Check again:" if en else
+                "⚠️ *Belum disimpan:* belanja ini sudah dicatat duluan. Cek lagi ya:")
+    else:
+        return None
+    return f"{head}\n\n{await _read_out(session, business, pending, lang=lang)}"
+
+
+async def _answer_photo(session, business: Business, verdict: str, pending) -> tuple[str, dict | None]:
+    """YA / YA SEMUA / BATAL for this photo: (intent, facts of what was saved)."""
+    from app.services.receipts import commit_parse, discard_pending
+
+    payload = pending.payload
+    if verdict == "deny":
+        intent, facts = "vision_deny", None
+    elif pending.kind == "menu_draft":
+        # Menu photo (M5-T5): new products become items with variants.
+        from app.services.menu_draft import confirm_menu_draft
+
+        intent, facts = "vision_menu_confirm", await confirm_menu_draft(session, business, payload["draft"])
+    elif pending.kind == "goods_receipt":
+        # Supplier invoice (M5-T4): the matched lines become a goods
+        # receipt; questions were skipped and are named in the reply.
+        from app.services.invoice_draft import confirm_draft
+
+        intent, facts = "vision_confirm", await confirm_draft(session, business, payload["draft"], payload["image_path"], payload["parsed"])
+    else:
+        intent, facts = "vision_confirm", await commit_parse(
+            session, business, payload["parsed"], payload["image_path"], add_new_items=verdict == "confirm_all", plan=payload.get("plan"),
+        )
+    await discard_pending(session, pending)
+    return intent, facts
 
 
 _running: set[asyncio.Task] = set()
@@ -616,8 +831,19 @@ def _later(coro) -> None:
 
 async def _read_out(session, business: Business, pending, lang: str = "id", *, revised: bool = False) -> str:
     """What this photo says, matched against today's item list, and the question that goes with it."""
-    from app.services.receipts import needs_confirmation, new_ledger_items, read_out
+    from app.services.pending_changes import KIND, with_figures_of_now
+    from app.services.receipts import ledger_plan, needs_confirmation, read_out, repeat_of
 
+    if pending.kind == KIND:
+        from app.ai.reply_format.ask import change_question
+
+        changes = await with_figures_of_now(session, pending.payload["changes"])
+        if not changes:
+            await session.delete(pending)
+            return ("The stock has changed too much since then. Write it again with today's number." if lang == "en" else
+                    "Stoknya sudah jauh berubah sejak itu. Tulis lagi dengan angka yang sekarang ya.")
+        read_out(pending, changes=changes)
+        return change_question(changes, lang, getattr(business, "timezone", None) or "Asia/Jakarta")
     parsed = pending.payload["parsed"]
     if pending.kind == "menu_draft":
         from app.services.menu_draft import build_menu_draft
@@ -629,10 +855,17 @@ async def _read_out(session, business: Business, pending, lang: str = "id", *, r
         from app.services.invoice_draft import build_draft
 
         draft = await build_draft(session, business, parsed)
-        read_out(pending, draft=draft)
-        return await _draft_prompt_with_duplicate(session, parsed, draft, lang=lang, revised=revised)
-    read_out(pending)
-    prompt = _confirmation_prompt(parsed, await new_ledger_items(session, parsed), lang=lang)
+        repeat = await repeat_of(session, parsed, lang)
+        read_out(pending, draft=draft, warned=repeat[0] if repeat else [])
+        return await _draft_prompt_with_duplicate(session, parsed, draft, lang=lang, revised=revised, typed=repeat[1] if repeat else None)
+    if pending.kind == "stock_import":
+        plan = await ledger_plan(session, parsed, lang)
+        read_out(pending, plan=plan)
+        prompt = _ledger_prompt(plan, parsed, lang)
+    else:
+        repeat = await repeat_of(session, parsed, lang)
+        read_out(pending, warned=repeat[0] if repeat else [])
+        prompt = _confirmation_prompt(parsed, lang=lang) + (f"\n\n{repeat[1]}" if repeat else "")
     if needs_confirmation(parsed) and not revised:
         warn = "⚠️ Some parts were hard to read — please double-check.\n\n" if lang == "en" else "⚠️ Ada bagian yang kurang jelas, tolong dicek.\n\n"
         prompt = warn + prompt
@@ -642,7 +875,7 @@ async def _read_out(session, business: Business, pending, lang: str = "id", *, r
 async def _park(business: Business, parsed: dict, image_path: str, phone: str | None, kind: str | None) -> str:
     """A photo that was read joins the sender's queue. Read out at once when nothing is
     before it; otherwise the owner hears that it is safe and what to answer first."""
-    from app.services.receipts import create_pending, discard_pending, too_late, waiting_photos
+    from app.services.receipts import asked_again, create_pending, discard_pending, too_late, waiting_photos
 
     lang = _lang(business)
     en = lang == "en"
@@ -665,6 +898,7 @@ async def _park(business: Business, parsed: dict, image_path: str, phone: str | 
             waiting.append(again)
         if waiting[0] is again:
             return await _read_out(session, business, again, lang=lang) + note
+        asked_again(waiting[0])
         first = _photo_name(waiting[0], lang)
         mine = _photo_name(again, lang)
         return (
@@ -689,7 +923,19 @@ def _photo_name(pending, lang: str) -> str:
     return (f"the receipt{' from ' + who if who else ''}" if en else f"nota{' ' + who if who else ''}") + amount
 
 
-async def _handle_image(business: Business, message: dict) -> tuple[str, str | None]:
+async def _handle_image(business: Business, message: dict, late: datetime | None = None) -> tuple[str, str | None]:
+    """`late`: when the photo was sent, if that is long ago; the question says so."""
+    from app.ai.reply_format.ask import when_sent
+
+    intent, reply = await _photo_to_question(business, message, late)
+    if late is None or not reply:
+        return intent, reply
+    lang = _lang(business)
+    at = when_sent(late, getattr(business, "timezone", None) or "Asia/Jakarta", lang)
+    return intent, (f"⏰ You sent this photo {at}, it only arrived now.\n\n" if lang == "en" else f"⏰ Foto ini kamu kirim {at}, baru sampai sekarang.\n\n") + reply
+
+
+async def _photo_to_question(business: Business, message: dict, late: datetime | None) -> tuple[str, str | None]:
     from app.ai.vision import parse_business_document
     from app.whatsapp.client import download_media
     from app.whatsapp.storage import upload_receipt_image
@@ -746,6 +992,11 @@ async def _handle_image(business: Business, message: dict) -> tuple[str, str | N
             ),
         )
 
+    if late is not None and not parsed.get("date"):
+        from app.ai.periods import business_day
+
+        parsed["date"] = f"{business_day(late, getattr(business, 'timezone', None) or 'Asia/Jakarta', getattr(business, 'day_start_hour', 0) or 0):%Y-%m-%d}"
+
     # Never write stock from a photo without confirmation (roadmap M5-T4): every
     # stock-affecting photo is parked, whatever the model's confidence. The gate
     # (`needs_confirmation`) now only decides whether the prompt flags doubt.
@@ -764,14 +1015,17 @@ def _draft_prompt(draft: dict, lang: str = "id", *, revised: bool = False, inclu
 
 
 async def _draft_prompt_with_duplicate(
-    session, parsed: dict, draft: dict, lang: str = "id", *, revised: bool = False
+    session, parsed: dict, draft: dict, lang: str = "id", *, revised: bool = False, typed: str | None = None
 ) -> str:
+    """`typed`: the warning when a cost typed by hand may be this nota."""
     from app.services.receipts import duplicate_warning, find_duplicate_receipt
 
     dup = await find_duplicate_receipt(session, parsed)
-    if dup is None:
+    if dup is None and typed is None:
         return _draft_prompt(draft, lang=lang, revised=revised)
     body = _draft_prompt(draft, lang=lang, revised=revised, include_confirm=False)
+    if dup is None:
+        return f"{body}\n\n{typed}"
     if lang != "en":
         body += f"\n\n{DUPLICATE_HELP}"
     return f"{body}\n\n{duplicate_warning(dup, lang=lang, matched_count=len(draft.get('matched') or []))}"
@@ -813,7 +1067,7 @@ _XLSX_MIMES = {
 }
 
 
-async def _handle_document(business: Business, message: dict) -> tuple[str, str | None]:
+async def _handle_document(business: Business, message: dict, late: datetime | None = None) -> tuple[str, str | None]:
     from app.ai.composer import compose_reply
     from app.services.stock_import import (
         StockTemplateError,
@@ -828,7 +1082,7 @@ async def _handle_document(business: Business, message: dict) -> tuple[str, str 
     filename = (doc.get("filename") or "").lower()
     if str(doc.get("mime_type") or "").startswith("image/"):
         # "Send as document" keeps a nota sharper than a normal photo; it is still a photo.
-        return await _handle_image(business, {**message, "image": {"id": doc.get("id"), "caption": filename}})
+        return await _handle_image(business, {**message, "image": {"id": doc.get("id"), "caption": filename}}, late)
     if doc.get("mime_type") not in _XLSX_MIMES and not filename.endswith((".xlsx", ".xls")):
         return (
             "document",
@@ -842,6 +1096,16 @@ async def _handle_document(business: Business, message: dict) -> tuple[str, str 
                 "Kirim file Excel (.xlsx) pakai template stok ya.\n"
                 "_Templatenya bisa diunduh di dashboard: Pengaturan › Template stok._"
             ),
+        )
+
+    if late is not None:
+        # An Excel is applied at once. One from yesterday would undo everything sold since.
+        from app.ai.reply_format.ask import when_sent
+
+        at = when_sent(late, getattr(business, "timezone", None) or "Asia/Jakarta", lang)
+        return "document_late", (
+            f"⏰ You sent this file {at}, it only arrived now. *Nothing was changed.*\n\nSend it again if the numbers are still right."
+            if en else f"⏰ File ini kamu kirim {at}, baru sampai sekarang. *Belum ada yang berubah.*\n\nKirim ulang kalau angkanya masih benar ya."
         )
 
     try:

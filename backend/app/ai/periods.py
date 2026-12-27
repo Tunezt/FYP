@@ -16,6 +16,8 @@ no gap and no overlap. The default 0 is the plain calendar day.
 A business day is named by the date it *starts* on: the day beginning
 Monday 04:00 and ending Tuesday 04:00 is Monday.
 """
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -29,6 +31,23 @@ PERIODS = [
     "last_7_days",
     "last_30_days",
 ]
+
+_asked_at: ContextVar[datetime | None] = ContextVar("asked_at", default=None)
+
+
+@contextmanager
+def as_asked_at(moment: datetime | None):
+    """Inside this block "today" is the day of `moment`: a question that reached us a day
+    late is about the day it was asked."""
+    token = _asked_at.set(moment)
+    try:
+        yield
+    finally:
+        _asked_at.reset(token)
+
+
+def moment_asked() -> datetime:
+    return _asked_at.get() or datetime.now(timezone.utc)
 
 
 def _zone(tz_name: str) -> ZoneInfo:
@@ -68,7 +87,7 @@ def period_range(
     """Returns (start_utc_inclusive, end_utc_exclusive, human_label)."""
     tz = _zone(tz_name)
     start_hour = _hour(day_start_hour)
-    moment = now or datetime.now(timezone.utc)
+    moment = now or moment_asked()
     today_date = business_day(moment, tz_name, start_hour)
     today = datetime.combine(today_date, time(hour=start_hour), tzinfo=tz)
     en = lang == "en"
@@ -119,7 +138,7 @@ def previous_range(
     as a café in collapse (the Ringkasan said "-69,8%" on 24 Nov). A finished
     period is compared with the whole period before it, equal length."""
     tz = _zone(tz_name)
-    moment = now or datetime.now(timezone.utc)
+    moment = now or moment_asked()
     start, end, _ = period_range(period, tz_name, moment, day_start_hour, lang=lang)
     start_l, end_l = start.astimezone(tz), end.astimezone(tz)
     elapsed = min(max(moment - start, timedelta(0)), end - start)

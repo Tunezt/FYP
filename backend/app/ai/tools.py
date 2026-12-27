@@ -270,16 +270,22 @@ async def get_profit(session: AsyncSession, business: Business, args: dict) -> d
     types.FunctionDeclaration(
         name="correct_stock",
         description=(
-            "Set an item's stock to a new absolute value after a physical count "
-            "('stok gula ternyata 5 kg', 'update arabica jadi 12'). Only for "
-            "corrections the owner states explicitly — never guess a value."
+            "The owner states a change in an item's stock: a new total after a count "
+            "('stok gula ternyata 5 kg', 'update arabica jadi 12'), goods that came in "
+            "('gula nambah 5 kg') or went out ('susu kepake 2 liter', 'kopi tumpah 1 kg'). "
+            "Only for figures the owner states explicitly — never guess a value and never add up yourself."
         ),
         parameters=types.Schema(
             type=types.Type.OBJECT,
             properties={
                 "item_name": types.Schema(type=types.Type.STRING),
                 "new_quantity": types.Schema(
-                    type=types.Type.NUMBER, description="The corrected absolute stock level."
+                    type=types.Type.NUMBER,
+                    description="The figure exactly as the owner wrote it: the new total, or the amount added or used.",
+                ),
+                "kind": types.Schema(
+                    type=types.Type.STRING, enum=["total", "added", "used"],
+                    description="What the figure is: the new total, an amount that came in, or an amount that went out.",
                 ),
             },
             required=["item_name", "new_quantity"],

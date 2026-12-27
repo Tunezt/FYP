@@ -1210,6 +1210,7 @@ async def scan_nota(payload: NotaScanIn, ctx: OwnerCtx):
     nothing to stock or the books: the result is a draft for the owner to check."""
     from app.ai import vision
     from app.services.invoice_draft import build_draft
+    from app.services.receipts import find_duplicate_receipt
     from app.whatsapp import storage
 
     business = await _business(ctx)
@@ -1233,6 +1234,11 @@ async def scan_nota(payload: NotaScanIn, ctx: OwnerCtx):
                    "atau catat manual lewat Tambah pengeluaran",
         )
     draft = await build_draft(ctx.session, business, parsed)
+    if await find_duplicate_receipt(ctx.session, parsed) is not None:
+        draft["ambiguities"].append(
+            "This looks like a receipt that is already saved. Saving it again doubles the cost and the stock"
+            if en else "Nota ini mirip nota yang sudah tersimpan. Kalau dicatat lagi, biaya dan stok jadi dobel"
+        )
     return NotaScanOut(image_path=path, parsed=parsed, draft=draft)
 
 
@@ -1245,9 +1251,11 @@ async def confirm_nota(payload: NotaConfirmIn, ctx: OwnerCtx, background: Backgr
     import re
 
     from app.services.invoice_draft import build_draft, confirm_draft
+    from app.services.pending_changes import cafe_lock
     from app.services.receipts import embed_saved
 
     business = await _business(ctx)
+    await cafe_lock(ctx.session, ctx.business_id)  # a YA to the same nota on WhatsApp waits, and then sees this one
     if not re.fullmatch(rf"{ctx.business_id}/[0-9a-f-]{{36}}\.(jpg|png|webp|bin)", payload.image_path):
         raise HTTPException(status_code=422, detail="Foto nota tidak dikenali — foto ulang notanya")
     already = (await ctx.session.execute(select(Receipt.id).where(Receipt.image_url == payload.image_path))).first()
