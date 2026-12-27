@@ -576,7 +576,7 @@ export function OrderStatusView({
                         <DishPhoto name={l.name} size={56} dim={cancelled} className="h-14 w-14 rounded-[15px]" />
                         <div className="min-w-0 flex-1 self-center text-[13.5px] font-medium leading-[18px] text-[#555860]">
                           <div className="flex justify-between gap-2 text-[16px] font-semibold leading-[20px] tracking-[-0.01em] text-[color:var(--ink)]">
-                            <p className="min-w-0">
+                            <p className="min-w-0 [overflow-wrap:anywhere]">
                               <span className="font-bold text-[color:var(--accent)]">
                                 {formatQty(l.quantityNum, lang)}×
                               </span>{" "}

@@ -334,7 +334,7 @@ function LineRow({ l, table }: { l: ActiveLine; table: boolean }) {
     <li className="flex items-start gap-3 border-b border-[color:var(--border)] py-3">
       <span className="w-7 shrink-0 text-[17px] font-semibold tabular-nums">{qty}×</span>
       <div className="min-w-0 flex-1">
-        <p className="text-[17px] font-semibold leading-snug">
+        <p className="text-[17px] font-semibold leading-snug [overflow-wrap:anywhere]">
           {l.name}
           {l.size ? ` · ${l.size}` : ""}
           {l.from_guest && !l.sent_batch && <>{" "}<span className="pill-quiet align-middle">QR{l.guest_name ? ` · ${l.guest_name}` : ""}</span></>}

@@ -380,7 +380,7 @@ export function TransactionsView({
                 <li key={i} className="flex items-start gap-3 border-b border-[color:var(--border)] py-3 text-[17px] font-semibold leading-snug">
                   <span className="w-7 shrink-0 tabular-nums">{formatQty(l.quantity)}×</span>
                   <div className="min-w-0 flex-1">
-                    <p>{withSize(l.name, l.size)}</p>
+                    <p className="[overflow-wrap:anywhere]">{withSize(l.name, l.size)}</p>
                     {(l.modifiers.length > 0 || l.notes) && (
                       <p className="ink-soft text-[14px] font-medium">
                         {l.modifiers.map((m) => m.name).join(", ")}
