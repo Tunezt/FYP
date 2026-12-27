@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useOwnerData } from "@/lib/hooks";
-import { dayKey, daySubLabel, groupByDay, isRecentDayLabel, shortDateLabel, timeLabel } from "@/lib/dates";
+import { dayKey, dayLabel, daySubLabel, groupByDay, isRecentDayLabel, shortDateLabel, timeLabel } from "@/lib/dates";
 import { formatQty, formatRupiah } from "@/lib/format";
 import { useLang, type Lang } from "@/lib/i18n";
 import { itemsOn, type OrderRow, type OrdersPage, type Receipt } from "@/lib/types";
@@ -266,15 +266,22 @@ export function TransactionHistory({
   const { lang, t } = useLang();
   const [openDays, setOpenDays] = useState<Record<string, boolean>>({});
   const groups = groupByDay(orders, (o) => new Date(o.sold_at), tz, dayStart, lang);
+  // A day with only a refund has no receipt of its own; the server names it with count 0.
+  for (const [key, whole] of Object.entries(days ?? {})) {
+    if (whole.count > 0 || groups.some((g) => g.key === key)) continue;
+    const date = new Date(Date.parse(`${key}T12:00:00Z`) + dayStart * 3_600_000);
+    groups.push({ key, date, label: dayLabel(date, tz, dayStart, new Date(), lang), rows: [] });
+  }
+  groups.sort((a, b) => b.key.localeCompare(a.key));
   const isOpen = (key: string, label: string) => openDays[key] ?? isRecentDayLabel(label);
   const toggle = (key: string, label: string) =>
     setOpenDays((o) => ({ ...o, [key]: !(o[key] ?? isRecentDayLabel(label)) }));
 
   if (loading) return <ListSkeleton rows={5} bare />;
-  if (error && orders.length === 0) {
+  if (error && groups.length === 0) {
     return <ErrorState onRetry={onRetry} />;
   }
-  if (orders.length === 0) {
+  if (groups.length === 0) {
     return (
         <EmptyState
           icon={<IconReceipt className="h-5 w-5" />}

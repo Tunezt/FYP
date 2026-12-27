@@ -61,7 +61,7 @@ def format_sales_summary(facts: dict, user_message: str, lang: str, _tz_name: st
         )
         return ReplySpec(fallback_lead=lead, lock_lead=True)
 
-    extras = (len(top_items),)
+    extras = (len(top_items), abs(units))
     allowed = collect_allowed_numbers(facts, extras)
     is_best = bool(_BESTSELLER_RE.search(user_message or "") and top_items)
     tx_word = ("order" if tx == 1 else "orders") if lang == "en" else "transaksi"
@@ -108,7 +108,26 @@ def format_sales_summary(facts: dict, user_message: str, lang: str, _tz_name: st
         f"Sales {label}: *{fmt_rp(rev, lang)}*.",
         f"Jualan {label}: *{fmt_rp(rev, lang)}*.",
     )
-    sub = f"{fmt_int(tx, lang)} {tx_word} · {fmt_num(units, lang)} {unit_word}"
+    sub = f"{fmt_int(tx, lang)} {tx_word}" if tx else _t(lang, "Tidak ada transaksi baru", "No new orders", "Tiada transaksi baru")
+    more = fmt_num(abs(units), lang)
+    if units > 0:
+        sub += f" · {more} {unit_word}"
+    elif units < 0 and tx:      # "-3 item terjual" is not something anyone says
+        sub += " · " + _t(
+            lang,
+            f"{more} item lebih banyak dikembalikan daripada terjual",
+            f"{more} more {'item' if units == -1 else 'items'} returned than sold",
+            f"{more} item lebih banyak dipulangkan daripada terjual",
+        )
+    elif units < 0:
+        sub += " · " + _t(
+            lang, f"{more} item dikembalikan", f"{more} {'item' if units == -1 else 'items'} returned", f"{more} item dipulangkan",
+        )
+    elif tx:
+        sub += " · " + _t(
+            lang, "item dikembalikan sama banyak dengan yang terjual", "as many items returned as sold",
+            "item dipulangkan sama banyak dengan yang terjual",
+        )
     refunded = _dec(facts.get("refunds_of_earlier_sales")) or Decimal(0)
     if refunded:
         # Why the figure is lower than the bills of the day, or even below zero.
@@ -122,7 +141,7 @@ def format_sales_summary(facts: dict, user_message: str, lang: str, _tz_name: st
     contract = LeadContract(
         allowed_rp=(rev,),
         required_rp=rev,
-        allowed_plain=(Decimal(tx), units, Decimal(7), Decimal(30)),
+        allowed_plain=(Decimal(tx), abs(units), Decimal(7), Decimal(30)),
         polarity="nonneg" if rev >= 0 else None,
         forbidden_labels=(r"\buntung\b", r"\bprofit\b", r"\bpengeluaran\b", r"\bperbelanjaan\b", r"\bexpense\w*\b", r"\bhpp\b", r"\bcogs\b"),
     )

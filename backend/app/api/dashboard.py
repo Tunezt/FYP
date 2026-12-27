@@ -1987,32 +1987,46 @@ async def owner_orders(
     # The service takes instants; a business day is [start hour, next start hour).
     start = day_bounds(since, business.timezone, business.day_start_hour)[0] if since else None
     end = day_bounds(until, business.timezone, business.day_start_hour)[1] if until else None
+    # On a later page the last bill of the page before comes along: a day without
+    # bills belongs to the page whose bills it stands between.
+    newer = min(offset, 1)
     rows, total = await list_orders(
-        ctx.session, q=q, limit=limit, offset=offset, staff_id=staff_id, since=start, until=end,
+        ctx.session, q=q, limit=limit + newer, offset=offset - newer, staff_id=staff_id, since=start, until=end,
     )
-    days, details = await _day_totals(ctx.session, business, rows, q=q, staff_id=staff_id)
+    before, rows = rows[:newer], rows[newer:]
+    days, details = {}, {}
+    if rows or (since and not offset):   # chosen days can hold refunds and no bill at all
+        days, details = await _day_totals(
+            ctx.session, business, rows, q=q, staff_id=staff_id, before=before,
+            last=offset + len(rows) >= total, since=since, until=until,
+        )
     return OwnerOrdersPage(
         total=total, rows=[OrderSummaryOut(**vars(r)) for r in rows], days=days, day_details=details,
     )
 
 
-async def _day_totals(session, business, rows, *, q: str, staff_id) -> tuple[dict[str, DayTotal], dict[str, DayDetail]]:
+async def _day_totals(
+    session, business, rows, *, q: str, staff_id, before, last: bool, since: date | None, until: date | None,
+) -> tuple[dict[str, DayTotal], dict[str, DayDetail]]:
     """Whole-day count and takings for every business day that shows on this
     page, under the same cashier/search filter, so the header is the day's
     number and not the sum of the rows that happened to load (fin-p0-8).
-    A refund comes off on the day the money went back, like the drawer."""
+    A refund comes off on the day the money went back, like the drawer. A day
+    with nothing but a refund has no row to stand on: it is sent with count 0,
+    on one page only, so the days of all pages add up to the period."""
     from app.services.orders import bills_by_day
-
-    if not rows:
-        return {}, {}
 
     def day_of(moment) -> date:
         return business_day(moment, business.timezone, business.day_start_hour)
 
     keys = {day_of(r.sold_at) for r in rows}
-    start = day_bounds(min(keys), business.timezone, business.day_start_hour)[0]
-    end = day_bounds(max(keys), business.timezone, business.day_start_hour)[1]
+    first = since if last and since else min(keys)
+    # The day of the newer page is that page's own, unless it goes on here.
+    newest = day_of(before[0].sold_at) if before else until or max({day_of(datetime.now(timezone.utc)), *keys})
+    start = day_bounds(first, business.timezone, business.day_start_hour)[0]
+    end = day_bounds(newest, business.timezone, business.day_start_hour)[1]
     sold, refunds = await bills_by_day(session, since=start, until=end, q=q, staff_id=staff_id)
+    keys |= {day_of(back_at) for back_at, _, _ in refunds} - ({day_of(b.sold_at) for b in before} - keys)
     days = {k.isoformat(): DayTotal(count=0, total=Decimal(0)) for k in sorted(keys, reverse=True)}
     details = {k: DayDetail() for k in days}
     for sold_at, status, total in sold:

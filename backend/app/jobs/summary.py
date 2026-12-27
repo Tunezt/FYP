@@ -41,9 +41,10 @@ def rp(value, lang: str = "id") -> str:
 
 
 def _change(now_value, before, lang: str = "id") -> str:
-    """'naik 12%' / 'up 12%' style fragment; empty when there is nothing to compare."""
+    """'naik 12%' / 'up 12%' style fragment; empty when there is nothing to compare
+    or more went back than came in: "turun 160%" says nothing."""
     now_value, before = Decimal(now_value or 0), Decimal(before or 0)
-    if before <= 0:
+    if before <= 0 or now_value < 0:
         return ""
     pct = (now_value - before) / before * 100
     if abs(pct) < 1:
@@ -78,21 +79,23 @@ async def build_summary(session: AsyncSession, business: Business, now: datetime
     if count or refunded:
         # Yesterday up to the same hour: the message goes out while the day is still running.
         yest_cmp = await compare_with_previous(session, business, "revenue", period="today", now=now)
-        yest = yest_cmp.previous.value if yest_cmp.previous else 0
+        yest = (yest_cmp.previous.value if yest_cmp.previous else 0) or 0
         if en:
             lines = [
                 f"*Daily summary, {days[today.weekday()]} {_date(today, lang='en')}*",
                 f"_{business.name}_",
                 "",
-                f"> *{rp(revenue, 'en')} from {count} {'order' if count == 1 else 'orders'}*",
+                f"> *{rp(revenue, 'en')} from {count} {'order' if count == 1 else 'orders'}*" if count else f"> *{rp(revenue, 'en')}*",
             ]
         else:
             lines = [
                 f"*Ringkasan hari ini, {days[today.weekday()]} {_date(today)}*",
                 f"_{business.name}_",
                 "",
-                f"> *{rp(revenue)} dari {count} transaksi*",
+                f"> *{rp(revenue)} dari {count} transaksi*" if count else f"> *{rp(revenue)}*",
             ]
+        if not count:
+            lines.append("> No sales yet today" if en else "> Belum ada penjualan hari ini")
         if count and revenue > 0:
             lines.append(f"> Avg {rp(revenue / count, 'en')} per order" if en else f"> Rata-rata {rp(revenue / count)}/transaksi")
         if refunded:
@@ -105,8 +108,11 @@ async def build_summary(session: AsyncSession, business: Business, now: datetime
         # The same "untung" as the dashboard and the WhatsApp answer. What the goods
         # cost is not taken off again: buying them is already an expense.
         profit = revenue - Decimal(expense.value or 0)
-        if change or expense.value:
+        below = revenue < 0 < yest
+        if change or below or expense.value:
             lines.append("")
+        if below:
+            lines.append(f"Yesterday at the same time: {rp(yest, 'en')}" if en else f"Kemarin jam yang sama: {rp(yest)}")
         if change:
             if en:
                 lines.append(f"Compared to yesterday (same time): {change} ({rp(yest, 'en')})")
@@ -139,15 +145,15 @@ async def build_summary(session: AsyncSession, business: Business, now: datetime
                     f"*Last week's summary, {_date(first, 'en')} - {_date(last, 'en')}*",
                     "",
                     f"> *{rp(w_rev, 'en')} from {w_count} {'order' if w_count == 1 else 'orders'}*",
-                    f"> Avg {rp(w_avg, 'en')} per order",
                 ]
             else:
                 lines = [
                     f"*Ringkasan minggu lalu, {_date(first)} - {_date(last)}*",
                     "",
                     f"> *{rp(w_rev)} dari {w_count} transaksi*",
-                    f"> Rata-rata {rp(w_avg)}/transaksi",
                 ]
+            if w_rev > 0:
+                lines.append(f"> Avg {rp(w_avg, 'en')} per order" if en else f"> Rata-rata {rp(w_avg)}/transaksi")
             change = _change(w_rev, p_rev, lang=lang)
             if change:
                 lines.append("")

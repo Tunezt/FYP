@@ -47,7 +47,8 @@ def format_compare_periods(facts: dict, _user_message: str, lang: str, _tz_name:
     delta = _dec(facts.get("revenue_delta"))
     if delta is None:
         delta = Decimal(0)
-    pct = _dec(facts.get("revenue_delta_pct"))
+    # "Down 160%" says nothing about a day below zero: that one is told in rupiah.
+    pct = _dec(facts.get("revenue_delta_pct")) if rev_a >= 0 else None
     trimmed_a, trimmed_b = _trimmed_sides(pa, pb, bool(facts.get("note")))
     la = _period_label(pa.get("period"), pa.get("period_label"), lang)
     lb = _period_label(pb.get("period"), pb.get("period_label"), lang)
@@ -100,7 +101,10 @@ def format_compare_periods(facts: dict, _user_message: str, lang: str, _tz_name:
         )
 
     tx_a, tx_b = int(pa.get("transactions") or 0), int(pb.get("transactions") or 0)
-    u_a, u_b = fmt_num(pa.get("units_sold"), lang), fmt_num(pb.get("units_sold"), lang)
+    u_a, u_b = (
+        fmt_num(u, lang) if u >= 0 else f"{fmt_num(-u, lang)} {_t(lang, 'kembali', 'returned', 'dipulangkan')}"
+        for u in (_dec(p.get("units_sold")) or Decimal(0) for p in (pa, pb))
+    )
     rows: list[tuple[str, str] | None] = [
         (sa, fmt_rp(rev_a, lang)),
         (sb, fmt_rp(rev_b, lang)),

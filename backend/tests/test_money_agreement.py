@@ -13,6 +13,7 @@ import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -22,8 +23,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.ai.periods import business_day, day_bounds
 from app.ai.reply_format import build_reply_spec
 from app.ai.reply_format.sales import format_sales_summary
-from app.ai.tools import get_profit, get_promo_performance, get_purchase_history, get_sales_summary, get_shift_summary
+from app.ai.tools import compare_periods, get_profit, get_promo_performance, get_purchase_history, get_sales_summary, get_shift_summary
 from app.core.security import create_token, hash_pin
+from app.jobs.rules import rule_takings_anomaly
 from app.jobs.summary import build_summary
 from app.main import app
 from app.metrics import compare_with_previous, compute
@@ -295,6 +297,161 @@ async def test_a_day_with_only_a_refund_still_gets_its_message(session_factory, 
         await _set_tenant(s, cafe.bid)
         message = await build_summary(s, await s.get(Business, cafe.bid))
     assert message and "-Rp 40.000" in message and "refund Rp 40.000" in message
+
+
+async def _refund_on(session_factory, cafe, order, moment):
+    """The owner gives a bill back, and it is then dated: the money went back at `moment`."""
+    await cafe.owner("POST", f"/api/orders/{order['id']}/refund", {"manager_pin": "1234"})
+    async with session_factory() as s:
+        await _set_tenant(s, cafe.bid)
+        await s.execute(text("update approvals set created_at = :at where order_id = :o and action = 'refund'"), {"at": moment, "o": order["id"]})
+        await s.commit()
+
+
+async def _history(cafe, limit, extra=""):
+    """Every page of Riwayat: the day headers of each, and all the rows."""
+    pages, rows = [], []
+    while True:
+        page = await cafe.owner("GET", f"/api/orders?limit={limit}&offset={len(rows)}{extra}")
+        pages.append(page["days"])
+        rows += page["rows"]
+        sold = {datetime.fromisoformat(r["sold_at"]).astimezone(ZoneInfo("Asia/Jakarta")).date().isoformat() for r in page["rows"]}
+        assert {k for k, d in page["days"].items() if d["count"]} == sold, "a day with bills stands only where its bills are"
+        if not page["rows"] or len(rows) >= page["total"]:
+            return pages, rows
+
+
+async def test_a_day_with_only_a_refund_has_its_line_in_the_history(cafe):
+    """Last night's guest is paid back before the first sale of the morning."""
+    kopi = await cafe.item("Kopi", 8000, 20000)
+    old = await _paper_sale(cafe, kopi, on_day(2, 3), qty="3")
+    await cafe.owner("POST", f"/api/orders/{old['id']}/refund", {"manager_pin": "1234"})
+    trend = {p["date"]: p["revenue"] for p in await cafe.owner("GET", "/api/sales-trend?days=7")}
+    today = max(trend)
+    line = {"count": 0, "total": "-60000.00"}
+
+    page = await cafe.owner("GET", "/api/orders")
+    assert list(page["days"]) == sorted(page["days"], reverse=True) and page["days"].get(today) == line
+    assert D(page["day_details"][today]["refunded_earlier"]) == 60000
+    assert {k: float(v["total"]) for k, v in page["days"].items()} == {k: v for k, v in trend.items() if v}
+    # The same with a date and with a cashier, and not for a cashier it does not concern.
+    for asked in (f"since={today}&until={today}", f"since={today}", f"staff_id={cafe.sari_id}", f"since={today}&until={today}&staff_id={cafe.sari_id}"):
+        assert (await cafe.owner("GET", f"/api/orders?{asked}"))["days"].get(today) == line, asked
+    for asked in (f"until={min(trend)}", f"staff_id={uuid.uuid4()}", f"since={today}&staff_id={uuid.uuid4()}", "offset=40", f"since={min(trend)}&offset=40"):
+        assert (await cafe.owner("GET", f"/api/orders?{asked}"))["days"] == {}, asked
+
+
+@pytest.mark.parametrize("limit", [1, 2, 4, 100])
+async def test_a_day_with_only_a_refund_is_on_one_page_and_the_days_add_up_to_the_chart(session_factory, cafe, limit):
+    kopi = await cafe.item("Kopi", 8000, 20000)
+    nine = [await _paper_sale(cafe, kopi, on_day(9, h), qty=str(h)) for h in (3, 2, 1)]
+    five = [await _paper_sale(cafe, kopi, on_day(5, h), qty=str(h)) for h in (4, 2)]
+    await _paper_sale(cafe, kopi, on_day(1, 2), qty="9")
+    await _refund_on(session_factory, cafe, nine[0], on_day(7, 1))      # between two selling days
+    await _refund_on(session_factory, cafe, nine[1], on_day(3, 1))      # between two others
+    await _refund_on(session_factory, cafe, five[0], on_day(3, 2))      # the same day again
+    await _refund_on(session_factory, cafe, nine[2], on_day(0, 0.1))    # newer than every bill
+    await _refund_on(session_factory, cafe, five[1], on_day(1, 1))      # on a day that also sold
+    chart = await cafe.owner("GET", "/api/sales-trend?days=14")
+    trend, dates = {p["date"]: p["revenue"] for p in chart if p["revenue"]}, [p["date"] for p in chart]
+    assert len(trend) == 6
+
+    pages, rows = await _history(cafe, limit)
+    assert len(rows) == 6
+    alone = [k for page in pages for k, d in page.items() if not d["count"]]
+    assert len(alone) == len(set(alone)) == 3, alone
+    assert {k: float(d["total"]) for page in pages for k, d in page.items()} == trend
+    keys = [k for page in pages for k in page]
+    assert keys == sorted(keys, reverse=True), "a day stands on the page where it belongs"
+
+    # Any period: the days under a date filter add up to the same days of the chart.
+    for first, last in ((0, 13), (6, 6), (5, 8), (7, 9), (10, 13), (13, 13), (0, 3), (2, 12)):
+        a, b = dates[first], dates[last]
+        pages, _rows = await _history(cafe, limit, f"&since={a}&until={b}")
+        alone = [k for page in pages for k, d in page.items() if not d["count"]]
+        assert len(alone) == len(set(alone)), (a, b)
+        got = {k: float(d["total"]) for page in pages for k, d in page.items()}
+        assert got == {k: v for k, v in trend.items() if a <= k <= b}, (a, b)
+
+
+async def test_a_refund_of_a_bill_that_is_not_on_the_page_still_comes_off(cafe):
+    kopi = await cafe.item("Kopi", 8000, 20000)
+    old = await _paper_sale(cafe, kopi, on_day(35, 3), qty="3")
+    await _open_till(cafe)
+    await cafe.sell([(kopi, 1, {})])
+    await cafe.owner("POST", f"/api/orders/{old['id']}/refund", {"manager_pin": "1234"})
+    page = await cafe.owner("GET", "/api/orders?limit=1")
+    [(today, day)] = page["days"].items()
+    assert day == {"count": 1, "total": "-40000.00"}                    # 20.000 − 60.000
+    assert D(page["day_details"][today]["refunded_earlier"]) == 60000
+
+
+async def test_the_history_follows_the_hour_the_business_day_starts(session_factory, cafe):
+    """A café that closes after midnight: 02.00 still belongs to the evening before."""
+    async with session_factory() as s:
+        (await s.get(Business, cafe.bid)).day_start_hour = 4
+        await s.commit()
+    kopi = await cafe.item("Kopi", 8000, 20000)
+    midnight = datetime.now(ZoneInfo("Asia/Jakarta")).replace(hour=0, minute=0, second=0, microsecond=0)
+
+    def at(days_ago, hour):
+        return midnight - timedelta(days=days_ago) + timedelta(hours=hour)
+
+    late = await _paper_sale(cafe, kopi, at(5, 2), qty="2")
+    await _paper_sale(cafe, kopi, at(5, 5), qty="1")
+    await _refund_on(session_factory, cafe, late, at(3, 3))
+    page = await cafe.owner("GET", "/api/orders")
+    assert {k: (d["count"], float(d["total"])) for k, d in page["days"].items()} == {
+        at(4, 0).date().isoformat(): (0, -40000.0), at(5, 0).date().isoformat(): (1, 20000.0), at(6, 0).date().isoformat(): (1, 40000.0)}
+    trend = {p["date"]: p["revenue"] for p in await cafe.owner("GET", "/api/sales-trend?days=14") if p["revenue"]}
+    assert trend == {k: float(d["total"]) for k, d in page["days"].items()}
+
+
+async def test_the_warning_about_a_low_day_names_the_refund(session_factory, cafe):
+    kopi = await cafe.item("Kopi", 8000, 20000, stock="1000")
+    big = await _paper_sale(cafe, kopi, on_day(40, 3), qty="40")
+    for day in range(1, 31):
+        await _paper_sale(cafe, kopi, on_day(day, 3), qty=str(5 + day % 2))
+    await cafe.owner("POST", f"/api/orders/{big['id']}/refund", {"manager_pin": "1234"})
+    for lang, said in (("id", "refund Rp 800.000 dari penjualan hari sebelumnya"), ("en", "refund of Rp 800,000 for earlier sales")):
+        async with session_factory() as s:
+            await _set_tenant(s, cafe.bid)
+            biz = await s.get(Business, cafe.bid)
+            biz.language_preference = lang
+            [alert] = [a for a in await rule_takings_anomaly(s, biz) if a.metric == "daily_revenue"]
+        assert said in alert.message, alert.message
+
+
+@pytest.mark.parametrize("sold,back,lang,said", [
+    (2, 5, "id", "1 transaksi · 3 item lebih banyak dikembalikan daripada terjual"),
+    (4, 5, "en", "1 order · 1 more item returned than sold"),
+    (3, 3, "id", "1 transaksi · item dikembalikan sama banyak dengan yang terjual"),
+    (3, 3, "en", "1 order · as many items returned as sold"),
+    (0, 5, "id", "Tidak ada transaksi baru · 5 item dikembalikan"),
+    (0, 1, "en", "No new orders · 1 item returned"),
+    (5, 2, "id", "1 transaksi · 3 item terjual"),
+])
+async def test_a_day_with_more_returned_than_sold_reads_naturally(session_factory, cafe, sold, back, lang, said):
+    kopi = await cafe.item("Kopi", 8000, 20000)
+    old = await _paper_sale(cafe, kopi, on_day(1, 3), qty=str(back))
+    if sold:
+        await _open_till(cafe)
+        await cafe.sell([(kopi, sold, {})])
+    await cafe.owner("POST", f"/api/orders/{old['id']}/refund", {"manager_pin": "1234"})
+    async with session_factory() as s:
+        await _set_tenant(s, cafe.bid)
+        biz = await s.get(Business, cafe.bid)
+        biz.language_preference = lang
+        reply = format_sales_summary(await get_sales_summary(s, biz, {"period": "today"}), "penjualan hari ini", lang, biz.timezone).render("")
+        compared = build_reply_spec("compare_periods", await compare_periods(s, biz, {"period_a": "today", "period_b": "yesterday"}), "banding", lang).render("")
+        message = await build_summary(s, biz)
+    assert said in reply, reply
+    for told in (reply, compared, message):
+        assert not re.search(r"-\d+ (item|vs)|\b0 (transaksi|orders|item)", told), told
+    if not sold:
+        assert ("Belum ada penjualan" if lang == "id" else "No sales yet") in message, message
+    if sold < back:
+        assert "%" not in message, message      # "down 160%" says nothing about a day below zero
 
 
 # ── the whole day, every kind at once ───────────────────────────────────────
