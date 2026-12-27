@@ -150,6 +150,7 @@ export function OrderStatusView({
   onAgain,
   onAdd,
   onPaid,
+  staleMs,
 }: {
   token: string;
   /** `paid`: this phone has seen the order paid. */
@@ -160,6 +161,8 @@ export function OrderStatusView({
   onAgain: () => void;
   onAdd: (table: string | null, orderNo?: string | null) => void;
   onPaid: () => void;
+  /** Opened again this long after a finished order: that is another visit. */
+  staleMs: number;
 }) {
   const { lang, isEn, t } = useLang();
   const [ticket, setTicket] = useState<Ticket | null>(null);
@@ -224,10 +227,16 @@ export function OrderStatusView({
   }, [load, over, quiet]);
 
   // Remembered, so that a cancellation later on speaks of the money.
+  const opened = useRef(false);
   const paidNow = ticket?.stage === "paid" && !placed.paid;
   useEffect(() => {
-    if (paidNow) onPaid();
-  }, [paidNow, onPaid]);
+    if (!ticket) return;
+    const first = !opened.current;
+    opened.current = true;
+    // One or the other: `onPaid` would bring back what `onAgain` just put away.
+    if (first && finished && Date.now() - new Date(ticket.placed_at).getTime() > staleMs) onAgain();
+    else if (paidNow) onPaid();
+  }, [ticket, finished, staleMs, onAgain, paidNow, onPaid]);
 
   // The moment it turns ready, a phone lying on the table buzzes once.
   const lastKitchen = useRef<string | null | undefined>(undefined);
