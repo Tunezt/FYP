@@ -9,7 +9,8 @@ arrival gets the first answer back and changes nothing.
 
 An answer is only given again while it is still true:
 * a button that *sets* something (off, open, sent) simply runs again, and the
-  old answer is used only when there is nothing left to do;
+  old answer is used only when there is nothing left to do. `X-Client-Try`
+  counts the presses: a copy of an earlier press that arrives late runs no more;
 * the same words from another member of staff are a save of their own;
 * a payment, a held order and a guest's order carry a `client_ref` in their
   body, and their own route looks at the order as it stands now.
@@ -41,6 +42,7 @@ from sqlalchemy import select, text
 logger = logging.getLogger(__name__)
 
 HEADER = "X-Client-Ref"
+PRESS = "X-Client-Try"     # 1 for the first press, 2 for the next; other senders leave it out
 CHANNEL = "once"
 KEPT = timedelta(days=7)   # a page forgets its reference after a day
 WRITES = {"POST", "PATCH", "PUT", "DELETE"}
@@ -54,14 +56,15 @@ REF_PATTERN = r"^[A-Za-z0-9_-]{8,64}$"
 _REF = re.compile(REF_PATTERN)
 
 
-async def read_ref(request: Request) -> tuple[str, str] | None:
-    """(reference, fingerprint of what was sent), or None.
+async def read_ref(request: Request) -> tuple[str, str, int] | None:
+    """(reference, fingerprint of what was sent, press number or 0), or None.
     Keyed, because a body can hold a four-digit PIN."""
     ref = request.headers.get(HEADER, "")
     if request.method not in WRITES or not _REF.match(ref):
         return None
     sent = f"{request.method} {request.url.path}".encode() + b"\n" + await request.body()
-    return ref, _keyed(sent).hexdigest()
+    press = request.headers.get(PRESS, "")
+    return ref, _keyed(sent).hexdigest(), int(press) if re.fullmatch(r"[0-9]{1,4}", press) else 0
 
 
 def _keyed(data: bytes):
@@ -178,7 +181,7 @@ def _wrap(endpoint):
         ctx = kwargs["ctx"]
         if ctx.once is None or any(getattr(v, "client_ref", None) for v in kwargs.values()):
             return await endpoint(*args, **kwargs)
-        ref, fingerprint = ctx.once
+        ref, fingerprint, press = ctx.once
         staff = str(ctx.staff_id or "")
         # Two presses on their way at the same moment: the second waits here
         # until the first is stored or refused.
@@ -199,6 +202,12 @@ def _wrap(endpoint):
 
             if same and before["by"] == staff and getattr(kwargs.get("payload"), "current_stock", None) is not None:
                 return replay()   # a stock count holds for its own moment: what was sold since stays sold
+            if once.once_route.once_sets and 0 < press <= before.get("press", 0):
+                # A copy that hung in the network while a later press was stored.
+                # What was set since (the next shift, the person on again) stays.
+                if same and before["by"] == staff:
+                    return replay()
+                raise HTTPException(status_code=409, detail=TOO_LATE, headers={"X-Once": "ended"})
             if once.once_route.once_sets:
                 try:
                     async with ctx.session.begin_nested():
@@ -219,7 +228,7 @@ def _wrap(endpoint):
         salt = secrets.token_hex(8)
         await ctx.session.flush()
         await _keep(ctx, ref, once.once_route.once_name, "ok", json.dumps({
-            "sent": fingerprint, "by": staff, "status": status, "salt": salt,
+            "sent": fingerprint, "by": staff, "status": status, "salt": salt, "press": press,
             "adds": not (once.once_route.once_sets or once.once_route.once_reads),
             "body": _veil(body.encode(), ctx.business_id, ref, salt).hex(),
         }))

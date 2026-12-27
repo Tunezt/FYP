@@ -1486,6 +1486,9 @@ async def pos_close_shift(payload: ShiftCloseIn, ctx: PosCtx):
     if shift is None:
         status, detail = _SHIFT_ERRORS["not_open"]
         raise HTTPException(status_code=status, detail=detail)
+    if payload.shift_id is not None and payload.shift_id != shift.id:
+        status, detail = _SHIFT_ERRORS["closed"]
+        raise HTTPException(status_code=status, detail=detail)
     try:
         shift = await close_shift(ctx.session, shift, counted_cash=payload.counted_cash, closed_by=ctx.staff_id, notes=payload.notes)
     except ShiftInvalid as exc:

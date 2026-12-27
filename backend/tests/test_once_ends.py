@@ -6,12 +6,14 @@ the answer to an earlier one, and nobody is told a thing is done that is not.
 
 Needs the local Postgres (roadmap §2). No skip marker: unreachable DB fails.
 """
+import asyncio
 import base64
+import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 
 from app.core.security import create_token
 from app.models import CashMovement, Expense, Item, Order, Payment, PrintJob, RequestLog, Shift, Staff, Voucher
@@ -351,3 +353,142 @@ async def test_a_stock_count_pressed_again_does_not_put_back_what_was_sold_since
     await _save(client, owner, path, body, _ref(), "PATCH")
     [roti] = await _all(session_factory, cafe, Item, Item.id == cafe["roti"])
     assert roti.current_stock == 25
+
+
+# ── After the second review ─────────────────────────────────────────────────
+
+
+async def _press(client, token, path, body, ref, number, method="POST"):
+    return await client.request(method, path, headers=_auth(token) | {"X-Client-Ref": ref, "X-Client-Try": str(number)}, json=body)
+
+
+async def test_a_save_that_is_being_stored_right_now_is_not_called_lost(client, session_factory, cafe):
+    """The page asks while the save is still being worked on: "ask again", never "tidak masuk"."""
+    from app.core.once import _lock_key
+
+    owner, ref = _owner(cafe), _ref()
+    ctx = type("Ctx", (), {"business_id": cafe["bid"]})
+    async with session_factory() as s:   # what a save holds for as long as it is being stored
+        await s.execute(text("select pg_advisory_xact_lock(hashtextextended(:k, 0))"), _lock_key(ctx, ref))
+        for token, path in ((owner, "/api/once/"), (cafe["pos"], "/pos/once/")):
+            said = (await client.post(f"{path}{ref}/end", headers=_auth(token))).json()
+            assert said["busy"] is True and said["at"] is None
+    # Asking while it was busy did not end it: the save itself still goes through.
+    assert (await _save(client, owner, "/api/expenses", {"amount": "50000", "category": "gas"}, ref)).status_code == 201
+    said = (await client.post(f"/api/once/{ref}/end", headers=_auth(owner))).json()
+    assert said["busy"] is False and said["at"]
+
+
+async def test_a_table_whose_money_was_given_back_is_not_answered_as_paid(client, session_factory, cafe):
+    for how, word in (("void", "dibatalkan"), ("refund", "dikembalikan")):
+        held = (await _save(client, cafe["pos"], "/pos/drafts", {
+            "lines": [{"item_id": str(cafe["roti"]), "quantity": "1"}], "order_type": "dine_in", "table_label": "7"})).json()
+        pay = {"payments": [{"method": "cash", "amount": "15000"}], "rev": held["rev"], "client_ref": _ref()}
+        path = f"/pos/tickets/{held['id']}/settle"
+        assert (await _save(client, cafe["pos"], path, pay)).status_code == 200
+        undone = await _save(client, _owner(cafe), f"/api/orders/{held['id']}/{how}", {"manager_pin": "1234", "note": "salah meja"})
+        assert undone.status_code == 200, undone.text
+        again = await _save(client, cafe["pos"], path, pay)
+        assert again.status_code == 409 and again.headers["X-Once"] == "undone", again.text
+        assert word in again.json()["detail"] and "belum lunas" in again.json()["detail"]
+
+
+async def test_a_stored_answer_cannot_be_read_in_the_log(client, session_factory, cafe):
+    """The row itself, not only its hex: read as text it says nothing."""
+    owner = _owner(cafe)
+    await _save(client, owner, "/api/customers", {"name": "Pak Joko", "phone": "081299990000"}, _ref())
+    await _save(client, owner, "/api/vouchers", {"kind": "amount_off", "value": "5000", "code": "NGOPI5"}, _ref())
+    rows = [json.loads(r) for r in await _logs(session_factory, cafe)]
+    assert len(rows) == 2
+    for row in rows:
+        plain = bytes.fromhex(row["body"])
+        assert len(plain) > 50
+        for word in (b"Joko", b"99990000", b"NGOPI5", b"id", b'":'):
+            assert word not in plain[:40] and (len(word) < 3 or word not in plain), word
+
+
+async def test_the_clearing_of_old_answers_starts_with_the_server():
+    """Without it the rows of a quiet café would stay for good."""
+    from app import main
+
+    began = asyncio.Event()
+
+    async def clearing():
+        began.set()
+        await asyncio.Event().wait()
+
+    with patch.object(main, "forget_old_forever", clearing):
+        async with main.app.router.lifespan_context(main.app):
+            await asyncio.wait_for(began.wait(), 5)
+
+
+async def test_a_late_copy_of_closing_the_shift_leaves_the_next_one_open(client, session_factory, cafe):
+    """Pressed, hung in the network, pressed again and stored; the next shift is
+    opened; then the first copy arrives."""
+    pos, closed = cafe["pos"], _ref()
+    first = (await _save(client, pos, "/pos/shift/open", {"opening_float": "200000"}, _ref())).json()
+    body = {"counted_cash": "200000", "shift_id": first["id"]}
+    assert (await _press(client, pos, "/pos/shift/close", body, closed, 2)).status_code == 200
+    second = (await _save(client, pos, "/pos/shift/open", {"opening_float": "200000"}, _ref())).json()
+    for late in (
+        await _press(client, pos, "/pos/shift/close", body, closed, 1),
+        await _save(client, pos, "/pos/shift/close", body, closed),              # known by the name of the shift alone
+        await _press(client, pos, "/pos/shift/close", {"counted_cash": "200000"}, closed, 1),   # or by the press alone
+    ):
+        assert late.status_code == 409 or late.json()["id"] == first["id"]
+        assert (await client.get("/pos/shift", headers=_auth(pos))).json()["id"] == second["id"]
+    # Another reference, from a form that still shows the first shift.
+    stale = await _press(client, pos, "/pos/shift/close", body, _ref(), 1)
+    assert stale.status_code == 409 and stale.json()["detail"] == "Shift ini sudah ditutup"
+    assert len(await _all(session_factory, cafe, Shift, Shift.closed_at.is_(None))) == 1
+    # The one that is meant closes, also from an older page that does not name it.
+    assert (await _save(client, pos, "/pos/shift/close", {"counted_cash": "200000"}, _ref())).json()["id"] == second["id"]
+
+
+async def test_a_late_copy_of_opening_the_shift_opens_no_new_one(client, session_factory, cafe):
+    pos, opened = cafe["pos"], _ref()
+    await _press(client, pos, "/pos/shift/open", {"opening_float": "200000"}, opened, 2)
+    await _save(client, pos, "/pos/shift/close", {"counted_cash": "200000"}, _ref())
+    await _press(client, pos, "/pos/shift/open", {"opening_float": "200000"}, opened, 1)
+    assert await _all(session_factory, cafe, Shift, Shift.closed_at.is_(None)) == []
+
+
+async def test_a_late_copy_of_switching_somebody_off_leaves_them_on(client, session_factory, cafe):
+    owner, off, path = _owner(cafe), _ref(), f"/auth/staff/{cafe['sari']}"
+
+    async def on():
+        [sari] = await _all(session_factory, cafe, Staff, Staff.id == cafe["sari"])
+        return sari.is_active
+
+    await _press(client, owner, f"{path}/deactivate", None, off, 2)
+    await _press(client, owner, f"{path}/activate", None, _ref(), 1)
+    late = await _press(client, owner, f"{path}/deactivate", None, off, 1)
+    assert late.headers["X-Once"] == "replayed" and await on() is True
+    # Pressed once more by a person is a later press, and counts.
+    await _press(client, owner, f"{path}/deactivate", None, off, 3)
+    assert await on() is False
+
+
+async def test_the_guest_is_told_when_the_order_was_paid_or_cancelled(client, session_factory, cafe):
+    """Somebody who sat for five hours has only just paid."""
+    async def order(table):
+        return (await client.post(f"/menu/{cafe['menu']}/orders", json={
+            "lines": [_line(cafe, item="roti")], "order_type": "dine_in", "table_label": table, "client_ref": _ref()})).json()
+
+    paid, cancelled = await order("3"), await order("4")
+    assert paid["closed_at"] is None
+    async with session_factory() as s:
+        await _set_tenant(s, cafe["bid"])
+        for o in (paid, cancelled):
+            await s.execute(text("update orders set created_at = created_at - interval '5 hours', sold_at = sold_at - interval '5 hours' where id = :i"), {"i": o["id"]})
+        await s.commit()
+    due = (await client.get(f"/pos/open-orders/{paid['id']}", headers=_auth(cafe["pos"]))).json()
+    r = await _save(client, cafe["pos"], f"/pos/tickets/{paid['id']}/settle", {"payments": [{"method": "cash", "amount": "15000"}], "rev": due["rev"], "client_ref": _ref()})
+    assert r.status_code == 200, r.text
+    r = await _save(client, cafe["pos"], f"/pos/tickets/{cancelled['id']}/cancel", {"reason": "habis"})
+    assert r.status_code == 200, r.text
+    for o in (paid, cancelled):
+        now = (await client.get(f"/menu/{cafe['menu']}/orders/{o['id']}", params={"key": o["access_key"]})).json()
+        age = datetime.now(timezone.utc) - datetime.fromisoformat(now["closed_at"])
+        assert age < timedelta(minutes=1), (now["stage"], now["closed_at"])
+        assert datetime.now(timezone.utc) - datetime.fromisoformat(now["placed_at"]) > timedelta(hours=4)

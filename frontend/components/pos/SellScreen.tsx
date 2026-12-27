@@ -1614,6 +1614,9 @@ export function SellScreen({
     api<Shift | null>("/pos/shift", { token }).then(setShift).catch(() => setMissed(true));
   }, [token]);
   useEffect(loadShift, [loadShift]);
+  // Closing names the shift that was counted, also when it turned out to be closed already.
+  const counted = useRef<string | undefined>(undefined);
+  if (shift) counted.current = shift.id;
   // till-4 (decision 2): a café that requires it does not sell before the
   // cashier has counted the opening cash. The server refuses it too.
   const [config, setConfig] = useState<PosConfig | null>(null);
@@ -1813,7 +1816,7 @@ export function SellScreen({
       if (shiftSheet === "open") {
         setShift(await api<Shift>("/pos/shift/open", { token, body: { opening_float: amount } }));
       } else {
-        const res = await api<Shift>("/pos/shift/close", { token, body: { counted_cash: amount, notes: shiftNote.trim() || null } });
+        const res = await api<Shift>("/pos/shift/close", { token, body: { counted_cash: amount, notes: shiftNote.trim() || null, shift_id: counted.current } });
         setShift(null);
         setShiftResult(res);
       }
