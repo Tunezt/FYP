@@ -34,6 +34,8 @@ slip is withdrawn if nothing has taken it and nothing else is on it.
 """
 from __future__ import annotations
 
+import re
+import unicodedata
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -189,7 +191,7 @@ def _slip(order: Order, station: str, lines, *, when: datetime, batch: int, canc
     if cancel:
         blocks.append({"t": "text", "text": "DO NOT MAKE / STOP:" if en else "JANGAN DIBUAT / HENTIKAN:", "style": "bold"})
     blocks += _item_blocks(lines, lang=lang)
-    note = (order.cart or {}).get("note")
+    note = paper_text((order.cart or {}).get("note") or "")
     if note and not cancel:
         blocks += [{"t": "rule"}, {"t": "note", "text": f"{'Order note' if en else 'Catatan pesanan'}: {note}"}]
     if cancel:
@@ -381,6 +383,33 @@ def _cafe_details(business: Business | None) -> list[dict]:
     return out
 
 
+# ── Letters a printer can print ──────────────────────────────────────────────
+
+# Smiles, thanks, hearts: decoration. Anything else a guest may mean (a crossed
+# out onion, a flame) stays and prints as the bridge's "?", so somebody asks.
+_DECORATION = re.compile("[\U0001F600-\U0001F644\U0001F646-\U0001F64F\U0001F917\U0001F923\U0001F929\U0001F970"
+                         "\U0001F44B\U0001F44C\U0001F44D\U0001F44F\U0001F493-\U0001F49F\U0001F389\u2728\u2764\u2665\u263A]")
+_FRACTION = re.compile("(\\d?)([\u00BC-\u00BE\u2150-\u215E])")
+
+
+def paper_text(text: str) -> str:
+    """The bridge at the café prints plain ASCII and is not updated from here: it
+    turns "½ es" into "12 es" and an emoji into "?", so "tidak pedas 🙏" reads as
+    a question. Written out here, before the slip enters the queue."""
+    if text.isascii():
+        return text
+    out = _FRACTION.sub(lambda m: (m[1] and m[1] + " ") + unicodedata.normalize("NFKD", m[2]).replace("\u2044", "/"),
+                        unicodedata.normalize("NFC", text))
+    # Skin tones, joiners and variation marks print as one more "?" each.
+    out = re.sub("[\U0001F3FB-\U0001F3FF\u200D\uFE0F]", "", _DECORATION.sub("", out))
+    return re.sub("(?<=\\S) {2,}", " ", out).rstrip() if out != text else text
+
+
+def _paper_block(block: dict) -> dict:
+    return {k: paper_text(v) if isinstance(v, str) else [paper_text(x) for x in v] if isinstance(v, list) else v
+            for k, v in block.items()}
+
+
 # ── The queue ────────────────────────────────────────────────────────────────
 
 
@@ -389,6 +418,7 @@ async def _add_job(session, order: Order, *, printer: str, kind: str, document: 
     existing = (await session.execute(select(PrintJob).where(PrintJob.dedupe_key == key))).scalar_one_or_none()
     if existing is not None:
         return existing
+    document = {**document, "blocks": [_paper_block(b) for b in document["blocks"]]}
     job = PrintJob(business_id=order.business_id, order_id=order.id, printer=printer, kind=kind, copy=copy,
                    reprint_of=reprint_of, dedupe_key=key, document=document, created_by=staff_id)
     session.add(job)

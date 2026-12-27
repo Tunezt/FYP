@@ -476,6 +476,11 @@ async def test_without_printer_status_a_job_is_delivered_not_printed(client, ses
     assert await _drain(plain) == ["printed", "idle"]
     job = (await _queue(client, c, scope="recent", printer="kitchen"))[0]
     assert job["status"] == "delivered" and job["evidence"] == "bytes_delivered"
+    # Nobody waited for this printer to answer, so give it a moment to take the bytes.
+    for _ in range(100):
+        if sim.papers:
+            break
+        await asyncio.sleep(0.05)
     assert len(sim.papers) == 1
     devices = {d["device"]: d["state"] for d in (await client.get("/pos/printers", headers=_auth(c["pos"]))).json()}
     assert devices["tes-kitchen"] == "reachable"
