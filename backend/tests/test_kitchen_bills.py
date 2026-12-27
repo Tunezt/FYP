@@ -18,8 +18,9 @@ from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.config import get_settings
-from app.models import KitchenEvent, Order
+from app.models import Item, KitchenEvent, Order
 from app.services.promos import create_promo
+from app.services.stock import open_item_stock
 from tests.test_open_bills import _bill, _qr, _uid
 from tests.test_service_journey import (  # noqa: F401 (fixtures)
     _auth, _cash, _line, _set_tenant, cafe, client, engine, session_factory,
@@ -335,6 +336,45 @@ async def test_a_full_evening_costs_the_board_no_more_reads_than_a_quiet_one(cli
     busy, board = await cost()
     assert len(board["tickets"]) == 16 and len(board["cancellations"]) == 8
     assert busy == quiet
+
+
+async def test_the_active_orders_ask_for_their_products_together(client, session_factory, cafe):
+    """Three questions for the products, sizes and options of all unpaid bills, not one for each of them."""
+    from app.core.db import engine as app_engine
+
+    c = cafe
+    async with session_factory() as s:
+        await _set_tenant(s, c["bid"])
+        for n in range(6):
+            it = Item(business_id=c["bid"], name=f"Kue {n}", unit="pcs", current_stock=D(9), cost_price=D(1000), sell_price=D(5000))
+            s.add(it)
+            await s.flush()
+            await open_item_stock(s, it, unit_cost=it.cost_price)
+            c[f"kue{n}"] = it.id
+        await s.commit()
+    asked = []
+
+    def note(conn, cursor, statement, *_):
+        if found := re.search(r"\bFROM (items|item_variants|modifiers)\b", statement):
+            asked.append(found[1])
+
+    async def products():
+        asked.clear()
+        event.listen(app_engine.sync_engine, "before_cursor_execute", note)
+        try:
+            resp = await client.get("/pos/active-orders", headers=_auth(c["pos"]))
+        finally:
+            event.remove(app_engine.sync_engine, "before_cursor_execute", note)
+        assert resp.status_code == 200, resp.text
+        return sorted(asked), resp.json()
+
+    await _bill(client, c, _line(c, variant="standar", mods=["panas"]), table="Meja 1")
+    one, _ = await products()
+    await _bill(client, c, _line(c, variant="large", mods=["dingin", "shot"]), *[_line(c, item=f"kue{n}") for n in range(3)], table="Meja 2")
+    await _bill(client, c, *[_line(c, item=f"kue{n}") for n in range(3, 6)], _line(c, item="roti"), table="Meja 3")
+    many, orders = await products()
+    assert len(orders) == 3 and [o["price_changes"] for o in orders] == [[], [], []]
+    assert many == one == ["item_variants", "items", "modifiers"]
 
 
 async def _opened_earlier(session_factory, c, bill, **ago):
