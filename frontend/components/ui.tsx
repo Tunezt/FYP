@@ -3,6 +3,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { DishPhoto } from "@/components/DishPhoto";
+import { pasteRupiah } from "@/lib/decimal";
 import { useLang } from "@/lib/i18n";
 import { askFirst, useUnsaved } from "@/lib/unsaved";
 import { Wordmark } from "@/components/Wordmark";
@@ -572,19 +573,30 @@ export function CopyField({ value }: { value: string }) {
 
 /** A rupiah amount typed as digits and shown grouped while it is typed
  * ("150000" reads "150.000" in ID or "150,000" in EN). `value` and `onValue`
- * carry the bare digits. */
+ * carry the bare digits. A pasted text that is not taken is told under the box;
+ * `wrap` puts something around the box alone. */
 export function MoneyInput({
   value,
   onValue,
   maxDigits = 10,
   className = "",
+  wrap,
   ...rest
 }: Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "inputMode" | "type"> & {
   value: string;
   onValue: (digits: string) => void;
   maxDigits?: number;
+  wrap?: (box: React.ReactElement) => React.ReactNode;
 }) {
-  const { isEn } = useLang();
+  const { isEn, t } = useLang();
+  const noteId = useId();
+  const [refused, setRefused] = useState<string | null>(null);
+  const [before, setBefore] = useState(value);
+  if (value !== before) {
+    // Any new amount answers the refused paste: typed, a quick button, or the X.
+    setBefore(value);
+    setRefused(null);
+  }
   const sep = isEn ? "," : ".";
   const ref = useRef<HTMLInputElement>(null);
   const caret = useRef<number | null>(null);
@@ -606,10 +618,26 @@ export function MoneyInput({
     el.setSelectionRange(at, at);
   });
 
-  return (
+  // Pasted with a decimal part ("12.500,00"), the bare digits would be a hundred times too much.
+  const take = (e: React.SyntheticEvent, text: string) => {
+    if (/^\d*$/.test(text) && text.length <= maxDigits) return;
+    e.preventDefault();
+    const { digits, trouble } = pasteRupiah(text, maxDigits);
+    if (digits !== null) onValue(digits);
+    const seen = text.trim().replace(/\s+/g, " ");
+    const said = seen.length > 20 ? `${seen.slice(0, 20)}…` : seen;
+    setRefused(
+      trouble === "size"
+        ? t(`“${said}” terlalu besar.`, `“${said}” is too large.`)
+        : trouble && t(`“${said}” kurang jelas. Tulis angkanya saja, misalnya 12.000.`, `“${said}” is unclear. Type only the number, like 12,000.`)
+    );
+  };
+
+  const box = (
     <input
       {...rest}
       ref={ref}
+      aria-describedby={refused ? noteId : rest["aria-describedby"]}
       inputMode="numeric"
       autoComplete="off"
       className={`tabular-nums ${className}`}
@@ -623,12 +651,31 @@ export function MoneyInput({
         }
         rest.onKeyDown?.(e);
       }}
+      onPaste={(e) => {
+        rest.onPaste?.(e);
+        take(e, e.clipboardData.getData("text"));
+      }}
+      onDrop={(e) => {
+        rest.onDrop?.(e);
+        take(e, e.dataTransfer.getData("text"));
+      }}
       onChange={(e) => {
+        setRefused(null);
         const raw = e.target.value;
         caret.current = raw.slice(0, e.target.selectionStart ?? raw.length).replace(/\D/g, "").length;
         onValue(raw.replace(/\D/g, "").replace(/^0+(?=\d)/, "").slice(0, maxDigits));
       }}
     />
+  );
+  return (
+    <>
+      {wrap ? wrap(box) : box}
+      {refused && (
+        <span id={noteId} role="alert" className="mt-1.5 block text-[13px] leading-snug text-[color:var(--bad)] [overflow-wrap:anywhere]">
+          {refused}
+        </span>
+      )}
+    </>
   );
 }
 

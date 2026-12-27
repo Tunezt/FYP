@@ -25,7 +25,7 @@ from app.models import (
     PurchaseOrder, Receipt, RecipeLine, Sale, Staff, Supplier, Uom, UomConversion,
 )
 from app.models.models import keep_entry_order
-from app.schemas.pos import DayTotal, OrderSummaryOut, OrdersPage, OwnerOrdersPage, ReceiptOut, RefundIn, ReversalIn, ReversalOut
+from app.schemas.pos import DayDetail, DayTotal, OrderSummaryOut, OrdersPage, OwnerOrdersPage, ReceiptOut, RefundIn, ReversalIn, ReversalOut
 from app.schemas.dashboard import (
     ApprovalRow,
     BackdatedSaleIn,
@@ -56,6 +56,7 @@ from app.schemas.dashboard import (
     PricingSettingsPatch,
     ExpenseCreateIn,
     ExpenseRow,
+    ExpenseDayTotal,
     ExpensesPage,
     NotaConfirmIn,
     NotaConfirmOut,
@@ -140,6 +141,7 @@ async def overview(ctx: OwnerCtx):
     )
     today_revenue = await compute(ctx.session, business, "revenue", period="today")
     today_tx = await compute(ctx.session, business, "transaction_count", period="today")
+    today_refunds = await compute(ctx.session, business, "refunds_of_earlier_sales", period="today")
     yesterday_revenue = await compute(ctx.session, business, "revenue", period="yesterday")
     month_revenue = await compute(ctx.session, business, "revenue", period="this_month")
     month_expenses = await compute(ctx.session, business, "expense_total", period="this_month")
@@ -160,6 +162,7 @@ async def overview(ctx: OwnerCtx):
         month_net=float(month_revenue.value or 0) - float(month_expenses.value or 0),
         today_compare_revenue=float(today_cmp.previous.value or 0) if today_cmp.previous else 0.0,
         today_delta_pct=today_cmp.pct,
+        today_refunds_earlier=float(today_refunds.value or 0),
         today_compare_label=today_cmp.label,
         month_compare_net=prev_net,
         month_net_delta_pct=pct_change(float(month_revenue.value or 0) - float(month_expenses.value or 0), prev_net),
@@ -185,9 +188,10 @@ async def sales_trend(ctx: OwnerCtx, days: int = Query(default=30, ge=1, le=730)
     windows = local_day_windows(business, days)
     revenue = await series(ctx.session, business, "revenue", windows)
     orders = await series(ctx.session, business, "transaction_count", windows)
+    back = await series(ctx.session, business, "refunds_of_earlier_sales", windows)
     return [
-        TrendPoint(date=key, revenue=float(r.value or 0), transactions=int(o.value or 0))
-        for (key, r), (_k, o) in zip(revenue, orders)
+        TrendPoint(date=key, revenue=float(r.value or 0), transactions=int(o.value or 0), refunds_earlier=float(b.value or 0))
+        for (key, r), (_k, o), (_b, b) in zip(revenue, orders, back)
     ]
 
 
@@ -1080,7 +1084,9 @@ async def expenses(
     if category:
         filters.append(Expense.category == category)
 
-    total = (await ctx.session.execute(select(func.count(Expense.id)).where(*filters))).scalar_one()
+    total, amount_total = (
+        await ctx.session.execute(select(func.count(Expense.id), func.coalesce(func.sum(Expense.amount), 0)).where(*filters))
+    ).one()
     rows = (
         (
             await ctx.session.execute(
@@ -1094,7 +1100,21 @@ async def expenses(
         .scalars()
         .all()
     )
-    return ExpensesPage(total=int(total), page=page, page_size=page_size, rows=rows)
+    days: dict[str, ExpenseDayTotal] = {}
+    if rows:
+        def day_of(moment) -> date:
+            return business_day(moment, business.timezone, business.day_start_hour)
+
+        shown = {day_of(r.occurred_at) for r in rows}
+        spent = await ctx.session.execute(
+            select(Expense.occurred_at, Expense.amount).where(*filters, *_day_range_filters(Expense.occurred_at, business, min(shown), max(shown)))
+        )
+        days = {k.isoformat(): ExpenseDayTotal(count=0, total=Decimal(0)) for k in sorted(shown, reverse=True)}
+        for moment, amount in spent:
+            if (d := days.get(day_of(moment).isoformat())) is not None:
+                d.count += 1
+                d.total += amount
+    return ExpensesPage(total=int(total), page=page, page_size=page_size, rows=rows, amount_total=amount_total, days=days)
 
 
 # ── Expenses and nota photos from the dashboard (till-1) ─────────────────────
@@ -1575,13 +1595,15 @@ _PROMO_ERRORS = {
 
 
 async def _promo_out(session, promo) -> PromoOut:
-    from app.models import PromoApplication
+    from app.models import Order, PromoApplication
     from app.services.promos import promo_view
 
     n, given = (
         await session.execute(
             select(func.count(PromoApplication.id), func.coalesce(func.sum(PromoApplication.amount), 0))
-            .where(PromoApplication.promo_id == promo.id)
+            .join(Order, Order.id == PromoApplication.order_id)
+            # A bill that was voided or paid back gave nothing away.
+            .where(PromoApplication.promo_id == promo.id, Order.status == "completed")
         )
     ).one()
     return PromoOut(**await promo_view(session, promo), applications=int(n), given_away=Decimal(given))
@@ -1785,13 +1807,13 @@ async def catalog_import(request: Request, ctx: OwnerCtx):
         }
         raise HTTPException(status_code=422, detail=messages.get(reason, "Berkas tidak bisa dibaca — pakai template katalog"))
     except CatalogImportInvalid as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"Impor dibatalkan — {len(exc.errors)} masalah di {exc.rows} baris, tidak ada yang disimpan. "
-                + " | ".join(exc.errors)
-            ),
+        n = len(exc.errors)
+        head = (  # in the language of the rows below it
+            f"Import cancelled — {n} problem{'' if n == 1 else 's'} in {exc.rows} row{'' if exc.rows == 1 else 's'}, nothing saved. "
+            if business.language_preference == "en" else
+            f"Impor dibatalkan — {n} masalah di {exc.rows} baris, tidak ada yang disimpan. "
         )
+        raise HTTPException(status_code=422, detail=head + " | ".join(exc.errors))
     return result
 
 
@@ -1913,12 +1935,36 @@ async def stock_template(ctx: OwnerCtx):
 
 
 @router.get("/shifts")
-async def list_shifts(ctx: OwnerCtx, limit: int = Query(default=30, ge=1, le=200)):
-    """Newest first; open shifts show their live expected cash."""
-    from app.schemas.pos import ShiftOut
+async def list_shifts(
+    ctx: OwnerCtx,
+    limit: int = Query(default=30, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    off: bool = Query(default=False, description="only closed shifts whose count differed"),
+):
+    """Newest first; open shifts show their live expected cash. Each carries the
+    cash that moved in and out of its drawer."""
+    from app.models import CashMovement
+    from app.schemas.pos import CashMovementOut, OwnerShiftOut
+    from app.services.cash import cash_movement_view
     from app.services.shifts import list_shifts as _list, shift_view
 
-    return [ShiftOut(**await shift_view(ctx.session, sh)) for sh in await _list(ctx.session, limit=limit)]
+    shifts = await _list(ctx.session, limit=limit, offset=offset, off_only=off)
+    moved: dict[uuid.UUID, list[CashMovementOut]] = {}
+    rows = await ctx.session.execute(
+        select(CashMovement).where(CashMovement.shift_id.in_([sh.id for sh in shifts]))
+        .order_by(CashMovement.occurred_at.desc(), CashMovement.id)
+    )
+    for m in rows.scalars():
+        moved.setdefault(m.shift_id, []).append(CashMovementOut(**await cash_movement_view(ctx.session, m)))
+    return [OwnerShiftOut(**await shift_view(ctx.session, sh), movements=moved.get(sh.id, [])) for sh in shifts]
+
+
+@router.get("/shifts/summary")
+async def shifts_summary(ctx: OwnerCtx):
+    from app.schemas.pos import ShiftTotalsOut
+    from app.services.shifts import shift_totals
+
+    return ShiftTotalsOut(**await shift_totals(ctx.session))
 
 
 # ── Orders: find one, read it, reverse it (M15-T11) ─────────────────────────
@@ -1945,40 +1991,65 @@ async def owner_orders(
     # The service takes instants; a business day is [start hour, next start hour).
     start = day_bounds(since, business.timezone, business.day_start_hour)[0] if since else None
     end = day_bounds(until, business.timezone, business.day_start_hour)[1] if until else None
+    # On a later page the last bill of the page before comes along: a day without
+    # bills belongs to the page whose bills it stands between.
+    newer = min(offset, 1)
     rows, total = await list_orders(
-        ctx.session, q=q, limit=limit, offset=offset, staff_id=staff_id, since=start, until=end,
+        ctx.session, q=q, limit=limit + newer, offset=offset - newer, staff_id=staff_id, since=start, until=end,
     )
+    before, rows = rows[:newer], rows[newer:]
+    days, details = {}, {}
+    if rows or (since and not offset):   # chosen days can hold refunds and no bill at all
+        days, details = await _day_totals(
+            ctx.session, business, rows, q=q, staff_id=staff_id, before=before,
+            last=offset + len(rows) >= total, since=since, until=until,
+        )
     return OwnerOrdersPage(
-        total=total,
-        rows=[OrderSummaryOut(**vars(r)) for r in rows],
-        days=await _day_totals(ctx.session, business, rows, q=q, staff_id=staff_id),
+        total=total, rows=[OrderSummaryOut(**vars(r)) for r in rows], days=days, day_details=details,
     )
 
 
-async def _day_totals(session, business, rows, *, q: str, staff_id) -> dict[str, DayTotal]:
+async def _day_totals(
+    session, business, rows, *, q: str, staff_id, before, last: bool, since: date | None, until: date | None,
+) -> tuple[dict[str, DayTotal], dict[str, DayDetail]]:
     """Whole-day count and takings for every business day that shows on this
     page, under the same cashier/search filter, so the header is the day's
-    number and not the sum of the rows that happened to load (fin-p0-8)."""
-    from app.services.orders import list_orders
+    number and not the sum of the rows that happened to load (fin-p0-8).
+    A refund comes off on the day the money went back, like the drawer. A day
+    with nothing but a refund has no row to stand on: it is sent with count 0,
+    on one page only, so the days of all pages add up to the period."""
+    from app.services.orders import bills_by_day
 
-    if not rows:
-        return {}
-    keys = {business_day(r.sold_at, business.timezone, business.day_start_hour) for r in rows}
-    start = day_bounds(min(keys), business.timezone, business.day_start_hour)[0]
-    end = day_bounds(max(keys), business.timezone, business.day_start_hour)[1]
-    # shortcut: one fetch of the shown days' orders; a day over 5000 bills would
-    # undercount, far beyond a cafe's day.
-    everything, _ = await list_orders(session, q=q, staff_id=staff_id, since=start, until=end, limit=5000)
-    days: dict[str, DayTotal] = {}
-    for r in everything:
-        key = business_day(r.sold_at, business.timezone, business.day_start_hour)
-        if key not in keys:
+    def day_of(moment) -> date:
+        return business_day(moment, business.timezone, business.day_start_hour)
+
+    keys = {day_of(r.sold_at) for r in rows}
+    first = since if last and since else min(keys)
+    # The day of the newer page is that page's own, unless it goes on here.
+    newest = day_of(before[0].sold_at) if before else until or max({day_of(datetime.now(timezone.utc)), *keys})
+    start = day_bounds(first, business.timezone, business.day_start_hour)[0]
+    end = day_bounds(newest, business.timezone, business.day_start_hour)[1]
+    sold, refunds = await bills_by_day(session, since=start, until=end, q=q, staff_id=staff_id)
+    keys |= {day_of(back_at) for back_at, _, _ in refunds} - ({day_of(b.sold_at) for b in before} - keys)
+    days = {k.isoformat(): DayTotal(count=0, total=Decimal(0)) for k in sorted(keys, reverse=True)}
+    details = {k: DayDetail() for k in days}
+    for sold_at, status, total in sold:
+        key = day_of(sold_at).isoformat()
+        if key not in days:
             continue
-        d = days.setdefault(key.isoformat(), DayTotal(count=0, total=Decimal(0)))
-        d.count += 1
-        if r.status != "voided":
-            d.total += r.total
-    return days
+        days[key].count += 1
+        if status == "voided":
+            details[key].voided += 1
+        else:
+            days[key].total += total
+    for back_at, sold_at, total in refunds:
+        key = day_of(back_at).isoformat()
+        if key not in days:
+            continue
+        days[key].total -= total
+        if day_of(sold_at) != day_of(back_at):
+            details[key].refunded_earlier += total
+    return days, details
 
 
 @router.get("/orders/{order_id}/receipt", response_model=ReceiptOut)

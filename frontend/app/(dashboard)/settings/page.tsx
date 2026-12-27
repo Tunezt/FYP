@@ -202,8 +202,10 @@ export default function SettingsPage() {
         });
         return;
       }
+      const told: string[] = data.warnings ?? [];
       setImportResult({
-        tone: "good",
+        tone: told.length ? "warn" : "good",
+        problems: told.length ? told : undefined,
         message: isEn
           ? `Saved: ${data.items_created} new items, ${data.items_updated} updated, ` +
             `${data.variants} variants, ${data.modifier_groups} option groups (${data.modifiers} options), ` +

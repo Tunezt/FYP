@@ -177,16 +177,19 @@ export function MoneyField({
   ...rest
 }: React.ComponentProps<typeof MoneyInput> & { big?: boolean; invalid?: boolean }) {
   return (
-    <span className="till-money" data-empty={value === "" || undefined}>
-      <MoneyInput
-        placeholder="0"
-        {...rest}
-        value={value}
-        aria-invalid={invalid || undefined}
-        className={`till-field ${big ? "till-field-lg" : ""} ${className}`}
-      />
-      <span aria-hidden>Rp</span>
-    </span>
+    <MoneyInput
+      placeholder="0"
+      {...rest}
+      value={value}
+      aria-invalid={invalid || undefined}
+      className={`till-field ${big ? "till-field-lg" : ""} ${className}`}
+      wrap={(box) => (
+        <span className="till-money" data-empty={value === "" || undefined}>
+          {box}
+          <span aria-hidden>Rp</span>
+        </span>
+      )}
+    />
   );
 }
 

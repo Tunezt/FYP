@@ -642,6 +642,7 @@ async def _handle_document(business: Business, message: dict) -> tuple[str, str 
     from app.services.stock_import import (
         StockTemplateError,
         apply_stock_template,
+        in_order,
         parse_stock_template,
     )
     from app.whatsapp.client import download_media
@@ -667,7 +668,7 @@ async def _handle_document(business: Business, message: dict) -> tuple[str, str 
 
     data, _mime = await download_media(doc.get("id", ""))
     try:
-        rows, warnings = parse_stock_template(data)
+        rows, warnings = parse_stock_template(data, lang="en" if en else "id")
     except StockTemplateError:
         return (
             "document",
@@ -683,9 +684,15 @@ async def _handle_document(business: Business, message: dict) -> tuple[str, str 
             ),
         )
 
+    if not rows:
+        head = "*Nothing was saved yet*" if en else "*Belum ada yang disimpan*"
+        return "document", head + _import_warnings(warnings, lang)
     async with tenant_session(business.id) as session:
         facts = await apply_stock_template(session, business, rows)
-    facts["warnings"] = warnings
+    warnings = facts["warnings"] = in_order(warnings + facts.get("warnings", []), lang)
+    if any(_WARN_ROW_RE.match(w) for w in warnings):
+        # A row that was left out or looks wrong is named word for word, not at the AI's choice.
+        return "document", stock_import_reply(facts, warnings, lang=lang)
     # The import is already committed here. If the AI is down the owner must still be
     # told it worked (fin-p1-7: a 503 made "Waduh, ada gangguan" hide a saved import).
     try:
@@ -698,7 +705,7 @@ async def _handle_document(business: Business, message: dict) -> tuple[str, str 
 
 _WARN_NEG_RE = re.compile(r"^row\s+(\d+):\s*negative quantity for '(.+?)' skipped$", re.I)
 _WARN_EMPTY_RE = re.compile(r"^row\s+(\d+)\s+empty$", re.I)
-_WARN_ROW_RE = re.compile(r"^row\s+(\d+)\b", re.I)
+_WARN_ROW_RE = re.compile(r"^(?:row|baris)\s+(\d+)\b", re.I)
 
 
 def _localize_import_warning(raw: str, lang: str) -> str:
@@ -722,16 +729,23 @@ def stock_import_reply(facts: dict, warnings: list, lang: str = "id") -> str:
         text = f"✅ *Stock from Excel saved*\n- {updated} {u_word} updated\n- {made} new {m_word}"
     else:
         text = f"✅ *Stok dari Excel sudah tersimpan*\n- {updated} barang diperbarui\n- {made} barang baru"
-    if warnings:
-        n = len(warnings)
-        head = (f"⚠️ {n} {'row needs' if n == 1 else 'rows need'} attention:" if en else f"⚠️ Ada {n} baris yang perlu dicek:")
-        details = []
-        for w in warnings[:2]:
-            s = _localize_import_warning(str(w), lang)
-            if len(s) > 70:
-                s = s[:69].rstrip() + "…"
-            details.append(f"- {s}")
-        if n > 2:
-            details.append(f"_+{n - 2} more_" if en else f"_+{n - 2} lainnya_")
-        text += "\n\n" + head + "\n" + "\n".join(details)
-    return text
+    return text + _import_warnings(warnings, lang)
+
+
+def _import_warnings(warnings: list, lang: str) -> str:
+    """The rows to look at again. A name is cut, never the reason."""
+    from app.services.stock_import import EXCEL_EATS
+
+    if not warnings:
+        return ""
+    en, shown = lang == "en", 10
+    n = len({str(w).split(": ")[0] for w in warnings if w != EXCEL_EATS[lang]})   # two doubts about one row are one row
+    more = len(warnings) - shown
+    head = (f"⚠️ {n} {'row needs' if n == 1 else 'rows need'} attention:" if en else f"⚠️ Ada {n} baris yang perlu dicek:")
+    details = []
+    for w in warnings[:shown]:
+        s = _localize_import_warning(str(w), lang)
+        details.append(f"- {s[:1].upper()}{s[1:]}")
+    if more > 0:
+        details.append(f"_+{more} more_" if en else f"_+{more} lainnya_")
+    return "\n\n" + head + "\n" + "\n".join(details)

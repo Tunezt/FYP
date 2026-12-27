@@ -287,12 +287,18 @@ async def rule_takings_anomaly(session: AsyncSession, business: Business, now: d
         z = (today - mean) / stddev
         if abs(z) <= Z_THRESHOLD:
             continue
+        refunded = (
+            (await compute(session, business, "refunds_of_earlier_sales", since=windows[-1][1], until=windows[-1][2])).value
+            if metric_name == "daily_revenue" and z < 0 else 0
+        )
         if en:
             direction = "above" if z > 0 else "below"
             if metric_name == "daily_revenue":
                 action = "Check top sellers and restock for tomorrow." if z > 0 else "Check ended promos, weather, or till issues."
             else:
                 action = "Review expense receipts in Finances." if z > 0 else "Confirm all purchase receipts were logged."
+            if refunded:
+                action = f"That includes a refund of {_rp(refunded, 'en')} for earlier sales."
             msg = f"{label_en} on {day_name} {_rp(today, 'en')} — well {direction} normal (30-day average {_rp(mean, 'en')}/day). {action}"
         else:
             direction = "di atas" if z > 0 else "di bawah"
@@ -300,6 +306,8 @@ async def rule_takings_anomaly(session: AsyncSession, business: Business, now: d
                 action = "Cek menu terlaris dan stok untuk besok." if z > 0 else "Cek promo berakhir atau kendala di kasir."
             else:
                 action = "Cek nota belanja di halaman Keuangan." if z > 0 else "Pastikan semua nota belanja sudah tercatat."
+            if refunded:
+                action = f"Itu sudah dikurangi refund {_rp(refunded)} dari penjualan hari sebelumnya."
             msg = f"{label_id} {day_name} {_rp(today)} — jauh {direction} normal (rata-rata 30 hari {_rp(mean)}/hari). {action}"
         found.append(RuleAlert(
             type="anomaly", rule_key=f"anomaly:{metric_name}:{local_day(business, moment)}", metric=metric_name,

@@ -51,7 +51,7 @@ def format_purchase_history(facts: dict, _user_message: str, lang: str, tz_name:
         return ReplySpec(fallback_lead=lead, lock_lead=True)
 
     total = _dec(facts.get("total_received")) or Decimal(0)
-    n = len(receipts)
+    n = int(facts.get("receipt_count") or len(receipts))
     if supplier:
         lead = _t(
             lang,

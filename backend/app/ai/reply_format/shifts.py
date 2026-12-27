@@ -33,10 +33,12 @@ def format_shift_summary(facts: dict, _user_message: str, lang: str, tz_name: st
         )
         return ReplySpec(fallback_lead=lead, lock_lead=True)
 
-    off = [s for s in shifts if (_dec(s.get("variance")) or Decimal(0)) != 0]
-    ok = [s for s in shifts if (_dec(s.get("variance")) or Decimal(0)) == 0]
+    # Cash has no sen: less than one rupiah is exact, as on the Keuangan page.
+    off = [s for s in shifts if abs(_dec(s.get("variance")) or Decimal(0)) >= 1]
+    ok = [s for s in shifts if abs(_dec(s.get("variance")) or Decimal(0)) < 1]
     total_var = _dec(facts.get("total_variance")) or Decimal(0)
-    n = len(shifts)
+    n = int(facts.get("shift_count") or len(shifts))
+    n_off = int(facts.get("off_count") or len(off))
 
     if not off:
         lead = _t(
@@ -56,9 +58,9 @@ def format_shift_summary(facts: dict, _user_message: str, lang: str, tz_name: st
     sub_period = _cap_first(label.removeprefix("the ")) if lang == "en" else _cap_first(label)
     gap_txt = _t(
         lang,
-        f"{len(off)} dari {n} shift ada selisih",
-        f"{len(off)} of {n} shifts had a gap",
-        f"{len(off)} daripada {n} syif ada beza",
+        f"{n_off} dari {n} shift ada selisih",
+        f"{n_off} of {n} shifts had a gap",
+        f"{n_off} daripada {n} syif ada beza",
     )
     sub = f"{sub_period} · {gap_txt}"
 
@@ -74,8 +76,8 @@ def format_shift_summary(facts: dict, _user_message: str, lang: str, tz_name: st
         rows_txt.append(entry)
 
     foot_parts: list[str] = []
-    if len(off) > MAX_SHOWN_GAPS:
-        extra = len(off) - MAX_SHOWN_GAPS
+    if n_off > MAX_SHOWN_GAPS:
+        extra = n_off - MAX_SHOWN_GAPS
         foot_parts.append(
             _t(
                 lang,
@@ -84,17 +86,17 @@ def format_shift_summary(facts: dict, _user_message: str, lang: str, tz_name: st
                 f"+{extra} syif berbeza lain",
             )
         )
-    if ok:
-        if len(shifts) <= 4:
+    if n > n_off:
+        if n <= 4:
             names = ", ".join(str(s.get("staff") or "?") for s in ok)
             foot_parts.append(_t(lang, f"{names}: pas", f"{names}: balanced", f"{names}: seimbang"))
         else:
             foot_parts.append(
                 _t(
                     lang,
-                    f"{len(ok)} shift lainnya pas (tanpa selisih)",
-                    f"{len(ok)} other shifts balanced",
-                    f"{len(ok)} syif lain seimbang",
+                    f"{n - n_off} shift lainnya pas (tanpa selisih)",
+                    f"{n - n_off} other shifts balanced",
+                    f"{n - n_off} syif lain seimbang",
                 )
             )
     foot = "_" + " · ".join(foot_parts) + "._" if foot_parts else ""

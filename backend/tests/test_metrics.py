@@ -167,25 +167,25 @@ async def test_every_sales_metric_on_the_known_day(session_factory, day):
     c = day
     async with session_factory() as s:
         await _set_tenant(s, c["bid"])
-        # Revenue: 40.000 + (15.000 + 20.000) + 45.000 + (20.000 − 20.000 void) = 120.000 (the bill discount is not in line totals)
-        assert (await _value(s, c, "revenue")).value == D("120000.00")
-        assert (await _value(s, c, "revenue", item_id=c["kopi"])).value == D("60000.00")   # 2 + 1 + (1 − 1) Kopi
+        # Revenue: 40.000 + (15.000 + 20.000 − 5.000 off the bill) + 45.000 = 115.000; the void never was a sale
+        assert (await _value(s, c, "revenue")).value == D("115000.00")
+        # 2 + 1 Kopi = 60.000, less its share of the 5.000: 20.000 of the 35.000 on that bill
+        assert (await _value(s, c, "revenue", item_id=c["kopi"])).value == D("57142.86")
         # COGS: Kopi 3 × 8.000 + Roti 4 × 6.000 = 48.000 (the void nets out)
         assert (await _value(s, c, "cogs")).value == D("48000.00")
-        assert (await _value(s, c, "gross_profit")).value == D("72000.00")
-        assert (await _value(s, c, "gross_margin_pct")).value == D("60.0")
+        assert (await _value(s, c, "gross_profit")).value == D("67000.00")
+        assert (await _value(s, c, "gross_margin_pct")).value == D("58.3")
         # Orders: three, the void excluded (and the voided order's lines are not a fourth)
         assert (await _value(s, c, "transaction_count")).value == 3
-        assert (await _value(s, c, "average_ticket")).value == D("40000.00")
+        assert (await _value(s, c, "average_ticket")).value == D("38333.33")
         units = await _value(s, c, "item_units_sold")
         assert units.value == D("7.000") and [(r["name"], r["quantity"]) for r in units.rows] == [("Roti", 4.0), ("Kopi", 3.0)]
         assert (await _value(s, c, "item_units_sold", item_id=c["roti"])).value == D("4.000")
         top = await _value(s, c, "top_items_by_revenue")
-        # p2-1: best sellers by units sold (Roti 4 before Kopi 3), though revenue ties
-        assert [(r["name"], r["quantity"], r["revenue"]) for r in top.rows] == [("Roti", 4.0, 60000.0), ("Kopi", 3.0, 60000.0)]
+        # p2-1: best sellers by units sold (Roti 4 before Kopi 3)
+        assert [(r["name"], r["quantity"], r["revenue"]) for r in top.rows] == [("Roti", 4.0, 57857.14), ("Kopi", 3.0, 57142.86)]
         margin = await _value(s, c, "top_items_by_margin")
-        assert [(r["name"], r["gross_profit"]) for r in margin.rows] == [("Kopi", 36000.0), ("Roti", 36000.0)] or \
-               [(r["name"], r["gross_profit"]) for r in margin.rows] == [("Roti", 36000.0), ("Kopi", 36000.0)]
+        assert [(r["name"], r["gross_profit"]) for r in margin.rows] == [("Roti", 33857.14), ("Kopi", 33142.86)]
         peak = await _value(s, c, "peak_hour")
         assert peak.value == 12 and {r["hour"]: r["revenue"] for r in peak.rows}[15] == 0.0   # the void nets 15:00 to zero
         assert (await _value(s, c, "discount_cost")).value == D("5000.00")
@@ -199,7 +199,7 @@ async def test_costs_customers_and_the_till_on_the_known_day(session_factory, da
         assert (await _value(s, c, "waste_value")).value == D("16000.00")
         assert (await _value(s, c, "waste_value", item_id=c["roti"])).value == D("0.00")
         assert (await _value(s, c, "expense_total")).value == D("12000.00")
-        assert (await _value(s, c, "net_profit")).value == D("60000.00")            # 120.000 − 48.000 − 12.000
+        assert (await _value(s, c, "net_profit")).value == D("55000.00")            # 115.000 − 48.000 − 12.000
         variance = await _value(s, c, "cash_variance")
         assert variance.value == D("-4000.00") and variance.rows == [{"shifts_closed": 1}]
         assert (await _value(s, c, "new_customers")).value == 1                       # Andi; Rina is from August
@@ -223,11 +223,11 @@ async def test_named_periods_use_the_business_timezone_and_bad_arguments_are_ref
         await _set_tenant(s, c["bid"])
         biz = await s.get(Business, c["bid"])
         today = await compute(s, biz, "revenue", period="today", now=NOW)
-        assert today.value == D("120000.00") and today.period == "today" and today.period_label == "hari ini"
+        assert today.value == D("115000.00") and today.period == "today" and today.period_label == "hari ini"
         assert today.since == at(0) and today.until == at(0) + timedelta(days=1)
         # 01:00 UTC on the 4th is still the 3rd... no: 08:00 WIB on the 4th. Yesterday from there is the whole known day.
         tomorrow_morning = datetime(2026, 9, 4, 1, 0, tzinfo=timezone.utc)
-        assert (await compute(s, biz, "revenue", period="yesterday", now=tomorrow_morning)).value == D("120000.00")
+        assert (await compute(s, biz, "revenue", period="yesterday", now=tomorrow_morning)).value == D("115000.00")
         assert (await compute(s, biz, "revenue", period="today", now=tomorrow_morning)).value == D("0.00")
         with pytest.raises(MetricArgumentInvalid) as exc:
             await compute(s, biz, "revenue", period="fortnight")
@@ -262,7 +262,7 @@ async def test_the_registry_agrees_with_the_existing_tool_and_the_api_serves_it(
         catalogue = await metric_catalogue(ctx)
         assert {m.name for m in catalogue} >= set(STANDARD_METRIC_NAMES) and all(m.description_id for m in catalogue)
         out = await metric_value("revenue", ctx, period=None, since=at(0), until=at(0) + timedelta(days=1), item_id=None, limit=5)
-        assert (out.name, out.unit, out.value) == ("revenue", "rupiah", 120000.0)
+        assert (out.name, out.unit, out.value) == ("revenue", "rupiah", 115000.0)
         top = await metric_value("top_items_by_revenue", ctx, period=None, since=at(0), until=at(0) + timedelta(days=1), item_id=None, limit=1)
         assert len(top.rows) == 1
         with pytest.raises(HTTPException) as exc:

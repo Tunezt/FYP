@@ -632,7 +632,22 @@ export function demoData(path: string): unknown {
     const rows = CUSTOMERS.filter((c) => !q || c.name.toLowerCase().includes(q) || (c.phone ?? "").includes(q.replace(/\D/g, "")));
     return paginate(rows, num("page", 1), num("page_size", 30));
   }
-  if (pathname === "/api/shifts") return SHIFTS.slice(0, num("limit", 30));
+  if (pathname === "/api/shifts/summary") {
+    const off = SHIFTS.filter((s) => s.status === "closed" && Math.abs(Number(s.variance ?? 0)) >= 1);
+    return {
+      total: SHIFTS.length,
+      closed: SHIFTS.filter((s) => s.status === "closed").length,
+      off: off.length,
+      short: off.filter((s) => Number(s.variance) < 0).length,
+      variance: String(off.reduce((sum, s) => sum + Number(s.variance), 0)),
+    };
+  }
+  if (pathname === "/api/shifts") {
+    const from = Number(params.get("offset") ?? 0);
+    return SHIFTS.filter((s) => params.get("off") !== "true" || Math.abs(Number(s.variance ?? 0)) >= 1)
+      .slice(from, from + num("limit", 30))
+      .map((s) => ({ ...s, movements: CASH_MOVEMENTS.filter((m) => m.shift_id === s.id) }));
+  }
   if (pathname === "/api/cash-movements") return CASH_MOVEMENTS.slice(0, num("limit", 50));
   if (pathname === "/api/pin-lockouts") return PIN_LOCKOUTS;
   if (pathname === "/api/orders") {

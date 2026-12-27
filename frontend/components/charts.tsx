@@ -27,14 +27,15 @@ function useSize<T extends HTMLElement>() {
 }
 
 /** Round axis values: 0 / 350rb / 700rb, never 0 / 331.250 / 662.500. */
-function niceScale(max: number, steps = 4): number[] {
-  if (max <= 0) return [0];
-  const raw = max / steps;
+function niceScale(max: number, steps = 4, min = 0): number[] {
+  if (max <= 0 && min >= 0) return [0];
+  const raw = Math.max(max, -min) / steps;
   const magnitude = Math.pow(10, Math.floor(Math.log10(raw)));
   const step = [1, 2, 2.5, 5, 10].map((m) => m * magnitude).find((s) => s >= raw) ?? raw;
-  const top = Math.ceil(max / step) * step;
+  const top = Math.ceil(Math.max(max, 0) / step) * step;
   const ticks: number[] = [];
-  for (let v = 0; v <= top + step / 2; v += step) ticks.push(v);
+  // Below zero only when a day gave back more than it sold.
+  for (let i = Math.floor(min / step); i * step <= top + step / 2; i++) ticks.push(i * step);
   return ticks;
 }
 
@@ -116,16 +117,18 @@ export function TrendChart({
     const x0 = left + 9;
     const x1 = w - right - 15;
     const yBase = h - bottom;
-    const ticks = niceScale(Math.max(...points.map((p) => p.revenue)), 3);
-    const yMax = ticks[ticks.length - 1] || 1;
+    const taken = points.map((p) => p.revenue);
+    const ticks = niceScale(Math.max(...taken), 3, Math.min(0, ...taken));
+    const yMin = ticks[0];
+    const ySpan = ticks[ticks.length - 1] - yMin || 1;
     const x = (i: number) => (n === 1 ? (x0 + x1) / 2 : x0 + ((x1 - x0) * i) / (n - 1));
-    const y = (v: number) => yBase - ((yBase - top) * v) / yMax;
+    const y = (v: number) => yBase - ((yBase - top) * (v - yMin)) / ySpan;
     const xy = points.map((p, i) => [x(i), y(p.revenue)] as [number, number]);
     // Today is still being written: the stretch that leads to it is drawn
     // broken, so a quiet morning never reads as a collapse.
     const [line, today = ""] = smoothPath(xy, n - 2).split("|");
     const whole = smoothPath(xy);
-    const area = `${whole}L${xy[n - 1][0].toFixed(2)},${yBase}L${xy[0][0].toFixed(2)},${yBase}Z`;
+    const area = `${whole}L${xy[n - 1][0].toFixed(2)},${y(0)}L${xy[0][0].toFixed(2)},${y(0)}Z`;
     // Average across completed days (excluding the final in-progress day) so an
     // early morning Rp 0 never drags the reference line down.
     const avg = showAverage ? completedAverage(points) : null;
@@ -245,6 +248,11 @@ export function TrendChart({
           <span className="quiet">
             {point.transactions} {t("transaksi", point.transactions === 1 ? "transaction" : "transactions")}
           </span>
+          {!!point.refunds_earlier && (
+            <span className="quiet block">
+              {t("Dikurangi refund hari lain", "Less refunds from other days")} {formatRupiah(point.refunds_earlier, lang)}
+            </span>
+          )}
         </div>
       )}
     </div>

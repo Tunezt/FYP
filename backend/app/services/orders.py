@@ -1015,6 +1015,7 @@ class OrderSummary:
     entry_source: str
     order_no: str = ""
     service_date: object = None
+    reversed_at: datetime | None = None   # when it was voided or refunded
 
 
 def items_on(quantity):
@@ -1045,7 +1046,6 @@ async def list_orders(
     have their own screen, and cancelling one is a different action entirely."""
     from app.models import Customer
 
-    number = func.upper(func.right(func.cast(Order.id, Text), 8))
     lines = (
         select(OrderLine.order_id, func.count(OrderLine.id).label("n"),
                func.sum(items_on(OrderLine.quantity)).label("cups"))
@@ -1053,8 +1053,16 @@ async def list_orders(
         .group_by(OrderLine.order_id)
         .subquery()
     )
+    # Only a reversed bill looks this up.
+    reversed_at = case(
+        (Order.status.in_(("voided", "refunded")),
+         select(func.max(Approval.created_at))
+         .where(Approval.order_id == Order.id, Approval.action.in_(("void", "refund")))
+         .correlate(Order).scalar_subquery()),
+        else_=None,
+    )
     base = (
-        select(Order, Staff.name, Customer.name, func.coalesce(lines.c.n, 0), func.coalesce(lines.c.cups, 0))
+        select(Order, Staff.name, Customer.name, func.coalesce(lines.c.n, 0), func.coalesce(lines.c.cups, 0), reversed_at)
         .outerjoin(Staff, Staff.id == Order.staff_id)
         .outerjoin(Customer, Customer.id == Order.customer_id)
         .outerjoin(lines, lines.c.order_id == Order.id)
@@ -1067,16 +1075,7 @@ async def list_orders(
         base = base.where(Order.sold_at >= since)
     if until is not None:
         base = base.where(Order.sold_at < until)
-    if staff_id is not None:
-        base = base.where(Order.staff_id == staff_id)
-    needle = (q or "").strip().replace("-", "").replace("#", "").upper()
-    if needle:
-        # A short all-digit query is a daily service number ("042"); anything
-        # else is the receipt reference. The list always carries the date.
-        if needle.isdigit() and len(needle) <= 5:
-            base = base.where((Order.service_number == int(needle)) | number.like(f"%{needle}%"))
-        else:
-            base = base.where(number.like(f"%{needle}%"))
+    base = base.where(*_asked_for(q, staff_id))
 
     total = (await session.execute(
         select(func.count()).select_from(base.order_by(None).subquery())
@@ -1090,10 +1089,45 @@ async def list_orders(
             order_type=o.order_type, total=Decimal(o.total), line_count=int(n), item_count=int(cups),
             staff_name=staff_name, customer_name=customer_name, table_label=o.table_label,
             entry_source=o.entry_source, order_no=service_label(o) if o.service_number else "",
-            service_date=o.service_date,
+            service_date=o.service_date, reversed_at=undone,
         )
-        for o, staff_name, customer_name, n, cups in rows
+        for o, staff_name, customer_name, n, cups, undone in rows
     ], int(total)
+
+
+def _asked_for(q: str, staff_id: uuid.UUID | None) -> list:
+    """The list's search and cashier filter, as conditions on `orders`."""
+    found = [Order.staff_id == staff_id] if staff_id is not None else []
+    needle = (q or "").strip().replace("-", "").replace("#", "").upper()
+    if needle:
+        number = func.upper(func.right(func.cast(Order.id, Text), 8))
+        # A short all-digit query is a daily service number ("042"); anything
+        # else is the receipt reference. The list always carries the date.
+        if needle.isdigit() and len(needle) <= 5:
+            found.append((Order.service_number == int(needle)) | number.like(f"%{needle}%"))
+        else:
+            found.append(number.like(f"%{needle}%"))
+    return found
+
+
+async def bills_by_day(
+    session: AsyncSession, *, since: datetime, until: datetime, q: str = "", staff_id: uuid.UUID | None = None,
+) -> tuple[list[tuple], list[tuple]]:
+    """What the day headers of that list add up: (sold_at, status, total) of
+    every bill sold in [since, until), and (refunded_at, sold_at, total) of
+    every bill whose money went back in it, whenever it was sold."""
+    asked = _asked_for(q, staff_id)
+    sold = (await session.execute(
+        select(Order.sold_at, Order.status, Order.total).where(
+            Order.status != "open", Order.sold_at >= since, Order.sold_at < until,
+            (Order.cart.is_(None)) | (~Order.cart.has_key("cancelled")), *asked)
+    )).all()
+    refunds = (await session.execute(
+        select(Approval.created_at, Order.sold_at, Order.total).join(Order, Order.id == Approval.order_id).where(
+            Approval.action == "refund", Order.status == "refunded",
+            Approval.created_at >= since, Approval.created_at < until, *asked)
+    )).all()
+    return sold, refunds
 
 
 async def void_order(

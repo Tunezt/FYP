@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useOwnerData } from "@/lib/hooks";
 import { cafeHour, useCafeClock } from "@/lib/cafe-clock";
 import { longDayLabel, shortDateLabel } from "@/lib/dates";
-import { formatAlertText, formatCompactRupiah, formatQty } from "@/lib/format";
+import { formatAlertText, formatCompactRupiah, formatQty, formatRupiah } from "@/lib/format";
 import { useLang, type Lang } from "@/lib/i18n";
 import { byStockUrgency, stockLevel, type AlertRow, type InventoryItem, type Overview, type PnlMonth, type StaffMember, type TrendPoint } from "@/lib/types";
 import { AlertIcon, EmptyState, ErrorState, Glass, ItemIcon, RowChevron, Segmented, Skeleton } from "@/components/ui";
@@ -111,7 +111,8 @@ export default function OverviewPage() {
 
   // One consistent rule for today's sales comparison across KPI and Today trend:
   // Rp 0 before the first sale stays calm and neutral instead of flashing red -100%.
-  const todayHasSales = o !== null && o.today_revenue > 0;
+  const refundsEarlier = o?.today_refunds_earlier ?? 0;
+  const todayHasSales = o !== null && (o.today_revenue !== 0 || refundsEarlier > 0);
   const todayDeltaPct = todayHasSales ? o.today_delta_pct : null;
   const todayDeltaEmpty = !todayHasSales
     ? t("Belum ada penjualan hari ini", "No sales yet today")
@@ -249,15 +250,22 @@ export default function OverviewPage() {
             help={
               <HelpTip title={t("Penjualan hari ini", "Today's sales")}>
                 {t(
-                  "Semua transaksi dari layar kasir sejak tengah malam, sebelum pajak (PB1). Riwayat transaksi di halaman Penjualan menampilkan yang dibayar pelanggan, sudah termasuk pajak, jadi angkanya bisa lebih besar. Pembandingnya penjualan kemarin sampai jam yang sama, jadi angkanya adil di jam berapa pun dibuka.",
-                  "All POS sales since the start of the business day, before tax. Transaction history on the Sales page shows tax-inclusive customer totals. Compared against yesterday up to the same hour for a fair comparison at any time of day."
+                  "Semua transaksi dari layar kasir sejak awal hari usaha, sesudah diskon, promo, voucher dan poin. Pajak (PB1), service dan ongkir tidak dihitung. Refund dikurangi di hari uangnya dikembalikan. Riwayat transaksi di halaman Penjualan menampilkan yang dibayar pelanggan, sudah termasuk pajak, jadi angkanya bisa beda. Pembandingnya penjualan kemarin sampai jam yang sama, jadi angkanya adil di jam berapa pun dibuka.",
+                  "All POS sales since the start of the business day, after discounts, promos, vouchers and points. Tax, service charge and delivery fees are not counted. Refunds come off on the day the money went back. Transaction history on the Sales page shows tax-inclusive customer totals, so it can differ. Compared against yesterday up to the same hour for a fair comparison at any time of day."
                 )}
               </HelpTip>
             }
             value={<Figure value={o.today_revenue} />}
             spark={days.map((d) => d.revenue)}
             footer={
-              <Delta pct={todayDeltaPct} label={t("vs kemarin jam yang sama", "vs same time yesterday")} empty={todayDeltaEmpty} />
+              <>
+                <Delta pct={todayDeltaPct} label={t("vs kemarin jam yang sama", "vs same time yesterday")} empty={todayDeltaEmpty} />
+                {refundsEarlier > 0 && (
+                  <p className="ov-delta">
+                    {t("Sudah dikurangi refund hari lain", "Already less refunds from other days")} {formatRupiah(refundsEarlier, lang)}
+                  </p>
+                )}
+              </>
             }
           />
           <StatCard

@@ -10,11 +10,12 @@ import type {
   ApprovalRow,
   Business,
   CashMovementRow,
-  ExpenseRow,
+  ExpensesPage,
   Page,
   PnlMonth,
   ReceiptRow,
   ShiftRow,
+  ShiftTotals,
 } from "@/lib/types";
 import { DayGroup, DayList, EmptyState, ErrorState, Glass, ListSkeleton, PaneHead, Skeleton } from "@/components/ui";
 import { HistoryFilters } from "@/components/HistoryFilters";
@@ -48,8 +49,8 @@ const ROLE_LABEL_EN: Record<string, string> = { owner: "owner", manager: "manage
 /** What the drawer was off by. Cash has no sen, so less than one rupiah is exact. */
 const cashOff = (s: ShiftRow) => (Math.abs(Number(s.variance ?? 0)) < 1 ? 0 : Number(s.variance));
 
-/** The most shifts the server gives at once. */
-const SHIFTS_MAX = 200;
+const SHIFTS_PER_PAGE = 60;
+const APPROVALS_MAX = 200;
 
 export default function MoneyPage() {
   const { lang, isEn, t } = useLang();
@@ -69,6 +70,7 @@ export default function MoneyPage() {
   const [openExpenseDays, setOpenExpenseDays] = useState<Record<string, boolean>>({});
   const [shiftFilter, setShiftFilter] = useState<"all" | "variance">("all");
   const [showAllShifts, setShowAllShifts] = useState(false);
+  const [shiftPage, setShiftPage] = useState(1);
   const [showAllApprovals, setShowAllApprovals] = useState(false);
   const [showAllExpenseDays, setShowAllExpenseDays] = useState(false);
   // till-1: recording an expense here, with or without a photo of the nota.
@@ -76,13 +78,15 @@ export default function MoneyPage() {
   const [addPhoto, setAddPhoto] = useState<Photo | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const pnl = useOwnerData<PnlMonth[]>("/api/pnl?months=6");
-  const expenses = useOwnerData<Page<ExpenseRow>>(
+  const expenses = useOwnerData<ExpensesPage>(
     `/api/expenses?page=${expensePage}&page_size=100${expenseQuery}`
   );
   const receipts = useOwnerData<Page<ReceiptRow>>("/api/receipts?page=1&page_size=6");
-  const shifts = useOwnerData<ShiftRow[]>(`/api/shifts?limit=${SHIFTS_MAX}`);
-  const cash = useOwnerData<CashMovementRow[]>("/api/cash-movements?limit=500");
-  const approvals = useOwnerData<ApprovalRow[]>("/api/approvals?limit=30");
+  const shifts = useOwnerData<ShiftRow[]>(
+    `/api/shifts?limit=${SHIFTS_PER_PAGE}&offset=${(shiftPage - 1) * SHIFTS_PER_PAGE}${shiftFilter === "variance" ? "&off=true" : ""}`
+  );
+  const shiftTotals = useOwnerData<ShiftTotals>("/api/shifts/summary");
+  const approvals = useOwnerData<ApprovalRow[]>(`/api/approvals?limit=${APPROVALS_MAX}`);
   const business = useOwnerData<Business>("/api/business");
   const tz = business.data?.timezone;
   const dayStart = business.data?.day_start_hour ?? 0;
@@ -90,12 +94,25 @@ export default function MoneyPage() {
   const current = pnl.data?.[pnl.data.length - 1];
   const marginPct = current && current.revenue > 0 ? (current.net / current.revenue) * 100 : null;
   const shiftRows = shifts.data ?? [];
-  const closedShifts = shiftRows.filter((s) => s.status !== "open");
-  const varianceShifts = closedShifts.filter((s) => cashOff(s) !== 0);
-  const filteredShifts = shiftFilter === "variance" ? varianceShifts : shiftRows;
+  const loadedOff = shiftRows.filter((s) => s.status !== "open" && cashOff(s) !== 0);
+  // The server counts every shift. Without its count (it is a moment behind) only
+  // what is loaded is known, and "all exact" is said only when that is everything.
+  const counted = shiftTotals.data;
+  const offCount = counted?.off ?? loadedOff.length;
+  const anyShort = counted ? counted.short > 0 : loadedOff.some((s) => cashOff(s) < 0);
+  const allExact = counted ? counted.closed > 0 && counted.off === 0 : false;
+  const shiftCount = counted?.total ?? shiftRows.length;
+  const filteredShifts = shiftFilter === "variance" ? loadedOff : shiftRows;
   const INITIAL_SHIFTS = 6;
-  const visibleShifts = showAllShifts || shiftFilter === "variance" ? filteredShifts : filteredShifts.slice(0, INITIAL_SHIFTS);
-  const moreShifts = shiftFilter === "all" && filteredShifts.length > INITIAL_SHIFTS;
+  const wholeShiftList = showAllShifts || shiftFilter === "variance";
+  const visibleShifts = wholeShiftList ? filteredShifts : filteredShifts.slice(0, INITIAL_SHIFTS);
+  const moreShifts = shiftFilter === "all" && (shiftCount > INITIAL_SHIFTS || showAllShifts);
+  const shiftPages = counted ? Math.max(1, Math.ceil((shiftFilter === "variance" ? offCount : shiftCount) / SHIFTS_PER_PAGE)) : 1;
+  const pageShifts = wholeShiftList && shiftPages > 1;
+  const chooseShifts = (filter: "all" | "variance") => {
+    setShiftFilter(filter);
+    setShiftPage(1);
+  };
   const approvalRows = approvals.data ?? [];
   const INITIAL_APPROVALS = 6;
   const visibleApprovals = showAllApprovals ? approvalRows : approvalRows.slice(0, INITIAL_APPROVALS);
@@ -120,7 +137,7 @@ export default function MoneyPage() {
   const visibleExpenseGroups = showAllExpenseDays ? expenseGroups : expenseGroups.slice(0, INITIAL_EXPENSE_DAYS);
   const moreExpenseDays = expenseGroups.length - INITIAL_EXPENSE_DAYS;
   const allExpensesLoaded = expenses.data !== null && expenses.data.rows.length >= expenses.data.total;
-  const expenseSum = (expenses.data?.rows ?? []).reduce((s, r) => s + Number(r.amount), 0);
+  const expenseSum = Number(expenses.data?.amount_total ?? (expenses.data?.rows ?? []).reduce((s, r) => s + Number(r.amount), 0));
   const openByDefault = (label: string) => isRecentDayLabel(label);
   const expenseDayOpen = (key: string, label: string) => openExpenseDays[key] ?? openByDefault(label);
   const toggleExpenseDay = (key: string, label: string) =>
@@ -318,36 +335,33 @@ export default function MoneyPage() {
                 )}
               </HelpTip>
             </h2>
-            {varianceShifts.length > 0 ? (
-              <span className={`${varianceShifts.some((s) => cashOff(s) < 0) ? "pill-bad" : "pill-warn"} tabular-nums`}>
-                {t(
-                  `${varianceShifts.length} selisih`,
-                  `${varianceShifts.length} ${varianceShifts.length === 1 ? "variance" : "variances"}`
-                )}
+            {offCount > 0 ? (
+              <span className={`${anyShort ? "pill-bad" : "pill-warn"} tabular-nums`}>
+                {t(`${offCount} selisih`, `${offCount} ${offCount === 1 ? "variance" : "variances"}`)}
               </span>
-            ) : closedShifts.length > 0 ? (
+            ) : allExact ? (
               <span className="pill-good">{t("semua pas", "all exact")}</span>
             ) : null}
           </div>
-          {varianceShifts.length > 0 && (
+          {offCount > 0 && (
             <div className="flex items-center gap-1.5" role="group" aria-label={t("Filter shift", "Filter shifts")}>
               <button
                 type="button"
-                onClick={() => setShiftFilter("all")}
+                onClick={() => chooseShifts("all")}
                 aria-pressed={shiftFilter === "all"}
                 className="choice-chip"
               >
                 {t("Semua", "All")}
-                <span className="chip-count tabular-nums">{shiftRows.length}</span>
+                <span className="chip-count tabular-nums">{shiftCount}</span>
               </button>
               <button
                 type="button"
-                onClick={() => setShiftFilter("variance")}
+                onClick={() => chooseShifts("variance")}
                 aria-pressed={shiftFilter === "variance"}
                 className="choice-chip"
               >
                 {t("Ada selisih", "Variances")}
-                <span className="chip-count tabular-nums">{varianceShifts.length}</span>
+                <span className="chip-count tabular-nums">{offCount}</span>
               </button>
             </div>
           )}
@@ -356,7 +370,7 @@ export default function MoneyPage() {
           <ListSkeleton rows={3} bare />
         ) : shifts.error && !shifts.data ? (
           <ErrorState onRetry={shifts.reload} />
-        ) : !shifts.data || shifts.data.length === 0 ? (
+        ) : !shifts.data || (shifts.data.length === 0 && shiftCount === 0) ? (
             <EmptyState
               icon={<IconReceipt className="h-5 w-5" />}
               title={t("Belum ada shift", "No shifts yet")}
@@ -377,7 +391,7 @@ export default function MoneyPage() {
             {visibleShifts.map((shift) => {
               const variance = cashOff(shift);
               const open = shift.status === "open";
-              const movements = (cash.data ?? []).filter((m) => m.shift_id === shift.id);
+              const movements = shift.movements ?? [];
               const hasFooter = Boolean(shift.notes) || movements.length > 0;
               return (
                 <article key={shift.id} className="flex flex-col">
@@ -469,24 +483,41 @@ export default function MoneyPage() {
               );
             })}
           </div>
-          {(moreShifts || shiftRows.length >= SHIFTS_MAX) && (
+          {pageShifts && (
+            <div className="list-foot !justify-between">
+              <button
+                className="btn-quiet gap-1 px-3 py-1.5 text-sm"
+                disabled={shiftPage <= 1 || shifts.loading}
+                onClick={() => setShiftPage((p) => p - 1)}
+              >
+                <IconChevronLeft className="h-4 w-4" /> {t("Lebih baru", "Newer")}
+              </button>
+              <span className="ink-soft text-sm tabular-nums">
+                {shiftPage} / {shiftPages}
+              </span>
+              <button
+                className="btn-quiet gap-1 px-3 py-1.5 text-sm"
+                disabled={shiftPage >= shiftPages || shifts.loading}
+                onClick={() => setShiftPage((p) => p + 1)}
+              >
+                {t("Lebih lama", "Older")} <IconChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+          {moreShifts && (
             <div className="list-foot flex-wrap">
-              {moreShifts && (
-                <button
-                  type="button"
-                  onClick={() => setShowAllShifts((s) => !s)}
-                  className="chip-btn"
-                >
-                  {showAllShifts
-                    ? t("Tampilkan lebih sedikit", "Show fewer")
-                    : t(`Lihat semua shift (${filteredShifts.length})`, `Show all shifts (${filteredShifts.length})`)}
-                </button>
-              )}
-              {shiftRows.length >= SHIFTS_MAX && (
-                <p className="ink-faint text-xs">
-                  {t(`Hanya ${SHIFTS_MAX} shift terakhir yang tampil di sini.`, `Only the latest ${SHIFTS_MAX} shifts are shown here.`)}
-                </p>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAllShifts((s) => !s);
+                  setShiftPage(1);
+                }}
+                className="chip-btn"
+              >
+                {showAllShifts
+                  ? t("Tampilkan lebih sedikit", "Show fewer")
+                  : t(`Lihat semua shift (${shiftCount})`, `Show all shifts (${shiftCount})`)}
+              </button>
             </div>
           )}
           </>
@@ -507,7 +538,9 @@ export default function MoneyPage() {
           </h2>
           {approvalRows.length > 0 && (
             <>
-              <span className="pill-quiet tabular-nums">{approvalRows.length}</span>
+              <span className="pill-quiet tabular-nums">
+                {approvalRows.length >= APPROVALS_MAX ? t(`${APPROVALS_MAX} terakhir`, `latest ${APPROVALS_MAX}`) : approvalRows.length}
+              </span>
               <span className="ink-soft text-[13px] font-medium tabular-nums">
                 {Object.entries(approvalCounts)
                   .map(([k, n]) => `${n} ${approvalLabel[k] ?? k}`)
@@ -587,9 +620,11 @@ export default function MoneyPage() {
               </span>
             )}
           </h2>
-          {expenses.data && expenses.data.rows.length > 0 && allExpensesLoaded && (
+          {expenses.data && expenses.data.rows.length > 0 && (allExpensesLoaded || expenses.data.amount_total !== undefined) && (
             <p className="ink-soft text-[13px] font-medium tabular-nums">
-              {t(`Total ${expenseGroups.length} hari`, `${expenseGroups.length} ${expenseGroups.length === 1 ? "day" : "days"} total`)}
+              {allExpensesLoaded
+                ? t(`Total ${expenseGroups.length} hari`, `${expenseGroups.length} ${expenseGroups.length === 1 ? "day" : "days"} total`)
+                : t(`Total ${expenses.data.total} pengeluaran`, `${expenses.data.total} expenses total`)}
               <span className="ml-2 text-sm font-semibold text-[color:var(--ink)]">− {formatRupiah(expenseSum, lang)}</span>
             </p>
           )}
@@ -668,16 +703,16 @@ export default function MoneyPage() {
             <>
               <DayList>
               {visibleExpenseGroups.map((group) => {
-                const dayTotal = group.rows.reduce((s, r) => s + Number(r.amount), 0);
+                const dayTotal = Number(expenses.data?.days?.[group.key]?.total ?? group.rows.reduce((s, r) => s + Number(r.amount), 0));
                 return (
                   <DayGroup
                     key={group.key}
                     label={group.label}
                     sub={daySubLabel(group.date, tz, dayStart, new Date(), lang)}
-                    meta={`− ${formatRupiah(dayTotal)}`}
+                    meta={`− ${formatRupiah(dayTotal, lang)}`}
                     open={expenseDayOpen(group.key, group.label)}
                     onToggle={() => toggleExpenseDay(group.key, group.label)}
-                    count={group.rows.length}
+                    count={expenses.data?.days?.[group.key]?.count ?? group.rows.length}
                   >
                       {group.rows.map((expense) => (
                         <li key={expense.id} className="list-row row-plain">
@@ -695,7 +730,7 @@ export default function MoneyPage() {
                             </p>
                           </div>
                           <span className="shrink-0 text-sm font-semibold tabular-nums">
-                            − {formatRupiah(expense.amount)}
+                            − {formatRupiah(expense.amount, lang)}
                           </span>
                         </li>
                       ))}

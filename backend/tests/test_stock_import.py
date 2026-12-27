@@ -61,3 +61,53 @@ def test_missing_required_columns_raises():
 def test_not_an_excel_file_raises():
     with pytest.raises(StockTemplateError):
         parse_stock_template(b"definitely not a spreadsheet")
+
+
+# ── numbers typed as text (owner's list, item 6) ─────────────────────────────
+
+@pytest.mark.parametrize("typed,price", [
+    ("12.500", "12500"), ("12,500", "12500"), ("12.500,50", "12500.50"), ("12,500.50", "12500.50"),
+    ("Rp 12.500", "12500"), ("Rp12.500,-", "12500"), ("rp. 12 500", "12500"), ("12500", "12500"),
+    ("1.250.000", "1250000"), ("1,250,000", "1250000"), ("12500,50", "12500.50"), ("17,5", "17.5"), (12500, "12500"),
+])
+def test_a_price_typed_as_text_is_read_the_way_it_was_meant(typed, price):
+    rows, warnings = parse_stock_template(_xlsx(pd.DataFrame(
+        {"nama": ["Kopi"], "stok": [3], "satuan": ["g"], "harga modal": [typed], "harga jual": [typed]}
+    )))
+    assert rows[0]["cost_price"] == rows[0]["sell_price"] == Decimal(price)
+    assert warnings == [] or price == "17.5"
+
+
+@pytest.mark.parametrize("typed,quantity", [("2,5", "2.5"), ("2.5", "2.5"), ("0,125", "0.125"), ("1.250.000", "1250000"), ("12500", "12500"), ("1.234,5", "1234.5")])
+def test_a_quantity_typed_as_text_keeps_its_decimal(typed, quantity):
+    rows, warnings = parse_stock_template(_xlsx(pd.DataFrame({"nama": ["Gula"], "stok": [typed]})))
+    assert rows[0]["quantity"] == Decimal(quantity) and warnings == []
+
+
+@pytest.mark.parametrize("column,typed", [("stok", "1.500"), ("stok", "sepuluh"), ("harga modal", "12.50.0"), ("harga jual", "12rb")])
+def test_an_unclear_number_is_told_and_its_row_is_left_out(column, typed):
+    data = {"nama": ["Gula", "Susu"], "stok": [5, 7], "harga modal": [100, 100], "harga jual": [9000, 9000]}
+    data[column] = [typed, data[column][1]]
+    rows, warnings = parse_stock_template(_xlsx(pd.DataFrame(data)))
+    assert [r["name"] for r in rows] == ["Susu"]
+    assert len(warnings) == 1 and "Gula" in warnings[0] and typed in warnings[0] and "2" in warnings[0]
+
+
+def test_a_blank_count_is_not_a_count_of_zero():
+    rows, _ = parse_stock_template(_xlsx(pd.DataFrame({"nama": ["Gula", "Susu"], "stok": [None, 7]})))
+    assert rows[0]["quantity"] is None and rows[1]["quantity"] == Decimal(7)
+
+
+def test_a_negative_count_is_told_in_the_owners_language():
+    data = _xlsx(pd.DataFrame({"nama": ["Gula"], "stok": [-3]}))
+    assert parse_stock_template(data) == ([], ["baris 2: jumlah negatif untuk 'Gula' dilewati"])
+    assert parse_stock_template(data, lang="en")[1] == ["row 2: negative quantity for 'Gula' skipped"]
+
+
+def test_a_price_that_lost_its_thousands_in_excel_is_told():
+    """An English Excel turns a typed 12.500 into the number 12.5."""
+    rows, warnings = parse_stock_template(_xlsx(pd.DataFrame(
+        {"nama": ["Kopi", "Biji", "Gula"], "stok": [1, 1, 1], "satuan": ["cup", "kg", "g"], "harga modal": [8000, 145, 17], "harga jual": [12.5, 0, 0]}
+    )))
+    assert rows[0]["sell_price"] == Decimal("12.5") and rows[1]["cost_price"] == Decimal(145)
+    assert len(warnings) == 2 and "Kopi" in warnings[0] and "Biji" in warnings[1]
