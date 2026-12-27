@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 import uuid
+from contextlib import nullcontext
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -302,6 +303,123 @@ def test_a_line_that_goes_silent_or_breaks_ends_with_a_sentence(cadangan, monkey
         with pytest.raises(cadangan.Gagal, match="putus atau diam"):
             asyncio.run(cadangan.back_up(drill_module, small_db))
         assert time.monotonic() - start < 5
+
+
+# ── only a proven copy counts (siap-aman, after the second review) ───────────
+
+
+@pytest.fixture
+def whole_run(cadangan, monkeypatch, tmp_path, small_db):
+    """back_up_and_prove() with a real dump of a small database into a folder that
+    holds thirty proven copies; only the restore server is replaced."""
+    _sql(small_db, "create table bayar (id int)", "insert into bayar values (1)")
+    settings = get_settings()
+    for name, value in {"backup_dir": str(tmp_path), "environment": "development", "backup_min_bytes": 1,
+                        "backup_keep_daily": 30, "backup_database_url": None}.items():
+        monkeypatch.setattr(settings, name, value)
+    monkeypatch.setattr(backup_job, "REQUIRED_TABLES", ("bayar",))
+    monkeypatch.setattr(backup_job, "DUMP_TIMEOUT_SECONDS", backup_job.DUMP_TIMEOUT_SECONDS)   # put back afterwards
+    monkeypatch.setattr(cadangan, "load_drill", lambda: drill_module)
+    monkeypatch.setattr(cadangan, "EmptyPostgres", lambda: nullcontext(SimpleNamespace(url="", app_url="")))
+
+    async def no_cafes(conn):
+        return []
+
+    monkeypatch.setattr(drill_module, "cafe_totals", no_cafes)
+    (tmp_path / "daily").mkdir()
+    for day in range(1, 31):
+        (tmp_path / "daily" / f"warung-pintar-202611{day:02d}T030000Z.dump").write_text("proven")
+
+    def go(proof):
+        async def drill(dump, *_):
+            result = drill_module.Drill(dump=dump, scratch="x", totals=[])
+            result.record("every row", 0, proof(dump), "not the same as the source: bayar")
+            return result
+
+        monkeypatch.setattr(drill_module, "drill", drill)
+        return asyncio.run(cadangan.back_up_and_prove(small_db))
+
+    return go
+
+
+def _dumps(tmp_path):
+    return sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*.dump"))
+
+
+def _raise(exc):
+    raise exc
+
+
+def test_a_try_that_fails_never_costs_a_proven_copy(whole_run, cadangan, monkeypatch, tmp_path):
+    """Five failed tries a day used to push out five good days and leave five files
+    that look just like good ones."""
+    proven = _dumps(tmp_path)
+    assert len(proven) == 30
+    with pytest.raises(cadangan.Gagal, match="uji pulihnya gagal"):
+        whole_run(lambda dump: False)
+    assert _dumps(tmp_path) == proven
+    with pytest.raises(OSError):                                   # the laptop's own test server gives up
+        whole_run(lambda dump: _raise(OSError("disk penuh")))
+    assert _dumps(tmp_path) == proven
+
+    real = drill_module.fingerprints
+
+    async def cut(conn):
+        conn.terminate()
+        await conn.fetchval("select 1")
+
+    monkeypatch.setattr(drill_module, "fingerprints", cut)         # the line breaks after the file is there
+    with pytest.raises(cadangan.Gagal, match="putus atau diam"):
+        whole_run(lambda dump: True)
+    monkeypatch.setattr(drill_module, "fingerprints", real)
+    assert _dumps(tmp_path) == proven
+    assert backup_job.last_success(tmp_path) is None               # nor does the log call any of them good
+    assert len([p for p in (tmp_path / "daily").iterdir() if p.suffix != ".dump"]) <= 1   # and they do not pile up
+
+
+def test_a_proven_copy_gets_the_name_and_then_the_oldest_goes(whole_run, tmp_path):
+    before = _dumps(tmp_path)
+    seen = []
+    said = whole_run(lambda dump: seen.append((dump.is_file(), _dumps(tmp_path))) or True)
+    assert seen == [(True, before)]                                # until it is proven nothing changes
+    after = _dumps(tmp_path)
+    fresh = [name for name in after if name not in before]
+    assert [name.split("/")[0] for name in fresh] == ["daily", "monthly"]
+    assert set(before) - set(after) == {before[0]} and len(after) == 31
+    assert Path(fresh[0]).name in said and "BERHASIL" in said
+    assert backup_job.last_success(tmp_path)
+    assert [p for p in (tmp_path / "daily").iterdir() if p.suffix != ".dump"] == []
+
+
+@pytest.mark.parametrize("argv, popups", [((), 0), (("--diam", "--nanti-lagi"), 0), (("--diam",), 1)])
+def test_a_second_backup_at_the_same_time_says_so_and_touches_nothing(run, cadangan, tmp_path, capsys, argv, popups):
+    second = []
+
+    def during(url):
+        capsys.readouterr()
+        mine = sys.argv
+        sys.argv = ["cadangan.py", *argv]
+        try:
+            second.append((cadangan.main(), capsys.readouterr().out, _file(tmp_path)))
+        finally:
+            sys.argv = mine
+        return "BERHASIL. 51 tabel"
+
+    code, shown = run(during)
+    assert code == 0 and "BERHASIL" in _file(tmp_path)
+    code, words, file = second[0]
+    assert code == 1 and "sedang berjalan" in words and "GAGAL" not in words
+    assert "SEDANG BERJALAN" in file                               # still the word of the first one
+    assert len(shown) == popups and all("sedang berjalan" in s for s in shown)
+    assert run("BERHASIL. 51 tabel") == (0, [])                    # and the next one is free to go
+
+
+def test_a_message_that_waits_for_a_click_does_not_stop_the_next_try(run, cadangan, monkeypatch):
+    free = []
+    monkeypatch.setattr(cadangan, "show_message", lambda words: free.append(cadangan.only_one()))
+    run(TimeoutError(), "--diam")
+    assert len(free) == 1 and free[0] is not None
+    free[0].close()
 
 
 # ── restoring never touches something that is in use ─────────────────────────

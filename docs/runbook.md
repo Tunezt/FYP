@@ -382,6 +382,10 @@ with one of two words:
 While it runs, `HASIL TERAKHIR.txt` says **SEDANG BERJALAN**. If that still stands there an hour
 later, the run was cut off (window closed, laptop off): there is no new backup.
 
+A run that fails leaves the older backups as they are. What it copied is called
+`...belum-terbukti` ("not proven yet"): that is not a backup, and the next run clears it. When a
+second one is started while the first is busy, it says so and does nothing.
+
 The first time it fetches its own Postgres tools (about 30 MB, no installer, no admin rights) and, if
 `backend/.env.production` does not have it yet, asks once for the live `MIGRATION_DATABASE_URL`
 (Railway, the API service, Variables). It only reads from live.

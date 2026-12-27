@@ -12,7 +12,8 @@ moment every table of the source gets a fingerprint. The dump is then restored
 into an empty Postgres that exists only for this run, on this machine, and every
 table has to have the same fingerprint there. The books are checked on the copy
 too (tests/test_invariants.py). Anything else than "BERHASIL" means there is no
-new backup to trust. The result file says "SEDANG BERJALAN" from the first second
+new backup to trust: the file of such a run is called *.belum-terbukti, and no
+older backup makes way for it. The result file says "SEDANG BERJALAN" from the first second
 on, so what stands there is never yesterday's word for today.
 
 It brings its own Postgres 18: pg_dump refuses a server newer than itself, the
@@ -309,7 +310,7 @@ def show_totals(totals: list[tuple]) -> list[str]:
     return lines
 
 
-async def back_up(drill, url: str) -> tuple[Path, dict, list[tuple]]:
+async def back_up(drill, url: str) -> tuple[object, dict, list[tuple]]:
     from app.core.config import get_settings
     from app.jobs import backup
 
@@ -328,24 +329,28 @@ async def back_up(drill, url: str) -> tuple[Path, dict, list[tuple]]:
             result = await asyncio.to_thread(backup.run_backup, None, snapshot)
             if not result.ok:
                 raise Gagal(f"cadangan tidak jadi: {result.error}")
-            return Path(result.path), await drill.fingerprints(conn), await drill.cafe_totals(conn)
+            return result, await drill.fingerprints(conn), await drill.cafe_totals(conn)
     finally:
         conn.terminate()   # a polite goodbye would wait for an answer on a line that went silent
 
 
 async def back_up_and_prove(url: str) -> str:
+    from app.jobs import backup
+
     drill = load_drill()
     print("Mengambil cadangan dari database live ...")
     async with tunnel(url) as near:
-        dump, expected, totals = await back_up(drill, near)
+        copy, expected, totals = await back_up(drill, near)
     print("Memulihkannya ke database kosong di laptop ini dan mencocokkan ...")
     with EmptyPostgres() as empty:
-        result = await drill.drill(dump, empty.url, empty.app_url, None, False, expected)
+        result = await drill.drill(Path(copy.path), empty.url, empty.app_url, None, False, expected)
     broken, notes = verdict_on(result)
     if not broken and result.totals != totals:
         broken = ["total per kafe tidak sama"]
     if broken:
-        raise Gagal(f"file cadangan ada ({dump}) tapi uji pulihnya gagal: " + " | ".join(broken))
+        raise Gagal(f"filenya ada ({copy.path}) tapi uji pulihnya gagal, jadi bukan cadangan: " + " | ".join(broken))
+    dump = Path(backup.accept(copy).path)
+    backup.append_run_log(HOME, copy.as_record())
     rows = sum(n for n, _ in expected.values())
     return "\n".join([
         f"BERHASIL. {len(expected)} tabel, {rupiah(rows)} baris, semuanya sama persis setelah dipulihkan.",
@@ -478,6 +483,23 @@ def schedule(at: str) -> str:
             f"Hasil: {RESULT_FILE}")
 
 
+def only_one():
+    """The lock of this folder, or None when another run has it. Windows lets go of it
+    by itself however that run ends, so nothing has to be cleaned up."""
+    import msvcrt
+
+    path = HOME / "alat" / "sedang-jalan.kunci"
+    path.parent.mkdir(exist_ok=True)
+    lock = path.open("a+b")
+    try:
+        lock.seek(0)
+        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
+        lock.close()
+        return None
+    return lock
+
+
 def show_message(words: str) -> None:
     ctypes.windll.user32.MessageBoxW(0, words, "Cadangan Poernama", 0x40030)   # warning sign, on top
 
@@ -514,6 +536,8 @@ def finish(verdict: str, args: argparse.Namespace) -> int:
             PROVEN_FILE.write_text(datetime.now().isoformat(timespec="minutes"), encoding="ascii")
         except OSError as exc:
             print(f"{PROVEN_FILE.name} tidak bisa ditulis ({type(exc).__name__}).")
+    if args.lock:   # before any message: that one waits for a click, and the click may be a new try
+        args.lock.close()
     if args.nanti_lagi:
         return 0 if ok else 1
     if args.diam and not ok:
@@ -543,6 +567,7 @@ def main() -> int:
     parser.add_argument("--diam", action="store_true", help="dipakai jadwal harian: tidak bertanya, pesan kalau gagal")
     parser.add_argument("--nanti-lagi", action="store_true", help="dipakai jadwal harian: masih akan dicoba lagi, jadi jangan ada pesan dulu")
     args = parser.parse_args()
+    args.lock = None
     chosen = Path(args.pulihkan).resolve() if args.pulihkan else None
     limit = threading.Timer(WHOLE_RUN_SECONDS, give_up, [args])
     limit.daemon = True
@@ -552,6 +577,14 @@ def main() -> int:
             live_address(may_ask=True)
             print(schedule(args.harian))
             return 0
+        args.lock = only_one()
+        if args.lock is None:   # the result file belongs to the other one
+            words = ("Cadangan (atau pemulihan) lain sedang berjalan di laptop ini, jadi yang ini tidak dijalankan. "
+                     f"Tunggu beberapa menit, hasilnya nanti ada di {RESULT_FILE}.")
+            print(words)
+            if args.diam and not args.nanti_lagi:
+                show_message(words)
+            return 1
         write_result("SEDANG BERJALAN, belum ada hasil. Kalau satu jam lagi tulisan ini masih ada, cadangannya tidak jadi: "
                      "jalankan scripts\\cadangan.cmd.")
         limit.start()
