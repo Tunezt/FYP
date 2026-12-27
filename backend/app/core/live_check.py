@@ -16,27 +16,44 @@ logger = logging.getLogger("live_check")
 KNOWN_SECRETS = {"dev-secret-do-not-use-in-production", "CHANGE_ME_LONG_RANDOM_STRING"}
 
 
+def meant_as_live(settings: Settings) -> bool:
+    """Railway takes a value as it is typed: "Production" is not "production"."""
+    return settings.environment.strip().lower() == "production"
+
+
 def unsafe(settings: Settings) -> list[str]:
     """Settings that open the live server to strangers. Empty on a developer's
     machine, whatever is set there."""
     if runs_on_this_machine(settings):
         return []
     found = []
-    if settings.environment != "production":
+    if settings.environment != "production" and meant_as_live(settings):
+        found.append("ENVIRONMENT has a capital letter or a space in it; write exactly: production")
+    elif settings.environment != "production":
         found.append("ENVIRONMENT is not 'production' although the database is on another machine")
     secret = settings.jwt_secret
     # Not stricter than it must be: a new secret ends the printer keys, the till links
     # and the QR stickers in a café nobody can visit.
     if is_placeholder(secret) or secret in KNOWN_SECRETS or len(secret) < 16:
         found.append("JWT_SECRET is an example value or shorter than 16 characters")
-    if "*" in settings.frontend_origin:
+    # The browser compares it sign by sign: one '/' too many and the website cannot
+    # reach the server, while the server itself looks healthy.
+    origin = settings.frontend_origin
+    example = "like https://name.vercel.app"
+    if "*" in origin:
         found.append("FRONTEND_ORIGIN allows every website")
+    elif not origin.strip():
+        found.append(f"FRONTEND_ORIGIN is empty; fill in the address of the website, {example}")
+    elif re.fullmatch(r"https?://[^/\s,]+/+", origin):
+        found.append(f"FRONTEND_ORIGIN has a '/' at the end; take it off, {example}")
+    elif not re.fullmatch(r"https?://[^/\s,]+", origin):
+        found.append(f"FRONTEND_ORIGIN is not one plain website address; write it {example}")
     return found
 
 
 def refuse_unsafe_live(settings: Settings) -> None:
     found = unsafe(settings)
-    if found and settings.environment == "production":
+    if found and meant_as_live(settings):
         raise RuntimeError("Refusing to start: " + "; ".join(found))
     for problem in found:   # a laptop working against a remote database: allowed, but said out loud
         logger.error("UNSAFE SETTING: %s", problem)

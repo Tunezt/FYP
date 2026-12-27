@@ -74,3 +74,24 @@ def test_every_http_exception_detail_is_indonesian():
         "HTTPException detail(s) without Indonesian text (frontend shows these "
         "verbatim to users):\n  " + "\n  ".join(offenders)
     )
+
+
+def test_the_new_refusals_have_english_words():
+    """What the server says when something cannot be stored, two people collide or a file
+    is too big does not come from an HTTPException, so nothing noticed it had no English."""
+    from app.api.menu import router  # noqa: F401 - the guest's sentence lives there
+    from app.core.db_errors import db_unavailable  # noqa: F401
+    from app.services.pin_guard import CROWDED
+
+    english = (BACKEND_APP.parents[1] / "frontend" / "lib" / "i18n.tsx").read_text(encoding="utf-8")
+    db_errors = (BACKEND_APP / "core" / "db_errors.py").read_text(encoding="utf-8")
+    said = re.findall(r'"detail": "([^"]+)"', db_errors) + re.findall(r'return "([^"]+)"', db_errors) + [CROWDED]
+    too_big = ast.parse((BACKEND_APP / "services" / "stock_import.py").read_text(encoding="utf-8"))
+    for call in ast.walk(too_big):
+        if isinstance(call, ast.Call) and getattr(call.func, "id", "") == "StockTemplateTooBig" and isinstance(call.args[0], ast.Constant):
+            said.append(call.args[0].value)
+    said.append("Jumlahnya belum pas, pesan per porsi utuh ya")
+    assert len(said) >= 9
+    assert [s for s in said if f'"{s}":' not in english] == []
+    for pattern in ("terlalu besar: ada isi atau format di bawah baris", "terlalu besar: ada isi atau format sampai kolom", "Zona waktu tidak dikenali"):
+        assert pattern in english

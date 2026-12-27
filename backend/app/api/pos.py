@@ -29,7 +29,7 @@ from app.schemas.menu import (
 )
 from app.schemas.pos import KitchenBoardOut, KitchenLineIn, KitchenLineOut, KitchenStateIn, KitchenTicketOut
 from app.core.security import create_token, decode_token, pin_mark, verify_pin
-from app.models import Business, Item, ItemVariant, Modifier, RequestLog, Staff
+from app.models import Business, Item, ItemVariant, Modifier, ModifierGroup, RequestLog, Staff
 from app.schemas.pos import (
     ItemOut,
     OrderIn,
@@ -444,10 +444,12 @@ async def pos_quote(payload: QuoteIn, ctx: PosCtx):
             variant = await default_variant(ctx.session, item.id)
         base = Decimal(variant.sell_price) if variant is not None else Decimal(item.sell_price)
         extras = Decimal(0)
-        for mid in l.modifier_ids:
+        for mid in dict.fromkeys(l.modifier_ids):   # the sale counts each choice once
             m = await ctx.session.get(Modifier, mid)
-            if m is not None:
-                extras += Decimal(m.price_delta)
+            group = await ctx.session.get(ModifierGroup, m.group_id) if m is not None else None
+            if group is None or group.item_id != item.id or not (group.is_active and m.is_active):
+                raise HTTPException(status_code=422, detail="Pilihan tambahan tidak dikenali atau sudah tidak aktif")
+            extras += Decimal(m.price_delta)
         inputs.append(LineInput(unit_price=(base + extras).quantize(Decimal("0.01")), quantity=l.quantity, line_discount=l.line_discount))
     # Promos (M8-T3): the same engine the sale runs, at "now" in the business's timezone.
     from datetime import datetime, timezone as _tz

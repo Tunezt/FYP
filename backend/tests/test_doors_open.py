@@ -9,6 +9,7 @@ import base64
 import io
 import logging
 import os
+import re
 import subprocess
 import sys
 import time
@@ -27,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.core.config import Settings, get_settings
 from app.core.security import create_token, hash_pin
 from app.main import app
-from app.models import Business, Item, Staff, Uom
+from app.models import Business, Item, Modifier, ModifierGroup, Staff, Uom
 from app.services.catalog import ensure_default_variant
 from app.services.pricing import ensure_pricing_settings
 from app.services.stock import open_item_stock
@@ -400,3 +401,66 @@ def test_a_dead_database_is_no_lesson_in_our_setup(monkeypatch):
     monkeypatch.setattr(db_errors, "get_settings", lambda: live)
     said = db_errors.db_unavailable()
     assert "python" not in said and "DATABASE_URL" not in said and "tidak dapat dihubungi" in said
+
+
+@pytest.mark.parametrize("setting, value, says", [
+    ("frontend_origin", "", "FRONTEND_ORIGIN is empty"),
+    ("frontend_origin", "https://kafe.example/", "FRONTEND_ORIGIN has a '/' at the end"),
+    ("frontend_origin", "https://kafe.example,https://two.example", "FRONTEND_ORIGIN is not one plain"),
+    ("frontend_origin", "kafe.example", "FRONTEND_ORIGIN is not one plain"),
+    ("environment", "Production", "write exactly: production"),
+    ("environment", "production ", "write exactly: production"),
+])
+def test_a_setting_that_is_almost_right_is_named_with_what_to_write(setting, value, says):
+    """Each of these started a server that looked healthy and that no website could reach."""
+    from app.core.live_check import refuse_unsafe_live
+
+    good = {"environment": "production", "jwt_secret": "k" * 48, "frontend_origin": "https://kafe.example",
+            "database_url": "postgresql+asyncpg://app_role:pw@db.example.org:5432/postgres"}
+    refuse_unsafe_live(Settings(_env_file=None, **good))
+    with pytest.raises(RuntimeError, match=re.escape(says)):
+        refuse_unsafe_live(Settings(_env_file=None, **{**good, setting: value}))
+
+
+async def test_the_live_server_does_not_start_with_a_role_that_sees_every_cafe(factory, monkeypatch):
+    import app.core.db as db
+    from app.core.live_check import refuse_role_without_row_security
+
+    live = Settings(_env_file=None, environment="production")
+    await refuse_role_without_row_security(live)                 # app_role, as it should be
+    engine = create_async_engine(get_settings().migration_database_url, connect_args={"statement_cache_size": 0})
+    monkeypatch.setattr(db, "plain_session", async_sessionmaker(engine, class_=AsyncSession))
+    try:
+        with pytest.raises(RuntimeError, match="skips row security"):
+            await refuse_role_without_row_security(live)
+    finally:
+        await engine.dispose()
+
+
+async def test_the_till_is_not_quoted_another_dishs_option(client, factory, two):
+    a, _ = two
+    async with factory() as s:
+        await _tenant(s, a.bid)
+        teh = Item(business_id=a.bid, name="Teh", unit="cup", current_stock=D(5), cost_price=D(1000), sell_price=D(9000))
+        s.add(teh)
+        await s.flush()
+        await ensure_default_variant(s, teh)
+        extra = []
+        for item in (a.kopi, teh.id):
+            group = ModifierGroup(business_id=a.bid, item_id=item, name="Tambahan")
+            s.add(group)
+            await s.flush()
+            extra.append(Modifier(business_id=a.bid, group_id=group.id, name="Susu", price_delta=D(3000)))
+        s.add_all(extra)
+        await s.flush()
+        own, foreign = (str(m.id) for m in extra)
+        await s.commit()
+
+    async def quote(*ids):
+        line = {"item_id": str(a.kopi), "quantity": 1, "modifier_ids": ids}
+        return await client.post("/pos/quote", headers=a.till, json={"lines": [line]})
+
+    assert D(str((await quote(own)).json()["total"])) == D(str((await quote(own, own)).json()["total"])) == 23000
+    for wrong in (foreign, str(uuid.uuid4())):
+        r = await quote(own, wrong)
+        assert r.status_code == 422 and "Pilihan tambahan" in r.json()["detail"], r.text
