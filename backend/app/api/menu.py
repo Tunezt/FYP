@@ -21,10 +21,12 @@ from app.core.db import tenant_session
 from app.core.security import decode_token
 from app.models import Business, Item, ItemVariant, Order
 from app.schemas.menu import (
-    GuestAddIn, MenuItemOut, MenuOut, MenuQuoteIn, MenuQuoteLineOut, MenuQuoteOut, TicketIn, TicketLineOut, TicketOut,
+    BonusOut, GuestAddIn, MenuItemOut, MenuOut, MenuQuoteIn, MenuQuoteLineOut, MenuQuoteOut, TicketIn, TicketLineOut, TicketOut,
 )
 from app.schemas.pos import PosModifierGroupOut, PosModifierOut, PosVariantOut
+from app.services.billing import item_promos, tax_terms
 from app.services.orders import ChoiceMissing, ItemNotFound, ModifierSelectionInvalid, OrderLineSpec, VariantNotFound
+from app.services.pricing import PricingConfig
 from app.services.service_numbers import service_label
 from app.services.tickets import (
     QueueFull, QuoteMoved, TicketNotFound, TicketUnavailable, add_guest_lines, get_open_order, guest_ref, key_ref_for,
@@ -90,6 +92,14 @@ def _line_rounds(cart: dict) -> list[int]:
     return [r if r > 0 else 1 for r in rounds]
 
 
+def bonus_out(cart: dict) -> list[BonusOut]:
+    return [
+        BonusOut(item_id=uuid.UUID(b["item_id"]), name=b["item_name"], size=b.get("variant_name"), quantity=b["quantity"],
+                 unit_price=b["unit_price"], promo_name=b["promo_name"])
+        for b in cart.get("bonus", [])
+    ]
+
+
 def ticket_out(order: Order, model=TicketOut, kitchen_state: str | None = None, *, private: bool = True,
                with_key: bool | str = False, viewer_ref: str | None = None, config=None) -> TicketOut:
     """`private=False` is the view for someone holding only the order id
@@ -99,7 +109,12 @@ def ticket_out(order: Order, model=TicketOut, kitchen_state: str | None = None, 
     cart = order.cart or {"lines": []}
     key = with_key if isinstance(with_key, str) else (cart.get("access_key") if with_key else None)
     rounds = _line_rounds(cart)
+    config = config or PricingConfig()
+    # An unpaid order is taxed by today's settings; a paid one keeps what it was charged.
+    tax_inclusive, tax_rate = (config.tax_inclusive, config.tax_rate) if order.status == "open" else tax_terms(order, config)
     return model(
+        bonus=bonus_out(cart), discount_total=order.discount_total or 0, promo_total=order.promo_total or 0,
+        voucher_total=order.voucher_total or 0,
         access_key=key,
         # svc-5: the cashier changed it; sends and guests adding more do not count
         revised=bool(cart.get("revisions")),
@@ -131,13 +146,12 @@ def ticket_out(order: Order, model=TicketOut, kitchen_state: str | None = None, 
                 sent=bool(l.get("sent_batch")),
                 round=line_round,
                 sent_batch=int(l["sent_batch"]) if l.get("sent_batch") else None,
+                line_discount=l.get("line_discount") or 0, promo_discount=l.get("promo_discount") or 0,
             )
             for l, line_round in zip(cart["lines"], rounds)
         ],
         subtotal=order.subtotal, service_charge=order.service_charge, tax_total=order.tax_total,
-        tax_label=config.tax_label if config is not None else "Pajak",
-        tax_rate=config.tax_rate if config is not None else Decimal(0),
-        tax_inclusive=config.tax_inclusive if config is not None else False,
+        tax_label=config.tax_label, tax_rate=tax_rate, tax_inclusive=tax_inclusive,
         rounding=order.rounding, total=order.total,
         is_estimate=order.status == "open",
         receipt_code=order.receipt_code if order.status == "completed" and (private or viewer_ref is not None) else None,
@@ -168,6 +182,7 @@ async def menu(menu_token: str):
 
         groups_by_item = await modifier_catalog(session)
         made_to_order = await made_to_order_item_ids(session)
+        promos = await item_promos(session, business_id)
         return MenuOut(
             business_name=business.name,
             language_preference=business.language_preference or "id",
@@ -177,6 +192,7 @@ async def menu(menu_token: str):
                     available=i.id in made_to_order or i.current_stock > 0,
                     made_to_order=i.id in made_to_order,
                     menu_category=i.menu_category,
+                    promos=promos.names(i.id), promo_price=promos.price(i.id, i.sell_price),
                     variants=[PosVariantOut.model_validate(v) for v in by_item.get(i.id, [])],
                     modifier_groups=[
                         PosModifierGroupOut(
@@ -333,7 +349,7 @@ def _specs(lines) -> list[OrderLineSpec]:
 async def quote(menu_token: str, payload: MenuQuoteIn):
     """Price a guest's cart without placing it (svc-5): the total they confirm
     is the one the order will carry. Writes nothing."""
-    from app.services.pricing import pricing_config
+    from app.services.billing import free_items
     from app.services.tickets import price_cart
 
     business_id = _menu_business_id(menu_token)
@@ -356,11 +372,14 @@ async def quote(menu_token: str, payload: MenuQuoteIn):
             raise HTTPException(status_code=422, detail=f"Pilihan '{exc.group_name}' perlu diperiksa lagi" if exc.group_name else "Pilihan tambahan sudah tidak tersedia")
         except TicketUnavailable as exc:
             raise HTTPException(status_code=409, detail=f"{exc.item_name} sedang tidak tersedia — hapus dari pesanan atau pilih menu lain ya")
-        config = await pricing_config(session, business_id)
+        figures, config = bill.priced, bill.config
         return MenuQuoteOut(
-            lines=[MenuQuoteLineOut(item_id=uuid.UUID(l["item_id"]), unit_price=l["unit_price"], line_total=l["line_total"]) for l in cart_lines],
-            subtotal=bill.subtotal, service_charge=bill.service_charge, tax_total=bill.tax_total,
-            tax_inclusive=config.tax_inclusive, rounding=bill.rounding, total=bill.total,
+            lines=[MenuQuoteLineOut(item_id=uuid.UUID(l["item_id"]), unit_price=l["unit_price"], line_total=l["line_total"],
+                                    promo_discount=l["promo_discount"]) for l in cart_lines],
+            bonus=bonus_out({"bonus": await free_items(session, bill)}), promo_total=figures.promo_total,
+            promos=list(dict.fromkeys(a.promo_name for a in bill.promo.applications)),
+            subtotal=figures.subtotal, service_charge=figures.service_charge, tax_total=figures.tax_total,
+            tax_inclusive=config.tax_inclusive, rounding=figures.rounding, total=figures.total,
             tax_label=config.tax_label, tax_rate=config.tax_rate,
         )
 

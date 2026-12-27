@@ -35,7 +35,7 @@ from app.models import Item, Order
 from app.services.orders import OrderLineSpec, TicketNotOpen
 
 # Keys a cart line keeps across re-pricing: who it is, which round, and whether it went out.
-LINE_META = ("uid", "sent_batch", "sent_at", "guest_ref", "guest_name", "round")
+LINE_META = ("uid", "sent_batch", "sent_at", "guest_ref", "guest_name", "round")   # its promos and discount travel in `spec_of`
 
 
 class TableBusy(Exception):
@@ -111,6 +111,8 @@ def spec_of(line: dict) -> OrderLineSpec:
         modifier_ids=[uuid.UUID(m) for m in line.get("modifier_ids", [])],
         quantity=Decimal(line["quantity"]),
         notes=line.get("notes"),
+        line_discount=Decimal(line.get("line_discount") or 0),
+        promos=frozenset(line["promos"]) if line.get("promos") is not None else None,
     )
 
 
@@ -261,7 +263,9 @@ async def cancel_sent_line(session: AsyncSession, *, business_id: uuid.UUID, ord
     """Take a sent item (or some of its quantity) off the bill. The reason is
     required and kept; the station is told, or its unprinted slip withdrawn."""
     from app.services.printing import cancel_cart_lines
-    from app.services.tickets import OrderChanged, _apply_bill, cart_rev, is_open_order, price_cart
+    from app.services.billing import apply_to_order, bill_fields
+    from app.services.promos import whole
+    from app.services.tickets import OrderChanged, cart_rev, is_open_order, price_cart
 
     reason = (reason or "").strip()
     if not reason:
@@ -285,11 +289,13 @@ async def cancel_sent_line(session: AsyncSession, *, business_id: uuid.UUID, ord
     for l in lines:
         if l is target:
             if take < have:
-                kept.append({**l, "quantity": str(have - take)})
+                # Its discount was given on all of them: what stays keeps its share.
+                share = whole(Decimal(l.get("line_discount") or 0) * (have - take) / have)
+                kept.append({**l, "quantity": str(have - take), "line_discount": str(share)})
         else:
             kept.append(l)
     priced, bill = await price_cart(session, business_id=business_id, lines=[spec_of(l) for l in kept],
-                                    order_type=order.order_type, check_stock=False)
+                                    order_type=order.order_type, check_stock=False, held=cart.get("promo_rules"))
     kept = carry_meta(priced, kept)
     voids = list(cart.get("voids", []))
     voids.append({
@@ -299,8 +305,8 @@ async def cancel_sent_line(session: AsyncSession, *, business_id: uuid.UUID, ord
         "unit_price": target.get("unit_price"), "reason": reason[:200], "at": moment.isoformat(),
         "staff_id": str(staff_id) if staff_id else None,
     })
-    order.cart = {**cart, "lines": kept, "voids": voids, "rev": int(cart.get("rev", 0)) + 1}
-    _apply_bill(order, bill)
+    order.cart = {**cart, "lines": kept, **await bill_fields(session, bill), "voids": voids, "rev": int(cart.get("rev", 0)) + 1}
+    apply_to_order(order, bill)
     await session.flush()
     await cancel_cart_lines(session, order, [(target, take)], kept, key=f"void:{len(voids)}", staff_id=staff_id, reason=reason)
     return order

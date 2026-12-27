@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -222,6 +222,7 @@ async def render_receipt(session: AsyncSession, order: Order) -> dict:
     items; Subtotal, the tax by its own name ("PB1 10%"), the TOTAL set apart
     between double rules; the payment and change; the café's own closing line;
     thanks; the WhatsApp QR when live; the internal reference small at the foot."""
+    from app.services.billing import tax_terms
     from app.services.business_profile import tax_line_label
     from app.services.orders import load_receipt, order_number
     from app.services.pricing import pricing_config
@@ -231,6 +232,7 @@ async def render_receipt(session: AsyncSession, order: Order) -> dict:
     lang = _lang_of(business)
     en = lang == "en"
     config = await pricing_config(session, order.business_id)
+    tax_inclusive, tax_rate = tax_terms(order, config)
     when = await _local(session, order.business_id, order.sold_at)
     service_labels = SERVICE_LABEL_EN if en else SERVICE_LABEL
     blocks: list[dict] = brand_blocks(business)
@@ -262,7 +264,7 @@ async def render_receipt(session: AsyncSession, order: Order) -> dict:
         })
     blocks.append({"t": "rule"})
     blocks.append({"t": "kv", "left": "Items" if en else "Total item", "right": _qty(count)})
-    blocks += charge_blocks(order, tax_line_label(config.tax_label, config.tax_rate, config.tax_inclusive, lang=lang), lang=lang)
+    blocks += charge_blocks(order, tax_line_label(config.tax_label, tax_rate, tax_inclusive, lang=lang), lang=lang)
     blocks += [
         {"t": "rule", "style": "double"},
         {"t": "total", "left": "TOTAL", "right": _rp(order.total, lang=lang)},

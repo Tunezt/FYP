@@ -80,6 +80,10 @@ class PricingConfig:
     service_applies_to: tuple[str, ...] = ALL_ORDER_TYPES
     delivery_fee: Decimal = Decimal(0)
     tax_label: str = "Pajak"   # till-5a: printing only, never used in arithmetic
+    # What every figure on the bill is rounded to. A café that does not round its
+    # totals is worked out in whole rupiah (`from_row`): there are no cents to pay
+    # with, and rows rounded only on paper would not add up to the total.
+    step: Decimal = MONEY
 
     @classmethod
     def from_row(cls, row: PricingSettings) -> "PricingConfig":
@@ -94,6 +98,8 @@ class PricingConfig:
             service_applies_to=tuple(row.service_applies_to or ALL_ORDER_TYPES),
             delivery_fee=Decimal(row.delivery_fee or 0),
             tax_label=row.tax_label or "Pajak",
+            # With a rounding unit the total is whole already, and the books keep the exact tax.
+            step=MONEY if Decimal(row.rounding_unit) else Decimal(1),
         )
 
 
@@ -189,6 +195,9 @@ def price_order(
     than the bill, a negative quantity or an unknown rounding mode is a bug in
     the caller, and a till that quietly charges something else is worse than a
     till that refuses."""
+    def r(amount: Decimal) -> Decimal:
+        return q(Decimal(amount).quantize(config.step, rounding=ROUND_HALF_UP))
+
     if config.tax_rate < 0 or config.tax_rate >= 1 or config.service_charge_rate < 0 or config.service_charge_rate >= 1:
         raise PricingInvalid("rate")
 
@@ -204,7 +213,7 @@ def price_order(
             raise PricingInvalid("quantity")
         if unit_price < 0:
             raise PricingInvalid("price")
-        gross = q(unit_price * quantity)
+        gross = r(unit_price * quantity)
         if discount < 0 or discount > gross:
             raise PricingInvalid("line_discount")
         if promo < 0 or promo > gross - discount:
@@ -245,26 +254,27 @@ def price_order(
     if not config.tax_inclusive:
         # Menu prices exclude tax: service and tax are both added on top.
         if config.service_before_tax:
-            service = q(net * sc_rate)
-            tax = q((net + service) * tax_rate)
+            service = r(net * sc_rate)
+            tax = r((net + service) * tax_rate)
         else:
-            tax = q(net * tax_rate)
-            service = q((net + tax) * sc_rate)
+            tax = r(net * tax_rate)
+            service = r((net + tax) * sc_rate)
         before_rounding = q(net + service + tax)
     else:
         # Menu prices include tax: the tax already inside `net` is extracted,
         # never added, or the customer would be charged it twice.
+        # Nobody pays this figure apart, so it keeps its cents.
         net_ex = q(net / (1 + tax_rate))
         contained = q(net - net_ex)
         if config.service_before_tax:
             # The service charge is taxed too, so it is taken on the ex-tax
             # amount and carries its own tax into what the customer pays.
-            service_ex = q(net_ex * sc_rate)
-            service_tax = q(service_ex * tax_rate)
+            service_ex = r(net_ex * sc_rate)
+            service_tax = r(service_ex * tax_rate)
             service = q(service_ex + service_tax)
             tax = q(contained + service_tax)
         else:
-            service = q(net * sc_rate)
+            service = r(net * sc_rate)
             tax = contained
         before_rounding = q(net + service)
 

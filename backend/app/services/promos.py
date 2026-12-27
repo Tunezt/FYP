@@ -30,13 +30,15 @@ campaign's cost is on the books, not hidden in a lower revenue figure.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from decimal import Decimal, ROUND_FLOOR, ROUND_HALF_UP
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Promo, PromoApplication, PromoCondition
@@ -49,6 +51,17 @@ CONDITION_KINDS = ("date_range", "day_of_week", "time_window", "min_spend", "mul
 
 def q(amount: Decimal) -> Decimal:
     return Decimal(amount).quantize(MONEY, rounding=ROUND_HALF_UP)
+
+
+def whole(amount: Decimal) -> Decimal:
+    """To the whole rupiah, half up: there are no cents to pay with, and a
+    receipt whose rows were each rounded on paper only would not add up."""
+    return q(Decimal(amount).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+
+def _plain(value) -> str | None:
+    """A number the same way every time: 0.10 and 0.1000 are one value."""
+    return None if value is None else f"{Decimal(value).normalize():f}"
 
 
 class PromoInvalid(Exception):
@@ -103,6 +116,33 @@ class PromoRule:
                 kw["buy_quantity"] = Decimal(c.quantity or 1)
         return cls(**kw)
 
+    def held(self) -> dict:
+        """What an open bill remembers of this promo (services/billing.py):
+        everything but when it is open, which was settled when the line was ordered."""
+        return {
+            "id": str(self.id), "name": self.name, "kind": self.kind, "value": _plain(self.value),
+            "item_id": str(self.item_id) if self.item_id else None,
+            "bonus_item_id": str(self.bonus_item_id) if self.bonus_item_id else None,
+            "bonus_quantity": _plain(self.bonus_quantity), "max_per_order": self.max_per_order,
+            "min_spend": _plain(self.min_spend), "buy_quantity": _plain(self.buy_quantity),
+        }
+
+    @classmethod
+    def from_held(cls, d: dict) -> "PromoRule":
+        return cls(
+            id=uuid.UUID(d["id"]), name=d["name"], kind=d["kind"], value=Decimal(d["value"]),
+            item_id=uuid.UUID(d["item_id"]) if d["item_id"] else None,
+            bonus_item_id=uuid.UUID(d["bonus_item_id"]) if d["bonus_item_id"] else None,
+            bonus_quantity=Decimal(d["bonus_quantity"]), max_per_order=d["max_per_order"],
+            min_spend=Decimal(d["min_spend"]), buy_quantity=Decimal(d["buy_quantity"]),
+        )
+
+    @property
+    def key(self) -> str:
+        """The same promo saying the same thing has the same key; changed terms make a new one."""
+        said = {k: v for k, v in self.held().items() if k != "name"}
+        return hashlib.sha1(json.dumps(said, sort_keys=True).encode()).hexdigest()[:12]
+
 
 @dataclass(frozen=True)
 class CartLine:
@@ -110,6 +150,8 @@ class CartLine:
     unit_price: Decimal          # all-in, after modifiers
     quantity: Decimal
     line_discount: Decimal = Decimal(0)   # the cashier's, already gated
+    # Keys of the rules that were open when this line was ordered; None: judge by `at_utc`.
+    promos: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -119,6 +161,7 @@ class BonusLine:
     item_id: uuid.UUID
     quantity: Decimal
     unit_price: Decimal          # list price — the promo discount equals the whole line
+    key: str = ""                # the rule's key
 
 
 @dataclass(frozen=True)
@@ -141,7 +184,7 @@ class PromoResult:
     @property
     def total(self) -> Decimal:
         return q(sum(self.line_discounts, Decimal(0)) + self.bill_discount
-                 + sum((b.unit_price * b.quantity for b in self.bonus_lines), Decimal(0)))
+                 + sum((whole(b.unit_price * b.quantity) for b in self.bonus_lines), Decimal(0)))
 
 
 def is_open(rule: PromoRule, at_utc: datetime, local: datetime) -> bool:
@@ -183,43 +226,56 @@ def apply_promos(
     """Evaluate every open promo against the cart. `price_of` supplies list
     prices for bonus items that are not already in the cart. Item-level
     rewards go first, then bill-level ones on what remains; a line is never
-    discounted below zero."""
+    discounted below zero. A rule only sees the lines it counts for: on a bill
+    ordered in rounds, happy hour is the round's, not the table's."""
     local = at_utc.astimezone(ZoneInfo(tz))
     price_of = dict(price_of or {})
     for l in lines:
         price_of.setdefault(l.item_id, l.unit_price)
-    net_lines = [q(l.unit_price * l.quantity - l.line_discount) for l in lines]
+    net_lines = [q(whole(l.unit_price * l.quantity) - l.line_discount) for l in lines]
     net = q(sum(net_lines, Decimal(0)) - Decimal(bill_discount or 0))
     result = PromoResult(line_discounts=[Decimal("0.00") for _ in lines])
     remaining = list(net_lines)
 
-    open_rules = [r for r in rules if is_open(r, at_utc, local) and net >= r.min_spend]
+    counts: dict[int, list[int]] = {}      # id(rule) -> the lines it counts for
+    for r in rules:
+        opened, key = is_open(r, at_utc, local), r.key
+        counts[id(r)] = [i for i, l in enumerate(lines) if (opened if l.promos is None else key in l.promos)]
+    open_rules = [
+        r for r in rules
+        if counts[id(r)] and min(net, q(sum((net_lines[i] for i in counts[id(r)]), Decimal(0)))) >= r.min_spend
+    ]
     # Item-level first, in a stable order (name, id) so two tills agree.
-    open_rules.sort(key=lambda r: (r.item_id is None, r.name, str(r.id)))
+    open_rules.sort(key=lambda r: (r.item_id is None, r.name, str(r.id), r.key))
+    given: dict[uuid.UUID, int] = {}       # a promo changed mid-bill still has one `max_per_order`
 
     for rule in open_rules:
         if rule.item_id is not None:
-            idxs = [i for i, l in enumerate(lines) if l.item_id == rule.item_id]
+            idxs = [i for i in counts[id(rule)] if lines[i].item_id == rule.item_id]
             if not idxs:
                 continue
             bought = sum((lines[i].quantity for i in idxs), Decimal(0))
-            times = _times(bought, rule.buy_quantity, rule.max_per_order)
+            cap = None if rule.max_per_order is None else max(rule.max_per_order - given.get(rule.id, 0), 0)
+            times = _times(bought, rule.buy_quantity, cap)
+            if rule.kind == "percent_off" and rule.buy_quantity <= 1 and cap != 0:
+                times = max(times, 1)      # a percentage needs no whole unit: 0,375 kg gets its 10% too
             if times <= 0:
                 continue
+            given[rule.id] = given.get(rule.id, 0) + times
             if rule.kind == "bonus_item":
                 bonus_item = rule.bonus_item_id or rule.item_id
                 unit_price = q(price_of.get(bonus_item, Decimal(0)))
                 qty = (rule.bonus_quantity * times).quantize(QTY)
-                result.bonus_lines.append(BonusLine(rule.id, rule.name, bonus_item, qty, unit_price))
+                result.bonus_lines.append(BonusLine(rule.id, rule.name, bonus_item, qty, unit_price, rule.key))
                 result.applications.append(Application(
-                    rule.id, rule.name, None, q(unit_price * qty), bonus_quantity=qty,
+                    rule.id, rule.name, None, whole(unit_price * qty), bonus_quantity=qty,
                     bonus_index=len(result.bonus_lines) - 1,
                 ))
             else:
                 if rule.kind == "percent_off":
-                    want = q(sum((remaining[i] for i in idxs), Decimal(0)) * rule.value)
+                    want = whole(sum((remaining[i] for i in idxs), Decimal(0)) * rule.value)
                 else:
-                    want = q(rule.value * times)
+                    want = whole(rule.value * times)
                 # Spread across the item's lines, largest first, never below zero.
                 for i in sorted(idxs, key=lambda i: -remaining[i]):
                     if want <= 0:
@@ -232,13 +288,16 @@ def apply_promos(
                     result.applications.append(Application(rule.id, rule.name, i, take))
                     want = q(want - take)
         else:
-            base = q(sum(remaining, Decimal(0)) - Decimal(bill_discount or 0) - result.bill_discount)
+            base = min(
+                q(sum((remaining[i] for i in counts[id(rule)]), Decimal(0))),
+                q(sum(remaining, Decimal(0)) - Decimal(bill_discount or 0) - result.bill_discount),
+            )
             if base <= 0:
                 continue
             if rule.kind == "percent_off":
-                want = q(base * rule.value)
+                want = whole(base * rule.value)
             elif rule.kind == "amount_off":
-                want = q(rule.value)
+                want = whole(rule.value)
             else:
                 continue  # a bill-level bonus has no item to give
             take = min(want, base)
@@ -252,9 +311,14 @@ def apply_promos(
 # ── loading and owner CRUD ──────────────────────────────────────────────────
 
 
-async def load_rules(session: AsyncSession, *, include_inactive: bool = False) -> list[PromoRule]:
+async def load_rules(session: AsyncSession, *, include_inactive: bool = False, as_of: datetime | None = None) -> list[PromoRule]:
+    """`as_of` (a sale typed in from paper): the promos that existed at that
+    moment. One switched off since then counts; one made later does not. Its
+    terms are today's, because older ones are not kept."""
     stmt = select(Promo).order_by(Promo.name, Promo.id)
-    if not include_inactive:
+    if as_of is not None:
+        stmt = stmt.where(Promo.created_at <= as_of, or_(Promo.is_active.is_(True), Promo.updated_at > as_of))
+    elif not include_inactive:
         stmt = stmt.where(Promo.is_active.is_(True))
     promos = (await session.execute(stmt)).scalars().all()
     if not promos:

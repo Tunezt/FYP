@@ -22,6 +22,8 @@ class MenuItemOut(BaseModel):
     available: bool
     made_to_order: bool = False
     menu_category: str | None = None  # till-10: the section it is listed under
+    promos: list[str] = []            # promos open right now on this item, by name
+    promo_price: Decimal | None = None   # what one costs with them, when that is simply less
     variants: list[PosVariantOut] = []
     modifier_groups: list[PosModifierGroupOut] = []
 
@@ -40,6 +42,24 @@ class TicketLineIn(BaseModel):
     notes: str | None = Field(default=None, max_length=200)
     # bill-1: the line's identity on an open order, as the server gave it
     uid: str | None = Field(default=None, min_length=6, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
+
+
+class DraftLineIn(TicketLineIn):
+    """A line as the till sends it. Only the till can discount one; not said
+    (an older page) leaves what the bill already holds."""
+
+    line_discount: Decimal | None = Field(default=None, ge=0, le=Decimal("999999999"))
+
+
+class BonusOut(BaseModel):
+    """A free item a promo adds to the order."""
+
+    item_id: uuid.UUID
+    name: str
+    size: str | None = None
+    quantity: Decimal
+    unit_price: Decimal            # its list price; the promo takes all of it off
+    promo_name: str
 
 
 class TicketIn(BaseModel):
@@ -65,7 +85,8 @@ class MenuQuoteIn(BaseModel):
 class MenuQuoteLineOut(BaseModel):
     item_id: uuid.UUID
     unit_price: Decimal
-    line_total: Decimal
+    line_total: Decimal                      # before the promo
+    promo_discount: Decimal = Decimal(0)     # what a promo takes off this line
 
 
 class MenuQuoteOut(BaseModel):
@@ -73,6 +94,9 @@ class MenuQuoteOut(BaseModel):
     the cashier will run, tax and service included."""
 
     lines: list[MenuQuoteLineOut]
+    bonus: list[BonusOut] = []
+    promos: list[str] = []            # by name, what makes up promo_total
+    promo_total: Decimal = Decimal(0)
     subtotal: Decimal
     service_charge: Decimal
     tax_total: Decimal
@@ -101,6 +125,8 @@ class TicketLineOut(BaseModel):
     sent: bool = False
     round: int = 1
     sent_batch: int | None = None
+    line_discount: Decimal = Decimal(0)      # `line_total` is before these two
+    promo_discount: Decimal = Decimal(0)
 
 
 class TicketOut(BaseModel):
@@ -116,6 +142,10 @@ class TicketOut(BaseModel):
     note: str | None = None
     placed_at: datetime
     lines: list[TicketLineOut]
+    bonus: list[BonusOut] = []
+    discount_total: Decimal = Decimal(0)
+    promo_total: Decimal = Decimal(0)
+    voucher_total: Decimal = Decimal(0)
     subtotal: Decimal
     service_charge: Decimal
     tax_total: Decimal
@@ -160,7 +190,8 @@ class PosTicketOut(TicketOut):
 class TicketSettleIn(BaseModel):
     """What the till adds when it takes payment — the same knobs as a sale."""
 
-    payments: list[PaymentIn] = Field(min_length=1, max_length=10)
+    payments: list[PaymentIn] = Field(max_length=10)   # none only when the bill comes to nothing
+    priced_at: datetime | None = None   # `QuoteOut.priced_at`; an older page does not send it (tickets.settle_ticket)
     bill_discount: Decimal = Field(default=Decimal(0), ge=0, le=Decimal("999999999"))
     manager_pin: str | None = Field(default=None, min_length=4, max_length=6)
     customer_id: uuid.UUID | None = None
@@ -186,7 +217,8 @@ DraftOrderType = Literal["dine_in", "takeaway", "pickup"]
 class DraftIn(BaseModel):
     """A cashier parks an unpaid order. Prices are never sent: the server prices it."""
 
-    lines: list[TicketLineIn] = Field(min_length=1, max_length=50)
+    lines: list[DraftLineIn] = Field(min_length=1, max_length=50)
+    priced_at: datetime | None = None
     order_type: DraftOrderType = "takeaway"
     table_label: str | None = Field(default=None, max_length=20)
     guest_name: str | None = Field(default=None, max_length=60)
@@ -203,7 +235,8 @@ class OpenOrderUpdateIn(BaseModel):
     and may be repeated unchanged); it may then be empty."""
 
     rev: int = Field(ge=0)
-    lines: list[TicketLineIn] = Field(max_length=50)
+    lines: list[DraftLineIn] = Field(max_length=50)
+    priced_at: datetime | None = None
     order_type: DraftOrderType | None = None
     table_label: str | None = Field(default=None, max_length=20)
     guest_name: str | None = Field(default=None, max_length=60)
@@ -227,6 +260,8 @@ class ActiveLineOut(BaseModel):
     sent_batch: int | None = None     # bill-1: which send it went out in; None = not sent yet
     from_guest: bool = False          # bill-2: a guest added it from the QR menu
     guest_name: str | None = None
+    line_discount: Decimal = Decimal(0)   # the cashier's, off this line; `line_total` is before it
+    promo_discount: Decimal = Decimal(0)
 
 
 class CancelledLineOut(BaseModel):
@@ -260,6 +295,11 @@ class ActiveOrderOut(BaseModel):
     paid_at: datetime | None = None
     prep_since: datetime | None = None
     total: Decimal
+    subtotal: Decimal = Decimal(0)
+    discount_total: Decimal = Decimal(0)
+    promo_total: Decimal = Decimal(0)
+    bonus: list[BonusOut] = []            # free items a promo adds
+    nota_total: Decimal | None = None     # what the last bill printed for the table says
     is_estimate: bool
     rev: int = 0
     staff_name: str | None = None

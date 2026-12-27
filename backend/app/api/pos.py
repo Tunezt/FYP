@@ -9,6 +9,7 @@ Three access levels, escalating:
 import hashlib
 import hmac
 import time
+from dataclasses import replace
 from datetime import datetime, timezone
 from decimal import Decimal
 import uuid
@@ -20,6 +21,7 @@ from sqlalchemy import select, update
 from app.core.db import tenant_session
 from app.ai.periods import period_range
 from app.services import pin_guard
+from app.services.billing import price_moment, tax_terms
 from app.core.deps import PosCtx
 from app.schemas.pos import CashMovementIn, CashMovementOut, PosConfigOut, PosSupplierOut, ShiftCloseIn, ShiftOpenIn, ShiftOut
 from app.schemas.pos import ReceiptChoiceIn, ReceiptChoiceOut
@@ -28,7 +30,7 @@ from app.schemas.menu import (
 )
 from app.schemas.pos import KitchenBoardOut, KitchenLineIn, KitchenLineOut, KitchenStateIn, KitchenTicketOut
 from app.core.security import create_token, decode_token, verify_pin
-from app.models import Business, Item, ItemVariant, Modifier, RequestLog, Staff
+from app.models import Business, Item, ItemVariant, Modifier, Order, RequestLog, Staff
 from app.schemas.pos import (
     ItemOut,
     OrderIn,
@@ -416,6 +418,8 @@ _PRICING_ERRORS = {
     "price": "Harga tidak boleh negatif",
     "line_discount": "Diskon baris tidak boleh lebih besar dari harga barisnya",
     "discount": "Diskon tidak boleh lebih besar dari total belanja",
+    "promo": "Diskon dan promo melebihi total belanja — kurangi diskonnya",
+    "voucher": "Diskon dan voucher melebihi total belanja — kurangi diskonnya",
     "rate": "Pengaturan pajak / service charge tidak valid — periksa di dashboard",
     "mode": "Pengaturan pembulatan tidak valid — periksa di dashboard",
     "unit": "Pengaturan pembulatan tidak valid — periksa di dashboard",
@@ -427,11 +431,19 @@ async def pos_quote(payload: QuoteIn, ctx: PosCtx):
     """Price the cart without selling it (M7-T4b): the kiosk shows the customer
     exactly what `POST /pos/orders` will charge, from the same pure function,
     so the screen and the ledger cannot disagree by a rupiah. Writes nothing."""
+    from app.services.billing import price_bill
     from app.services.catalog import default_variant
-    from app.services.pricing import LineInput, price_order, pricing_config
+    from app.services.promos import CartLine
+    from app.services.vouchers import normalize_code
 
-    config = await pricing_config(ctx.session, ctx.business_id)
-    inputs: list[LineInput] = []
+    # On a table's open bill the lines keep the promos they were ordered with.
+    cart = {}
+    if payload.order_id is not None:
+        order = await ctx.session.get(Order, payload.order_id)
+        if order is not None and order.status == "open":
+            cart = order.cart or {}
+    stored = {l["uid"]: l for l in cart.get("lines", []) if l.get("uid")}
+    lines: list[CartLine] = []
     for l in payload.lines:
         item = await ctx.session.get(Item, l.item_id)
         if item is None:
@@ -450,64 +462,42 @@ async def pos_quote(payload: QuoteIn, ctx: PosCtx):
             m = await ctx.session.get(Modifier, mid)
             if m is not None:
                 extras += Decimal(m.price_delta)
-        inputs.append(LineInput(unit_price=(base + extras).quantize(Decimal("0.01")), quantity=l.quantity, line_discount=l.line_discount))
-    # Promos (M8-T3): the same engine the sale runs, at "now" in the business's timezone.
-    from datetime import datetime, timezone as _tz
+        known = stored.get(l.uid)
+        promos = known.get("promos") if known is not None and known["item_id"] == str(l.item_id) else None
+        lines.append(CartLine(item_id=l.item_id, unit_price=(base + extras).quantize(Decimal("0.01")), quantity=l.quantity,
+                              line_discount=l.line_discount, promos=frozenset(promos) if promos is not None else None))
 
-    from app.services.promos import CartLine, apply_promos, load_rules
-
-    rules = await load_rules(ctx.session)
-    price_of = {}
-    for r in rules:
-        for iid in (r.bonus_item_id, r.item_id):
-            if iid is not None and iid not in price_of:
-                it = await ctx.session.get(Item, iid)
-                if it is not None:
-                    v = await default_variant(ctx.session, it.id)
-                    price_of[iid] = Decimal(v.sell_price) if v is not None else Decimal(it.sell_price)
-    business = await ctx.session.get(Business, ctx.business_id)
-    promo = apply_promos(
-        [CartLine(item_id=l.item_id, unit_price=i.unit_price, quantity=i.quantity, line_discount=i.line_discount) for l, i in zip(payload.lines, inputs)],
-        rules, at_utc=datetime.now(_tz.utc), tz=business.timezone if business else "Asia/Jakarta",
-        bill_discount=payload.bill_discount, price_of=price_of,
-    )
-    bonus_inputs = [LineInput(unit_price=b.unit_price, quantity=b.quantity, promo_discount=(b.unit_price * b.quantity).quantize(Decimal("0.01"))) for b in promo.bonus_lines]
-    all_inputs = [
-        LineInput(unit_price=i.unit_price, quantity=i.quantity, line_discount=i.line_discount, promo_discount=d)
-        for i, d in zip(inputs, promo.line_discounts)
-    ] + bonus_inputs
-    # A voucher code (M8-T4): validated here so the cashier sees why it fails; the use is only taken by the sale.
-    from app.services.vouchers import check_voucher, normalize_code, voucher_by_code
-
-    voucher_amount, voucher_error = Decimal(0), None
-    if payload.voucher_code:
+    async def run(voucher_code):
         try:
-            before = price_order(all_inputs, config, bill_discount=payload.bill_discount, promo_bill_discount=promo.bill_discount, order_type=payload.order_type)
-            voucher_amount = check_voucher(await voucher_by_code(ctx.session, payload.voucher_code), base=before.net, at=datetime.now(_tz.utc)).amount
-        except VoucherInvalid as exc:
-            voucher_error = _voucher_message(exc)
+            return await price_bill(ctx.session, ctx.business_id, lines, at=datetime.now(timezone.utc), order_type=payload.order_type,
+                                    bill_discount=payload.bill_discount, voucher_code=voucher_code, held=cart.get("promo_rules"))
         except PricingInvalid as exc:
             raise HTTPException(status_code=422, detail=_PRICING_ERRORS.get(exc.code, "Perhitungan harga tidak valid"))
+
+    # A voucher code (M8-T4): validated here so the cashier sees why it fails; the use is only taken by the sale.
+    voucher_error = None
     try:
-        bill = price_order(all_inputs, config, bill_discount=payload.bill_discount, promo_bill_discount=promo.bill_discount, voucher_discount=voucher_amount, order_type=payload.order_type)
-    except PricingInvalid as exc:
-        raise HTTPException(status_code=422, detail=_PRICING_ERRORS.get(exc.code, "Perhitungan harga tidak valid"))
+        bill = await run(payload.voucher_code)
+    except VoucherInvalid as exc:
+        voucher_error = _voucher_message(exc)
+        bill = await run(None)
+    figures, promo, config = bill.priced, bill.promo, bill.config
     item_ids = [l.item_id for l in payload.lines] + [b.item_id for b in promo.bonus_lines]
     bonus_names = [None] * len(payload.lines) + [b.promo_name for b in promo.bonus_lines]
     return QuoteOut(
-        subtotal=bill.subtotal, discount_total=bill.discount_total, promo_total=bill.promo_total,
+        subtotal=figures.subtotal, discount_total=figures.discount_total, promo_total=figures.promo_total,
         promos=[QuotePromoOut(promo_id=a.promo_id, name=a.promo_name, amount=a.amount, bonus_quantity=a.bonus_quantity) for a in promo.applications],
-        voucher_total=bill.voucher_total, voucher_code=normalize_code(payload.voucher_code) if payload.voucher_code and not voucher_error else None,
+        voucher_total=figures.voucher_total, voucher_code=normalize_code(payload.voucher_code) if payload.voucher_code and not voucher_error else None,
         voucher_error=voucher_error,
-        service_charge=bill.service_charge, delivery_fee=bill.delivery_fee,
-        tax_total=bill.tax_total, tax_inclusive=bill.tax_inclusive, rounding=bill.rounding, total=bill.total,
+        service_charge=figures.service_charge, delivery_fee=figures.delivery_fee,
+        tax_total=figures.tax_total, tax_inclusive=figures.tax_inclusive, rounding=figures.rounding, total=figures.total,
         discount_requires_pin=config.discount_requires_pin,
-        tax_label=config.tax_label, tax_rate=config.tax_rate,
+        tax_label=config.tax_label, tax_rate=config.tax_rate, priced_at=bill.at,
         lines=[
             QuoteLineOut(item_id=iid, unit_price=pl.unit_price, quantity=pl.quantity, gross=pl.gross,
                          line_discount=pl.line_discount, line_total=pl.line_total, promo_discount=pl.promo_discount,
                          is_bonus=name is not None, promo_name=name)
-            for iid, name, pl in zip(item_ids, bonus_names, bill.lines)
+            for iid, name, pl in zip(item_ids, bonus_names, figures.lines)
         ],
     )
 
@@ -551,6 +541,7 @@ async def pos_create_order(payload: OrderIn, ctx: PosCtx):
             guest_phone=payload.guest_phone,
             parent_order_id=payload.parent_order_id,
             external_ref=payload.external_ref,
+            price_at=price_moment(payload.priced_at),
         )
     except ParentOrderInvalid as exc:
         raise HTTPException(status_code=409, detail=_PARENT_ERRORS[exc.code])
@@ -697,6 +688,7 @@ async def pos_settle_ticket(order_id: uuid.UUID, payload: TicketSettleIn, ctx: P
             bill_discount=payload.bill_discount, manager_pin=payload.manager_pin,
             customer_id=payload.customer_id, voucher_code=payload.voucher_code,
             expected_rev=payload.rev, client_ref=payload.client_ref,
+            price_at=price_moment(payload.priced_at) if payload.priced_at is not None else None,
         )
     except TicketNotFound:
         raise HTTPException(status_code=404, detail="Pesanan tidak ditemukan")
@@ -812,6 +804,8 @@ async def _price_errors(fn):
         raise HTTPException(status_code=404, detail="Barang tidak ditemukan")
     except VariantNotFound:
         raise HTTPException(status_code=404, detail="Ukuran barang tidak ditemukan atau sudah tidak aktif")
+    except PricingInvalid as exc:
+        raise HTTPException(status_code=422, detail=_PRICING_ERRORS.get(exc.code, "Perhitungan harga tidak valid"))
     except ModifierSelectionInvalid as exc:
         messages = {
             "unknown": "Pilihan tambahan tidak dikenali atau sudah tidak aktif",
@@ -875,7 +869,8 @@ async def _bill_errors(fn):
 
 def _cart_specs(lines) -> list[OrderLineSpec]:
     return [
-        OrderLineSpec(item_id=l.item_id, variant_id=l.variant_id, modifier_ids=list(l.modifier_ids), quantity=l.quantity, notes=l.notes)
+        OrderLineSpec(item_id=l.item_id, variant_id=l.variant_id, modifier_ids=list(l.modifier_ids), quantity=l.quantity, notes=l.notes,
+                      line_discount=l.line_discount)
         for l in lines
     ]
 
@@ -884,6 +879,7 @@ async def _active_views(session, orders, tickets_by_id=None):
     """Unpaid carts and paid-not-handed-over tickets, in one shape."""
     from datetime import datetime
 
+    from app.api.menu import bonus_out
     from app.schemas.menu import ActiveLineOut, ActiveOrderOut, CancelledLineOut
     from app.services.kitchen import order_code
 
@@ -918,6 +914,7 @@ async def _active_views(session, orders, tickets_by_id=None):
                     modifier_ids=[uuid.UUID(m) for m in l.get("modifier_ids", [])],
                     uid=l.get("uid"), sent_batch=l.get("sent_batch"),
                     from_guest=bool(l.get("guest_ref")), guest_name=l.get("guest_name"),
+                    line_discount=l.get("line_discount") or 0, promo_discount=l.get("promo_discount") or 0,
                 )
                 for l in cart.get("lines", [])
             ]
@@ -955,6 +952,9 @@ async def _active_views(session, orders, tickets_by_id=None):
             key_of[j.id] = key
             summaries[key] = PrintSummaryOut(job_id=j.id, kind=j.kind, printer=j.printer, status=display_status(j), batch=batch)
         out.append(ActiveOrderOut(
+            subtotal=o.subtotal, discount_total=o.discount_total, promo_total=o.promo_total,
+            bonus=bonus_out(cart) if o.status == "open" else [],
+            nota_total=next((b["total"] for b in reversed(cart.get("batches", [])) if b.get("total")), None),
             sent_batches=len(cart.get("batches", [])),
             unsent_count=sum(1 for l in cart.get("lines", []) if not l.get("sent_batch")) if o.status == "open" else 0,
             cancelled_lines=[
@@ -1021,7 +1021,7 @@ async def pos_hold_draft(payload: DraftIn, ctx: PosCtx):
             ctx.session, business_id=ctx.business_id, staff_id=ctx.staff_id, lines=_cart_specs(payload.lines),
             order_type=payload.order_type, table_label=payload.table_label, guest_name=payload.guest_name,
             note=payload.note, client_ref=payload.client_ref, parent_order_id=payload.parent_order_id,
-            external_ref=payload.external_ref,
+            external_ref=payload.external_ref, price_at=price_moment(payload.priced_at),
         )
         # A replayed "Kirim" finds its bill already sent, and sends nothing twice.
         if payload.send and bills.unsent_lines(order) and order.status == "open":
@@ -1053,7 +1053,7 @@ async def pos_update_open_order(order_id: uuid.UUID, payload: OpenOrderUpdateIn,
             ctx.session, business_id=ctx.business_id, order=order, expected_rev=payload.rev, staff_id=ctx.staff_id,
             lines=_cart_specs(payload.lines), order_type=payload.order_type, table_label=payload.table_label,
             guest_name=payload.guest_name, note=payload.note, external_ref=payload.external_ref,
-            line_uids=[l.uid for l in payload.lines],
+            line_uids=[l.uid for l in payload.lines], price_at=price_moment(payload.priced_at),
         )
         if payload.send:
             updated = await bills.send(ctx.session, order=updated, expected_rev=None, staff_id=ctx.staff_id)
@@ -1080,8 +1080,7 @@ async def pos_reprice_open_order(order_id: uuid.UUID, payload: RepriceIn, ctx: P
         order = await get_open_order(ctx.session, order_id)
     except TicketNotFound:
         raise HTTPException(status_code=404, detail="Pesanan tidak ditemukan")
-    specs = [OrderLineSpec(item_id=s.item_id, variant_id=s.variant_id, modifier_ids=s.modifier_ids, quantity=s.quantity, notes=s.notes)
-             for s in ticket_specs(order)] if order.status == "open" else []
+    specs = [replace(s, unit_price=None) for s in ticket_specs(order)] if order.status == "open" else []
     uids = [l.get("uid") for l in (order.cart or {}).get("lines", [])] if order.status == "open" else []
     try:
         order = await _bill_errors(lambda: update_open_order(
@@ -1147,6 +1146,7 @@ async def receipt_view(session, business_id: uuid.UUID, order_id: uuid.UUID) -> 
     business = await session.get(Business, business_id)
     config = await pricing_config(session, business_id)
     order = data["order"]
+    tax_inclusive, tax_rate = tax_terms(order, config)
     earned, redeemed = await points_of_order(session, order.id)
     from app.models import Promo
     from app.services.promos import applications_of_order
@@ -1195,9 +1195,9 @@ async def receipt_view(session, business_id: uuid.UUID, order_id: uuid.UUID) -> 
         voucher_code=voucher_code,
         service_charge=order.service_charge,
         tax_total=order.tax_total,
-        tax_inclusive=config.tax_inclusive,
+        tax_inclusive=tax_inclusive,
         tax_label=config.tax_label,
-        tax_rate=config.tax_rate,
+        tax_rate=tax_rate,
         rounding=order.rounding,
         total=order.total,
         payments=[PaymentOut(id=p.id, method=p.method, amount=p.amount, reference=p.reference, tendered=p.tendered) for p in data["payments"]],

@@ -23,6 +23,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Voucher, VoucherRedemption
+from app.services.promos import whole
 
 MONEY = Decimal("0.01")
 VOUCHER_KINDS = ("percent_off", "amount_off")
@@ -153,7 +154,7 @@ def voucher_amount(voucher: Voucher, base: Decimal) -> Decimal:
     if base <= 0:
         return Decimal("0.00")
     if voucher.kind == "percent_off":
-        amount = q(base * Decimal(voucher.value))
+        amount = whole(base * Decimal(voucher.value))   # rupiah has no cents
         if voucher.max_discount is not None:
             amount = min(amount, q(voucher.max_discount))
     else:

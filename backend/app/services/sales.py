@@ -63,19 +63,25 @@ async def record_sale(
     services/orders.create_order, which is the single write path for selling
     (M3-T3). `payment_method` defaults to cash for the legacy /pos/sales call.
     """
+    from app.services.billing import price_bill
     from app.services.orders import OrderLineSpec, PaymentSpec, create_order
+    from app.services.promos import CartLine
 
     item = await session.get(Item, item_id)
     if item is None:
         raise ItemNotFound()
     price = Decimal(unit_price) if unit_price is not None else Decimal(item.sell_price)
-    total = (price * Decimal(quantity)).quantize(Decimal("0.01"))
+    # Paid in full means what the bill comes to: tax and promos included.
+    now = datetime.now(timezone.utc)
+    bill = await price_bill(session, business_id, [CartLine(item_id=item_id, unit_price=price, quantity=Decimal(quantity))],
+                            at=now, order_type="takeaway")
     created = await create_order(
         session,
         business_id=business_id,
         staff_id=staff_id,
         lines=[OrderLineSpec(item_id=item_id, quantity=Decimal(quantity), unit_price=price)],
-        payments=[PaymentSpec(method=payment_method, amount=total)],
+        payments=[PaymentSpec(method=payment_method, amount=bill.total)] if bill.total else [],
+        price_at=now,
     )
     first = created.lines[0]
     return RecordedSale(

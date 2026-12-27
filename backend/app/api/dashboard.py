@@ -27,6 +27,8 @@ from app.models import (
 from app.schemas.pos import DayTotal, OrderSummaryOut, OrdersPage, OwnerOrdersPage, ReceiptOut, RefundIn, ReversalIn, ReversalOut
 from app.schemas.dashboard import (
     ApprovalRow,
+    BackdatedQuoteIn,
+    BackdatedQuoteOut,
     BackdatedSaleIn,
     PinLockoutRow,
     BalanceSheetOut,
@@ -2095,6 +2097,15 @@ _BACKDATED_ERRORS = {
 BACKDATE_MAX_DAYS = 60
 
 
+@router.post("/backdated-sales/quote", response_model=BackdatedQuoteOut)
+async def quote_backdated_sale(payload: BackdatedQuoteIn, ctx: OwnerCtx):
+    """What the slip will be recorded as, before it is: with the tax, and with
+    the promos of the time written on it. Writes nothing."""
+    sold_at = payload.sold_at if payload.sold_at.tzinfo else payload.sold_at.replace(tzinfo=timezone.utc)
+    figures = (await _paper_bill(ctx, payload.lines, sold_at)).priced
+    return BackdatedQuoteOut(subtotal=figures.subtotal, promo_total=figures.promo_total, tax_total=figures.tax_total, total=figures.total)
+
+
 @router.post("/backdated-sales", response_model=OrderSummaryOut, status_code=201)
 async def record_backdated_sale(payload: BackdatedSaleIn, ctx: OwnerCtx):
     """Enter a sale that happened on paper (M15-T10).
@@ -2115,7 +2126,7 @@ async def record_backdated_sale(payload: BackdatedSaleIn, ctx: OwnerCtx):
     Owner-only, because choosing a sale's timestamp is exactly the power that
     would let someone move takings between days."""
     from app.services.customers import CustomerInvalid
-    from app.services.orders import EmptyOrder, OrderLineSpec, PaymentSpec, create_order
+    from app.services.orders import EmptyOrder, OrderLineSpec, PaymentSpec, VariantNotFound, create_order
     from app.services.sales import InsufficientStock, ItemNotFound
 
     business = await _business(ctx)
@@ -2144,11 +2155,11 @@ async def record_backdated_sale(payload: BackdatedSaleIn, ctx: OwnerCtx):
     # Price it first so the payment matches to the rupiah: a paper sale has no
     # keypad to disagree with, and a mismatch here would be an error the owner
     # cannot act on.
-    quote = await _quote_total(ctx, lines)
+    total = (await _paper_bill(ctx, lines, sold_at)).total
     try:
         created = await create_order(
             ctx.session, business_id=ctx.business_id, staff_id=staff.id, lines=lines,
-            payments=[PaymentSpec(method=payload.payment_method, amount=quote)],
+            payments=[PaymentSpec(method=payload.payment_method, amount=total)] if total else [],
             sold_at=sold_at, customer_id=payload.customer_id, entry_source="manual_backdated",
         )
     except EmptyOrder:
@@ -2159,7 +2170,7 @@ async def record_backdated_sale(payload: BackdatedSaleIn, ctx: OwnerCtx):
         raise HTTPException(
             status_code=409, detail=f"Stok tidak cukup — {exc.item_name} tersisa {Decimal(exc.available).normalize():f}"
         )
-    except ItemNotFound:
+    except (ItemNotFound, VariantNotFound):
         raise HTTPException(status_code=404, detail="Barang tidak ditemukan")
     except CustomerInvalid:
         raise HTTPException(status_code=404, detail="Pelanggan tidak ditemukan atau sudah tidak aktif")
@@ -2180,13 +2191,13 @@ def _backdated_error(code: str) -> HTTPException:
     return HTTPException(status_code=status, detail=detail)
 
 
-async def _quote_total(ctx: OwnerCtx, lines) -> Decimal:
-    """What the till would have charged for these lines, priced by the one
-    pricing service (M7-T4b) so a paper sale and a rung-up sale agree."""
+async def _paper_bill(ctx: OwnerCtx, lines, sold_at: datetime):
+    """What the till would have charged for these lines at that moment, by the
+    one calculation (services/billing.py), so a paper sale and a rung-up sale agree."""
+    from app.services.billing import price_bill
     from app.services.catalog import default_variant
-    from app.services.pricing import LineInput, price_order, pricing_config
+    from app.services.promos import CartLine
 
-    config = await pricing_config(ctx.session, ctx.business_id)
     inputs = []
     for spec in lines:
         item = await ctx.session.get(Item, spec.item_id)
@@ -2197,8 +2208,8 @@ async def _quote_total(ctx: OwnerCtx, lines) -> Decimal:
             if spec.variant_id else await default_variant(ctx.session, item.id)
         )
         price = Decimal(variant.sell_price) if variant is not None else Decimal(item.sell_price)
-        inputs.append(LineInput(unit_price=price, quantity=Decimal(spec.quantity)))
-    return price_order(inputs, config, order_type="takeaway").total
+        inputs.append(CartLine(item_id=item.id, unit_price=price, quantity=Decimal(spec.quantity)))
+    return await price_bill(ctx.session, ctx.business_id, inputs, at=sold_at, order_type="takeaway", paper=True)
 
 
 # ── Override audit trail (M15-T7) ───────────────────────────────────────────
