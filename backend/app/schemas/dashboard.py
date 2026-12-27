@@ -619,7 +619,7 @@ class BusinessUpdateIn(Was):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     business_type: str | None = None
     language_preference: Literal["id", "en"] | None = None
-    timezone: TimeZoneName | None = None
+    timezone: str | None = None   # the route checks it and names the choices
     # M15-T4. 0 is the plain calendar day; 4 puts a bill settled at 00:15 on the
     # night before. Bounded here as well as by the DDL check constraint, so a
     # bad value is a 422 in Indonesian rather than a database error.
