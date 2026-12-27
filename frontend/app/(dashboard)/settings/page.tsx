@@ -534,8 +534,8 @@ export default function SettingsPage() {
               </div>
               <p className="ink-faint mt-1 text-xs">
                 {t(
-                  "Berlaku untuk dashboard, layar kasir, menu QR, struk, dan balasan WhatsApp usaha ini.",
-                  "Applies to the dashboard, POS terminal, QR menu, receipts, and WhatsApp replies for this business."
+                  "Berlaku untuk dashboard, layar kasir, menu QR, struk, slip dapur dan bar, dan balasan WhatsApp usaha ini.",
+                  "Applies to the dashboard, POS terminal, QR menu, receipts, kitchen and bar slips, and WhatsApp replies for this business."
                 )}
               </p>
             </div>
@@ -1260,8 +1260,8 @@ export default function SettingsPage() {
                 <p className="text-sm font-medium">{t("Putuskan semua perangkat?", "Disconnect all devices?")}</p>
                 <p className="ink-soft text-xs">
                   {t(
-                    "Semua tautan kasir lama berhenti berlaku, dan kasir yang sedang terbuka — termasuk tablet yang masih bagus — langsung keluar. Pakai ini kalau tablet hilang atau dicuri. Setelah itu buka tautan baru di perangkat pengganti, kasir tinggal masuk lagi dengan PIN. Transaksi yang sudah tercatat tidak berubah.",
-                    "All old POS links stop working and any active till sessions — including working tablets — are signed out immediately. Use this if a tablet is lost or stolen, then open the new link on the replacement device. Past transactions are unaffected."
+                    "Semua tautan kasir lama berhenti berlaku, dan kasir yang sedang terbuka — termasuk tablet yang masih bagus — langsung keluar. Pakai ini kalau tablet hilang atau dicuri. Setelah itu buka tautan baru di perangkat pengganti, kasir tinggal masuk lagi dengan PIN. Kedua printer juga berhenti: struk dan slip dapur baru keluar lagi setelah token printer yang baru dipasang di tablet kafe. Transaksi yang sudah tercatat tidak berubah.",
+                    "All old POS links stop working and any active till sessions — including working tablets — are signed out immediately. Use this if a tablet is lost or stolen, then open the new link on the replacement device. Both printers stop too: receipts and kitchen slips only print again once new printer tokens are installed on the café tablet. Past transactions are unaffected."
                   )}
                 </p>
                 <SaveError text={now.errorOf("repair")} className="!my-3" />

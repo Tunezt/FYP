@@ -40,6 +40,9 @@ from app.services import printing
 from app.services.service_numbers import batch_label
 
 agent_router = APIRouter(prefix="/print/agent", tags=["print-agent"])
+# `moved` is for the till's screens. The program installed at the café cannot be
+# updated, so the answers it gets keep exactly the fields they always had.
+_AGENT_LEAVES_OUT = {"moved"}
 pos_router = APIRouter(prefix="/pos/print-jobs", tags=["pos"])
 owner_router = APIRouter(prefix="/api/printers", tags=["dashboard"])
 
@@ -77,6 +80,7 @@ class PrintJobOut(BaseModel):
     claimed_at: datetime | None = None
     printed_at: datetime | None = None
     reprint_of: uuid.UUID | None = None
+    moved: bool = False               # a PINDAH MEJA slip; `kind` is the station's ordinary slip
 
 
 class PrintJobDocumentOut(PrintJobOut):
@@ -187,7 +191,8 @@ class PrinterTokenOut(BaseModel):
 def job_out(job: PrintJob, order: Order | None, model=PrintJobOut, now: datetime | None = None, document: dict | None = None):
     extra = {"document": document if document is not None else job.document} if model is PrintJobDocumentOut else {}
     return model(
-        id=job.id, order_id=job.order_id, printer=job.printer, kind=job.kind, kind_label=KIND_LABEL.get(job.kind, job.kind),
+        id=job.id, order_id=job.order_id, printer=job.printer, kind=job.kind,
+        kind_label="Pindah meja" if printing.is_move(job) else KIND_LABEL.get(job.kind, job.kind), moved=printing.is_move(job),
         copy_kind=job.copy, status=printing.display_status(job, now), attempts=job.attempts,
         order_label=batch_label(order) if order is not None else "",
         table_label=order.table_label if order is not None and order.order_type == "dine_in" else None,
@@ -239,7 +244,7 @@ async def printer_ctx(request: Request):
             raise
 
 
-@agent_router.post("/claim", response_model=AgentClaimOut)
+@agent_router.post("/claim", response_model=AgentClaimOut, response_model_exclude={"job": _AGENT_LEAVES_OUT})
 async def agent_claim(payload: AgentClaimIn, ctx: PrinterCtx = Depends(printer_ctx, scope="function")):
     """The oldest pending job for this token's printer, now held by this device.
     `job: null` when there is nothing to print."""
@@ -259,7 +264,7 @@ async def _own_job(ctx: PrinterCtx, job_id: uuid.UUID) -> None:
         raise HTTPException(status_code=404, detail="Slip cetak tidak ditemukan")
 
 
-@agent_router.post("/jobs/{job_id}/result", response_model=PrintJobOut)
+@agent_router.post("/jobs/{job_id}/result", response_model=PrintJobOut, response_model_exclude=_AGENT_LEAVES_OUT)
 async def agent_result(job_id: uuid.UUID, payload: AgentResultIn, ctx: PrinterCtx = Depends(printer_ctx, scope="function")):
     """Printed, failed, or uncertain — about the claim this device holds now
     (`attempt` from the claim). An answer about an earlier claim is refused."""
@@ -273,7 +278,7 @@ async def agent_result(job_id: uuid.UUID, payload: AgentResultIn, ctx: PrinterCt
     return job_out(job, await ctx.session.get(Order, job.order_id))
 
 
-@agent_router.post("/jobs/{job_id}/release", response_model=PrintJobOut)
+@agent_router.post("/jobs/{job_id}/release", response_model=PrintJobOut, response_model_exclude=_AGENT_LEAVES_OUT)
 async def agent_release(job_id: uuid.UUID, payload: AgentReleaseIn, ctx: PrinterCtx = Depends(printer_ctx, scope="function")):
     """The device took the job and sent nothing to the printer: back in the queue."""
     await _own_job(ctx, job_id)

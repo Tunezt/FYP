@@ -1,5 +1,7 @@
 import type { Lang } from "@/lib/i18n";
-import type { ActiveLine, ActiveOrder } from "@/lib/pos";
+import { formatRupiah } from "@/lib/format";
+import { sameTable, serviceLabel, type ActiveLine, type ActiveOrder } from "@/lib/pos";
+import { tableName } from "@/components/pos/parts";
 
 /** Bringing the panel up to date with an open order that changed on the server
  *  (kasir-4): somebody else worked on it, or this till's own request arrived
@@ -14,9 +16,10 @@ export type Change = {
    *  sentOld   went out before it was changed here
    *  elsewhere sent from another device
    *  added     put on the bill from another device, not sent yet
+   *  edited    not sent yet, and changed on another device
    *  voided    was sent, taken off since
    *  gone      taken off elsewhere before it was sent; it stays on this panel */
-  kind: "sent" | "sentOld" | "elsewhere" | "added" | "voided" | "gone";
+  kind: "sent" | "sentOld" | "elsewhere" | "added" | "edited" | "voided" | "gone";
   name: string;
   qty: number;
 };
@@ -59,7 +62,9 @@ export function mergeOrder<L extends Line>(o: {
       // Not touched here, so the other device's version is the newer one.
       const old = before ? toLine(before) : null;
       const untouched = before !== undefined && same(mine, old) && mine.qty === Number(before.quantity);
-      cart.push((untouched && toLine(there)) || mine);
+      const theirs = untouched ? toLine(there) : null;
+      if (theirs && !(same(theirs, mine) && theirs.qty === mine.qty)) changes.push({ kind: "edited", name: named(there), qty: theirs.qty });
+      cart.push(theirs || mine);
       continue;
     }
     const off = voids.findIndex((v) => v.sent_batch > seen.sent_batches && named(v) === nameOf(mine) && Number(v.quantity) >= mine.qty);
@@ -109,13 +114,46 @@ export function takeOut<L extends Line>(cart: L[], key: (l: L) => string, gone: 
 
 export const listItems = (rows: { name: string; qty: number }[]) => rows.map((r) => `${r.qty}×\u00a0${r.name}`).join(", ");
 
-/** The changes in the cashier's words, one short sentence each. */
-export function changesText(title: string, changes: Change[], lang: Lang): string {
+/** What changed beside the items, "" when nothing did: the table, the name, the
+ *  kind of order, the price. `mine` is what stands on this panel; what was typed
+ *  here stays there, and it is said that it is not saved. `own`: this till's own
+ *  save may have done it, so another device is only named when it was one. */
+export function fieldsText(o: { title: string; seen: ActiveOrder; now: ActiveOrder; mine: { table: string; guest: string }; own: boolean; lang: Lang }): string {
+  const { title, seen, now, mine, own, lang } = o;
+  const say = (id: string, en: string) => (lang === "en" ? en : id);
+  const from = (byUs: boolean) => (byUs ? "." : say(", diubah dari perangkat lain.", " on another device."));
+  const name = (v: string | null) => (v ?? "").trim();
+  const out: string[] = [];
+  const unsaved: string[] = [];
+  if (now.order_type !== seen.order_type) {
+    const kind = serviceLabel(now.order_type, lang);
+    out.push(say(`${title} jadi ${kind}`, `${title} is now ${kind}`) + from(own));
+  }
+  if (!sameTable(now.table_label, seen.table_label)) {
+    const here = sameTable(mine.table, now.table_label);
+    const at = name(now.table_label);
+    out.push((at ? say(`${title} pindah ke ${tableName(at, lang)}`, `${title} moved to ${tableName(at, lang)}`) : say(`${title} sekarang tanpa meja`, `${title} has no table now`)) + from(own && here));
+    if (!here && name(mine.table) && !sameTable(mine.table, seen.table_label)) unsaved.push(name(mine.table));
+  }
+  if (name(now.guest_name) !== name(seen.guest_name)) {
+    const here = name(mine.guest) === name(now.guest_name);
+    const who = name(now.guest_name);
+    out.push((who ? say(`Namanya jadi ${who}`, `The name is now ${who}`) : say("Namanya dihapus", "The name was removed")) + from(own && here));
+    if (!here && name(mine.guest) && name(mine.guest) !== name(seen.guest_name)) unsaved.push(name(mine.guest));
+  }
+  if (unsaved.length) out.push(say(`Yang kamu tulis di sini (${unsaved.join(", ")}) belum disimpan.`, `What you typed here (${unsaved.join(", ")}) is not saved.`));
+  return out.join(" ");
+}
+
+/** The changes in the cashier's words, one short sentence each. `fields` is what
+ *  changed beside the items (`fieldsText`); `total` the bill's new total, if it has one. */
+export function changesText(title: string, changes: Change[], lang: Lang, fields = "", total: string | null = null): string {
   const say: Record<Change["kind"], [string, string]> = {
     sent: ["sudah terkirim tadi, tidak dikirim dua kali.", "already went out, not sent twice."],
     sentOld: ["sudah terkirim sebelum diubah di sini.", "went out before it was changed here."],
     elsewhere: ["dikirim dari perangkat lain.", "sent from another device."],
     added: ["ditambah dari perangkat lain.", "added from another device."],
+    edited: ["diubah dari perangkat lain.", "changed on another device."],
     voided: ["sudah dibatalkan.", "has been voided."],
     gone: ["dihapus di perangkat lain, di sini masih ada.", "removed on another device, still here."],
   };
@@ -123,6 +161,8 @@ export function changesText(title: string, changes: Change[], lang: Lang): strin
     const rows = changes.filter((c) => c.kind === kind);
     return rows.length ? [`${listItems(rows)} ${say[kind][lang === "en" ? 1 : 0]}`] : [];
   });
-  if (parts.length === 0) return lang === "en" ? `${title} was reloaded, the items are the same.` : `${title} dimuat ulang, isinya tetap sama.`;
-  return `${title}: ${parts.join(" ")}`;
+  if (parts.length) return [fields, `${title}: ${parts.join(" ")}`].filter(Boolean).join(" ");
+  if (fields) return fields;
+  if (total) return lang === "en" ? `The total of ${title} is now ${formatRupiah(total)}, the items are the same.` : `Total ${title} sekarang ${formatRupiah(total)}, isinya tetap sama.`;
+  return lang === "en" ? `${title} was reloaded, the items are the same.` : `${title} dimuat ulang, isinya tetap sama.`;
 }

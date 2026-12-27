@@ -592,6 +592,7 @@ async def update_open_order(
         values["guest_name"] = guest_name.strip() or None
     if external_ref is not None:
         values["external_ref"] = external_ref.strip() or None
+    was_at = order.table_label
     rev_now = func.coalesce(Order.cart["rev"].astext.cast(Integer), 0)
     result = await session.execute(
         update(Order)
@@ -603,6 +604,9 @@ async def update_open_order(
         await session.refresh(order)
         raise OrderChanged(order.status, cart_rev(order))
     await session.refresh(order)
+    from app.services.printing import table_moved
+
+    await table_moved(session, order, was_at, staff_id=staff_id)
     return order
 
 
