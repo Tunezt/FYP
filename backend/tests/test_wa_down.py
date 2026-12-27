@@ -306,13 +306,19 @@ async def test_the_summary_of_a_wita_cafe_is_about_the_day_that_ended(gateway, c
     assert len(summary) == 1 and "Sabtu 26 Des" in summary[0] and "2 transaksi" in summary[0]
 
 
-@pytest.mark.parametrize(("zone", "starts", "now", "same"), [
-    ("Asia/Jakarta", 0, NIGHT, True),                    # 23:30: the day still runs
-    ("Asia/Makassar", 0, NIGHT, False),                  # 00:30: it began 30 minutes ago
-    ("Asia/Makassar", 4, NIGHT, True),                   # 00:30 belongs to the day that began at 04:00
-    ("Asia/Jakarta", 0, NIGHT + timedelta(hours=8), True),
+@pytest.mark.parametrize(("zone", "starts", "now", "speaks_about"), [
+    ("Asia/Jakarta", 0, "26 16:30:00", "26 16:30:00"),    # 23:30: the day still runs
+    ("Asia/Makassar", 0, "26 16:30:00", "26 15:59:59"),   # 00:30: it began 30 minutes ago
+    ("Asia/Jayapura", 0, "26 16:30:00", "26 14:59:59"),   # 01:30
+    ("Asia/Makassar", 4, "26 16:30:00", "26 16:30:00"),   # 00:30 belongs to the day that began at 04:00
+    # siap-wa2: a late job (07:30) used to speak about the morning that had just begun
+    ("Asia/Jakarta", 0, "27 00:30:00", "26 16:59:59"),
+    ("Asia/Makassar", 0, "27 00:30:00", "26 15:59:59"),
+    ("Asia/Makassar", 4, "27 00:30:00", "26 19:59:59"),
+    ("Asia/Jakarta", 0, "26 13:00:00", "26 13:00:00"),    # four hours left is nearly over
+    ("Asia/Jakarta", 0, "26 12:59:59", "25 16:59:59"),    # a second more is not
 ])
-def test_which_day_the_night_speaks_about(zone, starts, now, same):
+def test_which_day_the_night_speaks_about(zone, starts, now, speaks_about):
+    at = lambda s: datetime.strptime(f"2026-12-{s} +0000", "%Y-%m-%d %H:%M:%S %z")  # noqa: E731
     biz = Business(name="x", owner_phone="1", timezone=zone, day_start_hour=starts)
-    moment = nightly.moment_of(biz, now)
-    assert (moment == now) is same and (same or moment == datetime(2026, 12, 26, 15, 59, 59, tzinfo=timezone.utc))
+    assert nightly.moment_of(biz, at(now)) == at(speaks_about)

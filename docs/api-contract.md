@@ -94,4 +94,6 @@ missing/invalid → 401. Interactive docs at `/docs` (FastAPI/OpenAPI).
 
 `python -m app.jobs.nightly` — Railway cron (suggested `30 16 * * *` UTC = 23:30 WIB):
 baseline refresh → z-score anomalies → velocity sweep → one Utility-template alert
-message per business with unsent alerts.
+message per business with unsent alerts → the day's summary. The day is the one that ends
+within 4 hours, else the last one that ended. Each day's summary goes out once: it is noted in
+`request_logs` (channel `nightly`, path `summary/<day>`), so running the job again is safe.
