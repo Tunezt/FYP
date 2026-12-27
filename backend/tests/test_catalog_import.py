@@ -261,3 +261,64 @@ async def test_validation_sees_what_already_exists(session_factory, empty_shop):
         wb = parse_catalog_workbook(data)
         errors = validate_catalog_workbook(wb, await load_existing(s))
     assert len(errors) == 1 and "Kopi Baru" in errors[0] and "baris 3" in errors[0]
+
+
+# ── numbers typed as text (owner's list, item 6) ─────────────────────────────
+
+async def _import_over_http(bid, sheets):
+    from app.core.db import engine as app_engine
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        r = await client.post("/api/catalog-import", content=_workbook(sheets),
+                              headers={"Authorization": f"Bearer {create_token(business_id=str(bid), scope='owner')}"})
+    await app_engine.dispose()
+    return r
+
+
+async def test_prices_typed_as_text_arrive_as_they_were_meant(session_factory, empty_shop):
+    r = await _import_over_http(empty_shop, {
+        "Barang": pd.DataFrame({
+            "Nama Barang": ["Kopi", "Susu"], "Jumlah": ["2,5", "10"], "Satuan": ["kg", "liter"],
+            "Harga Modal": ["Rp 145.000", "17,000"], "Harga Jual": ["12.500", "12.500,50"], "Batas Minimum": ["0,5", "2"],
+        }),
+        "Varian": pd.DataFrame({"Barang": ["Kopi"], "Varian": ["Besar"], "Harga Jual": ["15.000"], "Harga Modal": ["6,500"]}),
+        "Pilihan": pd.DataFrame({"Barang": ["Kopi"], "Kelompok": ["Gula"], "Pilihan": ["Ekstra"], "Tambahan Harga": ["2.500"]}),
+        "Resep": pd.DataFrame({"Barang": ["Kopi"], "Varian": ["Besar"], "Bahan": ["Susu"], "Jumlah": ["0,15"], "Satuan": ["liter"]}),
+    })
+    assert r.status_code == 200, r.text
+    assert r.json()["warnings"] == []
+    async with session_factory() as s:
+        await _set_tenant(s, empty_shop)
+        kopi = (await s.execute(select(Item).where(Item.name == "Kopi"))).scalar_one()
+        susu = (await s.execute(select(Item).where(Item.name == "Susu"))).scalar_one()
+        assert (kopi.cost_price, kopi.sell_price, kopi.current_stock, kopi.reorder_threshold) == (Decimal(145000), Decimal(12500), Decimal("2.5"), Decimal("0.5"))
+        assert (susu.cost_price, susu.sell_price) == (Decimal(17000), Decimal("12500.50"))
+        besar = (await s.execute(select(ItemVariant).where(ItemVariant.name == "Besar"))).scalar_one()
+        assert (besar.sell_price, besar.cost_price) == (Decimal(15000), Decimal(6500))
+        assert (await s.execute(select(Modifier.price_delta))).scalar_one() == Decimal(2500)
+        assert (await s.execute(select(RecipeLine.quantity))).scalar_one() == Decimal("0.15")
+
+
+async def test_an_unclear_number_stops_the_import_and_says_what_to_write(session_factory, empty_shop):
+    r = await _import_over_http(empty_shop, {
+        "Barang": pd.DataFrame({"Nama Barang": ["Kopi", "Susu"], "Jumlah": ["1.500", 3], "Satuan": ["g", "pcs"],
+                                "Harga Modal": [100, 9000], "Harga Jual": [0, "12rb"]}),
+        "Konversi": pd.DataFrame({"Dari": ["kg"], "Ke": ["g"], "Faktor": ["1.000"]}),
+    })
+    assert r.status_code == 422
+    said = r.json()["detail"]
+    assert "3 masalah di 3 baris" in said
+    assert "'1.500' bisa 1500 atau 1,5" in said and "'12rb'" in said and "'1.000' bisa 1000 atau 1" in said
+    async with session_factory() as s:
+        await _set_tenant(s, empty_shop)
+        assert (await s.execute(select(func.count(Item.id)))).scalar_one() == 0
+
+
+async def test_a_price_that_lost_its_thousands_in_excel_is_told(session_factory, empty_shop):
+    r = await _import_over_http(empty_shop, {
+        "Barang": pd.DataFrame({"Nama Barang": ["Kopi"], "Jumlah": [3], "Satuan": ["pcs"], "Harga Modal": [5000], "Harga Jual": [12.5]}),
+        "Varian": pd.DataFrame({"Barang": ["Kopi"], "Varian": ["Besar"], "Harga Jual": [15]}),
+    })
+    assert r.status_code == 200
+    told = r.json()["warnings"]
+    assert len(told) == 2 and "Kopi" in told[0] and "12,5" in told[0] and "Besar" in told[1]

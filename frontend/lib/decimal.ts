@@ -54,6 +54,9 @@ export function readDecimal(
     const shape =
       lang === "en" ? /^-?(\d+|\d{1,3}(,\d{3})+)?(\.\d*)?$/ : /^-?(\d+|\d{1,3}(\.\d{3})+)?(,\d*)?$/;
     if (!shape.test(s)) return { value: null, trouble: "unclear" };
+    // "12,500" in an Indonesian box is 12.500 written the English way, not Rp 12,50.
+    const [whole, tail = ""] = s.split(decimalMark(lang));
+    if (/^-?[1-9]\d{0,2}$/.test(whole) && tail.length === 3) return { value: null, trouble: "unclear" };
     plain = s.split(groupMark(lang)).join("").replace(decimalMark(lang), ".");
   }
   if (!/\d/.test(plain)) return { value: null, trouble: "unclear" };
@@ -62,6 +65,20 @@ export function readDecimal(
   if (places(plain) > max) return { value: null, trouble: "places" };
   if (wholeDigits(plain) > WHOLE_DIGITS[kind]) return { value: null, trouble: "size" };
   return { value: plain, trouble: null };
+}
+
+/** Whole rupiah from a pasted text, whichever way it groups its thousands:
+ *  "Rp 12.500,00", "12,500.00" and "12 500" are all 12500. Null when unclear. */
+export function readRupiah(text: string): number | null {
+  const s = text.trim().replace(/^(rp|idr)\.?\s*/i, "").replace(/[.,]-+$/, "").replace(/(\d)[\s\u00a0](?=\d{3}(\D|$))/g, "$1");
+  const plain = /^\d+([.,]\d{1,2})?$/.test(s)
+    ? s.replace(",", ".")
+    : /^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(s)
+      ? s.replace(/\./g, "").replace(",", ".")
+      : /^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(s)
+        ? s.replace(/,/g, "")
+        : null;
+  return plain === null ? null : Math.round(Number(plain));
 }
 
 /** The number as the box shows it. */

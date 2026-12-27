@@ -24,7 +24,7 @@ from __future__ import annotations
 import io
 import uuid
 from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 import pandas as pd
 from sqlalchemy import func, select
@@ -32,7 +32,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Business, Item, ItemVariant, Modifier, ModifierGroup, Uom
 from app.services import catalog, units
-from app.services.stock_import import HEADER_SYNONYMS, StockTemplateError, _dec, _map_headers, apply_stock_template
+from app.services.number_text import Kind, UnclearNumber, read_number, suspiciously_low, unclear_text
+from app.services.stock_import import HEADER_SYNONYMS, StockTemplateError, _map_headers, apply_stock_template, low_price_text
 
 SHEETS = {
     "items": {"barang", "stok", "items", "item", "stock", "produk"},
@@ -74,6 +75,10 @@ COLUMNS = {
         "quantity": {"jumlah", "qty", "quantity", "takaran", "banyak"},
         "uom": {"satuan", "unit", "uom"},
     },
+}
+
+ITEM_NUMBERS: dict[str, Kind] = {
+    "quantity": "quantity", "cost_price": "price", "sell_price": "price", "reorder_threshold": "quantity",
 }
 
 YES = {"ya", "y", "yes", "true", "1", "1.0", "x", "✓", "utama", "default"}
@@ -118,15 +123,21 @@ def _yes(v) -> bool:
     return _lower(v) in YES
 
 
-def _num(v) -> Decimal | None:
-    """Decimal or None when blank/unparseable (callers decide if that is an error)."""
-    s = _norm(v).replace(",", ".")
-    if not s:
-        return None
+def _num(v, kind: Kind) -> Decimal | None:
+    """Decimal or None when blank/unclear (callers decide if that is an error)."""
     try:
-        return Decimal(s)
-    except (InvalidOperation, ValueError):
+        return read_number(v, kind)
+    except UnclearNumber:
         return None
+
+
+def _unclear(v, kind: Kind, lang: str) -> str | None:
+    """What is wrong with a cell that holds something, but not a clear number."""
+    try:
+        read_number(v, kind)
+    except UnclearNumber as exc:
+        return unclear_text(exc, lang)
+    return None
 
 
 def _sheet_kind(name: str) -> str | None:
@@ -155,7 +166,7 @@ def _cell(record, mapping, field_name):
 
 def parse_catalog_workbook(data: bytes, *, lang: str = "id") -> Workbook:
     try:
-        book = pd.read_excel(io.BytesIO(data), sheet_name=None)
+        book = pd.read_excel(io.BytesIO(data), sheet_name=None, dtype=object)  # pandas would read a text "12.500" as 12.5
     except Exception as exc:
         raise StockTemplateError(f"unreadable_file: {exc}") from exc
 
@@ -184,13 +195,10 @@ def parse_catalog_workbook(data: bytes, *, lang: str = "id") -> Workbook:
                 item_name = _norm(r[mapping["name"]])
                 if not item_name or item_name.lower() == "nan":
                     continue
+                raw = {f: _cell(r, mapping, f) for f in ITEM_NUMBERS}
                 wb.items.append({
-                    "row": idx + 2, "name": item_name,
-                    "quantity": _num(r[mapping["quantity"]]),
-                    "unit": _norm(_cell(r, mapping, "unit")) or "pcs",
-                    "cost_price": _num(_cell(r, mapping, "cost_price")) if "cost_price" in mapping else Decimal(0),
-                    "sell_price": _num(_cell(r, mapping, "sell_price")) if "sell_price" in mapping else Decimal(0),
-                    "reorder_threshold": _num(_cell(r, mapping, "reorder_threshold")) if "reorder_threshold" in mapping else Decimal(0),
+                    "row": idx + 2, "name": item_name, "unit": _norm(_cell(r, mapping, "unit")) or "pcs", "raw": raw,
+                    **{f: _num(raw[f], kind) if f in mapping else Decimal(0) for f, kind in ITEM_NUMBERS.items()},
                 })
             continue
         spec = COLUMNS[kind]
@@ -246,6 +254,10 @@ def validate_catalog_workbook(wb: Workbook, existing: Existing, *, lang: str = "
     def err(kind: str, row: int, message: str) -> None:
         errors.append(f"Sheet '{S.get(kind, kind)}' {'row' if en else 'baris'} {row}: {message}")
 
+    def low(kind: str, row: int, field_name: str, name: str, value: Decimal | None, unit: str = "") -> None:
+        if suspiciously_low(value, field_name, unit):
+            wb.warnings.append(f"Sheet '{S.get(kind, kind)}' {'row' if en else 'baris'} {row}: {low_price_text(field_name, name, value, lang)}")
+
     sheet_items: dict[str, dict] = {}
     for r in wb.items:
         key = r["name"].lower()
@@ -253,7 +265,9 @@ def validate_catalog_workbook(wb: Workbook, existing: Existing, *, lang: str = "
             err("items", r["row"], f"item '{r['name']}' is listed twice" if en else f"barang '{r['name']}' ditulis dua kali")
             continue
         sheet_items[key] = r
-        if r["quantity"] is None or r["quantity"] < 0:
+        if why := _unclear(r["raw"]["quantity"], "quantity", lang):
+            err("items", r["row"], f"stock quantity for '{r['name']}' {why}" if en else f"jumlah stok '{r['name']}' {why}")
+        elif r["quantity"] is None or r["quantity"] < 0:
             err("items", r["row"], f"stock quantity for '{r['name']}' must be zero or more" if en else f"jumlah stok '{r['name']}' harus angka nol atau lebih")
         item_fields = (
             (("cost_price", "cost price"), ("sell_price", "sell price"), ("reorder_threshold", "min stock"))
@@ -261,8 +275,12 @@ def validate_catalog_workbook(wb: Workbook, existing: Existing, *, lang: str = "
             (("cost_price", "harga modal"), ("sell_price", "harga jual"), ("reorder_threshold", "batas minimum"))
         )
         for f, label in item_fields:
-            if r[f] is None or r[f] < 0:
+            if why := _unclear(r["raw"][f], ITEM_NUMBERS[f], lang):
+                err("items", r["row"], f"{label} for '{r['name']}' {why}" if en else f"{label} '{r['name']}' {why}")
+            elif r[f] is None or r[f] < 0:
                 err("items", r["row"], f"{label} for '{r['name']}' must be zero or more" if en else f"{label} '{r['name']}' harus angka nol atau lebih")
+            elif ITEM_NUMBERS[f] == "price":
+                low("items", r["row"], f, r["name"], r[f], r["unit"])
 
     def known_item(name: str) -> bool:
         return name.lower() in sheet_items or name.lower() in existing.items
@@ -282,8 +300,11 @@ def validate_catalog_workbook(wb: Workbook, existing: Existing, *, lang: str = "
         sheet_variants.add(key)
         variant_fields = (("sell_price", "sell price"), ("cost_price", "cost price")) if en else (("sell_price", "harga jual"), ("cost_price", "harga modal"))
         for f, label in variant_fields:
-            v = _num(r[f])
-            if _norm(r[f]) and (v is None or v < 0):
+            v = _num(r[f], "price")
+            low("variants", r["row"], f, f"{item} {name}", v, sheet_items.get(item.lower(), {}).get("unit", ""))
+            if why := _unclear(r[f], "price", lang):
+                err("variants", r["row"], f"{label} for variant '{name}' {why}" if en else f"{label} varian '{name}' {why}")
+            elif v is not None and v < 0:
                 err("variants", r["row"], f"{label} for variant '{name}' must be zero or more" if en else f"{label} varian '{name}' harus angka nol atau lebih")
 
     def known_variant(item: str, variant: str) -> bool:
@@ -302,8 +323,11 @@ def validate_catalog_workbook(wb: Workbook, existing: Existing, *, lang: str = "
         sel = _lower(r["selection"])
         if sel and sel not in SINGLE | MULTI:
             err("modifiers", r["row"], f"unknown selection type '{_norm(r['selection'])}' (use single or multi)" if en else f"jenis '{_norm(r['selection'])}' tidak dikenal (pakai single atau multi)")
-        delta = _num(r["price_delta"])
-        if _norm(r["price_delta"]) and (delta is None or delta < 0):
+        delta = _num(r["price_delta"], "price")
+        low("modifiers", r["row"], "price_delta", name, delta)
+        if why := _unclear(r["price_delta"], "price", lang):
+            err("modifiers", r["row"], f"extra price for '{name}' {why}" if en else f"tambahan harga '{name}' {why}")
+        elif delta is not None and delta < 0:
             err("modifiers", r["row"], f"extra price for '{name}' must be zero or more" if en else f"tambahan harga '{name}' harus angka nol atau lebih")
         key = (item.lower(), group.lower(), name.lower())
         if key in seen_mod:
@@ -326,13 +350,15 @@ def validate_catalog_workbook(wb: Workbook, existing: Existing, *, lang: str = "
 
     for r in wb.conversions:
         f, t = _norm(r["from"]), _norm(r["to"])
-        factor = _num(r["factor"])
+        factor = _num(r["factor"], "quantity")
         for code in (f, t):
             if not code or not known_uom(code):
                 err("conversions", r["row"], f"unknown unit '{code or '?'}'" if en else f"satuan '{code or '?'}' tidak dikenal")
         if f and t and f.lower() == t.lower():
             err("conversions", r["row"], f"source and target units are the same ('{f}')" if en else f"satuan asal dan tujuan sama ('{f}')")
-        if factor is None or factor <= 0:
+        if why := _unclear(r["factor"], "quantity", lang):
+            err("conversions", r["row"], f"conversion factor {f or '?'}→{t or '?'} {why}" if en else f"faktor konversi {f or '?'}→{t or '?'} {why}")
+        elif factor is None or factor <= 0:
             err("conversions", r["row"], f"conversion factor {f or '?'}→{t or '?'} must be greater than zero" if en else f"faktor konversi {f or '?'}→{t or '?'} harus lebih dari nol")
 
     default_recipe_variant = "Regular" if en else catalog.DEFAULT_VARIANT_NAME
@@ -340,7 +366,7 @@ def validate_catalog_workbook(wb: Workbook, existing: Existing, *, lang: str = "
     for r in wb.recipes:
         item, comp = _norm(r["item"]), _norm(r["component"])
         variant = _norm(r["variant"]) or default_recipe_variant
-        qty, uom = _num(r["quantity"]), _norm(r["uom"])
+        qty, uom = _num(r["quantity"], "quantity"), _norm(r["uom"])
         if not item or not known_item(item):
             err("recipes", r["row"], f"unknown item '{item or '?'}'" if en else f"barang '{item or '?'}' tidak dikenal")
             continue
@@ -350,7 +376,9 @@ def validate_catalog_workbook(wb: Workbook, existing: Existing, *, lang: str = "
             err("recipes", r["row"], f"unknown ingredient '{comp or '?'}'" if en else f"bahan '{comp or '?'}' tidak dikenal")
         elif comp.lower() == item.lower():
             err("recipes", r["row"], f"ingredient '{comp}' cannot be the item itself" if en else f"bahan '{comp}' tidak boleh barang itu sendiri")
-        if qty is None or qty <= 0:
+        if why := _unclear(r["quantity"], "quantity", lang):
+            err("recipes", r["row"], f"ingredient quantity for '{comp or '?'}' {why}" if en else f"jumlah bahan '{comp or '?'}' {why}")
+        elif qty is None or qty <= 0:
             err("recipes", r["row"], f"ingredient quantity for '{comp or '?'}' must be greater than zero" if en else f"jumlah bahan '{comp or '?'}' harus lebih dari nol")
         if uom and not known_uom(uom):
             err("recipes", r["row"], f"unknown unit '{uom}'" if en else f"satuan '{uom}' tidak dikenal")
@@ -379,7 +407,7 @@ async def apply_catalog_workbook(session: AsyncSession, business: Business, wb: 
         f = await units.uom_by_code(session, _norm(r["from"]))
         t = await units.uom_by_code(session, _norm(r["to"]))
         try:
-            await units.create_conversion(session, business.id, from_uom=f, to_uom=t, factor=_num(r["factor"]))
+            await units.create_conversion(session, business.id, from_uom=f, to_uom=t, factor=_num(r["factor"], "quantity"))
             counts["conversions"] += 1
         except units.UomInvalid as exc:
             if exc.code != "duplicate":
@@ -414,7 +442,7 @@ async def apply_catalog_workbook(session: AsyncSession, business: Business, wb: 
         item = await _item_by_name(session, _norm(r["item"]))
         name = _norm(r["name"])
         existing = await _variant_by_name(session, item.id, name)
-        sell, cost = _num(r["sell_price"]), _num(r["cost_price"])
+        sell, cost = _num(r["sell_price"], "price"), _num(r["cost_price"], "price")
         changes = {k: v for k, v in (("sell_price", sell), ("cost_price", cost)) if v is not None}
         if _norm(r.get("sku")):
             changes["sku"] = _norm(r["sku"])
@@ -446,7 +474,7 @@ async def apply_catalog_workbook(session: AsyncSession, business: Business, wb: 
                 select(Modifier).where(Modifier.group_id == group.id, func.lower(Modifier.name) == mname.lower())
             )
         ).scalar_one_or_none()
-        delta = _num(r["price_delta"]) or Decimal(0)
+        delta = _num(r["price_delta"], "price") or Decimal(0)
         if mod is None:
             await catalog.create_modifier(session, group, name=mname, price_delta=delta, is_default=_yes(r["is_default"]))
         else:
@@ -468,7 +496,7 @@ async def apply_catalog_workbook(session: AsyncSession, business: Business, wb: 
         component = await _item_by_name(session, _norm(r["component"]))
         uom_code = _norm(r["uom"])
         uom = await units.uom_by_code(session, uom_code) if uom_code else None
-        await catalog.set_recipe_line(session, variant, component, quantity=_num(r["quantity"]), uom_id=uom.id if uom else None)
+        await catalog.set_recipe_line(session, variant, component, quantity=_num(r["quantity"], "quantity"), uom_id=uom.id if uom else None)
         counts["recipe_lines"] += 1
 
     await session.flush()

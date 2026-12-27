@@ -3,6 +3,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { DishPhoto } from "@/components/DishPhoto";
+import { readRupiah } from "@/lib/decimal";
 import { useLang } from "@/lib/i18n";
 import { askFirst, useUnsaved } from "@/lib/unsaved";
 import { Wordmark } from "@/components/Wordmark";
@@ -622,6 +623,15 @@ export function MoneyInput({
           if (e.key === "Delete" && shown[at] === sep) el.setSelectionRange(at + 1, at + 1);
         }
         rest.onKeyDown?.(e);
+      }}
+      // Pasted with a decimal part ("12.500,00"), the bare digits would be a hundred times too much.
+      onPaste={(e) => {
+        const text = e.clipboardData.getData("text");
+        rest.onPaste?.(e);
+        if (/^\d*$/.test(text)) return;
+        e.preventDefault();
+        const amount = readRupiah(text);
+        if (amount !== null && String(amount).length <= maxDigits) onValue(String(amount));
       }}
       onChange={(e) => {
         const raw = e.target.value;

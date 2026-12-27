@@ -9,7 +9,7 @@ because owners will edit the template or export from whatever they already use.
 import io
 import logging
 from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 import pandas as pd
 from sqlalchemy import select
@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Business, Item
 from app.services.catalog import ensure_default_variant, sync_default_from_item
+from app.services.number_text import UnclearNumber, read_number, suspiciously_low, unclear_text
 from app.services.stock import open_item_stock, set_absolute_stock
 
 logger = logging.getLogger("stock_import")
@@ -45,20 +46,30 @@ def _map_headers(columns: list[str]) -> dict[str, str]:
     return mapping
 
 
-def _dec(value, default: str = "0") -> Decimal:
-    if pd.isna(value):
-        return Decimal(default)
-    try:
-        return Decimal(str(value).replace(",", "."))
-    except (InvalidOperation, ValueError):
-        return Decimal(default)
+FIELD_KINDS = {"quantity": "quantity", "cost_price": "price", "sell_price": "price", "reorder_threshold": "quantity"}
+FIELD_LABELS = {
+    "id": {"quantity": "jumlah", "cost_price": "harga modal", "sell_price": "harga jual", "reorder_threshold": "batas minimum",
+           "price_delta": "tambahan harga"},
+    "en": {"quantity": "quantity", "cost_price": "cost price", "sell_price": "sell price", "reorder_threshold": "min stock",
+           "price_delta": "extra price"},
+}
 
 
-def parse_stock_template(data: bytes) -> tuple[list[dict], list[str]]:
+def low_price_text(field: str, name: str, value: Decimal, lang: str = "id") -> str:
+    label = FIELD_LABELS[lang][field]
+    n = f"{value.normalize():f}"
+    if lang == "en":
+        return f"{label} of '{name}' was read as Rp {n}. If that lost its thousands, type it in full without a mark and import again"
+    return f"{label} '{name}' terbaca Rp {n.replace('.', ',')}. Kalau ribuannya hilang, tulis angka lengkap tanpa titik lalu impor lagi"
+
+
+def parse_stock_template(data: bytes, *, lang: str = "id") -> tuple[list[dict], list[str]]:
     """Returns (rows, warnings). Pure — no DB. Raises StockTemplateError when
-    the sheet has no recognizable name+quantity columns."""
+    the sheet has no recognizable name+quantity columns. A row with a number
+    that is not clear is left out and named in the warnings; `quantity` is None
+    when the count was left blank."""
     try:
-        df = pd.read_excel(io.BytesIO(data))
+        df = pd.read_excel(io.BytesIO(data), dtype=object)  # pandas would read a text "12.500" as 12.5
     except Exception as exc:
         raise StockTemplateError(f"unreadable_file: {exc}") from exc
 
@@ -72,9 +83,22 @@ def parse_stock_template(data: bytes) -> tuple[list[dict], list[str]]:
         name = str(record[mapping["name"]]).strip() if not pd.isna(record[mapping["name"]]) else ""
         if not name or name.lower() == "nan":
             continue
-        qty = _dec(record[mapping["quantity"]])
-        if qty < 0:
-            warnings.append(f"row {idx + 2}: negative quantity for '{name}' skipped")
+        read: dict[str, Decimal | None] = {}
+        problem = None
+        for field, kind in FIELD_KINDS.items():
+            try:
+                read[field] = read_number(record[mapping[field]], kind) if field in mapping else None
+            except UnclearNumber as exc:
+                skipped = "skipped" if lang == "en" else "barang ini dilewati"
+                problem = f"{'row' if lang == 'en' else 'baris'} {idx + 2}: {FIELD_LABELS[lang][field]} '{name}' {unclear_text(exc, lang)}, {skipped}"
+                break
+        if problem:
+            warnings.append(problem)
+            continue
+        qty = read["quantity"]
+        if qty is not None and qty < 0:
+            warnings.append(f"row {idx + 2}: negative quantity for '{name}' skipped" if lang == "en" else
+                            f"baris {idx + 2}: jumlah negatif untuk '{name}' dilewati")
             continue
         rows.append(
             {
@@ -85,16 +109,15 @@ def parse_stock_template(data: bytes) -> tuple[list[dict], list[str]]:
                     if "unit" in mapping and not pd.isna(record[mapping["unit"]])
                     else "pcs"
                 ),
-                "cost_price": _dec(record[mapping["cost_price"]]) if "cost_price" in mapping else Decimal(0),
-                "sell_price": _dec(record[mapping["sell_price"]]) if "sell_price" in mapping else Decimal(0),
-                "reorder_threshold": (
-                    _dec(record[mapping["reorder_threshold"]])
-                    if "reorder_threshold" in mapping
-                    else Decimal(0)
-                ),
+                "cost_price": read["cost_price"] or Decimal(0),
+                "sell_price": read["sell_price"] or Decimal(0),
+                "reorder_threshold": read["reorder_threshold"] or Decimal(0),
             }
         )
-    if not rows:
+        for field in ("cost_price", "sell_price"):
+            if suspiciously_low(read[field], field, rows[-1]["unit"]):
+                warnings.append(f"{'row' if lang == 'en' else 'baris'} {idx + 2}: {low_price_text(field, name, read[field], lang)}")
+    if not rows and not warnings:
         raise StockTemplateError("no_rows: no usable item rows found")
     return rows, warnings
 
@@ -117,7 +140,7 @@ async def apply_stock_template(
                 business_id=business.id,
                 name=row["name"],
                 unit=row["unit"],
-                current_stock=row["quantity"],
+                current_stock=row["quantity"] or Decimal(0),
                 cost_price=row["cost_price"],
                 sell_price=row["sell_price"],
                 reorder_threshold=row["reorder_threshold"],
@@ -131,10 +154,11 @@ async def apply_stock_template(
             await ensure_default_variant(session, item, default_name=default_vname)  # M4-T1
             created.append(row["name"])
         else:
-            await set_absolute_stock(
-                session, existing, row["quantity"], reason="opname",
-                source_type="stock_import", unit_cost=known_cost, now=datetime.now(timezone.utc),
-            )
+            if row["quantity"] is not None:  # a blank count is "not counted", never zero
+                await set_absolute_stock(
+                    session, existing, row["quantity"], reason="opname",
+                    source_type="stock_import", unit_cost=known_cost, now=datetime.now(timezone.utc),
+                )
             if row["cost_price"] > 0:
                 existing.cost_price = row["cost_price"]
             if row["sell_price"] > 0:

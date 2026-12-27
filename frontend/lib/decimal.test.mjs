@@ -1,7 +1,7 @@
 // node --test lib/decimal.test.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { editDecimal, isUnclear, readDecimal, settleDecimal, showDecimal } from "./decimal.ts";
+import { editDecimal, isUnclear, readDecimal, readRupiah, settleDecimal, showDecimal } from "./decimal.ts";
 
 const UNCLEAR = "ga jelas";
 
@@ -103,4 +103,19 @@ test("buka lalu simpan ga ngubah angkanya", () => {
         if (value.startsWith("-") || (kind === "price" && value === "9.784")) continue;
         assert.equal(paste(showDecimal(value, kind, lang), kind, lang), value, `${kind} ${lang} ${value}`);
       }
+});
+
+test("harga dengan ribuan gaya sebelah ga jadi 12,50", () => {
+  assert.equal(paste("12,500", "price", "id"), UNCLEAR);
+  assert.equal(paste("12.500", "price", "en"), UNCLEAR);
+  assert.equal(paste("12.500", "price", "id"), "12500");
+  assert.equal(paste("0,500", "price", "id"), "0.50");
+});
+
+test("rupiah yang ditempel di kotak uang", () => {
+  for (const [text, want] of [
+    ["12.500", 12500], ["12,500", 12500], ["12.500,50", 12501], ["12,500.00", 12500], ["Rp 12.500", 12500], ["Rp12.500,-", 12500],
+    ["12500", 12500], ["12500,00", 12500], ["1.250.000", 1250000], ["1.250.000,00", 1250000], ["12 500", 12500], ["12.50.0", null], ["12rb", null], ["", null],
+  ])
+    assert.equal(readRupiah(text), want, text);
 });
