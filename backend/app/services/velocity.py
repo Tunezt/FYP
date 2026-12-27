@@ -93,10 +93,13 @@ def urgency(severity: str, details: dict | None = None) -> int:
 
 
 # A warning the system closed by itself says why in its details: "restocked"
-# (stock came in) or "eased" (it sells slower now, or the minimum was lowered).
+# (stock came in), "eased" (it sells slower now, or the minimum was lowered) or
+# "replaced" (a warning at least as urgent took its place, answered or not).
 # One the owner answered carries no such mark.
 CLOSED = "closed"
 _closed = Alert.details[CLOSED].astext
+# New stock or a worse warning has not ended it yet: one that eased may still come back.
+_not_over = func.coalesce(_closed, "eased") == "eased"
 
 
 def _about(item_id: uuid.UUID) -> tuple:
@@ -111,9 +114,20 @@ def _rank():
     )
 
 
-async def replace_open(session: AsyncSession, item_id: uuid.UUID) -> None:
+def _marked(why: str):
+    """The details of a warning with the reason it closed."""
+    return func.coalesce(func.nullif(Alert.details, text("'null'::jsonb")), text("'{}'::jsonb")).op("||")(func.jsonb_build_object(CLOSED, why))
+
+
+async def replace_open(session: AsyncSession, item_id: uuid.UUID, rank: int, moment: datetime) -> None:
     """A new stock warning takes the place of the ones still open about the same
-    item, so the owner never reads "2 days left" next to "out"."""
+    item, so the owner never reads "2 days left" next to "out". From then on it
+    alone speaks for the item: when that one is over and the item is back at a
+    milder level, that is a new state and not the one told before."""
+    await session.execute(
+        update(Alert).where(*_about(item_id), _not_over, _rank() >= rank, Alert.created_at >= moment - timedelta(days=TOLD_DAYS))
+        .values(is_acknowledged=True, details=_marked("replaced"))
+    )
     await session.execute(
         update(Alert).where(*_about(item_id), Alert.is_acknowledged.is_(False)).values(is_acknowledged=True)
     )
@@ -124,20 +138,20 @@ async def reopen_closed(
 ) -> bool:
     """An item that swings around the limit is one warning, not one per swing.
     The one the system closed is opened again, with today's figures and without
-    a new message: the same day after new stock, within TOLD_DAYS when no stock
-    came in at all. New stock and low again on another day is news."""
+    a new message: the same day after new stock or a worse warning, within
+    TOLD_DAYS when no stock came in at all. Low again on another day is news."""
     found = (
         await session.execute(
             select(Alert.id).where(
                 *_about(item_id), _rank() == urgency(severity, details),
-                or_(and_(_closed == "restocked", Alert.rule_key == rule_key),
+                or_(and_(_closed.in_(("restocked", "replaced")), Alert.rule_key == rule_key),
                     and_(_closed == "eased", Alert.created_at >= moment - timedelta(days=TOLD_DAYS))),
             ).order_by(Alert.created_at.desc()).limit(1)
         )
     ).first()
     if found is None:
         return False
-    await replace_open(session, item_id)
+    await replace_open(session, item_id, urgency(severity, details), moment)
     await session.execute(
         update(Alert).where(Alert.id == found.id).values(is_acknowledged=False, message=message, severity=severity, details=details)
     )
@@ -168,7 +182,7 @@ async def close_what_is_over(session: AsyncSession, item: Item, moment: datetime
     than how it stands now. New stock ends what the owner had answered too, so
     that the next time it runs low is told."""
     since = moment - timedelta(days=TOLD_DAYS)
-    live = [*_about(item.id), _closed.is_(None),
+    live = [*_about(item.id), _not_over if restocked else _closed.is_(None),
             or_(Alert.is_acknowledged.is_(False), Alert.created_at >= since) if restocked else Alert.is_acknowledged.is_(False)]
     if (await session.execute(select(Alert.id).where(*live).limit(1))).first() is None:
         return
@@ -182,11 +196,7 @@ async def close_what_is_over(session: AsyncSession, item: Item, moment: datetime
             return
         live.append(_rank() < urgency(severity, {"stock": item.current_stock}))
     await session.execute(
-        update(Alert).where(*live).values(
-            is_acknowledged=True,
-            details=func.coalesce(func.nullif(Alert.details, text("'null'::jsonb")), text("'{}'::jsonb")).op("||")(
-                func.jsonb_build_object(CLOSED, "restocked" if restocked else "eased")),
-        )
+        update(Alert).where(*live).values(is_acknowledged=True, details=_marked("restocked" if restocked else "eased"))
     )
 
 
@@ -264,7 +274,7 @@ async def check_low_stock_for_item(
         )
     if await reopen_closed(session, item_id, rule_key, severity, msg, details, moment):
         return None
-    await replace_open(session, item_id)
+    await replace_open(session, item_id, urgency(severity, details), moment)
     alert = Alert(
         business_id=business_id,
         type="low_stock",

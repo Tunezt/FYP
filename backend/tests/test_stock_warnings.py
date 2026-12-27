@@ -21,7 +21,7 @@ from app.jobs.rules import RuleAlert, rule_stockout_risk, run_rules
 from app.models import Alert, Business, Item
 from app.seed_data import OLD_ALERTS
 from app.seed_data_en import OLD_ALERTS_EN
-from app.services.orders import OrderLineSpec, PaymentSpec, create_order
+from app.services.orders import OrderLineSpec, PaymentSpec, create_order, refund_order
 from app.services.stock import add_stock, set_absolute_stock
 from app.services.velocity import REORDER, check_low_stock_for_item, compute_item_velocity, stock_severity
 from app.whatsapp.client import _alert_text
@@ -308,6 +308,104 @@ async def test_a_little_stock_closes_only_what_is_no_longer_true(session_factory
         assert (await check_low_stock_for_item(s, c["bid"], c["roti"])).severity == "medium"
         await _comes_in(s, c, usage / 10)
         assert await _open(s, c) == [("low_stock", "medium")]                       # still true: stays
+        await s.rollback()
+
+
+@pytest.mark.parametrize("before", ["unanswered", "answered", "eased"])
+async def test_light_red_again_after_red_is_open_and_told_like_any_new_state(session_factory, shop, before):
+    """Light red, red, and after a small purchase light red again: the stock page says so, so do the alerts and the night."""
+    c = shop
+    async with session_factory() as s:
+        await _set_tenant(s, c["bid"])
+        biz = await s.get(Business, c["bid"])
+        now = datetime.now(timezone.utc)
+        await _days_left(s, c, 4.7)
+        [first] = await nightly_pass(s, biz, now - timedelta(days=3))
+        first.is_acknowledged = before == "answered"
+        if before == "eased":                                                       # it sold slower for a while, no stock came in
+            await _days_left(s, c, 20)
+            assert await check_low_stock_for_item(s, c["bid"], c["roti"], now - timedelta(days=3)) is None and await _open(s, c) == []
+        await _days_left(s, c, 0.9)
+        assert (await check_low_stock_for_item(s, c["bid"], c["roti"], now - timedelta(days=2))).severity == "high"
+        usage = (await compute_item_velocity(s, await s.get(Item, c["roti"]))).average_daily_usage
+        await _comes_in(s, c, usage * 4)
+        [again] = await nightly_pass(s, biz, now)
+        assert again.severity == "medium" and await _open(s, c) == [("stockout_risk", "medium")]
+        assert await nightly_pass(s, biz, now + timedelta(days=1)) == []            # said once, as always
+        await s.rollback()
+
+
+async def test_swinging_between_the_levels_on_one_day_tells_each_once_and_always_shows_the_true_one(session_factory, shop):
+    c = shop
+    async with session_factory() as s:
+        await _set_tenant(s, c["bid"])
+        now = datetime.now(timezone.utc)
+        usage = (await compute_item_velocity(s, await s.get(Item, c["roti"]))).average_daily_usage
+        told = []
+
+        async def look(level):
+            told.append(await check_low_stock_for_item(s, c["bid"], c["roti"], now) is not None)
+            assert await _open(s, c) == [("low_stock", level)]
+
+        await _days_left(s, c, 2.9)
+        await look("medium")
+        for _ in range(3):
+            await _days_left(s, c, 0.5)
+            await look("high")
+            await _days_left(s, c, 0)
+            await look("high")                                                      # out
+            await _comes_in(s, c, usage / 2)
+            await look("high")                                                      # half a day: red, and no longer "out"
+            assert "habis" not in (await s.execute(select(Alert.message).where(Alert.is_acknowledged.is_(False)))).scalar_one()
+            await _comes_in(s, c, usage * 2)
+            await look("medium")
+        assert told == [True, True, True] + [False] * 10
+        await s.rollback()
+
+
+async def test_low_again_after_new_stock_is_told_also_when_the_first_one_had_eased(session_factory, shop):
+    c = shop
+    async with session_factory() as s:
+        await _set_tenant(s, c["bid"])
+        now = datetime.now(timezone.utc)
+        await _days_left(s, c, 0.9)
+        assert await check_low_stock_for_item(s, c["bid"], c["roti"], now - timedelta(days=3)) is not None
+        await _days_left(s, c, 20)                                                  # it sells slower, no stock came in
+        assert await check_low_stock_for_item(s, c["bid"], c["roti"], now - timedelta(days=2)) is None and await _open(s, c) == []
+        await _comes_in(s, c, 5)
+        await _days_left(s, c, 0.9)
+        assert await check_low_stock_for_item(s, c["bid"], c["roti"], now) is not None
+        await s.rollback()
+
+
+async def test_a_refund_brings_the_stock_back_and_ends_the_warning_it_answers(session_factory, shop):
+    c = shop
+    async with session_factory() as s:
+        await _set_tenant(s, c["bid"])
+        await _days_left(s, c, 0)
+        await _comes_in(s, c, 1)
+        sale = await create_order(s, business_id=c["bid"], staff_id=c["sari"], lines=[OrderLineSpec(item_id=c["roti"], quantity=D(1))],
+                                  payments=[PaymentSpec(method="cash", amount=D(15000))])
+        assert "habis" in (await check_low_stock_for_item(s, c["bid"], c["roti"])).message
+        await refund_order(s, business_id=c["bid"], order_id=sale.order.id, staff_id=c["sari"], manager_pin="1234")
+        assert await _open(s, c) == []                                              # one is back: not out any more
+        await nightly_pass(s, await s.get(Business, c["bid"]))
+        [left] = (await s.execute(select(Alert).where(Alert.related_item_id == c["roti"], Alert.is_acknowledged.is_(False)))).scalars().all()
+        assert left.severity == "high" and "habis" not in left.message and not left.is_sent
+        await s.rollback()
+
+
+async def test_the_next_sale_leaves_the_nights_own_warning_open_while_it_is_true(session_factory, shop):
+    c = shop
+    async with session_factory() as s:
+        await _set_tenant(s, c["bid"])
+        await _days_left(s, c, 4.7)                                                 # more than the till's three days, less than a delivery takes
+        await run_rules(s, await s.get(Business, c["bid"]))
+        assert await check_low_stock_for_item(s, c["bid"], c["roti"]) is None
+        assert await _open(s, c) == [("stockout_risk", "medium")]
+        await _days_left(s, c, 20)
+        assert await check_low_stock_for_item(s, c["bid"], c["roti"]) is None
+        assert await _open(s, c) == []                                              # and closes once it is not
         await s.rollback()
 
 

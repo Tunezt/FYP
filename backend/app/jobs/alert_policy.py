@@ -19,8 +19,9 @@ nothing. Three policies sit between a rule's finding and an `alerts` row:
 The subject is the rule key without its day: `stockout_risk:<item>:<day>` and
 the till's own `stock:<item>:<day>` low-stock alert share the subject
 `stock:<item>`, so an item running low produces one conversation, not two.
-That conversation ends when the item is no longer low (services/velocity): a
-warning closed that way holds nothing back.
+That conversation ends when the item is no longer low, and a worse warning
+speaks in place of the milder one (services/velocity): a warning closed that way
+holds nothing back.
 """
 from __future__ import annotations
 
@@ -120,7 +121,7 @@ async def apply_policy(session: AsyncSession, business: Business, findings: list
         if f.rule_key in deferred:
             continue
         if stock(f):
-            await replace_open(session, f.related_item_id)
+            await replace_open(session, f.related_item_id, urgency(f.severity, f.details), moment)
         alert = Alert(
             business_id=business.id, type=f.type, metric=f.metric, severity=f.severity, message=f.message,
             related_item_id=f.related_item_id, rule_key=f.rule_key, details=f.details, created_at=moment,
