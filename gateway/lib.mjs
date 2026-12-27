@@ -21,7 +21,9 @@ export function describe (m) {
 
   const content = normalizeMessageContent(m.message)
   const kind = getContentType(content)
-  const base = { id: key.id, from }
+  // When it was sent: a message that waited must not be carried out as if it came now.
+  const sent = Number(m.messageTimestamp ?? 0)
+  const base = { id: key.id, from, ...(sent > 0 && { sent_at: sent }) }
   if (kind === 'conversation') return { ...base, type: 'text', text: content.conversation }
   if (kind === 'extendedTextMessage') return { ...base, type: 'text', text: content.extendedTextMessage.text ?? '' }
   if (kind === 'imageMessage') {

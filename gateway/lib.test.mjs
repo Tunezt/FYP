@@ -9,6 +9,12 @@ test('text from a phone number', () => {
   assert.equal(describe(msg({ extendedTextMessage: { text: 'stok kopi?' } })).text, 'stok kopi?')
 })
 
+test('the time it was sent goes along, and nothing when WhatsApp gives none', () => {
+  assert.equal(describe({ ...msg({ conversation: 'halo' }), messageTimestamp: 1766800000 }).sent_at, 1766800000)
+  assert.equal(describe({ ...msg({ imageMessage: {} }), messageTimestamp: { toString: () => '1766800000' } }).sent_at, 1766800000)
+  assert.equal('sent_at' in describe(msg({ conversation: 'halo' })), false)
+})
+
 test('a hidden number uses the alt jid, else the private id', () => {
   const lid = { remoteJid: '123456789012345@lid' }
   assert.equal(describe(msg({ conversation: 'x' }, { ...lid, remoteJidAlt: '6281234567890@s.whatsapp.net' })).from, '6281234567890')

@@ -28,6 +28,8 @@ class GatewayMessageIn(BaseModel):
     filename: str | None = None
     mime_type: str | None = None
     media_b64: str | None = None
+    # Unix seconds, when the owner sent it. A gateway from before this field does not say.
+    sent_at: int | None = None
 
 
 class GatewayMediaInvalid(ValueError):
@@ -37,6 +39,8 @@ class GatewayMediaInvalid(ValueError):
 def to_cloud_payload(msg: GatewayMessageIn) -> dict:
     """The Cloud API webhook envelope around one normalised message."""
     message: dict = {"id": msg.id, "from": msg.from_, "type": msg.type}
+    if msg.sent_at:
+        message["timestamp"] = str(msg.sent_at)     # Meta's own name for it
     if msg.type == "text":
         message["text"] = {"body": msg.text or ""}
     elif msg.type in ("image", "document"):
