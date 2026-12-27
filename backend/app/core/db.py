@@ -18,7 +18,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy import text
+from sqlalchemy import ARRAY, Select, func, insert, literal, select, text
 from sqlalchemy.pool import NullPool
 
 from app.core.config import LOCAL_HOSTS, get_settings
@@ -135,3 +135,15 @@ async def plain_session() -> AsyncIterator[AsyncSession]:
         except Exception:
             await session.rollback()
             raise
+
+
+def as_rows(model, rows: list[dict]) -> Select:
+    """These rows as a query, one array per column. Every row names the same columns.
+    One statement for all of them: the session sends new objects one by one, which with
+    the database some milliseconds away takes minutes for five hundred."""
+    columns = model.__table__.c
+    return select(*(func.unnest(literal([row[name] for row in rows], ARRAY(columns[name].type))).label(name) for name in rows[0]))
+
+
+async def insert_rows(session: AsyncSession, model, rows: list[dict]) -> None:
+    await session.execute(insert(model.__table__).from_select(list(rows[0]), as_rows(model, rows)))

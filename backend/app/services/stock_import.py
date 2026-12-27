@@ -10,6 +10,7 @@ import asyncio
 import io
 import logging
 import threading
+import uuid
 import zipfile
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -17,12 +18,13 @@ from decimal import Decimal, InvalidOperation
 import openpyxl
 import pandas as pd
 from openpyxl.utils import get_column_letter
-from sqlalchemy import ARRAY, Text, any_, literal, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Business, Item
-from app.services.catalog import ensure_default_variant, sync_default_from_item
-from app.services.stock import hold_stock, open_item_stock, set_absolute_stock
+from app.core.db import insert_rows
+from app.models import Business, Item, ItemVariant, StockMovement
+from app.services.ledger import one_at_a_time
+from app.services.stock import StockChange, write_stock
 
 logger = logging.getLogger("stock_import")
 
@@ -189,58 +191,70 @@ def parse_stock_template(data: bytes) -> tuple[list[dict], list[str]]:
     return rows, warnings
 
 
-async def apply_stock_template(
+async def plan_stock_template(
     session: AsyncSession, business: Business, rows: list[dict]
-) -> dict:
-    created, updated = [], []
-    names = literal([row["name"] for row in rows], ARRAY(Text))
-    known = (await session.execute(select(Item.id).where(Item.name.ilike(any_(names))))).scalars().all()
-    await hold_stock(session, known)
+) -> tuple[list[StockChange], dict]:
+    """Makes the items that are new, and says what has to change on those already
+    there. No sale waits for any of this; the caller gives the changes to
+    `write_stock`, as the last thing it does. A second import of this café waits
+    here, so that it finds the items the first one made."""
+    await one_at_a_time(session, "import", business.id)
+    known: dict[str, Item] = {}
+    for item in (await session.execute(select(Item).order_by(Item.created_at, Item.id))).scalars():
+        known.setdefault(item.name.lower(), item)
+    new: dict[str, dict] = {}
     for row in rows:
-        existing = (
-            await session.execute(
-                select(Item).where(Item.name.ilike(row["name"])).limit(1)
-            )
-        ).scalar_one_or_none()
+        if row["name"].lower() not in known:
+            new.setdefault(row["name"].lower(), row)
+
+    def cost(row: dict) -> Decimal | None:
+        return row["cost_price"] if row["cost_price"] > 0 else None
+
+    if new:
+        ids = {key: uuid.uuid4() for key in new}
+        await insert_rows(session, Item, [
+            {"id": ids[key], "business_id": business.id, "name": row["name"], "unit": row["unit"], "current_stock": row["quantity"],
+             "cost_price": row["cost_price"], "sell_price": row["sell_price"], "reorder_threshold": row["reorder_threshold"],
+             "uom_id": row.get("uom_id")} for key, row in new.items()])
+        made = {i.id: i for i in (await session.execute(select(Item).where(Item.id.in_(ids.values())))).scalars()}
+        known |= {key: made[ids[key]] for key in new}
+        # An opening count is where an item's history starts; none when it opens empty.
+        if opened := [{"id": uuid.uuid4(), "business_id": business.id, "item_id": known[key].id, "qty_delta": known[key].current_stock,
+                       "reason": "opname", "source_type": "stock_import", "unit_cost": cost(row)}
+                      for key, row in new.items() if known[key].current_stock]:
+            await insert_rows(session, StockMovement, opened)
+        default_vname = "Regular" if getattr(business, "language_preference", "id") == "en" else "Standar"
+        await insert_rows(session, ItemVariant, [          # M4-T1
+            {"id": uuid.uuid4(), "business_id": business.id, "item_id": i.id, "name": default_vname, "sell_price": i.sell_price,
+             "cost_price": i.cost_price, "is_default": True, "is_active": True} for i in made.values()])
+
+    created, updated, changes = [], [], []
+    for row in rows:
+        key = row["name"].lower()
+        if new.get(key) is row:
+            created.append(row["name"])
+            continue
         # An Excel template is a stock count: opname rows in the same
         # transaction (M2-T2). Cost is the template's cost price when given.
-        known_cost = row["cost_price"] if row["cost_price"] > 0 else None
-        if existing is None:
-            item = Item(
-                business_id=business.id,
-                name=row["name"],
-                unit=row["unit"],
-                current_stock=row["quantity"],
-                cost_price=row["cost_price"],
-                sell_price=row["sell_price"],
-                reorder_threshold=row["reorder_threshold"],
-            )
-            session.add(item)
-            await session.flush()
-            await open_item_stock(
-                session, item, reason="opname", source_type="stock_import", unit_cost=known_cost
-            )
-            default_vname = "Regular" if getattr(business, "language_preference", "id") == "en" else "Standar"
-            await ensure_default_variant(session, item, default_name=default_vname)  # M4-T1
-            created.append(row["name"])
-        else:
-            await set_absolute_stock(
-                session, existing, row["quantity"], reason="opname",
-                source_type="stock_import", unit_cost=known_cost, now=datetime.now(timezone.utc),
-            )
-            if row["cost_price"] > 0:
-                existing.cost_price = row["cost_price"]
-            if row["sell_price"] > 0:
-                existing.sell_price = row["sell_price"]
-            if row["reorder_threshold"] > 0:
-                existing.reorder_threshold = row["reorder_threshold"]
-            if row["cost_price"] > 0 or row["sell_price"] > 0:
-                await sync_default_from_item(session, existing)  # M4-T1
-            updated.append(existing.name)
-    await session.flush()
-    return {
+        item = known[key]
+        fields = {f: row[f] for f in ("cost_price", "sell_price", "reorder_threshold") if row[f] > 0}
+        if item.uom_id is None and row.get("uom_id"):
+            fields["uom_id"] = row["uom_id"]
+        changes.append(StockChange(item, count=row["quantity"], unit_cost=cost(row), fields=fields))
+        updated.append(item.name)
+    return changes, {
         "saved": True,
         "items_created": created,
         "items_updated": updated,
         "total_rows": len(rows),
     }
+
+
+async def write_counts(session: AsyncSession, changes: list[StockChange]) -> None:
+    await write_stock(session, changes, reason="opname", source_type="stock_import", now=datetime.now(timezone.utc))
+
+
+async def apply_stock_template(session: AsyncSession, business: Business, rows: list[dict]) -> dict:
+    changes, result = await plan_stock_template(session, business, rows)
+    await write_counts(session, changes)
+    return result

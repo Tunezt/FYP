@@ -24,6 +24,7 @@ from __future__ import annotations
 import io
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 
 import pandas as pd
@@ -32,8 +33,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Business, Item, ItemVariant, Modifier, ModifierGroup, Uom
 from app.services import catalog, units
+from app.services.ledger import one_at_a_time
+from app.services.stock import StockChange
 from app.services.stock_import import (
-    HEADER_SYNONYMS, MAX_NUMBER, StockTemplateError, _dec, _map_headers, apply_stock_template, read_alone, refuse_unfolding,
+    HEADER_SYNONYMS, MAX_NUMBER, StockTemplateError, _dec, _map_headers, plan_stock_template, read_alone, refuse_unfolding, write_counts,
 )
 
 SHEETS = {
@@ -370,7 +373,8 @@ def validate_catalog_workbook(wb: Workbook, existing: Existing, *, lang: str = "
 # ── apply ───────────────────────────────────────────────────────────────────
 
 async def apply_catalog_workbook(session: AsyncSession, business: Business, wb: Workbook) -> dict:
-    """Write everything, in dependency order, in the caller's transaction."""
+    """Write everything, in dependency order, in the caller's transaction. What
+    touches items that are already sold is collected and written last."""
     counts = {"uoms": 0, "conversions": 0, "items_created": 0, "items_updated": 0,
               "variants": 0, "modifier_groups": 0, "modifiers": 0, "recipe_lines": 0}
 
@@ -395,44 +399,52 @@ async def apply_catalog_workbook(session: AsyncSession, business: Business, wb: 
                 if is_en else f"Konversi {f.code}→{t.code} sudah ada, dilewati"
             )
 
-    # 2. Items (the existing stock-template semantics: absolute counts, upsert by name).
+    # 2. Items (the existing stock-template semantics: absolute counts, upsert by name),
+    # linked to a unit when the unit text is a known code.
+    todo: dict[uuid.UUID, StockChange] = {}
     if wb.items:
+        uoms = {u.code.lower(): u.id for u in (await session.execute(select(Uom))).scalars()}
         rows = [
             {"name": r["name"], "quantity": r["quantity"], "unit": r["unit"], "cost_price": r["cost_price"],
-             "sell_price": r["sell_price"], "reorder_threshold": r["reorder_threshold"]}
+             "sell_price": r["sell_price"], "reorder_threshold": r["reorder_threshold"],
+             "uom_id": uoms.get(units._UNIT_ALIASES.get(r["unit"].lower(), r["unit"].lower()))}
             for r in wb.items
         ]
-        result = await apply_stock_template(session, business, rows)
+        changes, result = await plan_stock_template(session, business, rows)
+        todo = {c.item.id: c for c in changes}
         counts["items_created"] = len(result.get("items_created", []))
         counts["items_updated"] = len(result.get("items_updated", []))
-        # Link units to the items just written when the unit text is a known code.
-        for r in wb.items:
-            item = await _item_by_name(session, r["name"])
-            if item is not None and item.uom_id is None:
-                u = await units.uom_by_code(session, r["unit"])
-                if u is not None:
-                    item.uom_id = u.id
-        await session.flush()
 
-    # 3. Variants (create, or update prices of an existing one).
+    # 3. Variants (create, or update prices of an existing one). The default one's
+    # prices are the item's prices.
     for r in wb.variants:
         item = await _item_by_name(session, _norm(r["item"]))
         name = _norm(r["name"])
-        existing = await _variant_by_name(session, item.id, name)
+        variant = await _variant_by_name(session, item.id, name)
         sell, cost = _num(r["sell_price"]), _num(r["cost_price"])
-        changes = {k: v for k, v in (("sell_price", sell), ("cost_price", cost)) if v is not None}
-        if _norm(r.get("sku")):
-            changes["sku"] = _norm(r["sku"])
-        if _yes(r.get("is_default")):
-            changes["is_default"] = True
-        if existing is None:
-            await catalog.create_variant(
-                session, item, name=name, sell_price=sell if sell is not None else item.sell_price,
-                cost_price=cost if cost is not None else Decimal(0), sku=changes.get("sku"),
-                is_default=changes.get("is_default", False),
+        prices = {k: v for k, v in (("sell_price", sell), ("cost_price", cost)) if v is not None}
+        planned = todo[item.id].fields if item.id in todo else {}
+        if variant is None:
+            variant = await catalog.create_variant(
+                session, item, name=name, sell_price=sell if sell is not None else planned.get("sell_price", item.sell_price),
+                cost_price=cost if cost is not None else Decimal(0), sku=_norm(r.get("sku")) or None,
             )
         else:
-            await catalog.update_variant(session, existing, item, **changes)
+            for column, value in {**prices, **({"sku": _norm(r["sku"])} if _norm(r.get("sku")) else {})}.items():
+                setattr(variant, column, value)
+            variant.updated_at = datetime.now(timezone.utc)
+        if _yes(r.get("is_default")) and not variant.is_default:
+            before = await catalog.default_variant(session, item.id)
+            if before is not None:
+                for column in ("sell_price", "cost_price"):
+                    setattr(before, column, planned.get(column, getattr(before, column)))
+                before.is_default = False
+                await session.flush()       # never two at once: the database allows one
+            variant.is_default = True
+            prices = {"sell_price": variant.sell_price, "cost_price": variant.cost_price}
+        await session.flush()
+        if variant.is_default and prices:
+            todo.setdefault(item.id, StockChange(item)).fields.update(prices)
         counts["variants"] += 1
 
     # 4. Modifier groups and their choices.
@@ -476,7 +488,8 @@ async def apply_catalog_workbook(session: AsyncSession, business: Business, wb: 
         await catalog.set_recipe_line(session, variant, component, quantity=_num(r["quantity"]), uom_id=uom.id if uom else None)
         counts["recipe_lines"] += 1
 
-    await session.flush()
+    # 6. Last: from here on the tills wait.
+    await write_counts(session, list(todo.values()))
     return {"saved": True, **counts, "rows": wb.row_count(), "warnings": wb.warnings}
 
 
@@ -505,6 +518,7 @@ async def import_catalog(session: AsyncSession, business: Business, data: bytes)
     CatalogImportInvalid (row errors) BEFORE anything is written."""
     lang = "en" if getattr(business, "language_preference", "id") == "en" else "id"
     wb = await read_alone(parse_catalog_workbook, data, lang=lang)
+    await one_at_a_time(session, "import", business.id)     # a second one checks against what the first one made
     errors = validate_catalog_workbook(wb, await load_existing(session), lang=lang)
     if errors:
         raise CatalogImportInvalid(errors)

@@ -10,10 +10,11 @@ import os
 import uuid
 from decimal import Decimal as D
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -22,6 +23,8 @@ from app.main import app
 from app.models import Business, Item, Order, PurchaseOrder, Shift, Staff, Supplier
 from app.services.cash import record_cash_movement
 from app.services.catalog import ensure_default_variant
+from app.services.catalog_import import Workbook, apply_catalog_workbook
+from app.services.posting import PostingFailed
 from app.services.orders import OrderLineSpec, OrderNotReversible, PaymentSpec, _reverse, create_order
 from app.services.purchasing import PoLineSpec, PurchaseOrderInvalid, cancel, create_purchase_order, lines_of, mark_ordered
 from app.services.receipts import commit_parse
@@ -271,6 +274,114 @@ async def test_a_sale_is_never_refused_because_stock_is_being_written(shop, chan
     for _ in range(4):
         done = await asyncio.gather(write(), sell(), write(), sell(), sell(), return_exceptions=True)
         assert [d for d in done if d is not None] == []
+
+
+def _count(name, quantity, **prices):
+    return {"name": name, "quantity": D(quantity), "unit": "cup", "cost_price": D(0), "sell_price": D(0), "reorder_threshold": D(0), **prices}
+
+
+@pytest.mark.parametrize("change", ["Excel count", "catalogue", "stock book photo", "nota", "goods"])
+async def test_the_tills_wait_only_for_the_last_moment(shop, monkeypatch, change):
+    """However long the list is, the same few questions to the database lie between
+    the first thing a sale waits for and the commit; with the database 20 ms away
+    five hundred rows used to keep every till waiting for minutes."""
+    c = shop
+    monkeypatch.setattr("app.services.rag.embed_receipt", AsyncMock())
+    async with c.till() as s:
+        for n in range(12):
+            item = Item(business_id=c.bid, name=f"Barang {n:02d}", unit="cup", current_stock=D(500), cost_price=D(8000), sell_price=D(20000))
+            s.add(item)
+            await s.flush()
+            await open_item_stock(s, item, unit_cost=item.cost_price)
+            await ensure_default_variant(s, item)
+        ids = (await s.execute(text("select id, name from items where name like 'Barang%' order by name"))).all()
+        await s.commit()
+
+    async def asked_while_held(rows, quantity):
+        asked = []
+        async with c.till() as s:
+            engine = s.bind.sync_engine
+            listen = lambda conn, cur, statement, *_: asked.append(statement)
+            business = await s.get(Business, c.bid)
+            event.listen(engine, "before_cursor_execute", listen)
+            try:
+                if change == "Excel count":
+                    await apply_stock_template(s, business, [_count(name, quantity, sell_price=D(21000)) for _, name in rows])
+                elif change == "catalogue":
+                    await apply_catalog_workbook(s, business, Workbook(
+                        items=[{"row": 2, **_count(name, quantity, cost_price=D(9000))} for _, name in rows],
+                        variants=[{"row": 2, "item": name, "name": "Standar", "sell_price": 22000 + quantity, "cost_price": "", "sku": "", "is_default": "ya"} for _, name in rows],
+                        modifiers=[{"row": 2, "item": name, "group": "Gula", "selection": "single", "is_required": "", "name": "Normal", "price_delta": 0, "is_default": ""} for _, name in rows]))
+                elif change == "goods":
+                    await receive_goods(s, c.bid, lines=[GrLineSpec(item_id=i, quantity=D(1), unit_cost=D(9000)) for i, _ in rows])
+                else:
+                    kind = "stock_ledger" if change == "stock book photo" else "receipt"
+                    entries = [{"name": name, "quantity": quantity, "unit": "cup", "unit_price": 8000} for _, name in rows]
+                    await commit_parse(s, business, {"document_type": kind, "items": entries, "total_amount": 0}, "r/x.jpg")
+            finally:
+                event.remove(engine, "before_cursor_execute", listen)
+            await s.commit()
+        held = next(n for n, q in enumerate(asked) if "FOR NO KEY UPDATE" in q or "UPDATE items" in q or "'journal" in q)
+        return len(asked) - held
+
+    few, many = await asked_while_held(ids[:2], 400), await asked_while_held(ids, 390)
+    assert few == many <= 12
+    for i, _ in ids:
+        stock, moved = await _stock(c, i)
+        assert stock == moved
+    async with c.till() as s:
+        numbers = (await s.execute(text("select entry_no from journal_entries order by entry_no"))).scalars().all()
+        assert numbers == list(range(1, len(numbers) + 1))
+
+
+async def test_two_imports_at_once_make_every_item_once(shop):
+    c = shop
+
+    names = [f"Baru {n}" for n in range(8)]
+    async with c.till() as a, c.till() as b:
+        one, two = await a.get(Business, c.bid), await b.get(Business, c.bid)
+        await apply_stock_template(a, one, [_count(n, 30, cost_price=D(1000)) for n in names])
+        await _after(a, apply_stock_template(b, two, [_count(n.upper(), 20) for n in reversed(names)]))
+        await b.commit()
+    async with c.till() as s:
+        rows = (await s.execute(text(
+            "select lower(i.name), count(distinct i.id), min(i.current_stock), sum(m.qty_delta) from items i join stock_movements m on m.item_id = i.id"
+            " where lower(i.name) like 'baru%' group by lower(i.name)"))).all()
+        numbers = (await s.execute(text("select entry_no from journal_entries order by entry_no"))).scalars().all()
+    assert len(rows) == 8 and all(count == 1 and stock == moved for _, count, stock, moved in rows), rows
+    assert {stock for _, _, stock, _ in rows} == {D(20)}
+    assert numbers == list(range(1, len(numbers) + 1))
+
+
+async def test_a_long_count_is_written_whole_or_not_at_all(shop):
+    """The same item twice counts one after the other, a difference is valued at the
+    cost before the sheet's new one, and a journal that refuses takes all of it back."""
+    c = shop
+    sheet = [_count("Kopi", 40, cost_price=D(9000)), _count("Teh", 60), _count("kopi", 45), _count("Baru", 5, cost_price=D(100))]
+    async with c.till() as s:
+        await s.execute(text("update posting_rules set is_active = false where event_type = 'StockCounted'"))
+        await s.commit()
+    async with c.till() as s:
+        with pytest.raises(PostingFailed):
+            await apply_stock_template(s, await s.get(Business, c.bid), sheet)
+        await s.rollback()
+    assert await _stock(c, c.kopi) == await _stock(c, c.teh) == (D(50), D(50))
+    async with c.till() as s:
+        assert (await s.execute(text("select count(*) from items where name = 'Baru'"))).scalar_one() == 0
+        await s.execute(text("update posting_rules set is_active = true where event_type = 'StockCounted'"))
+        await s.commit()
+    async with c.till() as s:
+        result = await apply_stock_template(s, await s.get(Business, c.bid), sheet)
+        await s.commit()
+    assert (result["items_created"], result["items_updated"]) == (["Baru"], ["Kopi", "Teh", "Kopi"])
+    assert await _stock(c, c.kopi) == (D(45), D(45)) and await _stock(c, c.teh) == (D(60), D(60))
+    async with c.till() as s:
+        booked = (await s.execute(text(
+            "select e.memo, max(l.debit) from journal_entries e join journal_lines l on l.entry_id = e.id where e.event_type = 'StockCounted' group by e.id order by e.entry_no"))).all()
+        assert [tuple(b) for b in booked] == [
+            ("selisih opname Kopi: -10.000 cup", D(80000)), ("selisih opname Teh: +10.000 cup", D(80000)), ("selisih opname Kopi: +5.000 cup", D(45000))]
+        assert (await s.execute(text("select i.cost_price, v.cost_price, v.sell_price from items i join item_variants v on v.item_id = i.id where i.id = :i"),
+                                {"i": c.kopi})).one() == (D(9000), D(9000), D(20000))
 
 
 async def test_a_purchase_is_not_cancelled_while_its_goods_come_in(shop):

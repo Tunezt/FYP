@@ -154,3 +154,36 @@ async def test_a_book_of_known_items_keeps_the_plain_question(cafe, bot):
     with patch("app.ai.vision.parse_business_document", new=AsyncMock(return_value=known)):
         await _photo(cafe.owner_phone)
     assert "Belum ada di daftar barang" not in sent[-1] and "Balas *YA* untuk simpan" in sent[-1]
+
+
+@pytest.mark.parametrize("kind", ["stock_ledger", "receipt"])
+async def test_no_till_waits_while_the_ai_writes(session_factory, cafe, bot, kind):
+    """Reading a nota into the search index and writing the answer are calls to
+    Gemini, seconds each. The stock and the journal are free during both, and an
+    answer that fails does not undo or hide what was saved."""
+    sent, compose = bot
+    asked = []
+
+    async def a_till_gets_through(*_, **__):
+        async with session_factory() as s:
+            await _tenant(s, cafe.id)
+            free = (await s.execute(text("select pg_try_advisory_xact_lock(hashtext(:k))"), {"k": f"journal:{cafe.id}"})).scalar_one()
+            await s.execute(text("select 1 from items for no key update nowait"))
+            asked.append(free)
+        return "ok"
+
+    async def and_then_the_ai_is_down(*_, **__):
+        await a_till_gets_through()
+        raise RuntimeError("AI down")
+
+    parsed = {**BOOK, "document_type": kind, "supplier": "Toko Jaya", "total_amount": 90000,
+              "items": [{"name": "Gula Aren", "quantity": 3, "unit": "kg", "unit_price": 30000, "line_total": 90000}]}
+    with patch("app.ai.vision.parse_business_document", new=AsyncMock(return_value=parsed)), \
+         patch("app.services.rag.embed_receipt", new=a_till_gets_through):
+        await _photo(cafe.owner_phone)
+        compose.side_effect = and_then_the_ai_is_down
+        await _send(cafe.owner_phone, type="text", text="YA")
+    assert asked == [True, True]
+    assert await _items(session_factory, cafe.id) == {"Gula Aren": Decimal(3 if kind == "stock_ledger" else 10)}
+    assert sent[-1].startswith("✅ *Fotonya sudah tersimpan*\n- 1 barang di stok diperbarui"), sent[-1]
+    assert ("Pengeluaran tercatat: Rp 90.000" in sent[-1].replace("\u00a0", " ")) == (kind == "receipt")

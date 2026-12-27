@@ -465,7 +465,14 @@ async def _handle_text(business: Business, text: str, phone: str | None = None) 
                         add_new_items=verdict == "confirm_all",
                     )
                 await discard_pending(session, pending)
-                reply = await compose_reply(business, text, "vision_confirm", facts)
+                # Saved before the AI writes the answer: until then every till waits
+                # for this stock and the journal, and Gemini takes seconds.
+                await session.commit()
+                try:
+                    reply = await compose_reply(business, text, "vision_confirm", facts)
+                except Exception:
+                    logger.exception("compose failed after the photo was saved; sending the fixed reply")
+                    reply = photo_saved_reply(facts, lang=_lang(business))
                 return "vision_confirm", reply
 
             lang = _lang(business)
@@ -726,6 +733,21 @@ def _localize_import_warning(raw: str, lang: str) -> str:
     if m := _WARN_EMPTY_RE.match(s):
         return f"Baris {m.group(1)} kosong"
     return _WARN_ROW_RE.sub(r"Baris \1", s)
+
+
+def photo_saved_reply(facts: dict, lang: str = "id") -> str:
+    """Fixed confirmation of a photo that is already in the books (no AI)."""
+    from app.ai.reply_format import fmt_rp
+
+    en = lang == "en"
+    n = len(facts.get("stock_effects", []))
+    text = f"✅ *Photo saved*\n- {n} stock {'item' if n == 1 else 'items'} updated" if en else f"✅ *Fotonya sudah tersimpan*\n- {n} barang di stok diperbarui"
+    if facts.get("expense_recorded"):
+        amount = fmt_rp(facts["total_amount"], lang)
+        text += f"\n- Expense recorded: {amount}" if en else f"\n- Pengeluaran tercatat: {amount}"
+    if left := facts.get("skipped") or facts.get("not_saved_not_in_item_list"):
+        text += f"\n\n⚠️ {'Not in stock yet' if en else 'Belum masuk stok'}: {', '.join(left)}"
+    return text
 
 
 def stock_import_reply(facts: dict, warnings: list, lang: str = "id") -> str:

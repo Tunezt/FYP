@@ -27,7 +27,9 @@ from app.services.catalog_import import (
     parse_catalog_workbook,
     validate_catalog_workbook,
 )
-from app.services.stock_import import StockTemplateError
+from app.ai.tools import _match_items
+from app.services.receipts import find_item
+from app.services.stock_import import StockTemplateError, apply_stock_template
 from app.services.units import ensure_standard_uoms
 
 from tests.conftest import seed_books
@@ -246,6 +248,58 @@ async def test_clean_two_hundred_rows_import_everything(session_factory, empty_s
         await _set_tenant(s, bid)
         items, variants, groups, mods, uoms, convs, recipes, _ = await _counts(s)
         assert (items, variants, groups, mods, uoms, convs, recipes) == (120, 150, 10, 20, 21, 14, 20)
+
+
+async def test_the_default_variants_prices_are_the_items_prices(session_factory, empty_shop):
+    """Both sheets name prices: the Barang sheet's go on the variant that is the
+    default, the Varian sheet's win, and a new default takes over."""
+    bid = empty_shop
+
+    async def bring(items, variants):
+        async with session_factory() as s:
+            await _set_tenant(s, bid)
+            await import_catalog(s, await s.get(Business, bid), _workbook({
+                "Barang": pd.DataFrame([dict(zip(("Nama Barang", "Jumlah", "Satuan", "Harga Modal", "Harga Jual"), i)) for i in items]),
+                "Varian": pd.DataFrame([dict(zip(("Barang", "Varian", "Harga Jual", "Harga Modal", "Utama"), v)) for v in variants])}))
+            await s.commit()
+        async with session_factory() as s:
+            await _set_tenant(s, bid)
+            found = {}
+            for i in (await s.execute(select(Item))).scalars():
+                kinds = (await s.execute(select(ItemVariant).where(ItemVariant.item_id == i.id))).scalars()
+                found[i.name] = ((int(i.sell_price), int(i.cost_price)),
+                                 {v.name: (int(v.sell_price), int(v.cost_price), v.is_default) for v in kinds})
+            return found
+
+    first = await bring([("Kopi", 5, "cup", 4000, 10000), ("Teh", 5, "cup", 2000, 8000)], [("Kopi", "Besar", 15000, 6000, "ya")])
+    assert first == {"Kopi": ((15000, 6000), {"Standar": (10000, 4000, False), "Besar": (15000, 6000, True)}),
+                     "Teh": ((8000, 2000), {"Standar": (8000, 2000, True)})}
+    second = await bring([("Kopi", 5, "cup", 4500, 11000), ("Teh", 5, "cup", 2500, 9000)],
+                         [("Teh", "Standar", 9500, "", ""), ("Teh", "Panas", "", 1000, ""), ("Kopi", "Standar", "", "", "ya")])
+    assert second == {"Kopi": ((10000, 4000), {"Standar": (10000, 4000, True), "Besar": (11000, 4500, False)}),
+                      "Teh": ((9500, 2500), {"Standar": (9500, 2500, True), "Panas": (9500, 1000, False)})}
+
+
+async def test_a_name_with_a_sign_in_it_is_only_that_name(session_factory, empty_shop):
+    """% and _ stand for "anything" in the database's search, and a \\ at the end broke it."""
+    bid = empty_shop
+    odd = ["Susu 100%", "gula_aren", "gula aren", "Kopi\\", "Teh \\n", "%", "_"]
+    for quantity in (10, 20):
+        rows = [{"name": n, "quantity": Decimal(quantity + k), "unit": "pcs", "cost_price": Decimal(0), "sell_price": Decimal(0),
+                 "reorder_threshold": Decimal(0)} for k, n in enumerate(odd)]
+        async with session_factory() as s:
+            await _set_tenant(s, bid)
+            result = await apply_stock_template(s, await s.get(Business, bid), rows)
+            await s.commit()
+        assert result["items_created" if quantity == 10 else "items_updated"] == odd
+    async with session_factory() as s:
+        await _set_tenant(s, bid)
+        assert {i.name: int(i.current_stock) for i in (await s.execute(select(Item))).scalars()} == {n: 20 + k for k, n in enumerate(odd)}
+        # The two that look for a part of a name: a photo of a nota, and "stok % jadi 5".
+        for name in odd:
+            assert name in (await find_item(s, name)).name, name
+            assert all(name.lower() in i.name.lower() for i in await _match_items(s, name)), name
+        assert await find_item(s, "%aren") is None and await find_item(s, "Kop_") is None
 
 
 async def test_validation_sees_what_already_exists(session_factory, empty_shop):

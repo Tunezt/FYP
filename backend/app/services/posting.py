@@ -26,8 +26,8 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import JournalEntry
-from app.services.ledger import LineSpec, post_entry, reverse_entry
+from app.models import JournalEntry, PostingRule
+from app.services.ledger import EntrySpec, LineSpec, post_entries, post_entry, reverse_entry
 from app.services.posting_rules import pick_rule, rules_for
 
 MONEY = Decimal("0.01")
@@ -42,22 +42,9 @@ class PostingFailed(Exception):
         super().__init__(f"{code}:{detail}")
 
 
-async def post_event(
-    session: AsyncSession,
-    business_id: uuid.UUID,
-    event_type: str,
-    components: dict[str, Decimal],
-    *,
-    source_type: str | None = None,
-    source_id: uuid.UUID | None = None,
-    memo: str | None = None,
-    posted_at: datetime | None = None,
-    created_by: uuid.UUID | None = None,
-) -> JournalEntry | None:
-    """Post one event. Components with a zero amount are skipped; an event whose
-    every component is zero posts nothing and returns None. A component with
-    no matching active rule is an error, never silently dropped."""
-    rules = await rules_for(session, event_type)
+def _lines(rules: dict[str, PostingRule], event_type: str, components: dict[str, Decimal]) -> list[LineSpec]:
+    """Components with a zero amount are skipped. A component with no matching
+    active rule is an error, never silently dropped."""
     lines: list[LineSpec] = []
     for component, raw in components.items():
         amount = Decimal(raw or 0).quantize(MONEY)
@@ -72,12 +59,29 @@ async def post_event(
             raise PostingFailed("no_rule", f"{event_type}/{component} is a reversal rule")
         lines.append(LineSpec(rule.debit_code, debit=amount, memo=component))
         lines.append(LineSpec(rule.credit_code, credit=amount, memo=component))
-    if not lines:
-        return None
-    return await post_entry(
-        session, business_id, lines=lines, memo=memo, source_type=source_type, source_id=source_id,
-        event_type=event_type, posted_at=posted_at, created_by=created_by,
-    )
+    return lines
+
+
+async def post_event(
+    session: AsyncSession, business_id: uuid.UUID, event_type: str, components: dict[str, Decimal], **about,
+) -> JournalEntry | None:
+    """Post one event; `about` is the rest of its `EntrySpec` (memo, source_type,
+    source_id, posted_at, created_by). An event whose every component is zero
+    posts nothing and returns None."""
+    lines = _lines(await rules_for(session, event_type), event_type, components)
+    return await post_entry(session, business_id, lines=lines, event_type=event_type, **about) if lines else None
+
+
+async def post_events(
+    session: AsyncSession, business_id: uuid.UUID, event_type: str, events: list[tuple[dict[str, Decimal], dict]],
+) -> None:
+    """Many events of one kind, (components, about) each, in one go."""
+    if not events:
+        return
+    rules = await rules_for(session, event_type)
+    await post_entries(session, business_id, [
+        EntrySpec(lines=lines, event_type=event_type, **about)
+        for components, about in events if (lines := _lines(rules, event_type, components))])
 
 
 async def reverse_event(
