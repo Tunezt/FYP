@@ -15,6 +15,7 @@ import {
   type KitchenTicket,
   type PrepState,
 } from "@/lib/pos";
+import { bareTable } from "@/lib/table-name";
 import { allDayKey } from "./AllDayRail";
 import { IconBag, IconScooter, IconUtensils } from "./KitchenIcons";
 import styles from "./kitchen.module.css";
@@ -25,7 +26,7 @@ export type CodedTicket = KitchenTicket & { external_ref?: string | null };
 /** Dine-in table label without its "Meja"/"Table" prefix, or null. */
 export function tableOf(tk: KitchenTicket): string | null {
   if (tk.order_type !== "dine_in") return null;
-  return (tk.table_label ?? "").trim().replace(/^(meja|table)\s*/i, "") || null;
+  return bareTable(tk.table_label) || null;
 }
 
 /** The heading of an order in the kitchen. The table is named by the till's own
@@ -139,7 +140,7 @@ export function TicketCard({
   const hasExtras = tk.batch_no > 0 || tk.source === "menu" || Boolean(tk.guest_name);
   const isTableMain =
     tk.order_type === "dine_in" &&
-    Boolean((tk.table_label ?? "").trim().replace(/^(meja|table)\s*/i, ""));
+    Boolean(bareTable(tk.table_label));
 
   return (
     <article

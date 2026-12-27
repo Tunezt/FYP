@@ -8,6 +8,7 @@ import { Arriving } from "@/components/taps";
 import { initials } from "@/lib/format";
 import { useLang, type Lang } from "@/lib/i18n";
 import type { FreeOut } from "@/lib/pos";
+import { bareTable } from "@/lib/table-name";
 
 // The pieces every till screen is built from. Their look lives in
 // app/pos/pos.css under the same `till-*` names.
@@ -19,7 +20,7 @@ export const headingText = (main: string) => main.replace(/^(MEJA|TABLE|PESANAN|
  *  number or code ("Meja 7", "Meja A1"); a table with a name of its own says
  *  just that ("Teras 12"), so the number is never what gets cut. */
 export function tableName(label: string, lang: Lang): string {
-  const name = label.trim().replace(/^(meja|table)\s*/i, "") || label.trim();
+  const name = bareTable(label) || label.trim();
   if (!/\p{L}{3,}/u.test(name)) return `${lang === "en" ? "Table" : "Meja"} ${name}`;
   const calm = name.replace(/\p{Lu}{4,}/gu, (w) => w[0] + w.slice(1).toLowerCase());
   return calm[0].toUpperCase() + calm.slice(1);

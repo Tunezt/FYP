@@ -95,11 +95,9 @@ def _lang_of(business: Business | None) -> str:
 
 
 def _table_name(label: str | None, lang: str = "id") -> str | None:
-    table = (label or "").strip()
-    if table.lower().startswith("meja"):
-        table = table[4:].strip()
-    elif table.lower().startswith("table"):
-        table = table[5:].strip()
+    from app.services.bills import bare_table
+
+    table = re.sub(r"\s+", " ", bare_table(label))
     return f"{'TABLE' if lang == 'en' else 'MEJA'} {table.upper()}" if table else None
 
 

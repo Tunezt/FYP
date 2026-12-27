@@ -89,10 +89,15 @@ def new_uid() -> str:
     return secrets.token_hex(6)
 
 
+def bare_table(label: str | None) -> str:
+    """The name without the word "Meja"/"Table" in front. "Tablet 1" stays whole.
+    The screens use the same rule: frontend/lib/table-name.ts."""
+    return re.sub(r"^(?:meja|table)(?![a-z])\s*[:.#-]?\s*", "", (label or "").strip(), flags=re.I).strip()
+
+
 def table_key(label: str | None) -> str | None:
     """How people say a table: "Meja 7", "Table 7", "meja 7", "MEJA7" and "7" are one."""
-    s = re.sub(r"\s+", " ", (label or "").strip().lower())
-    s = re.sub(r"^(?:meja|table)\s*[:.#-]?\s*", "", s).strip()
+    s = bare_table(re.sub(r"\s+", " ", (label or "").lower()))
     return s or None
 
 

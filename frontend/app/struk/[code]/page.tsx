@@ -9,6 +9,7 @@ import { fullDateLabel, timeLabel } from "@/lib/dates";
 import { formatQty, formatRupiah } from "@/lib/format";
 import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
 import { orderHeading, paymentLabel, serviceDateLabel, taxLineLabel } from "@/lib/pos";
+import { bareTable } from "@/lib/table-name";
 import { orderTypeLabel, type OrderType } from "@/lib/types";
 import type { Receipt } from "@/components/pos/Receipts";
 import { Wordmark } from "@/components/Wordmark";
@@ -187,7 +188,7 @@ export default function ReceiptPage() {
   const whenTime = timeLabel(new Date(r.sold_at), undefined, activeLang);
   const head = orderHeading(r, activeLang);
   // The paper shouts the table for the kitchen; on a phone it is just a line.
-  const tableOnly = (r.table_label ?? "").trim().replace(/^(meja|table)\s*/i, "");
+  const tableOnly = bareTable(r.table_label);
   const calmHead =
     r.order_type === "dine_in" && tableOnly
       ? `${en ? "Table" : "Meja"} ${tableOnly}`

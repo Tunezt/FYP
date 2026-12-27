@@ -5,6 +5,7 @@
 import type { Modifier, ModifierGroup, Variant } from "@/lib/choices";
 import { timeLabel } from "@/lib/dates";
 import { getActiveLang, type Lang } from "@/lib/i18n";
+import { bareTable } from "@/lib/table-name";
 
 export type PosItem = {
   id: string;
@@ -170,7 +171,7 @@ export const isTableBill = (o: { order_type: string; table_label: string | null 
 /** What the counter must still do for an unpaid order. */
 /** "Meja 7", "meja  7" and "7" are one table: the server's own rule (table_key in bills.py). */
 const tableKey = (label: string | null) =>
-  (label ?? "").trim().toLowerCase().replace(/\s+/g, " ").replace(/^(?:meja|table)\s*[:.#-]?\s*/, "").trim();
+  bareTable(label).toLowerCase().replace(/\s+/g, " ");
 export const sameTable = (a: string | null, b: string | null) => tableKey(a) === tableKey(b);
 
 export const needsSending = (o: ActiveOrder) => o.payment === "unpaid" && isTableBill(o) && o.unsent_count > 0;
@@ -336,7 +337,7 @@ export type Identity = {
 export function orderHeading(o: Identity, lang: Lang = getActiveLang()): { main: string; sub: string | null } {
   const en = lang === "en";
   const batch = o.batch_no ? `${en ? "Add-on" : "Tambahan"} ${o.batch_no}` : null;
-  const table = (o.table_label ?? "").trim().replace(/^(meja|table)\s*/i, "");
+  const table = bareTable(o.table_label);
   const code = o.external_ref ? `${en ? "Code" : "Kode"} ${o.external_ref}` : null;
   if (o.order_type === "dine_in" && table) {
     return {
