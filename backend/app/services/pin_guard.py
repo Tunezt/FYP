@@ -40,7 +40,10 @@ the Indonesian wording.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import ipaddress
 import uuid
+from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -48,6 +51,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.models import PinAttempt, RequestLog
 
 SCOPES = ("pos_login", "pos_device", "manager_pin", "owner_login")
@@ -73,12 +77,25 @@ LADDER: dict[str, tuple[tuple[int, timedelta], ...]] = {
     # cashier's mistakes, and a rush must not trip it.
     "pos_device": ((80, timedelta(minutes=15)), (40, timedelta(minutes=2)), (20, timedelta(seconds=30))),
     # The dashboard PIN is reachable from the open internet, unlike the till,
-    # which needs the pairing link. So the ladder starts earlier and bites
-    # harder, and the count lasts a day (WINDOWS): some thirty guesses a day.
-    # The owner's own browser is counted apart (`phone_subject`), so a stranger
-    # who trips this does not keep the owner out.
-    "owner_login": ((20, timedelta(hours=2)), (10, timedelta(minutes=15)), (5, timedelta(minutes=2)), (3, timedelta(seconds=30))),
+    # which needs the pairing link. So the ladder starts earlier, and the count
+    # lasts a day (WINDOWS): about 100 guesses a day from one place. The longest
+    # wait stays 15 minutes, because the owner may be the one waiting. The owner's
+    # own browser and every place on the internet are counted apart
+    # (`phone_subject`), so a stranger who trips this does not keep the owner out.
+    "owner_login": ((10, timedelta(minutes=15)), (5, timedelta(minutes=2)), (3, timedelta(seconds=30))),
 }
+
+# Counting per place alone, a guesser with a hundred addresses gets a hundred times
+# the guesses. So all places nobody of the café is signed in from share this many in
+# 24 hours: on average 33 days to hit one 4-digit PIN, 67 for all of them.
+STRANGERS_A_DAY = 150
+# When those are used up, a place that has not guessed yet still gets its first tries,
+# because it may be the owner with a new phone. Only a guesser with some fifty addresses
+# a day can use that up too: 17 days on average, 33 for all PINs.
+WITH_NEW_PLACES_A_DAY = 300
+FIRST_TRIES = 3
+CROWDED = ("Nomor ini lagi banyak dicoba dari tempat lain. Masuk dari HP atau laptop yang biasa dipakai, "
+           "atau lewat Wi-Fi kafe")
 
 
 @dataclass(frozen=True)
@@ -99,15 +116,70 @@ def staff_subject(staff_id: uuid.UUID | str) -> str:
     return f"staff:{staff_id}"
 
 
-def phone_subject(phone: str, device: str | None = None) -> str:
+def network_of(real_ip: str | None) -> str | None:
+    """The place on the internet a request comes from, as a mark that cannot be read
+    back. `real_ip` is X-Real-IP, which Railway's edge sets itself. None on this
+    machine or behind a proxy that does not say: then everybody shares one count."""
+    try:
+        address = ipaddress.ip_address((real_ip or "").strip())
+    except ValueError:
+        return None
+    if not address.is_global:
+        return None
+    if address.version == 6:   # one customer can own a whole /48
+        address = ipaddress.ip_network((address, 48), strict=False).network_address
+    return hashlib.sha256(f"{get_settings().jwt_secret}|{address}".encode()).hexdigest()[:12]
+
+
+# Places where somebody of the café is signed in now or was lately: the till's Wi-Fi,
+# the owner's home. shortcut: kept in this process; after a restart a place is known
+# again at the first request of any till or dashboard there.
+_home: dict[tuple[uuid.UUID, str], datetime] = {}
+
+
+def remember_home(business_id: uuid.UUID, network: str | None) -> None:
+    if network is None:
+        return
+    _home.pop((business_id, network), None)
+    if len(_home) >= 5000:
+        _home.pop(next(iter(_home)))
+    _home[(business_id, network)] = datetime.now(timezone.utc)
+
+
+def _is_home(business_id: uuid.UUID, network: str) -> bool:
+    seen = _home.get((business_id, network))
+    return seen is not None and datetime.now(timezone.utc) - seen < timedelta(days=30)
+
+
+async def crowded(session: AsyncSession, business_id: uuid.UUID, phone: str, network: str | None) -> bool:
+    """Too many wrong PINs today from places that are not the café's."""
+    if network is None or _is_home(business_id, network):
+        return False
+    here = RequestLog.classified_intent == f"owner_login:{phone_subject(phone, network=network)}"
+    wrong, wrong_here = (await session.execute(
+        select(func.count(), func.count().filter(here)).select_from(RequestLog).where(
+            RequestLog.business_id == business_id,
+            RequestLog.created_at > datetime.now(timezone.utc) - timedelta(hours=24),
+            RequestLog.classified_intent.startswith(f"owner_login:phone:{phone}@", autoescape=True),
+        )
+    )).one()
+    return _used_up(wrong, wrong_here)
+
+
+def _used_up(wrong: int, wrong_here: int) -> bool:
+    return wrong >= (WITH_NEW_PLACES_A_DAY if wrong_here < FIRST_TRIES else STRANGERS_A_DAY)
+
+
+def phone_subject(phone: str, device: str | None = None, network: str | None = None) -> str:
     """Owner dashboard login is counted against the phone that was typed, not a
     staff id: the id is only known after the lookup succeeds, and guessing at a
     number that has no business must be throttled too.
 
     `device` is a browser the owner has logged in with before. It gets a counter
     of its own: one shared count let anybody who knew the number lock the owner
-    out of the dashboard for as long as they kept typing."""
-    return f"phone:{phone}|{device}" if device else f"phone:{phone}"
+    out of the dashboard for as long as they kept typing. `network` does the same
+    for a new phone of the owner's (`network_of`)."""
+    return f"phone:{phone}|{device}" if device else f"phone:{phone}" + (f"@{network}" if network else "")
 
 
 def device_subject(generation: int) -> str:
@@ -161,7 +233,8 @@ async def check(
     That is what makes the ladder escalate under a script: without it, hammering
     sits on the mildest penalty forever and the log shows five lines instead of
     the hundred that actually happened. Somebody who reads "wait 30 seconds" and
-    waits is never counted."""
+    waits is never counted. The owner's login does not pass it: there a tap too
+    early must not make the wait longer, and a refused try is no guess."""
     assert scope in SCOPES, scope
     moment = now or datetime.now(timezone.utc)
     # Not for the shared tablet: two cashiers logging in together is a normal day.
@@ -250,11 +323,22 @@ async def _record(
 # shortcut: kept in this process, gone after a restart. Nothing is guarded by
 # it, it only has to look the same.
 _strangers: dict[str, tuple[int, datetime, datetime | None]] = {}
+_stranger_guesses: dict[str, deque[tuple[datetime, str]]] = {}
 
 
-def count_stranger(phone: str, *, now: datetime | None = None) -> Cooldown | None:
+def stranger_crowded(phone: str, network: str | None) -> bool:
+    since = datetime.now(timezone.utc) - timedelta(hours=24)
+    places = [place for at, place in _stranger_guesses.get(phone, ()) if at > since]
+    return network is not None and _used_up(len(places), places.count(network))
+
+
+def count_stranger(phone: str, network: str | None = None, *, now: datetime | None = None) -> Cooldown | None:
     moment = now or datetime.now(timezone.utc)
-    failures, last, until = _strangers.pop(phone, (0, moment, None))
+    who = phone_subject(phone, network=network)
+    failures, last, until = _strangers.pop(who, (0, moment, None))
+    if until is not None and until > moment:
+        _strangers[who] = (failures, last, until)
+        return Cooldown("owner_login", who, until, failures)
     if moment - last > WINDOWS["owner_login"]:
         failures, until = 0, None
     failures += 1
@@ -263,8 +347,12 @@ def count_stranger(phone: str, *, now: datetime | None = None) -> Cooldown | Non
         until = moment + penalty
     if len(_strangers) >= 5000:
         _strangers.pop(next(iter(_strangers)))
-    _strangers[phone] = (failures, moment, until)
-    return Cooldown("owner_login", phone_subject(phone), until, failures) if penalty is not None else None
+    _strangers[who] = (failures, moment, until)
+    if network is not None:
+        if phone not in _stranger_guesses and len(_stranger_guesses) >= 5000:
+            _stranger_guesses.pop(next(iter(_stranger_guesses)))
+        _stranger_guesses.setdefault(phone, deque(maxlen=WITH_NEW_PLACES_A_DAY)).append((moment, network))
+    return Cooldown("owner_login", who, until, failures) if penalty is not None else None
 
 
 async def clear(session: AsyncSession, business_id: uuid.UUID, scope: str, subject: str) -> None:

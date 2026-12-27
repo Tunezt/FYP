@@ -294,3 +294,119 @@ async def test_a_session_from_before_this_version_keeps_working(client, shop):
     dash = create_token(business_id=str(shop.bid), scope="owner")
     assert (await client.get("/pos/items", headers=_auth(till))).status_code == 200
     assert (await client.get("/api/business", headers=_auth(dash))).status_code == 200
+
+
+# ── the owner on a new phone, while somebody is guessing (after the review) ──
+
+HERE, THERE, CAFE = ({"x-real-ip": ip} for ip in ("8.8.8.8", "1.1.1.1", "9.9.9.9"))
+
+
+@pytest.fixture(autouse=True)
+def nobody_known():
+    from app.services import pin_guard
+
+    for memory in ("_home", "_strangers", "_stranger_guesses"):
+        getattr(pin_guard, memory, {}).clear()
+
+
+async def _login_from(client, place, phone, pin):
+    return await client.post("/auth/login-pin", json={"phone": phone, "pin": pin}, headers=place)
+
+
+async def test_pressing_during_the_wait_does_not_make_it_longer(client, factory, shop):
+    stranger = f"62822{uuid.uuid4().int % 10**8:08d}"
+    for phone in (shop.phone, stranger):
+        said = [(await _login_from(client, {}, phone, "0000")).json()["detail"] for _ in range(12)]
+        assert all("detik" in s for s in said[2:]), said          # still the first, short wait
+    async with factory() as s:
+        await _tenant(s, shop.bid)
+        assert (await s.execute(text("select failures from pin_attempts"))).scalar_one() == 3
+        await s.execute(text("update pin_attempts set locked_until = now() - interval '1 second'"))
+        await s.commit()
+    assert (await _owner_login(client, shop)).status_code == 200
+
+
+async def test_the_longest_wait_is_fifteen_minutes(client, factory, shop):
+    await _owner_login(client, shop, pin="0000")
+    async with factory() as s:
+        await _tenant(s, shop.bid)
+        await s.execute(text("update pin_attempts set failures = 500"))
+        await s.commit()
+    r = await _owner_login(client, shop, pin="0000")
+    assert r.status_code == 429 and "tunggu 15 menit" in r.json()["detail"]
+
+
+async def test_the_owner_gets_in_on_a_new_phone_while_a_stranger_guesses(client, shop):
+    for _ in range(4):
+        await _login_from(client, HERE, shop.phone, "0000")
+    assert (await _login_from(client, HERE, shop.phone, OWNER_PIN)).status_code == 429
+    assert (await _login_from(client, THERE, shop.phone, OWNER_PIN)).status_code == 200
+
+
+async def test_many_places_together_do_not_get_many_guesses(client, factory, shop):
+    """A guesser with many addresses, against a café and against a number without one: the
+    same answers. The owner, new phone and new place, still gets in; that stops only for
+    somebody with some fifty addresses, and never for the owner's own phone or the café."""
+    from app.services import pin_guard
+
+    stranger = f"62822{uuid.uuid4().int % 10**8:08d}"
+    mine = (await _login_from(client, THERE, shop.phone, OWNER_PIN)).json()
+    pin_guard._home.clear()
+
+    async def guessed(places):
+        async with factory() as s:
+            await _tenant(s, shop.bid)
+            await s.execute(text(
+                "insert into request_logs (business_id, channel, path, classified_intent, latency_ms, status)"
+                " select :b, 'pos', 't', 'owner_login:phone:' || :p || '@' || n, 0, 'pin_failed' from unnest(cast(:n as text[])) n"
+            ), {"b": shop.bid, "p": shop.phone, "n": places})
+            await s.commit()
+        for place in places:
+            pin_guard._strangers.clear()        # no waiting in between
+            pin_guard.count_stranger(stranger, place)
+
+    async def answers(place):
+        got = [await _login_from(client, place, phone, "0000") for phone in (shop.phone, stranger)]
+        assert got[0].json() == got[1].json() and got[0].status_code == got[1].status_code
+        return "full" if "tempat lain" in got[0].json()["detail"] else got[0].status_code
+
+    here = pin_guard.network_of(HERE["x-real-ip"])
+    await guessed([here] * 3 + [str(n) for n in range(pin_guard.STRANGERS_A_DAY - 4)])
+    assert await answers(CAFE) == 401                      # the last one of the day
+    assert await answers(HERE) == "full"
+    assert (await _login_from(client, THERE, shop.phone, OWNER_PIN)).status_code == 200
+    pin_guard._home.clear()
+
+    await guessed([f"n{n}" for n in range(pin_guard.WITH_NEW_PLACES_A_DAY - pin_guard.STRANGERS_A_DAY)])
+    assert await answers(THERE) == "full"
+    r = await client.post("/auth/login-pin", json={"phone": shop.phone, "pin": OWNER_PIN, "device": mine["device"]}, headers=THERE)
+    assert r.status_code == 200
+    assert (await _login_from(client, CAFE, shop.phone, OWNER_PIN)).status_code == 429
+    till = (await _till_login(client, shop)).json()["token"]
+    assert (await client.get("/pos/items", headers={**_auth(till), **CAFE})).status_code == 200
+    assert (await _login_from(client, CAFE, shop.phone, OWNER_PIN)).status_code == 200
+
+
+def test_a_place_is_what_the_network_says_and_cannot_be_read_back():
+    from app.services.pin_guard import network_of
+
+    assert network_of("8.8.8.8") != network_of("8.8.4.4")
+    assert network_of("2001:4860:4860::1") == network_of("2001:4860:4860:0:1:2:3:4") != network_of("2001:4860:4861::1")
+    assert network_of("2001:4860:4860::1") == network_of("2001:4860:4860:ff::1")   # one customer may own all of these
+    assert "8.8" not in network_of("8.8.8.8")
+    assert [network_of(x) for x in (None, "", "127.0.0.1", "10.0.0.4", "100.64.0.7", "8.8.8.8, 1.1.1.1", "x")] == [None] * 7
+
+
+async def test_one_pin_is_looked_at_while_another_is(factory, shop):
+    """Two at the same moment: the second is sent away, it does not get its own guess."""
+    from app.services import pin_guard
+
+    async with factory() as a, factory() as b:
+        await _tenant(a, shop.bid)
+        await _tenant(b, shop.bid)
+        assert await pin_guard.check(a, shop.bid, "owner_login", "phone:1") is None
+        waiting = await pin_guard.check(b, shop.bid, "owner_login", "phone:1")
+        assert waiting is not None and waiting.seconds <= 2 and waiting.failures == 0
+        assert await pin_guard.check(b, shop.bid, "owner_login", "phone:2") is None     # somebody else does not wait
+        await a.commit()
+        assert await pin_guard.check(b, shop.bid, "owner_login", "phone:1") is None

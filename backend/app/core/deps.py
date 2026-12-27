@@ -19,6 +19,7 @@ from sqlalchemy import select
 from app.core.db import SessionLocal, set_tenant
 from app.core.security import decode_token, pin_mark
 from app.models import Staff
+from app.services import pin_guard
 
 # M15-T8: what a till is told when its device has been cut off. The same words
 # as the kiosk's pairing screen, because it is the same situation.
@@ -90,6 +91,7 @@ async def _ctx(request: Request, required_scope: str) -> AsyncIterator[AuthConte
             if current is None or int(current) != int(claims.get("gen", 1)):
                 raise HTTPException(status_code=401, detail=STALE_DEVICE)
         await _still_welcome(session, claims, staff_id)
+        pin_guard.remember_home(business_id, pin_guard.network_of(request.headers.get("x-real-ip")))
         try:
             yield AuthContext(
                 business_id=business_id, scope=required_scope, staff_id=staff_id, session=session

@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import jwt as pyjwt
-from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
@@ -221,14 +221,14 @@ async def _verify_otp(payload: OtpVerifyIn) -> OtpVerifyOut:
 def _cooldown_message(cooling) -> str:
     seconds = cooling.seconds
     if seconds >= 60:
-        return f"Terlalu banyak PIN salah — tunggu {max(1, round(seconds / 60))} menit lalu coba lagi"
+        return f"Terlalu banyak PIN salah — tunggu {-(-seconds // 60)} menit lalu coba lagi"
     return f"Terlalu banyak PIN salah — tunggu {seconds} detik lalu coba lagi"
 
 
 @router.post("/login-pin", response_model=OtpVerifyOut)
-async def login_with_pin(payload: PinLoginIn):
+async def login_with_pin(payload: PinLoginIn, request: Request):
     async with _even_refusals():
-        return await _login_with_pin(payload)
+        return await _login_with_pin(payload, pin_guard.network_of(request.headers.get("x-real-ip")))
 
 
 def _known_device(token: str | None, business_id, phone: str) -> str | None:
@@ -248,7 +248,7 @@ def _known_device(token: str | None, business_id, phone: str) -> str | None:
     return str(claims.get("device") or "") or None
 
 
-async def _login_with_pin(payload: PinLoginIn) -> OtpVerifyOut:
+async def _login_with_pin(payload: PinLoginIn, network: str | None) -> OtpVerifyOut:
     """Owner login with the phone and the owner's PIN.
 
     The WhatsApp code is the front door, but it only works once Meta has
@@ -261,13 +261,15 @@ async def _login_with_pin(payload: PinLoginIn) -> OtpVerifyOut:
       * one message for every failure — wrong number, wrong PIN, no business —
         so the endpoint is not an oracle for which phone numbers are registered;
       * throttled by the same escalating cooldown as the till (M15-T12), on its
-        own stricter ladder, because this door faces the open internet.
+        own stricter ladder, because this door faces the open internet. Each
+        place is counted apart, and all strange places together have a limit.
 
     Anyone who can watch the owner type the till PIN can use this, which is why
     the ladder is strict and every attempt is logged. Remove this route once
     WhatsApp OTP works (docs/whatsapp-templates.md)."""
     phone = payload.phone
     generic = HTTPException(status_code=401, detail="Nomor atau PIN salah — coba lagi")
+    crowded = HTTPException(status_code=429, detail=pin_guard.CROWDED)
 
     try:
         async with plain_session() as session:
@@ -280,18 +282,20 @@ async def _login_with_pin(payload: PinLoginIn) -> OtpVerifyOut:
     if business is None:
         # No business: nothing to protect, and nothing to tell the caller either,
         # so it is told to wait after as many tries as a real number would be.
-        waiting = pin_guard.count_stranger(phone)
+        if pin_guard.stranger_crowded(phone, network):
+            raise crowded
+        waiting = pin_guard.count_stranger(phone, network)
         if waiting is not None:
             raise HTTPException(status_code=429, detail=_cooldown_message(waiting))
         raise generic
 
     device = _known_device(payload.device, business.id, phone)
-    who = pin_guard.phone_subject(phone, device)
+    who = pin_guard.phone_subject(phone, device, network)
 
     async with tenant_session(business.id) as session:
-        cooling = await pin_guard.check(
-            session, business.id, "owner_login", who, path="/auth/login-pin"
-        )
+        if device is None and await pin_guard.crowded(session, business.id, phone, network):
+            raise crowded
+        cooling = await pin_guard.check(session, business.id, "owner_login", who)
         if cooling is not None:
             raise HTTPException(status_code=429, detail=_cooldown_message(cooling))
 

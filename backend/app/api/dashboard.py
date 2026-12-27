@@ -2051,7 +2051,7 @@ async def _lockout_who(ctx: OwnerCtx, row, *, en: bool = False) -> str:
     if kind == "phone":
         # A dashboard PIN attempt (0043). The number is masked: the owner needs
         # to recognise their own, not to read a stranger's off the screen.
-        value = value.partition("|")[0]   # a browser of the owner's own is counted apart
+        value = value.partition("|")[0].partition("@")[0]   # own browsers and places are counted apart
         tail = value[-4:] if len(value) > 4 else value
         return f"dashboard sign-in from ••••{tail}" if en else f"masuk dashboard dari nomor ••••{tail}"
     return "this POS device" if en else "perangkat kasir ini"
