@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { getOwnerToken, OWNER_TOKEN_KEY } from "@/lib/api";
 import { disableDemo, isDemo } from "@/lib/demo";
+import { setCafeClock } from "@/lib/cafe-clock";
 import { useOwnerData } from "@/lib/hooks";
 import { initials } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
@@ -143,6 +144,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       document.title = business.data.name;
     }
   }, [business.data?.language_preference, business.data?.name, syncLang]);
+  useEffect(() => setCafeClock(business.data), [business.data]);
 
   const staff = useOwnerData<StaffMember[]>(ready ? "/auth/staff" : null);
   const owner = (staff.data ?? []).find((s) => s.role === "owner");
@@ -242,8 +244,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       <BrandMark
         size="sm"
         lit
-        name={bizLoaded ? business.data?.name : isEn ? "Cafe Hub" : "Poernama"}
-        showWordmark={bizLoaded ? business.data?.receipt_logo : !isEn}
+        name={bizLoaded ? business.data?.name : "Poernama"}
+        showWordmark={bizLoaded ? business.data?.receipt_logo : true}
         className="wordmark travel-sign max-w-[86%]"
       />
     );
@@ -324,8 +326,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           <BrandMark
             size="sm"
             lit
-            name={bizLoaded ? business.data?.name : isEn ? "Cafe Hub" : "Poernama"}
-            showWordmark={bizLoaded ? business.data?.receipt_logo : !isEn}
+            name={bizLoaded ? business.data?.name : "Poernama"}
+            showWordmark={bizLoaded ? business.data?.receipt_logo : true}
             className={isCustomBiz && bizLoaded ? "travel-sign max-w-[86%]" : "travel-sign !w-[136px]"}
           />
         </Link>

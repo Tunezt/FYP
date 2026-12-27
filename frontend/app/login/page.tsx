@@ -49,7 +49,7 @@ export default function LoginPage() {
   }, [router]);
 
   useEffect(() => {
-    document.title = isEn ? "Sign in" : "Masuk · Poernama";
+    document.title = isEn ? "Sign in · Poernama" : "Masuk · Poernama";
   }, [isEn]);
 
   function startDemo() {
@@ -101,13 +101,13 @@ export default function LoginPage() {
             café. */}
         <h1 className="sr-only">{t("Masuk ke Poernama", "Sign in")}</h1>
         <div className="flex justify-center pb-2 pt-4 lg:hidden">
-          <BrandMark size="lg" showWordmark={!isEn} lit name={isEn ? "Cafe Hub" : "Poernama"} className="travel-sign" />
+          <BrandMark size="lg" lit name="Poernama" className="travel-sign" />
         </div>
         {/* One centred composition: the sign hangs in the middle of the pane
             and the line of copy sits under it on the same axis. */}
         <section className="rail-pane !rounded-3xl hidden min-h-[30rem] flex-col items-center px-9 pb-10 pt-9 text-center lg:flex">
           <div className="flex w-full flex-1 items-center justify-center">
-            <BrandMark size="lg" lit showWordmark={!isEn} name={isEn ? "Cafe Hub" : "Poernama"} className="travel-sign !w-[17rem] translate-x-[3px]" />
+            <BrandMark size="lg" lit name="Poernama" className="travel-sign !w-[17rem] translate-x-[3px]" />
           </div>
           <div className="mb-7 h-px w-10 bg-[color:var(--border)]" aria-hidden />
           <p className="display-voice max-w-[19rem] text-[1.375rem] font-medium leading-[1.3] tracking-[-0.01em] [text-wrap:balance]">

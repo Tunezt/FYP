@@ -55,7 +55,7 @@ function SetUpTill({ onPaired }: { onPaired: (token: string) => void }) {
   const pinRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    document.title = isEn ? "POS Setup" : "Kasir Poernama";
+    document.title = isEn ? "Poernama POS" : "Kasir Poernama";
   }, [isEn]);
 
   const phoneDigits = phone.replace(/\D/g, "");

@@ -12,7 +12,7 @@ export default function NotFound() {
       <Landscape />
       <div className="w-full max-w-md animate-fade-up">
         <div className="mb-6 flex justify-center">
-          <BrandMark size="sm" showWordmark={!isEn} name={isEn ? "Cafe Hub" : "Poernama"} className={isEn ? "" : "!w-[144px]"} />
+          <BrandMark size="sm" name="Poernama" className="!w-[144px]" />
         </div>
         <div className="glass-card px-7 py-9 text-center sm:px-9">
           <div className="mx-auto flex w-fit items-center gap-2">
