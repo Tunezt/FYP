@@ -2,6 +2,7 @@ import asyncio
 import logging
 import sys
 import time
+from contextlib import asynccontextmanager
 
 if sys.platform == "win32":
     # asyncpg + SSL on Windows defaults to ProactorEventLoop, which hangs or
@@ -22,7 +23,18 @@ from app.core import otp_fallback  # noqa: E402
 
 otp_fallback.announce(settings)
 
-app = FastAPI(title="Warung Pintar API", version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    from app.whatsapp import watch
+
+    watching = watch.start()
+    yield
+    if watching is not None:
+        watching.cancel()
+
+
+app = FastAPI(title="Warung Pintar API", version="0.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -116,6 +128,7 @@ def _include_routers() -> None:
     from app.api.printing import printers_pos_router
     from app.whatsapp.webhook import router as webhook_router
     from app.api.public import router as public_router
+    from app.api.whatsapp import router as whatsapp_router
 
     app.include_router(auth_router)
     app.include_router(pos_router)
@@ -126,6 +139,7 @@ def _include_routers() -> None:
     app.include_router(printer_owner_router)
     app.include_router(printers_pos_router)
     app.include_router(webhook_router)
+    app.include_router(whatsapp_router)
     app.include_router(public_router)   # till-5b: the scanned web receipt
 
 

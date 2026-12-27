@@ -36,7 +36,7 @@ Variables:
 1. Deploy. The log prints `PAIRING CODE for 62…: ABCD-EFGH`.
 2. On the bot's phone: WhatsApp > Linked devices > Link a device > *Link with phone number
    instead* > type the code. It expires quickly; ask for a new one in the dashboard
-   (Pengaturan > Asisten WhatsApp), or restart the deployment.
+   (Pengaturan > WhatsApp asisten), or restart the deployment.
 3. The log prints `WhatsApp connected as …`. The link survives restarts and updates (volume).
 
 ## When the link breaks

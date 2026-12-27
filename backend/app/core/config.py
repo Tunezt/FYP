@@ -6,6 +6,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
+    def __repr_args__(self):
+        return []  # keys and passwords: never in a log, a traceback or a test report
+
     # Database. `database_url` is what the running app connects with at
     # request time — it MUST be a role without BYPASSRLS, or Row-Level
     # Security enforces nothing (Supabase's own `postgres` role has
@@ -52,6 +55,9 @@ class Settings(BaseSettings):
     whatsapp_provider: str = "cloud"
     whatsapp_gateway_url: str = ""
     whatsapp_gateway_token: str = "placeholder"
+    # siap-wa: where the owner hears that WhatsApp itself is down, e.g.
+    # https://ntfy.sh/<long-secret-topic>. Empty: only the dashboard says it.
+    owner_push_url: str = ""
 
     # Auth
     jwt_secret: str = "dev-secret-do-not-use-in-production"

@@ -9,6 +9,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
+import httpx
 import jwt as pyjwt
 from fastapi import APIRouter, HTTPException
 from sqlalchemy import select
@@ -86,10 +87,17 @@ async def request_otp(payload: PhoneIn):
     except Exception as exc:
         raise_if_db_unreachable(exc)
 
-    if otp_lang:
-        await send_otp_template(payload.phone, code, language=otp_lang)
-    else:
-        await send_otp_template(payload.phone, code)
+    try:
+        if otp_lang:
+            await send_otp_template(payload.phone, code, language=otp_lang)
+        else:
+            await send_otp_template(payload.phone, code)
+    except httpx.HTTPError as exc:
+        logger.error("login code not sent, WhatsApp does not answer: %s", exc or type(exc).__name__)
+        raise HTTPException(
+            status_code=503,
+            detail="Kode lewat WhatsApp belum bisa dikirim. Masuk pakai nomor HP dan PIN pemilik, atau coba lagi nanti",
+        ) from exc
     otp_fallback.log_code(payload.phone, code)
     if settings.environment == "development":
         # Dev convenience only — real deployments deliver via WhatsApp.
@@ -162,10 +170,9 @@ def _cooldown_message(cooling) -> str:
 async def login_with_pin(payload: PinLoginIn):
     """Owner login with the phone and the owner's PIN.
 
-    The WhatsApp code is the front door, but it only works once Meta has
-    verified the business — Authentication templates are gated behind that, and
-    a cafe cannot wait on a review queue to reach its own books. This is the
-    second door, and it is deliberately narrow:
+    This is the door the login page uses, and the one that stays open while
+    WhatsApp is down: a code that travels by WhatsApp cannot let the owner in to
+    repair WhatsApp. It is deliberately narrow:
 
       * only the `owner` staff row whose phone matches; a cashier's PIN opens
         the till, never the dashboard;
@@ -175,8 +182,8 @@ async def login_with_pin(payload: PinLoginIn):
         own stricter ladder, because this door faces the open internet.
 
     Anyone who can watch the owner type the till PIN can use this, which is why
-    the ladder is strict and every attempt is logged. Remove this route once
-    WhatsApp OTP works (docs/whatsapp-templates.md)."""
+    the ladder is strict and every attempt is logged. A forgotten PIN with no
+    dashboard still open: `python -m app.reset_owner_pin` (docs/runbook.md)."""
     phone = payload.phone
     who = pin_guard.phone_subject(phone)
     generic = HTTPException(status_code=401, detail="Nomor atau PIN salah — coba lagi")

@@ -23,6 +23,7 @@ import {
 import { HelpTip } from "@/components/HelpTip";
 import { OnboardingTour } from "@/components/OnboardingTour";
 import { Delta, StatCard } from "@/components/StatCard";
+import { useWhatsApp } from "@/components/WhatsAppStatus";
 import { Figure, MoonPhase, PageTitle } from "@/components/motion";
 import { completedAverage, TrendChart } from "@/components/charts";
 
@@ -95,6 +96,7 @@ export default function OverviewPage() {
   const fortnight = useOwnerData<TrendPoint[]>("/api/sales-trend?days=14");
   const items = useOwnerData<InventoryItem[]>("/api/items");
   const alerts = useOwnerData<AlertRow[]>("/api/alerts?limit=100");
+  const whatsapp = useWhatsApp();
   const pnl = useOwnerData<PnlMonth[]>("/api/pnl?months=6");
   const staff = useOwnerData<StaffMember[]>("/auth/staff");
   const ownerName = (staff.data ?? []).find((s) => s.role === "owner")?.name;
@@ -233,10 +235,18 @@ export default function OverviewPage() {
             <MoonPhase date={new Date()} className="text-[15px]" />
             {new Date().toLocaleDateString(isEn ? "en-GB" : "id-ID", { weekday: "long", day: "numeric", month: "long" })}
           </span>
-          <span className="ov-online">
-            <span className="ov-dot" aria-hidden />
-            {t("Asisten WhatsApp aktif", "WhatsApp assistant active")}
-          </span>
+          {whatsapp.data && whatsapp.data.state !== "off" && (
+            <span className="ov-online">
+              <span
+                className="ov-dot"
+                style={whatsapp.data.state === "connected" ? undefined : { background: "var(--bad)" }}
+                aria-hidden
+              />
+              {whatsapp.data.state === "connected"
+                ? t("Asisten WhatsApp aktif", "WhatsApp assistant active")
+                : t("Asisten WhatsApp terputus", "WhatsApp assistant offline")}
+            </span>
+          )}
         </div>
       </header>
 

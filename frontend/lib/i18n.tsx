@@ -121,6 +121,13 @@ const EXACT_API_ERRORS: Record<string, string> = {
   "Sesi kasir tidak valid": "Cashier session is invalid.",
   "Peran pemilik tidak bisa diubah": "The owner role cannot be changed.",
   "Akun pemilik tidak bisa dinonaktifkan": "The owner account cannot be deactivated.",
+  // WhatsApp assistant link
+  "Sambungan lama masih ada dan sedang dicoba lagi sendiri": "The old connection still exists and is being retried.",
+  "Kodenya belum keluar. Coba lagi sebentar": "No code yet. Try again in a moment.",
+  "Server WhatsApp belum menjawab. Coba lagi beberapa menit lagi":
+    "The WhatsApp server is not answering yet. Try again in a few minutes.",
+  "Kode lewat WhatsApp belum bisa dikirim. Masuk pakai nomor HP dan PIN pemilik, atau coba lagi nanti":
+    "The WhatsApp code could not be sent. Sign in with your phone number and owner PIN, or try again later.",
   // Pairing & device lock
   "Tautan kasir tidak ditemukan atau sudah tidak berlaku":
     "Cashier link was not found or is no longer valid.",

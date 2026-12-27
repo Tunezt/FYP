@@ -14,7 +14,7 @@ Deterministic math; the LLM only narrates results.
 import statistics
 import uuid
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import func, select
@@ -78,13 +78,13 @@ async def _daily_totals(
     return totals
 
 
-def _day_fenceposts(business: Business, days: int) -> list:
+def _day_fenceposts(business: Business, days: int, now: datetime | None = None) -> list:
     """UTC datetimes marking business-day boundaries for the trailing `days`
     full business days (excluding today), oldest→newest, plus today's bounds.
     The boundary is `day_start_hour`, not midnight (M15-T4), so a baseline for a
     late-closing café is not learned from nights cut in half."""
     today_start, today_end, _ = period_range(
-        "today", business.timezone, day_start_hour=business.day_start_hour
+        "today", business.timezone, now=now, day_start_hour=business.day_start_hour
     )
     posts = [today_start - timedelta(days=offset) for offset in range(days, 0, -1)]
     posts.append(today_start)
@@ -92,9 +92,11 @@ def _day_fenceposts(business: Business, days: int) -> list:
     return posts
 
 
-async def refresh_baselines(session: AsyncSession, business: Business) -> dict[str, tuple[float, float]]:
+async def refresh_baselines(
+    session: AsyncSession, business: Business, now: datetime | None = None
+) -> dict[str, tuple[float, float]]:
     """Recompute + upsert the 30-day rolling baselines (excluding today)."""
-    posts = _day_fenceposts(business, BASELINE_DAYS)
+    posts = _day_fenceposts(business, BASELINE_DAYS, now)
     history_posts = posts[:-1]  # drop today's end; last window ends at today 00:00
 
     results: dict[str, tuple[float, float]] = {}

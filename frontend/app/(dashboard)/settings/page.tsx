@@ -21,6 +21,7 @@ import { DecimalInput } from "@/components/DecimalInput";
 import { isUnclear, showDecimal } from "@/lib/decimal";
 import { IconCheck, IconDownload, IconPlus, IconUpload } from "@/components/icons";
 import { formatRupiah, initials } from "@/lib/format";
+import { WhatsAppLink } from "@/components/WhatsAppStatus";
 
 const ROLE_LABEL: Record<string, string> = {
   owner: "akses penuh kasir & dashboard",
@@ -1669,6 +1670,7 @@ function AssistantNumbers({
           )}
         </HelpTip>
       </h2>
+      <WhatsAppLink />
       {loading && !business ? (
         <Skeleton className="h-32" />
       ) : failed ? (
