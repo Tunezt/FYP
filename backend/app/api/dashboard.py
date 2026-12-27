@@ -2194,8 +2194,10 @@ def _backdated_error(code: str) -> HTTPException:
 async def _paper_bill(ctx: OwnerCtx, lines, sold_at: datetime):
     """What the till would have charged for these lines at that moment, by the
     one calculation (services/billing.py), so a paper sale and a rung-up sale agree."""
+    from app.api.pos import pricing_error
     from app.services.billing import price_bill
     from app.services.catalog import default_variant
+    from app.services.pricing import PricingInvalid
     from app.services.promos import CartLine
 
     inputs = []
@@ -2209,7 +2211,10 @@ async def _paper_bill(ctx: OwnerCtx, lines, sold_at: datetime):
         )
         price = Decimal(variant.sell_price) if variant is not None else Decimal(item.sell_price)
         inputs.append(CartLine(item_id=item.id, unit_price=price, quantity=Decimal(spec.quantity)))
-    return await price_bill(ctx.session, ctx.business_id, inputs, at=sold_at, order_type="takeaway", paper=True)
+    try:
+        return await price_bill(ctx.session, ctx.business_id, inputs, at=sold_at, order_type="takeaway", paper=True)
+    except PricingInvalid as exc:
+        raise pricing_error(exc)
 
 
 # ── Override audit trail (M15-T7) ───────────────────────────────────────────

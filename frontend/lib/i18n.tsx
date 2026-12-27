@@ -103,6 +103,8 @@ const EXACT_API_ERRORS: Record<string, string> = {
   "Diskon perlu PIN manajer — minta pemilik atau manajer memasukkan PIN-nya":
     "Discounts require a manager PIN — ask the owner or manager to enter their PIN.",
   "PIN harus 4 angka": "PIN must be 4 digits.",
+  "Harga pesanan ini tidak bisa dihitung — tolong pesan langsung ke kasir ya":
+    "This order could not be priced — please order at the counter.",
   "Nomor HP tidak terdaftar": "Phone number is not registered.",
   "Nomor HP atau PIN salah": "Incorrect phone number or PIN.",
   "Nomor atau PIN salah — coba lagi": "Incorrect phone number or PIN — try again.",

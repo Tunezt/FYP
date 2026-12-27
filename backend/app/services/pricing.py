@@ -85,6 +85,9 @@ class PricingConfig:
     # with, and rows rounded only on paper would not add up to the total.
     step: Decimal = MONEY
 
+    def round(self, amount: Decimal) -> Decimal:
+        return q(Decimal(amount).quantize(self.step, rounding=ROUND_HALF_UP))
+
     @classmethod
     def from_row(cls, row: PricingSettings) -> "PricingConfig":
         return cls(
@@ -195,8 +198,7 @@ def price_order(
     than the bill, a negative quantity or an unknown rounding mode is a bug in
     the caller, and a till that quietly charges something else is worse than a
     till that refuses."""
-    def r(amount: Decimal) -> Decimal:
-        return q(Decimal(amount).quantize(config.step, rounding=ROUND_HALF_UP))
+    r = config.round
 
     if config.tax_rate < 0 or config.tax_rate >= 1 or config.service_charge_rate < 0 or config.service_charge_rate >= 1:
         raise PricingInvalid("rate")

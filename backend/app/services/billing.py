@@ -109,12 +109,12 @@ async def price_bill(
     ]
     rules = {k: r for k, r in rules.items() if any(k in line.promos for line in lines)}
     promo = apply_promos(lines, list(rules.values()), at_utc=at, tz=tz, bill_discount=Decimal(bill_discount or 0),
-                         price_of=await _list_prices(session, rules.values()))
+                         price_of=await _list_prices(session, rules.values()), money=config.round)
     inputs = [
         LineInput(unit_price=line.unit_price, quantity=line.quantity, line_discount=line.line_discount, promo_discount=off)
         for line, off in zip(lines, promo.line_discounts)
     ] + [
-        LineInput(unit_price=b.unit_price, quantity=b.quantity, promo_discount=whole(b.unit_price * b.quantity))
+        LineInput(unit_price=b.unit_price, quantity=b.quantity, promo_discount=config.round(b.unit_price * b.quantity))
         for b in promo.bonus_lines
     ]
 
@@ -199,7 +199,7 @@ async def free_items(session: AsyncSession, bill: Bill) -> list[dict]:
         out.append({
             "promo": b.key, "promo_name": b.promo_name, "item_id": str(b.item_id), "item_name": item.name if item else "?",
             "variant_name": variant.name if variant is not None and sizes > 1 else None, "modifier_names": [],
-            "quantity": f"{b.quantity.normalize():f}", "unit_price": str(b.unit_price), "line_total": str(whole(b.unit_price * b.quantity)),
+            "quantity": f"{b.quantity.normalize():f}", "unit_price": str(b.unit_price), "line_total": str(bill.config.round(b.unit_price * b.quantity)),
             "prep_station": item.prep_station if item else None, "notes": f"promo: {b.promo_name}",
         })
     return out

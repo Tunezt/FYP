@@ -44,6 +44,12 @@ class TicketLineIn(BaseModel):
     uid: str | None = Field(default=None, min_length=6, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
 
 
+class GuestLineIn(TicketLineIn):
+    """A guest orders whole portions; half a dish or a weighed one is the cashier's."""
+
+    quantity: Decimal = Field(ge=1, le=Decimal("99"), multiple_of=1)
+
+
 class DraftLineIn(TicketLineIn):
     """A line as the till sends it. Only the till can discount one; not said
     (an older page) leaves what the bill already holds."""
@@ -63,7 +69,7 @@ class BonusOut(BaseModel):
 
 
 class TicketIn(BaseModel):
-    lines: list[TicketLineIn] = Field(min_length=1, max_length=30)
+    lines: list[GuestLineIn] = Field(min_length=1, max_length=30)
     order_type: MenuOrderType = "dine_in"
     table_label: str | None = Field(default=None, max_length=20)
     guest_name: str | None = Field(default=None, max_length=60)
@@ -78,7 +84,7 @@ class TicketIn(BaseModel):
 
 
 class MenuQuoteIn(BaseModel):
-    lines: list[TicketLineIn] = Field(min_length=1, max_length=30)
+    lines: list[GuestLineIn] = Field(min_length=1, max_length=30)
     order_type: MenuOrderType = "dine_in"
 
 
@@ -177,7 +183,7 @@ class GuestAddIn(BaseModel):
     the one this phone was given when it placed or joined."""
 
     key: str = Field(min_length=8, max_length=64)
-    lines: list[TicketLineIn] = Field(min_length=1, max_length=30)
+    lines: list[GuestLineIn] = Field(min_length=1, max_length=30)
     note: str | None = Field(default=None, max_length=200)
     client_ref: str | None = Field(default=None, min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     expected_total: Decimal | None = Field(default=None, ge=0)

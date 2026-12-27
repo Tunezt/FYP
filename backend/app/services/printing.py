@@ -125,6 +125,16 @@ def _whole(amount) -> Decimal:
     return Decimal(amount or 0).quantize(Decimal(1), rounding=ROUND_HALF_UP)
 
 
+def _whole_rows(amounts) -> list[Decimal]:
+    """Item rows in whole rupiah that make the Subtotal printed under them: two times
+    2.187,50 is 2.188 and 2.187. Amounts without cents stay as they are."""
+    out, running = [], Decimal(0)
+    for amount in amounts:
+        out.append(_whole(running + Decimal(amount)) - _whole(running))
+        running += Decimal(amount)
+    return out
+
+
 def _rp(amount, lang: str = "id") -> str:
     d = _whole(amount)
     sign = "-" if d < 0 else ""
@@ -255,18 +265,18 @@ async def render_receipt(session: AsyncSession, order: Order) -> dict:
 
     sized = {l.line_id: l for l in await _lines_of(session, order)}
     count = Decimal(0)
-    for entry in data["lines"]:
+    sold = [entry for entry in data["lines"] if Decimal(entry["line"].quantity) > 0]
+    # Before its discount: what comes off is said once, under the Subtotal these lines add up to.
+    amounts = _whole_rows(Decimal(e["line"].unit_price) * Decimal(e["line"].quantity) for e in sold)
+    for entry, amount in zip(sold, amounts):
         line = entry["line"]
-        if Decimal(line.quantity) <= 0:
-            continue
         count += Decimal(line.quantity)
         k = sized.get(line.id)
         blocks.append({
             "t": "item_priced", "qty": _qty(line.quantity), "name": entry["item_name"], "size": k.size if k else None,
             "unit_price": _num(line.unit_price, lang=lang),
             "modifiers": [m.name + (f" +{_rp(m.price_delta, lang=lang)}" if Decimal(m.price_delta) else "") for m in entry["modifiers"]],
-            # Before its discount: what comes off is said once, under the Subtotal these lines add up to.
-            "notes": line.notes, "amount": _num(Decimal(line.unit_price) * Decimal(line.quantity), lang=lang),
+            "notes": line.notes, "amount": _num(amount, lang=lang),
         })
     blocks.append({"t": "rule"})
     blocks.append({"t": "kv", "left": "Items" if en else "Total item", "right": _qty(count)})
@@ -875,26 +885,30 @@ async def render_nota(session: AsyncSession, order: Order, lines: list[dict], *,
     blocks.append({"t": "kv", "left": "Bill" if en else "Nota", "right": ticket_ref(order, "nota", batch)})
     blocks.append({"t": "rule"})
     count = Decimal(0)
-    for l in lines:
+    for l, amount in zip(lines, _whole_rows(l["line_total"] for l in lines)):
         names = list(l.get("modifier_names", []))
         prices = list(l.get("modifier_prices", []) or ["0"] * len(names))
         count += Decimal(l["quantity"])
         block = {
             "t": "item_priced", "qty": _qty(l["quantity"]), "name": l["item_name"], "size": l.get("variant_name"),
             "modifiers": [n + (f" +{_rp(p, lang=lang)}" if Decimal(p) else "") for n, p in zip(names, prices)],
-            "notes": l.get("notes"), "amount": _num(l["line_total"], lang=lang),
+            "notes": l.get("notes"), "amount": _num(amount, lang=lang),
         }
         if l.get("unit_price") is not None:
             block["unit_price"] = _num(l["unit_price"], lang=lang)
         else:   # an older cart line without its unit price keeps the one-line form, with Rp
-            block["amount"] = _rp(l["line_total"], lang=lang)
+            block["amount"] = _rp(amount, lang=lang)
         blocks.append(block)
     blocks.append({"t": "rule"})
     blocks.append({"t": "kv", "left": "Items" if en else "Total item", "right": _qty(count)})
-    this_send = _rp(sum((Decimal(l["line_total"]) for l in lines), Decimal(0)), lang=lang)
+    sends = sum((Decimal(l["line_total"]) for l in lines), Decimal(0))
+    this_send = _rp(sends, lang=lang)
     charges = charge_blocks(order, tax_line_label(config.tax_label, config.tax_rate, config.tax_inclusive, lang=lang), lang=lang)
     # "Pesanan ini" says what this send adds; on a first send it would only
     # repeat a Subtotal line of the same amount, so it is left out then.
+    # An add-on says what stood on the bill before it: the paper explains its whole Subtotal.
+    if batch and Decimal(order.subtotal) != sends:
+        blocks.append({"t": "kv", "left": "Earlier rounds" if en else "Pesanan sebelumnya", "right": _rp(_whole(order.subtotal) - _whole(sends), lang=lang)})
     if batch or not any(b["left"] == "Subtotal" and b["right"] == this_send for b in charges):
         blocks.append({"t": "kv", "left": "This round" if en else "Pesanan ini", "right": this_send})
     blocks += charges

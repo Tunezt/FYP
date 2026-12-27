@@ -26,7 +26,7 @@ from app.schemas.menu import (
 from app.schemas.pos import PosModifierGroupOut, PosModifierOut, PosVariantOut
 from app.services.billing import item_promos, tax_terms
 from app.services.orders import ChoiceMissing, ItemNotFound, ModifierSelectionInvalid, OrderLineSpec, VariantNotFound
-from app.services.pricing import PricingConfig
+from app.services.pricing import PricingConfig, PricingInvalid
 from app.services.service_numbers import service_label
 from app.services.tickets import (
     QueueFull, QuoteMoved, TicketNotFound, TicketUnavailable, add_guest_lines, get_open_order, guest_ref, key_ref_for,
@@ -225,6 +225,8 @@ async def place(menu_token: str, payload: TicketIn):
                 guest_name=payload.guest_name, guest_phone=payload.guest_phone, note=payload.note,
                 client_ref=payload.client_ref, expected_total=payload.expected_total,
             )
+        except PricingInvalid:
+            raise HTTPException(status_code=422, detail=_CANNOT_PRICE)
         except QuoteMoved:
             raise HTTPException(status_code=409, detail="Harga menu baru saja berubah — periksa lagi total pesananmu sebelum mengirim")
         except QueueFull:
@@ -308,6 +310,8 @@ async def add_more(menu_token: str, order_id: uuid.UUID, payload: GuestAddIn):
                 session, business_id=business_id, order=ticket, lines=_specs(payload.lines), key=payload.key,
                 note=payload.note, client_ref=payload.client_ref, expected_total=payload.expected_total,
             )
+        except PricingInvalid:
+            raise HTTPException(status_code=422, detail=_CANNOT_PRICE)
         except TicketNotFound:
             raise HTTPException(status_code=404, detail="Pesanan tidak ditemukan")
         except TicketNotOpen as exc:
@@ -336,6 +340,9 @@ _CLOSED_FOR_GUEST = {
     "voided": "Pesanan ini sudah dibatalkan kasir — tanyakan ke kasir ya",
     "refunded": "Pesanan ini sudah dibatalkan kasir — tanyakan ke kasir ya",
 }
+
+
+_CANNOT_PRICE = "Harga pesanan ini tidak bisa dihitung — tolong pesan langsung ke kasir ya"
 
 
 def _specs(lines) -> list[OrderLineSpec]:
@@ -372,6 +379,8 @@ async def quote(menu_token: str, payload: MenuQuoteIn):
             raise HTTPException(status_code=422, detail=f"Pilihan '{exc.group_name}' perlu diperiksa lagi" if exc.group_name else "Pilihan tambahan sudah tidak tersedia")
         except TicketUnavailable as exc:
             raise HTTPException(status_code=409, detail=f"{exc.item_name} sedang tidak tersedia — hapus dari pesanan atau pilih menu lain ya")
+        except PricingInvalid:
+            raise HTTPException(status_code=422, detail=_CANNOT_PRICE)
         figures, config = bill.priced, bill.config
         return MenuQuoteOut(
             lines=[MenuQuoteLineOut(item_id=uuid.UUID(l["item_id"]), unit_price=l["unit_price"], line_total=l["line_total"],

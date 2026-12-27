@@ -33,6 +33,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from decimal import Decimal, ROUND_FLOOR, ROUND_HALF_UP
@@ -184,7 +185,7 @@ class PromoResult:
     @property
     def total(self) -> Decimal:
         return q(sum(self.line_discounts, Decimal(0)) + self.bill_discount
-                 + sum((whole(b.unit_price * b.quantity) for b in self.bonus_lines), Decimal(0)))
+                 + sum((a.amount for a in self.applications if a.bonus_index is not None), Decimal(0)))
 
 
 def is_open(rule: PromoRule, at_utc: datetime, local: datetime) -> bool:
@@ -222,6 +223,7 @@ def apply_promos(
     tz: str,
     bill_discount: Decimal = Decimal(0),
     price_of: dict[uuid.UUID, Decimal] | None = None,
+    money: Callable[[Decimal], Decimal] = whole,
 ) -> PromoResult:
     """Evaluate every open promo against the cart. `price_of` supplies list
     prices for bonus items that are not already in the cart. Item-level
@@ -232,7 +234,7 @@ def apply_promos(
     price_of = dict(price_of or {})
     for l in lines:
         price_of.setdefault(l.item_id, l.unit_price)
-    net_lines = [q(whole(l.unit_price * l.quantity) - l.line_discount) for l in lines]
+    net_lines = [q(money(l.unit_price * l.quantity) - l.line_discount) for l in lines]
     net = q(sum(net_lines, Decimal(0)) - Decimal(bill_discount or 0))
     result = PromoResult(line_discounts=[Decimal("0.00") for _ in lines])
     remaining = list(net_lines)
@@ -268,7 +270,7 @@ def apply_promos(
                 qty = (rule.bonus_quantity * times).quantize(QTY)
                 result.bonus_lines.append(BonusLine(rule.id, rule.name, bonus_item, qty, unit_price, rule.key))
                 result.applications.append(Application(
-                    rule.id, rule.name, None, whole(unit_price * qty), bonus_quantity=qty,
+                    rule.id, rule.name, None, money(unit_price * qty), bonus_quantity=qty,
                     bonus_index=len(result.bonus_lines) - 1,
                 ))
             else:

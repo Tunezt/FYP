@@ -364,6 +364,8 @@ async def pos_record_sale(payload: SaleIn, ctx: PosCtx):
             status_code=409,
             detail=f"Stok tidak cukup — {exc.item_name} tersisa {_qty_text(exc.available)}",
         )
+    except PricingInvalid as exc:
+        raise pricing_error(exc)
 
     # Synchronous velocity check (Section 7): sudden depletion surfaces now,
     # not at the next nightly cron.
@@ -426,6 +428,10 @@ _PRICING_ERRORS = {
 }
 
 
+def pricing_error(exc: PricingInvalid) -> HTTPException:
+    return HTTPException(status_code=422, detail=_PRICING_ERRORS.get(exc.code, "Perhitungan harga tidak valid"))
+
+
 @router.post("/quote", response_model=QuoteOut)
 async def pos_quote(payload: QuoteIn, ctx: PosCtx):
     """Price the cart without selling it (M7-T4b): the kiosk shows the customer
@@ -472,7 +478,7 @@ async def pos_quote(payload: QuoteIn, ctx: PosCtx):
             return await price_bill(ctx.session, ctx.business_id, lines, at=datetime.now(timezone.utc), order_type=payload.order_type,
                                     bill_discount=payload.bill_discount, voucher_code=voucher_code, held=cart.get("promo_rules"))
         except PricingInvalid as exc:
-            raise HTTPException(status_code=422, detail=_PRICING_ERRORS.get(exc.code, "Perhitungan harga tidak valid"))
+            raise pricing_error(exc)
 
     # A voucher code (M8-T4): validated here so the cashier sees why it fails; the use is only taken by the sale.
     voucher_error = None
@@ -564,7 +570,7 @@ async def pos_create_order(payload: OrderIn, ctx: PosCtx):
     except ManagerPinRejected:
         raise HTTPException(status_code=403, detail="PIN manajer salah — minta pemilik atau manajer untuk memasukkan PIN-nya")
     except PricingInvalid as exc:
-        raise HTTPException(status_code=422, detail=_PRICING_ERRORS.get(exc.code, "Perhitungan harga tidak valid"))
+        raise pricing_error(exc)
     except ItemNotFound:
         raise HTTPException(status_code=404, detail="Barang tidak ditemukan")
     except VariantNotFound:
@@ -717,7 +723,7 @@ async def pos_settle_ticket(order_id: uuid.UUID, payload: TicketSettleIn, ctx: P
     except ManagerPinRejected:
         raise HTTPException(status_code=403, detail="PIN manajer salah — minta pemilik atau manajer untuk memasukkan PIN-nya")
     except PricingInvalid as exc:
-        raise HTTPException(status_code=422, detail=_PRICING_ERRORS.get(exc.code, "Perhitungan harga tidak valid"))
+        raise pricing_error(exc)
     except (ItemNotFound, VariantNotFound):
         raise HTTPException(status_code=409, detail="Menu di pesanan ini sudah tidak ada — batalkan pesanan dan buat ulang di kasir")
     except ModifierSelectionInvalid:
@@ -805,7 +811,7 @@ async def _price_errors(fn):
     except VariantNotFound:
         raise HTTPException(status_code=404, detail="Ukuran barang tidak ditemukan atau sudah tidak aktif")
     except PricingInvalid as exc:
-        raise HTTPException(status_code=422, detail=_PRICING_ERRORS.get(exc.code, "Perhitungan harga tidak valid"))
+        raise pricing_error(exc)
     except ModifierSelectionInvalid as exc:
         messages = {
             "unknown": "Pilihan tambahan tidak dikenali atau sudah tidak aktif",
