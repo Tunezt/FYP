@@ -40,6 +40,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Promo, PromoApplication, PromoCondition
+from app.models.models import in_entry_order
 
 MONEY = Decimal("0.01")
 QTY = Decimal("0.001")
@@ -377,7 +378,7 @@ async def update_promo(session: AsyncSession, promo: Promo, *, conditions: list[
 
 
 async def promo_view(session: AsyncSession, promo: Promo) -> dict:
-    conds = (await session.execute(select(PromoCondition).where(PromoCondition.promo_id == promo.id).order_by(PromoCondition.created_at))).scalars().all()
+    conds = (await session.execute(select(PromoCondition).where(PromoCondition.promo_id == promo.id).order_by(*in_entry_order(PromoCondition)))).scalars().all()
     return {
         "id": promo.id, "name": promo.name, "kind": promo.kind, "value": promo.value, "item_id": promo.item_id,
         "bonus_item_id": promo.bonus_item_id, "bonus_quantity": promo.bonus_quantity, "max_per_order": promo.max_per_order,
@@ -394,7 +395,7 @@ async def promo_view(session: AsyncSession, promo: Promo) -> dict:
 
 async def applications_of_order(session: AsyncSession, order_id: uuid.UUID) -> list[PromoApplication]:
     return (
-        await session.execute(select(PromoApplication).where(PromoApplication.order_id == order_id).order_by(PromoApplication.created_at))
+        await session.execute(select(PromoApplication).where(PromoApplication.order_id == order_id).order_by(*in_entry_order(PromoApplication)))
     ).scalars().all()
 
 

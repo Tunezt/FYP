@@ -19,6 +19,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Item, PoLine, PurchaseOrder, Supplier, Uom
+from app.models.models import in_entry_order
 
 MONEY = Decimal("0.01")
 OPEN_STATUSES = ("ordered", "partially_received")
@@ -172,4 +173,4 @@ def refresh_status_from_lines(po: PurchaseOrder, lines: list[PoLine]) -> str:
 
 
 async def lines_of(session: AsyncSession, po_id: uuid.UUID) -> list[PoLine]:
-    return (await session.execute(select(PoLine).where(PoLine.po_id == po_id).order_by(PoLine.created_at))).scalars().all()
+    return (await session.execute(select(PoLine).where(PoLine.po_id == po_id).order_by(*in_entry_order(PoLine)))).scalars().all()

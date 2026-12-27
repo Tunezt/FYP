@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Item, ItemVariant, Modifier, ModifierGroup, RecipeLine
+from app.models.models import in_entry_order
 
 DEFAULT_VARIANT_NAME = "Standar"
 
@@ -278,7 +279,7 @@ class RecipeInvalid(Exception):
 
 
 async def recipe_lines_for(session: AsyncSession, variant_id: uuid.UUID, active_only: bool = False) -> list[RecipeLine]:
-    stmt = select(RecipeLine).where(RecipeLine.variant_id == variant_id).order_by(RecipeLine.created_at)
+    stmt = select(RecipeLine).where(RecipeLine.variant_id == variant_id).order_by(*in_entry_order(RecipeLine))
     if active_only:
         stmt = stmt.where(RecipeLine.is_active.is_(True))
     return (await session.execute(stmt)).scalars().all()

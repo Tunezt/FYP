@@ -5,8 +5,9 @@ indexes) is defined in raw SQL in the migrations; these models exist for query
 construction and must not drift from it. A migration that adds a table adds its
 model here in the same commit (roadmap §1.7).
 """
+import threading
 import uuid
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 
 from pgvector.sqlalchemy import Vector
@@ -22,6 +23,7 @@ from sqlalchemy import (
     SmallInteger,
     Text,
     Time,
+    literal_column,
     text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
@@ -40,6 +42,32 @@ def _uuid_pk() -> Mapped[uuid.UUID]:
 
 def _now() -> Mapped[datetime]:
     return mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+_tick_lock = threading.Lock()
+_last_tick = datetime.min.replace(tzinfo=timezone.utc)
+
+
+def _tick() -> datetime:
+    """The clock, never the same twice: at least a microsecond after the last call."""
+    global _last_tick
+    with _tick_lock:
+        _last_tick = max(datetime.now(timezone.utc), _last_tick + timedelta(microseconds=1))
+        return _last_tick
+
+
+def _entered() -> Mapped[datetime]:
+    """`created_at` of a row that belongs to a list somebody typed. The column's
+    own default, now(), is the transaction's clock: the same for every row of
+    one save, so a list read back by it came out shuffled."""
+    return mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"), default=_tick)
+
+
+def in_entry_order(model) -> tuple:
+    """`order_by(*in_entry_order(OrderLine))`: as it was typed. Rows saved before
+    `_entered` share one time per save; there the row's place in the table
+    decides, which for rows that are only ever added is the order they came in."""
+    return model.created_at, literal_column(f"{model.__tablename__}.ctid")
 
 
 staff_role = Enum("owner", "staff", "manager", name="staff_role", create_type=False)  # M15-T7 adds manager, migration 0031
@@ -468,7 +496,7 @@ class OrderLine(Base):
     prep_station: Mapped[str | None] = mapped_column(Text)
     unit_cost_at_sale: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     notes: Mapped[str | None] = mapped_column(Text)
-    created_at: Mapped[datetime] = _now()
+    created_at: Mapped[datetime] = _entered()
 
 
 class ItemVariant(Base):
@@ -555,7 +583,7 @@ class OrderLineModifier(Base):
     modifier_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("modifiers.id"))
     name: Mapped[str] = mapped_column(Text, nullable=False)
     price_delta: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, server_default="0")
-    created_at: Mapped[datetime] = _now()
+    created_at: Mapped[datetime] = _entered()
 
 
 class Uom(Base):
@@ -610,7 +638,7 @@ class RecipeLine(Base):
     quantity: Mapped[Decimal] = mapped_column(Numeric(12, 3), nullable=False)
     uom_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("uoms.id"))
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
-    created_at: Mapped[datetime] = _now()
+    created_at: Mapped[datetime] = _entered()
     updated_at: Mapped[datetime] = _now()
 
 
@@ -673,7 +701,7 @@ class PoLine(Base):
     unit_cost: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, server_default="0")
     line_total: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, server_default="0")
     received_quantity: Mapped[Decimal] = mapped_column(Numeric(12, 3), nullable=False, server_default="0")
-    created_at: Mapped[datetime] = _now()
+    created_at: Mapped[datetime] = _entered()
     updated_at: Mapped[datetime] = _now()
 
 
@@ -716,7 +744,7 @@ class GoodsReceiptLine(Base):
     unit_cost: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, server_default="0")
     unit_cost_item_unit: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, server_default="0")
     line_total: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, server_default="0")
-    created_at: Mapped[datetime] = _now()
+    created_at: Mapped[datetime] = _entered()
 
 
 class Account(Base):
@@ -809,7 +837,7 @@ class Payment(Base):
     method: Mapped[str] = mapped_column(payment_method, nullable=False)
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     reference: Mapped[str | None] = mapped_column(Text)
-    created_at: Mapped[datetime] = _now()
+    created_at: Mapped[datetime] = _entered()
     shift_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("shifts.id"))  # M7-T1: the till it moved through
     # till-5a, migration 0045: cash handed over, when typed. Cash only, never below `amount`.
     tendered: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
@@ -997,7 +1025,7 @@ class PromoCondition(Base):
     time_end: Mapped[time | None] = mapped_column(Time)
     amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     quantity: Mapped[Decimal | None] = mapped_column(Numeric(12, 3))
-    created_at: Mapped[datetime] = _now()
+    created_at: Mapped[datetime] = _entered()
 
 
 class PromoApplication(Base):
@@ -1015,7 +1043,7 @@ class PromoApplication(Base):
     order_line_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("order_lines.id"))
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     bonus_quantity: Mapped[Decimal] = mapped_column(Numeric(12, 3), nullable=False, server_default="0")
-    created_at: Mapped[datetime] = _now()
+    created_at: Mapped[datetime] = _entered()
 
 
 class Voucher(Base):

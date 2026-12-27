@@ -30,6 +30,7 @@ from app.models import (
     Approval, Business, Item, ItemVariant, Modifier, ModifierGroup, Order, OrderLine, OrderLineModifier, Payment, RecipeLine,
     StockMovement,
 )
+from app.models.models import in_entry_order
 from app.services.catalog import default_variant
 from app.services.customers import require_customer
 from app.services.points import (
@@ -62,7 +63,7 @@ async def _active_recipe(session: AsyncSession, variant_id: uuid.UUID) -> list[R
     return (
         await session.execute(
             select(RecipeLine).where(RecipeLine.variant_id == variant_id, RecipeLine.is_active.is_(True))
-            .order_by(RecipeLine.created_at)
+            .order_by(*in_entry_order(RecipeLine))
         )
     ).scalars().all()
 
@@ -759,7 +760,7 @@ async def _reverse(
 
     originals = (
         await session.execute(
-            select(OrderLine).where(OrderLine.order_id == order_id, OrderLine.quantity > 0).order_by(OrderLine.created_at)
+            select(OrderLine).where(OrderLine.order_id == order_id, OrderLine.quantity > 0).order_by(*in_entry_order(OrderLine))
         )
     ).scalars().all()
     payments = (await session.execute(select(Payment).where(Payment.order_id == order_id))).scalars().all()
@@ -783,14 +784,13 @@ async def _reverse(
             line_total=-line.line_total,
             unit_cost_at_sale=line.unit_cost_at_sale,
             notes=tag,
-            created_at=now,
         )
         session.add(reversing)
         await session.flush()
         reversal.reversing_lines.append(reversing)
         # The reversing line itemises the same modifiers (the receipt of a void
         # shows what was undone).
-        for snap in (await session.execute(select(OrderLineModifier).where(OrderLineModifier.order_line_id == line.id))).scalars():
+        for snap in (await session.execute(select(OrderLineModifier).where(OrderLineModifier.order_line_id == line.id).order_by(*in_entry_order(OrderLineModifier)))).scalars():
             session.add(OrderLineModifier(
                 business_id=business_id, order_line_id=reversing.id, modifier_id=snap.modifier_id,
                 name=snap.name, price_delta=snap.price_delta,
@@ -950,14 +950,14 @@ async def load_receipt(session: AsyncSession, *, business_id: uuid.UUID, order_i
         customer_name = customer.name if customer else None
     lines = (
         await session.execute(
-            select(OrderLine).where(OrderLine.order_id == order_id).order_by(OrderLine.created_at, OrderLine.id)
+            select(OrderLine).where(OrderLine.order_id == order_id).order_by(*in_entry_order(OrderLine))
         )
     ).scalars().all()
     line_ids = [l.id for l in lines]
     mods_by_line: dict[uuid.UUID, list[OrderLineModifier]] = {}
     if line_ids:
         for snap in (await session.execute(
-            select(OrderLineModifier).where(OrderLineModifier.order_line_id.in_(line_ids)).order_by(OrderLineModifier.created_at)
+            select(OrderLineModifier).where(OrderLineModifier.order_line_id.in_(line_ids)).order_by(*in_entry_order(OrderLineModifier))
         )).scalars():
             mods_by_line.setdefault(snap.order_line_id, []).append(snap)
     item_names = {}
@@ -977,7 +977,7 @@ async def load_receipt(session: AsyncSession, *, business_id: uuid.UUID, order_i
             )).scalar_one() if v else 0
             variant_names[l.variant_id] = v.name if v else None
             size_names[l.variant_id] = v.name if v and (not v.is_default or sizes > 1) else None
-    payments = (await session.execute(select(Payment).where(Payment.order_id == order_id).order_by(Payment.created_at))).scalars().all()
+    payments = (await session.execute(select(Payment).where(Payment.order_id == order_id).order_by(*in_entry_order(Payment)))).scalars().all()
     return {
         "order": order,
         "staff_name": staff_name,

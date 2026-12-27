@@ -26,6 +26,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import GoodsReceipt, GoodsReceiptLine, Item, PoLine, PurchaseOrder, Supplier, Uom
+from app.models.models import in_entry_order
 from app.services.purchasing import lines_of, refresh_status_from_lines
 from app.services.stock import add_stock
 from app.services.units import ItemHasNoUom, UnitConversionMissing, convert_quantity, to_ledger_precision
@@ -199,6 +200,6 @@ async def receive_goods(
 async def receipt_lines(session: AsyncSession, receipt_id: uuid.UUID) -> list[GoodsReceiptLine]:
     return (
         await session.execute(
-            select(GoodsReceiptLine).where(GoodsReceiptLine.receipt_id == receipt_id).order_by(GoodsReceiptLine.created_at)
+            select(GoodsReceiptLine).where(GoodsReceiptLine.receipt_id == receipt_id).order_by(*in_entry_order(GoodsReceiptLine))
         )
     ).scalars().all()
