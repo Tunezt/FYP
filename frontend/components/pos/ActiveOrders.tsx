@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { IconAlert, IconCheck, IconClock, IconClose } from "@/components/icons";
-import { Hint, orderTitle, Sheet, SheetBody } from "@/components/pos/parts";
+import { Figure, Hint, orderTitle, Sheet, SheetBody } from "@/components/pos/parts";
 import { Arriving } from "@/components/taps";
 import { PosPhoto } from "@/components/pos/PosPhoto";
 import { formatRupiah } from "@/lib/format";
@@ -330,6 +330,7 @@ function OrderCard({
 function LineRow({ l, table }: { l: ActiveLine; table: boolean }) {
   const { t } = useLang();
   const qty = Number(l.quantity);
+  const off = Number(l.line_discount ?? 0);
   return (
     <li className="flex items-start gap-3 border-b border-[color:var(--border)] py-3">
       <span className="w-7 shrink-0 text-[17px] font-semibold tabular-nums">{qty}×</span>
@@ -342,6 +343,7 @@ function LineRow({ l, table }: { l: ActiveLine; table: boolean }) {
         <p className="ink-soft text-[14px] font-medium leading-snug">
           {l.modifiers.length > 0 ? l.modifiers.join(", ") : qty > 1 && l.line_total ? `${formatRupiah(Number(l.line_total) / qty)} ${t("per item", "each")}` : ""}
         </p>
+        {off > 0 && <p className="ink-soft text-[14px] font-medium leading-snug tabular-nums">{t("diskon", "discount")} {formatRupiah(off)}</p>}
         {l.notes && <p className="mt-0.5 text-[14px] font-semibold leading-snug [overflow-wrap:anywhere]">“{l.notes}”</p>}
         {table && l.sent_batch && (
           <p className="mt-1 flex items-center gap-1.5 text-[14px] font-semibold text-[color:var(--good)]">
@@ -351,10 +353,14 @@ function LineRow({ l, table }: { l: ActiveLine; table: boolean }) {
           </p>
         )}
       </div>
-      {l.line_total && <span className="shrink-0 text-[17px] font-semibold tabular-nums">{formatRupiah(l.line_total)}</span>}
+      {l.line_total && <span className="shrink-0 text-[17px] font-semibold tabular-nums">{formatRupiah(Number(l.line_total) - off)}</span>}
     </li>
   );
 }
+
+/** What the server put on top of the items after everything that came off. */
+const addedOnTop = (o: ActiveOrder) =>
+  Number(o.total) - Number(o.subtotal ?? 0) + Number(o.discount_total ?? 0) + Number(o.promo_total ?? 0);
 
 function OrderDetail({
   order: o,
@@ -442,6 +448,19 @@ function OrderDetail({
           {sent.map((l, i) => (
             <LineRow key={l.uid ?? `s${i}`} l={l} table={table} />
           ))}
+          {(o.bonus ?? []).map((b, i) => (
+            <li key={`b${i}`} className="flex items-start gap-3 border-b border-[color:var(--border)] py-3">
+              <span className="w-7 shrink-0 text-[17px] font-semibold tabular-nums">{Number(b.quantity)}×</span>
+              <div className="min-w-0 flex-1">
+                <p className="text-[17px] font-semibold leading-snug">
+                  {b.name}
+                  {b.size ? ` · ${b.size}` : ""}
+                </p>
+                <p className="text-[14px] font-medium leading-snug text-[color:var(--good)]">{t("Gratis", "Free")} · {b.promo_name}</p>
+              </div>
+              <span className="shrink-0 text-[17px] font-semibold tabular-nums">{formatRupiah(Number(b.unit_price) * Number(b.quantity))}</span>
+            </li>
+          ))}
         </ul>
         {o.cancelled_lines.length > 0 && (
           <div className="mt-4">
@@ -488,6 +507,14 @@ function OrderDetail({
             {t("Batalkan", "Cancel")}
           </button>
         </div>
+        {Number(o.discount_total ?? 0) + Number(o.promo_total ?? 0) > 0 && (
+          <dl className="mb-1.5 space-y-0.5">
+            <Figure label="Subtotal" value={formatRupiah(o.subtotal ?? 0)} />
+            {Number(o.discount_total) > 0 && <Figure label={t("Diskon", "Discount")} value={`−${formatRupiah(o.discount_total!)}`} tone="good" />}
+            {Number(o.promo_total) > 0 && <Figure label="Promo" value={`−${formatRupiah(o.promo_total!)}`} tone="good" />}
+            {addedOnTop(o) > 0 && <Figure label={t("Pajak & biaya", "Tax & fees")} value={formatRupiah(addedOnTop(o))} />}
+          </dl>
+        )}
         <div className="flex items-baseline justify-between gap-3">
           <span className="text-[17px] font-bold">{table ? t("Total sementara", "Estimated bill") : t("Total sementara", "Estimated total")}</span>
           <span className="text-[30px] font-bold leading-[1.2] tabular-nums tracking-[-0.03em] min-[1200px]:text-[32px]">{formatRupiah(o.total)}</span>

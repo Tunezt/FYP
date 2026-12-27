@@ -357,6 +357,14 @@
   line-height: 18px;
 }
 
+/* The price before the promo, behind the one that counts. */
+.gm-card-text > i > s {
+  margin-left: 5px;
+  color: #555860;
+  font-size: 13px;
+  font-weight: 540;
+}
+
 .gm-card-text > small {
   display: flex;
   align-items: center;
@@ -365,6 +373,11 @@
   font-size: 13px;
   font-weight: 540;
   line-height: 17px;
+}
+
+.gm-card-text > small[data-promo] {
+  color: var(--good);
+  font-weight: 640;
 }
 
 .gm-card[data-wide="true"] .gm-card-text {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { DishPhoto, dishLook } from "@/components/DishPhoto";
 import { IconCheck, IconClose, IconPlus } from "@/components/icons";
 import { Figure, shake } from "@/components/motion";
@@ -33,6 +33,9 @@ export function MenuItemSheet({
   editing = false,
   maxQty = 99,
   onSubmit,
+  promo = null,
+  promoPrice = null,
+  promoOff,
   onRemove,
   onClose,
 }: {
@@ -43,6 +46,11 @@ export function MenuItemSheet({
   businessName: string;
   editing?: boolean;
   maxQty?: number;
+  /** The promo open on this dish, by name, and what it takes off a choice. */
+  promo?: string | null;
+  /** What the menu card asks for the cheapest one with its promo. */
+  promoPrice?: number | null;
+  promoOff?: (sel: Selection) => Promise<number>;
   onSubmit: (sel: Selection) => void;
   onRemove?: () => void;
   onClose: () => void;
@@ -75,6 +83,27 @@ export function MenuItemSheet({
     : Number(product.sell_price);
   const from = sized && !variant;
   const each = from ? minPrice + (unit - Number(product.sell_price)) : unit;
+
+  // Only the server works a promo out. While a choice is still missing the
+  // page says what the menu card said: the cheapest one with its promo.
+  const offKey = open && promo && ready ? JSON.stringify([product.id, sel.variantId, sel.chosen, cappedQty]) : null;
+  const [off, setOff] = useState<{ key: string; amount: number } | null>(null);
+  useEffect(() => {
+    if (!offKey || !promoOff) return;
+    let gone = false;
+    const h = window.setTimeout(() => {
+      promoOff({ ...sel, qty: cappedQty })
+        .then((amount) => !gone && setOff({ key: offKey, amount }))
+        .catch(() => undefined);
+    }, 120);
+    return () => {
+      gone = true;
+      window.clearTimeout(h);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offKey]);
+  const asOnCard = from && cappedQty === 1 && promoPrice !== null && each === Number(product.sell_price);
+  const saved = off && off.key === offKey ? off.amount : asOnCard ? each - promoPrice : 0;
 
   function handleSubmit() {
     if (maxQty <= 0) return;
@@ -147,9 +176,10 @@ export function MenuItemSheet({
           <p className="text-[15px] font-[550] leading-[19px] text-[#555860]">
             {from ? `${t("dari", "from")} ` : ""}
             {formatRupiah(each)} × {cappedQty}
+            {saved > 0 && <span className="text-[color:var(--good)]"> − {formatRupiah(saved)}</span>}
           </p>
           <p className="gm-sum">
-            <Figure value={each * cappedQty} quick />
+            <Figure value={each * cappedQty - saved} quick />
           </p>
         </div>
       </div>
@@ -220,6 +250,7 @@ export function MenuItemSheet({
             {formatRupiah(each)}
           </p>
         </div>
+        {promo && <p className="mt-1.5 text-[15px] font-[620] leading-[20px] text-[color:var(--good)]">Promo · {promo}</p>}
 
         {sized && (
           <ChoiceGroup

@@ -387,6 +387,9 @@ export function TransactionsView({
                         {l.notes && <span className="font-semibold text-[color:var(--ink)]">{l.modifiers.length > 0 ? " · " : ""}“{l.notes}”</span>}
                       </p>
                     )}
+                    {Number(l.unit_price) * Number(l.quantity) > Number(l.line_total) && (
+                      <p className="ink-soft text-[14px] font-medium tabular-nums">{t("diskon", "discount")} {formatRupiah(Number(l.unit_price) * Number(l.quantity) - Number(l.line_total))}</p>
+                    )}
                   </div>
                   <span className="shrink-0 tabular-nums">{formatRupiah(l.line_total)}</span>
                 </li>
@@ -775,7 +778,8 @@ export function ReceiptSheet({ receipt, onClose }: { receipt: Receipt; onClose: 
                     {formatQty(l.quantity, lang)} x @{formatRupiah(l.unit_price, lang).replace(/Rp\s*/g, "").trim()}
                   </span>
                   <span className="shrink-0 whitespace-nowrap text-right">
-                    {formatRupiah(l.line_total, lang).replace(/Rp\s*/g, "").trim()}
+                    {/* Before the discount, like the paper: the lines add up to Subtotal, "Diskon" takes it off once. */}
+                    {formatRupiah(Number(l.unit_price) * Number(l.quantity), lang).replace(/Rp\s*/g, "").trim()}
                   </span>
                 </div>
                 {l.modifiers.map((m, j) => (

@@ -12,7 +12,7 @@
  * would let someone move takings between days.
  */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Select } from "@/components/Select";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
@@ -79,6 +79,29 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
       }, 0),
     [lines, catalogue]
   );
+
+  // The real total: tax, and the promo of the hour written on the slip. Until it
+  // is there (or a server that cannot say yet) the menu prices added up stand in.
+  const priceKey = JSON.stringify([when, lines.filter((l) => l.itemId && Number(l.quantity) > 0).map((l) => [l.itemId, String(Number(l.quantity))])]);
+  const [priced, setPriced] = useState<{ key: string; total: string; promo_total: string } | null>(null);
+  useEffect(() => {
+    const [at, rows] = JSON.parse(priceKey) as [string, [string, string][]];
+    if (!open || !at || rows.length === 0) return;
+    let gone = false;
+    const h = window.setTimeout(() => {
+      mutate<{ total?: string; promo_total: string }>("/api/backdated-sales/quote", {
+        sold_at: new Date(at).toISOString(),
+        lines: rows.map(([item_id, quantity]) => ({ item_id, quantity })),
+      })
+        .then((q) => !gone && q.total !== undefined && setPriced({ key: priceKey, total: q.total, promo_total: q.promo_total }))
+        .catch(() => undefined);
+    }, 250);
+    return () => {
+      gone = true;
+      window.clearTimeout(h);
+    };
+  }, [open, priceKey, mutate]);
+  const real = priced?.key === priceKey ? priced : null;
 
   const timeValid = /^([01]\d|2[0-3]):[0-5]\d$/.test(timeText);
   const hasLine = lines.some((l) => l.itemId && Number(l.quantity) > 0);
@@ -175,10 +198,16 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
             <div className="space-y-2.5">
               <div className="flex items-baseline justify-between gap-3 text-sm">
                 <span className="ink-soft">
-                  {t("Perkiraan total", "Estimated total")}{" "}
-                  <span className="ink-faint text-xs">({t("pajak dihitung server", "tax calculated on save")})</span>
+                  {real ? "Total" : t("Perkiraan total", "Estimated total")}{" "}
+                  <span className="ink-faint text-xs">
+                    {real
+                      ? Number(real.promo_total) > 0
+                        ? t(`(sudah dipotong promo ${formatRupiah(real.promo_total, lang)})`, `(promo ${formatRupiah(real.promo_total, lang)} taken off)`)
+                        : ""
+                      : `(${t("belum termasuk pajak dan promo", "before tax and promos")})`}
+                  </span>
                 </span>
-                <span className="text-base font-semibold tabular-nums">{formatRupiah(estimate, lang)}</span>
+                <span className="text-base font-semibold tabular-nums">{formatRupiah(real?.total ?? estimate, lang)}</span>
               </div>
               {error && (
                 <p className="notice notice-bad" role="alert">

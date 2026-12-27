@@ -29,14 +29,22 @@ export type SentPanelLine = {
   modifiers: string[];
   notes: string;
   qty: number;
+  /** After `discount`, what the cashier took off it. */
   lineTotal: number;
+  discount: number;
   batch: number;
 };
+
+/** A free item a promo adds; the promo row under the list takes its price off. */
+export type BonusPanelLine = { key: string; qty: number; title: string; promo: string; total: number };
 
 export type PanelQuote = {
   subtotal: string;
   discount_total: string;
   promo_total: string;
+  promos: { name: string }[];
+  voucher_total: string;
+  voucher_code: string | null;
   service_charge: string;
   delivery_fee: string;
   tax_total: string;
@@ -147,6 +155,7 @@ export function OrderPanel({
   context,
   lines,
   sentLines,
+  bonusLines,
   quote,
   pricing,
   orderType,
@@ -177,6 +186,7 @@ export function OrderPanel({
   context: PanelContext;
   lines: PanelLine[];
   sentLines: SentPanelLine[];
+  bonusLines: BonusPanelLine[];
   /** The server's price, or null while there is none for this order. */
   quote: PanelQuote;
   pricing: QuoteState;
@@ -285,7 +295,8 @@ export function OrderPanel({
     ? ([
         Number(quote.subtotal) !== Number(quote.total) ? { label: "Subtotal", value: formatRupiah(quote.subtotal) } : null,
         Number(quote.discount_total) > 0 ? { label: t("Diskon", "Discount"), value: `−${formatRupiah(quote.discount_total)}`, saving: true } : null,
-        Number(quote.promo_total) > 0 ? { label: "Promo", value: `−${formatRupiah(quote.promo_total)}`, saving: true } : null,
+        Number(quote.promo_total) > 0 ? { label: ["Promo", quote.promos.map((p) => p.name).join(", ")].filter(Boolean).join(" · "), value: `−${formatRupiah(quote.promo_total)}`, saving: true } : null,
+        Number(quote.voucher_total) > 0 ? { label: `Voucher ${quote.voucher_code ?? ""}`, value: `−${formatRupiah(quote.voucher_total)}`, saving: true } : null,
         Number(quote.service_charge) > 0 ? { label: "Service", value: formatRupiah(quote.service_charge) } : null,
         Number(quote.delivery_fee) > 0 ? { label: t("Ongkos kirim", "Delivery fee"), value: formatRupiah(quote.delivery_fee) } : null,
         Number(quote.tax_total) > 0 ? { label: taxLineLabel(quote.tax_label, quote.tax_rate, quote.tax_inclusive, lang), value: formatRupiah(quote.tax_total) } : null,
@@ -441,6 +452,7 @@ export function OrderPanel({
                         )}
                         <p className="ink-soft mt-1 flex items-center gap-1.5 text-[14px] font-medium">
                           <IconLock className="h-3.5 w-3.5 shrink-0" /> {l.batch > 1 ? t(`Tambahan ${l.batch - 1}`, `Add-on ${l.batch - 1}`) : t("Kiriman pertama", "First batch")}
+                          {l.discount > 0 && <span className="tabular-nums">· {t("diskon", "discount")} {formatRupiah(l.discount)}</span>}
                         </p>
                       </div>
                       <div className="flex shrink-0 flex-col items-end">
@@ -556,6 +568,19 @@ export function OrderPanel({
                   })}
                 </ul>
               </>
+            )}
+            {bonusLines.length > 0 && (
+              <ul>
+                {bonusLines.map((l) => (
+                  <li key={l.key} className="flex items-start gap-3 border-t border-[color:var(--border)] py-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[17px] font-semibold leading-snug">{l.qty > 1 ? `${l.qty}× ` : ""}{l.title}</p>
+                      <p className="text-[14px] font-medium leading-snug text-[color:var(--good)]">{t("Gratis", "Free")} · {l.promo}</p>
+                    </div>
+                    <p className="shrink-0 text-[17px] font-semibold tabular-nums">{formatRupiah(l.total)}</p>
+                  </li>
+                ))}
+              </ul>
             )}
           </>
         )}

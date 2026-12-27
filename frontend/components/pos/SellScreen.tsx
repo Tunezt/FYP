@@ -102,6 +102,9 @@ type Quote = {
   rounding: string;
   total: string;
   discount_requires_pin: boolean;
+  priced_at?: string | null;
+  /** The lines asked for, in the same order, then the free items a promo adds. */
+  lines?: { item_id: string; unit_price: string; quantity: string; gross: string; is_bonus: boolean; promo_name: string | null }[];
 };
 
 // till-9: "app" — an ojol order the customer already paid in GoFood/Grab/Shopee.
@@ -160,13 +163,25 @@ const lineBody = (l: CartLine) => ({
 });
 /** For an order that stays open. The server keeps the uid of each line and
  *  takes the same one only once, so a repeated send cannot make a dish twice. */
-const cartBody = (cart: CartLine[]) => cart.map((l) => ({ ...lineBody(l), uid: l.uid }));
+const cartBody = (cart: CartLine[]) => cart.map((l) => ({ ...lineBody(l), uid: l.uid, line_discount: l.discount }));
 const sentBody = (lines: ActiveLine[]) =>
   lines
     .filter((l) => l.item_id)
-    .map((l) => ({ item_id: l.item_id, variant_id: l.variant_id, modifier_ids: l.modifier_ids, quantity: Number(l.quantity), notes: l.notes }));
+    .map((l) => ({
+      item_id: l.item_id,
+      variant_id: l.variant_id,
+      modifier_ids: l.modifier_ids,
+      quantity: Number(l.quantity),
+      notes: l.notes,
+      uid: l.uid,
+      line_discount: Number(l.line_discount ?? 0),
+    }));
+/** A line and what the cashier took off it: a changed discount is a change too. */
+const discountedKey = (l: CartLine) => `${lineKey(l)}−${l.discount}`;
 const fingerprint = (cart: CartLine[], orderType: string, guest: string, table: string) =>
-  JSON.stringify([cart.map(lineKey).map((k, i) => `${k}×${cart[i].qty}`).sort(), orderType, guest.trim(), table.trim()]);
+  JSON.stringify([cart.map((l) => `${discountedKey(l)}×${l.qty}`).sort(), orderType, guest.trim(), table.trim()]);
+/** A discount never outgrows its line when that gets smaller or cheaper. */
+const withinPrice = (l: CartLine): CartLine => ({ ...l, discount: Math.min(l.discount, linePrice(l) * l.qty) });
 
 const cartSig = (cart: CartLine[]) => JSON.stringify(cart.map((l) => `${lineKey(l)}×${l.qty}`).sort());
 
@@ -341,7 +356,7 @@ export function SellScreen({
       const existing = base.find((l) => lineKey(l) === key);
       if (existing) return base.map((l) => (l === existing ? { ...l, qty: Math.min(room, l.qty + draft.qty) } : l));
       const at = replaceUid ? c.findIndex((l) => l.uid === replaceUid) : -1;
-      const next = { ...draft, qty: Math.min(room, draft.qty) };
+      const next = withinPrice({ ...draft, qty: Math.min(room, draft.qty) });
       if (next.qty <= 0) return unsure.current ? c : base; // never emptied without asking the server
       return at >= 0 ? [...base.slice(0, at), next, ...base.slice(at)] : [...base, next];
     });
@@ -364,7 +379,7 @@ export function SellScreen({
         .map((l) => {
           if (l.uid !== uid) return l;
           const others = c.filter((o) => o.item.id === l.item.id && o.uid !== uid).reduce((s, o) => s + o.qty, 0);
-          return { ...l, qty: Math.min(Math.max(0, stockCap(l.item) - others), l.qty + delta) };
+          return withinPrice({ ...l, qty: Math.min(Math.max(0, stockCap(l.item) - others), l.qty + delta) });
         })
         .filter((l) => l.qty > 0)
     );
@@ -379,10 +394,12 @@ export function SellScreen({
     cart.length === 0 && sentLines.length === 0
       ? null
       : {
-          lines: [...sentBody(sentLines), ...cart.map((l) => ({ ...lineBody(l), line_discount: l.discount }))],
+          lines: [...sentBody(sentLines), ...cartBody(cart)],
           bill_discount: Number(billDiscount || 0),
           voucher_code: voucherCode.trim() || null,
           order_type: orderType || undefined,
+          // An open bill keeps the promos its items were ordered with.
+          order_id: ctx.kind === "open" ? ctx.id : null,
         },
     ctx.kind === "open" ? ctx.id : "new",
     token,
@@ -393,6 +410,45 @@ export function SellScreen({
   // Without the server's total there is no total: menu prices added up leave out
   // the tax, and somebody would be told the wrong amount.
   const totalKnown = quote !== null;
+  // The moment this total was worked out: a promo that ends while the customer
+  // is getting the money out still counts, one that starts then does not.
+  const pricedAt = pricing.fresh?.priced_at ?? null;
+  const bonusLines = (quote?.lines ?? [])
+    .filter((l) => l.is_bonus)
+    .map((l, i) => ({ key: `b${i}`, qty: Number(l.quantity), title: itemById.get(l.item_id)?.name ?? l.promo_name ?? "Promo", promo: l.promo_name ?? "", total: Number(l.gross) }));
+
+  // The owner changed a price while this order was being typed: the server
+  // charges the new one, so the menu and the lines here follow, and it is said.
+  const movedKey = useRef("");
+  useEffect(() => {
+    const at = sentBody(sentLines).length;
+    const priced = pricing.fresh?.lines?.filter((l) => !l.is_bonus);
+    if (!priced || priced.length !== at + cart.length) return;
+    const moved = cart.flatMap((l, i) => (Number(priced[at + i].unit_price) === linePrice(l) ? [] : [{ l, now: Number(priced[at + i].unit_price) }]));
+    const key = moved.map((m) => `${m.l.uid}:${m.now}`).join();
+    if (!key || key === movedKey.current) return;
+    movedKey.current = key;
+    loadItems();
+    const list = moved.map((m) => `${lineName(m.l)} ${formatRupiah(linePrice(m.l))} → ${formatRupiah(m.now)}`).join(", ");
+    tell(t(`Harga berubah: ${list}.`, `Price changed: ${list}.`));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pricing.fresh]);
+  useEffect(() => {
+    setCart((c) => {
+      const next = c.map((l) => {
+        const item = itemById.get(l.item.id);
+        if (!item || item === l.item) return l;
+        const mods = item.modifier_groups.flatMap((g) => g.modifiers);
+        return {
+          ...l,
+          item,
+          variant: l.variant && (item.variants.find((v) => v.id === l.variant!.id) ?? l.variant),
+          modifiers: l.modifiers.map((m) => mods.find((x) => x.id === m.id) ?? m),
+        };
+      });
+      return next.some((l, i) => l !== c[i]) ? next : c;
+    });
+  }, [itemById]);
   const cartTotal = Number(quote?.total ?? 0);
   const waiting = t("Menghitung…", "Calculating…");
   const quoteError =
@@ -483,13 +539,14 @@ export function SellScreen({
         saved = await api<ActiveOrder>(`/pos/open-orders/${ctx.id}`, {
           token,
           method: "PUT",
-          body: { rev: ctx.rev, lines: cartBody(cart), order_type: orderType, guest_name: guestName, table_label: tableLabel, external_ref: orderType === "pickup" ? externalRef : "" },
+          body: { rev: ctx.rev, lines: cartBody(cart), priced_at: pricedAt, order_type: orderType, guest_name: guestName, table_label: tableLabel, external_ref: orderType === "pickup" ? externalRef : "" },
         });
       } else {
         saved = await api<ActiveOrder>("/pos/drafts", {
           token,
           body: {
             lines: cartBody(cart),
+            priced_at: pricedAt,
             order_type: orderType,
             guest_name: guestName.trim() || null,
             table_label: orderType === "dine_in" ? tableLabel.trim() || null : null,
@@ -529,7 +586,7 @@ export function SellScreen({
   }
 
   /** A line from the server as the panel edits it. Null when it is off the menu. */
-  function toCart(l: Pick<ActiveLine, "uid" | "item_id" | "variant_id" | "modifier_ids" | "quantity" | "notes" | "from_guest" | "guest_name">): CartLine | null {
+  function toCart(l: Pick<ActiveLine, "uid" | "item_id" | "variant_id" | "modifier_ids" | "quantity" | "notes" | "from_guest" | "guest_name" | "line_discount">): CartLine | null {
     const item = l.item_id ? itemById.get(l.item_id) : undefined;
     if (!item) return null;
     return {
@@ -538,7 +595,7 @@ export function SellScreen({
       variant: l.variant_id ? item.variants.find((v) => v.id === l.variant_id) ?? null : selectedVariant(item, freshSelection(item)),
       modifiers: item.modifier_groups.flatMap((g) => g.modifiers).filter((m) => l.modifier_ids.includes(m.id)),
       qty: Number(l.quantity),
-      discount: 0,
+      discount: Number(l.line_discount ?? 0),
       notes: l.notes ?? "",
       guest: l.from_guest ? `QR${l.guest_name ? ` · ${l.guest_name}` : ""}` : null,
     };
@@ -581,7 +638,7 @@ export function SellScreen({
   function loadIntoPanel(o: ActiveOrder, keep: CartLine[] = []) {
     const unsent = o.lines.filter((l) => !l.sent_batch);
     const lines = unsent.map(toCart).filter((l): l is CartLine => l !== null);
-    showOrder(o, [...lines, ...keep.map((l) => ({ ...l, uid: newRef(), discount: 0 }))], {
+    showOrder(o, [...lines, ...keep.map((l) => ({ ...l, uid: newRef() }))], {
       type: heldType(o.order_type),
       guest: o.guest_name ?? "",
       table: o.table_label ?? "",
@@ -668,7 +725,7 @@ export function SellScreen({
     live.current.cart.flatMap((l) => {
       const old = typed.find((x) => x.uid === l.uid);
       if (!old) return [l];
-      return lineKey(old) === lineKey(l) && l.qty > old.qty ? [{ ...l, qty: l.qty - old.qty }] : [];
+      return lineKey(old) === lineKey(l) && l.qty > old.qty ? [{ ...l, qty: l.qty - old.qty, discount: 0 }] : [];
     });
 
   /** After a save: is something on the panel that did not go along? Items typed
@@ -745,7 +802,7 @@ export function SellScreen({
       return "changed";
     }
 
-    const { cart: lines, changes } = mergeOrder({ cart: at.cart, seen, now, toLine: toCart, keyOf: lineKey, nameOf: lineName, newUid: newRef });
+    const { cart: lines, changes } = mergeOrder({ cart: at.cart, seen, now, toLine: toCart, keyOf: discountedKey, nameOf: lineName, newUid: newRef });
     const pick = (mine: string, old: string | null, fresh: string | null) => (mine.trim() !== (old ?? "").trim() ? mine : fresh ?? "");
     const sent = now.lines.some((l) => l.sent_batch);
     const type = sent ? now.order_type : pick(at.orderType, heldType(seen.order_type), heldType(now.order_type));
@@ -827,12 +884,13 @@ export function SellScreen({
           ? await api<ActiveOrder>(`/pos/open-orders/${ctx.id}`, {
               token,
               method: "PUT",
-              body: { rev: ctx.rev, lines: cartBody(cart), order_type: "dine_in", guest_name: guestName, table_label: tableLabel, send: true },
+              body: { rev: ctx.rev, lines: cartBody(cart), priced_at: pricedAt, order_type: "dine_in", guest_name: guestName, table_label: tableLabel, send: true },
             })
           : await api<ActiveOrder>("/pos/drafts", {
               token,
               body: {
                 lines: cartBody(cart),
+                priced_at: pricedAt,
                 order_type: "dine_in",
                 guest_name: guestName.trim() || null,
                 table_label: tableLabel.trim(),
@@ -1062,7 +1120,7 @@ export function SellScreen({
   }
 
   const count = cart.reduce((n, l) => n + l.qty, 0);
-  const anyDiscount = Number(billDiscount || 0) > 0 || cart.some((l) => l.discount > 0);
+  const anyDiscount = Number(billDiscount || 0) > 0 || cart.some((l) => l.discount > 0) || sentLines.some((l) => Number(l.line_discount ?? 0) > 0);
   const needsPin = anyDiscount && (pricing.last?.discount_requires_pin ?? true);
   const pointValue = Number(loyalty?.point_value ?? 0);
   const pointsUsable =
@@ -1220,7 +1278,7 @@ export function SellScreen({
           const saved = await api<ActiveOrder>(`/pos/open-orders/${ctx.id}`, {
             token,
             method: "PUT",
-            body: { rev, lines: cartBody(cart), order_type: orderType, guest_name: guestName, table_label: tableLabel, external_ref: orderType === "pickup" ? externalRef : "" },
+            body: { rev, lines: cartBody(cart), priced_at: pricedAt, order_type: orderType, guest_name: guestName, table_label: tableLabel, external_ref: orderType === "pickup" ? externalRef : "" },
           });
           rev = saved.rev;
           setCtx({ ...ctx, rev, baseline: fingerprint(cart, orderType, guestName, tableLabel), seen: saved });
@@ -1230,6 +1288,7 @@ export function SellScreen({
           token,
           body: {
             payments,
+            priced_at: pricedAt,
             rev,
             client_ref: payRef.current,
             bill_discount: Number(billDiscount || 0),
@@ -1247,6 +1306,7 @@ export function SellScreen({
           body: {
             lines: cart.map((l) => ({ ...lineBody(l), line_discount: l.discount })),
             payments,
+            priced_at: pricedAt,
             order_type: orderType,
             table_label: orderType === "dine_in" ? tableLabel.trim() || null : null,
             delivery_address: orderType === "delivery" ? deliveryAddress.trim() || null : null,
@@ -1758,7 +1818,8 @@ export function SellScreen({
     modifiers: l.modifiers,
     notes: l.notes ?? "",
     qty: Number(l.quantity),
-    lineTotal: Number(l.line_total ?? 0),
+    lineTotal: Number(l.line_total ?? 0) - Number(l.line_discount ?? 0),
+    discount: Number(l.line_discount ?? 0),
     batch: l.sent_batch ?? 1,
   }));
   useEffect(() => {
@@ -1885,6 +1946,7 @@ export function SellScreen({
       context={panelCtx}
       lines={panelLines}
       sentLines={panelSent}
+      bonusLines={bonusLines}
       quote={quote}
       pricing={pricing.state}
       orderType={orderType}
@@ -1907,7 +1969,8 @@ export function SellScreen({
         setNoteDraft(l?.notes ?? "");
       }}
       onDiscount={
-        ctx.kind === "open"
+        // A server from before `nota_total` cannot keep a discount on an open order.
+        ctx.kind === "open" && ctx.seen.nota_total === undefined
           ? null
           : (uid) => {
               const l = cart.find((x) => x.uid === uid);
@@ -2505,9 +2568,21 @@ export function SellScreen({
           Number(quote?.discount_total ?? 0) + Number(quote?.promo_total ?? 0) + Number(quote?.voucher_total ?? 0) + pointsAmount;
         const showPinError = Boolean(blockedPay?.pin && pinInvalid);
         const billLines = [
-          ...panelSent.map((l) => ({ key: `s${l.uid}`, qty: l.qty, title: l.title, each: l.lineTotal / (l.qty || 1), detail: l.modifiers.join(", "), notes: l.notes, discount: 0, total: l.lineTotal })),
+          ...panelSent.map((l) => ({ key: `s${l.uid}`, qty: l.qty, title: l.title, each: (l.lineTotal + l.discount) / (l.qty || 1), detail: l.modifiers.join(", "), notes: l.notes, discount: l.discount, total: l.lineTotal })),
           ...panelLines.map((l) => ({ key: l.uid, qty: l.qty, title: l.title, each: l.unitPrice, detail: l.modifiers.join(", "), notes: l.notes, discount: l.discount, total: l.unitPrice * l.qty - l.discount })),
         ];
+        // The guest holds the bill that was printed for the table. When the till
+        // asks something else, it says why.
+        const nota = ctx.kind === "open" && ctx.seen.nota_total != null ? Number(ctx.seen.nota_total) : null;
+        const notaMoved =
+          quote && nota !== null && nota !== Number(quote.total)
+            ? [
+                cart.length > 0 && t("item belum dikirim", "unsent items"),
+                ctx.kind === "open" && ctx.seen.cancelled_lines.length > 0 && t("item dibatalkan", "voided items"),
+                Number(billDiscount || 0) > 0 && t("diskon struk", "bill discount"),
+                Number(quote.voucher_total) > 0 && "voucher",
+              ].filter(Boolean).join(", ") || t("harga atau pajak diperbarui", "updated prices or tax")
+            : null;
         const label = "mb-2 block text-[15px] font-semibold";
         return (
           <Arriving role="dialog" aria-modal="true" aria-label={t("Pembayaran", "Payment")} className="till till-full till-fade z-[55]">
@@ -2863,6 +2938,16 @@ export function SellScreen({
                       <span className="shrink-0 tabular-nums">{formatRupiah(l.total)}</span>
                     </li>
                   ))}
+                  {bonusLines.map((l) => (
+                    <li key={l.key} className="flex gap-3 border-b border-[color:var(--border)] py-3.5 text-[17px] font-semibold leading-snug">
+                      <span className="w-7 shrink-0 tabular-nums">{l.qty}×</span>
+                      <div className="min-w-0 flex-1">
+                        <p>{l.title}</p>
+                        <p className="mt-0.5 text-[14px] font-medium text-[color:var(--good)]">{t("Gratis", "Free")} · {l.promo}</p>
+                      </div>
+                      <span className="shrink-0 tabular-nums">{formatRupiah(l.total)}</span>
+                    </li>
+                  ))}
                 </ul>
                 <div className="till-pad flex-none pb-2.5 max-lg:sticky max-lg:bottom-0 max-lg:bg-[color:var(--till-front)]">
                   {needsPin && (
@@ -2922,6 +3007,11 @@ export function SellScreen({
                       <span className="ink-soft text-[24px] font-semibold leading-[36px] min-[1200px]:leading-[38.4px]">{waiting}</span>
                     )}
                   </div>
+                  {notaMoved && (
+                    <p role="status" className="till-notice mt-2">
+                      {t(`Nota di meja ${formatRupiah(nota!)}. Beda karena: ${notaMoved}.`, `The table's bill says ${formatRupiah(nota!)}. Changed by: ${notaMoved}.`)}
+                    </p>
+                  )}
                   {(cutOff ? !payError : syncNote) && (
                     <p role="status" className="till-notice mt-2" data-tone="warn">
                       {cutOff

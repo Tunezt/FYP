@@ -7,7 +7,7 @@ import type { ActiveLine, ActiveOrder } from "@/lib/pos";
  *  is typed, on the till and on the server alike, so whether a line went out is
  *  looked up and never guessed. */
 
-type Line = { uid: string; qty: number };
+type Line = { uid: string; qty: number; discount: number };
 
 export type Change = {
   /** sent      typed here, and it turns out to have gone out
@@ -51,7 +51,8 @@ export function mergeOrder<L extends Line>(o: {
       const went = Number(there.quantity) + off;
       const alike = same(mine, toLine(there));
       changes.push({ kind: alike ? "sent" : "sentOld", name: named(there), qty: went });
-      if (alike && mine.qty > went) cart.push({ ...mine, uid: o.newUid(), qty: mine.qty - went });
+      // The discount went out with the line; what is left is at the full price.
+      if (alike && mine.qty > went) cart.push({ ...mine, uid: o.newUid(), qty: mine.qty - went, discount: 0 });
       continue;
     }
     const before = was.get(mine.uid);
@@ -102,7 +103,7 @@ export function takeOut<L extends Line>(cart: L[], key: (l: L) => string, gone: 
     const k = key(l);
     const take = Math.min(l.qty, pool.get(k) ?? 0);
     if (take > 0) pool.set(k, pool.get(k)! - take);
-    if (l.qty > take) left.push(take > 0 ? { ...l, uid: newUid(), qty: l.qty - take } : l);
+    if (l.qty > take) left.push(take > 0 ? { ...l, uid: newUid(), qty: l.qty - take, discount: 0 } : l);
   }
   return left;
 }

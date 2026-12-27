@@ -18,7 +18,14 @@ export type MenuItem = {
   menu_category?: string | null;
   variants: Variant[];
   modifier_groups: ModifierGroup[];
+  /** Promos open on it right now, by name. Not sent by an older server. */
+  promos?: string[];
+  /** What one costs with them, when that is simply less than `sell_price`. */
+  promo_price?: string | null;
 };
+
+/** A free item a promo adds. Its list price is in the subtotal, and the promo takes it off again. */
+export type Bonus = { item_id: string; name: string; size: string | null; quantity: string; unit_price: string; promo_name: string };
 
 export type Menu = {
   business_name: string;
@@ -44,6 +51,11 @@ export type SavedLine = {
 };
 
 export type Quote = {
+  /** The lines asked for, in the same order. */
+  lines?: { unit_price: string }[];
+  bonus?: Bonus[];
+  promos?: string[];
+  promo_total?: string;
   subtotal: string;
   service_charge: string;
   tax_total: string;
@@ -77,6 +89,10 @@ export type Ticket = {
   note: string | null;
   placed_at: string;
   lines: TicketLine[];
+  bonus?: Bonus[];
+  discount_total?: string;
+  promo_total?: string;
+  voucher_total?: string;
   subtotal: string;
   service_charge: string;
   tax_total: string;

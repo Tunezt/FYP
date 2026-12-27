@@ -6,7 +6,7 @@ import { FormHint } from "@/components/FormHint";
 import { IconNote, IconPlus } from "@/components/icons";
 import { Figure, MoonSpinner, SlideIndicator, shake } from "@/components/motion";
 import { displayName, isQuickAdd } from "@/lib/choices";
-import { formatRupiah } from "@/lib/format";
+import { formatQty, formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import { taxLineLabel } from "@/lib/pos";
 import { GuestSheet } from "./GuestSheet";
@@ -82,7 +82,8 @@ export function MenuCartSheet({
   const priced = quote ?? (quoteError ? null : lastQuote.current);
   const hasExtras =
     priced !== null &&
-    (Number(priced.service_charge) > 0 ||
+    (Number(priced.promo_total ?? 0) > 0 ||
+      Number(priced.service_charge) > 0 ||
       Number(priced.tax_total) > 0 ||
       Number(priced.rounding) !== 0);
 
@@ -101,10 +102,10 @@ export function MenuCartSheet({
     onSubmit();
   }
 
-  const row = (label: string, value: string) => (
+  const row = (label: string, value: string, saving = false) => (
     <div className="flex justify-between gap-3">
-      <dt className="text-[#555860]">{label}</dt>
-      <dd className="font-[560]">{value}</dd>
+      <dt className="min-w-0 text-[#555860]">{label}</dt>
+      <dd className={`shrink-0 font-[560] ${saving ? "text-[color:var(--good)]" : ""}`}>{value}</dd>
     </div>
   );
 
@@ -121,6 +122,8 @@ export function MenuCartSheet({
           style={{ opacity: quote ? 1 : 0.55 }}
         >
           {row("Subtotal", formatRupiah(priced.subtotal))}
+          {Number(priced.promo_total ?? 0) > 0 &&
+            row(["Promo", priced.promos?.join(", ")].filter(Boolean).join(" · "), signedRupiah(-Number(priced.promo_total)), true)}
           {Number(priced.service_charge) > 0 && row("Service", formatRupiah(priced.service_charge))}
           {Number(priced.tax_total) > 0 &&
             row(
@@ -286,6 +289,23 @@ export function MenuCartSheet({
                   </li>
                 );
               })}
+              {(priced?.bonus ?? []).map((b, i) => (
+                <li key={`b${i}`} className="gm-line grid grid-cols-[72px_1fr] items-start gap-x-[14px] py-[7px]">
+                  <DishPhoto name={b.name} size={78} className="h-[78px] w-[72px] rounded-[14px]" />
+                  <span className="block min-w-0 pt-px">
+                    <b className="flex justify-between gap-3 text-[16px] font-[650] leading-[20px] tracking-[-0.01em]">
+                      <span className="min-w-0 break-words">
+                        {Number(b.quantity) > 1 ? `${formatQty(b.quantity, lang)}× ` : ""}
+                        {b.size ? `${b.name} · ${b.size}` : b.name}
+                      </span>
+                      <span className="shrink-0">{formatRupiah(Number(b.unit_price) * Number(b.quantity))}</span>
+                    </b>
+                    <span className="mt-[3px] block text-[13.5px] font-[620] leading-[17px] text-[color:var(--good)]">
+                      {t("Gratis", "Free")} · {b.promo_name}
+                    </span>
+                  </span>
+                </li>
+              ))}
             </ul>
             {!busy && (
               <div className="mx-5 flex items-center justify-between">
