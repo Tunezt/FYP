@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { api, ApiError, POS_PAIRING_KEY, POS_TOKEN_KEY } from "@/lib/api";
+import { api, ApiError, loginWithOwnerPin, POS_PAIRING_KEY, POS_TOKEN_KEY } from "@/lib/api";
 import { missingText } from "@/components/FormHint";
 import { Hint } from "@/components/pos/parts";
 import { Till } from "@/components/pos/Till";
@@ -77,7 +77,7 @@ function SetUpTill({ onPaired }: { onPaired: (token: string) => void }) {
       // The owner proves who they are, and the café's till link is fetched
       // with that proof. The owner's session is used for this one request and
       // never stored here: a till is not a way into the dashboard.
-      const login = await api<{ registered: boolean; token: string | null }>("/auth/login-pin", { body: { phone, pin } });
+      const login = await loginWithOwnerPin(phone, pin);
       if (!login.token) {
         setError(t("Nomor ini belum terdaftar sebagai pemilik usaha.", "This phone number is not registered as a business owner."));
         return;

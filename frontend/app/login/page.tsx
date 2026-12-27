@@ -9,7 +9,7 @@ import { IconAlert, IconClock, IconEye, IconEyeOff, IconPlugOff } from "@/compon
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { api, ApiError, OWNER_TOKEN_KEY } from "@/lib/api";
+import { ApiError, loginWithOwnerPin, OWNER_TOKEN_KEY } from "@/lib/api";
 import { demoAllowed, disableDemo, enableDemo } from "@/lib/demo";
 import { useSteadyTaps } from "@/components/taps";
 import { translateApiError, useLang } from "@/lib/i18n";
@@ -65,12 +65,7 @@ export default function LoginPage() {
     setError(null);
     setExpired(false);
     try {
-      const res = await api<{ registered: boolean; token: string | null; business?: { language_preference?: string | null } }>(
-        "/auth/login-pin",
-        {
-          body: { phone, pin },
-        }
-      );
+      const res = await loginWithOwnerPin(phone, pin);
       if (res.token) {
         disableDemo();   // till-17: a real login ends the demo, or every save is silently faked
         syncLang(res.business?.language_preference);

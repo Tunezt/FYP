@@ -641,8 +641,10 @@ async def _handle_document(business: Business, message: dict) -> tuple[str, str 
     from app.ai.composer import compose_reply
     from app.services.stock_import import (
         StockTemplateError,
+        StockTemplateTooBig,
         apply_stock_template,
         parse_stock_template,
+        read_alone,
     )
     from app.whatsapp.client import download_media
 
@@ -667,7 +669,9 @@ async def _handle_document(business: Business, message: dict) -> tuple[str, str 
 
     data, _mime = await download_media(doc.get("id", ""))
     try:
-        rows, warnings = parse_stock_template(data)
+        rows, warnings = await read_alone(parse_stock_template, data)
+    except StockTemplateTooBig as exc:
+        return "document", f"*File is too big*\n\n{exc.en}" if en else f"*Filenya terlalu besar*\n\n{exc.id}"
     except StockTemplateError:
         return (
             "document",

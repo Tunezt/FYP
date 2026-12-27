@@ -1,0 +1,296 @@
+"""The front doors, tried the way a stranger would (siap-aman).
+
+Every test here failed before the fix it belongs to: login codes could be
+guessed without end, forty PIN guesses sent at once were all checked, anyone
+who knew the owner's number could keep the owner out, and a till or dashboard
+that was already open stayed open after its PIN changed or its cashier was
+switched off.
+
+Needs the local Postgres (roadmap §2). No skip marker: unreachable DB fails.
+"""
+import asyncio
+import os
+import uuid
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from app.api import auth as auth_api
+from app.core.security import create_pairing_token, create_token, hash_otp, hash_pin
+from app.main import app
+from app.models import Business, LoginOtp, Staff
+
+DB_URL = os.getenv("INTEGRATION_DATABASE_URL")
+OWNER_PIN, SARI_PIN = "4821", "7310"
+CODE = "314159"
+
+
+@pytest.fixture
+async def factory():
+    if not DB_URL:
+        pytest.fail("INTEGRATION_DATABASE_URL unset — local Postgres is not configured (roadmap §2)")
+    engine = create_async_engine(DB_URL, connect_args={"statement_cache_size": 0})
+    yield async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    await engine.dispose()
+
+
+@pytest.fixture
+async def client(monkeypatch):
+    monkeypatch.setattr(auth_api, "REFUSAL_FLOOR_SECONDS", 0, raising=False)   # the pause has its own test
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+        yield c
+
+
+@pytest.fixture
+async def sent(monkeypatch):
+    """What would have gone to WhatsApp."""
+    out: list[tuple[str, str]] = []
+
+    async def fake(phone, code, language=None):
+        out.append((phone, code))
+
+    monkeypatch.setattr(auth_api, "send_otp_template", fake)
+    return out
+
+
+async def _tenant(s, bid):
+    await s.execute(text("select set_config('app.current_business_id', :b, true)"), {"b": str(bid)})
+
+
+@pytest.fixture
+async def shop(factory):
+    phone = f"62811{uuid.uuid4().int % 10**8:08d}"
+    async with factory() as s:
+        biz = Business(name="Kafe Pintu", owner_phone=phone)
+        s.add(biz)
+        await s.commit()
+        bid = biz.id
+    async with factory() as s:
+        await _tenant(s, bid)
+        owner = Staff(business_id=bid, name="Bu Ratna", role="owner", phone=phone, pin_hash=hash_pin(OWNER_PIN))
+        sari = Staff(business_id=bid, name="Sari", role="staff", pin_hash=hash_pin(SARI_PIN))
+        s.add_all([owner, sari])
+        await s.commit()
+        c = SimpleNamespace(bid=bid, phone=phone, owner=owner.id, sari=sari.id,
+                            pairing=create_pairing_token(str(bid), 1))
+    yield c
+    async with factory() as s:
+        for row in (await s.get(Business, bid), await s.get(LoginOtp, phone)):
+            if row is not None:
+                await s.delete(row)
+        await s.commit()
+
+
+def _auth(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+async def _code_waiting(factory, phone, **values):
+    async with factory() as s:
+        s.add(LoginOtp(phone=phone, code_hash=hash_otp(CODE),
+                       expires_at=datetime.now(timezone.utc) + timedelta(minutes=10), **values))
+        await s.commit()
+
+
+async def _owner_login(client, shop, pin=OWNER_PIN, **extra):
+    return await client.post("/auth/login-pin", json={"phone": shop.phone, "pin": pin, **extra})
+
+
+async def _till_login(client, shop, pin=SARI_PIN):
+    return await client.post("/pos/login", json={"pairing_token": shop.pairing, "staff_id": str(shop.sari), "pin": pin})
+
+
+# ── the login code ───────────────────────────────────────────────────────────
+
+
+async def test_five_wrong_codes_kill_the_code(client, factory, shop):
+    await _code_waiting(factory, shop.phone)
+    for _ in range(5):
+        r = await client.post("/auth/verify-otp", json={"phone": shop.phone, "code": "111111"})
+        assert r.status_code == 400
+    r = await client.post("/auth/verify-otp", json={"phone": shop.phone, "code": CODE})
+    assert r.status_code == 400 and "token" not in r.json()
+
+
+async def test_the_right_code_still_opens_the_door_once(client, factory, shop):
+    await _code_waiting(factory, shop.phone)
+    for _ in range(4):
+        await client.post("/auth/verify-otp", json={"phone": shop.phone, "code": "111111"})
+    r = await client.post("/auth/verify-otp", json={"phone": shop.phone, "code": CODE})
+    assert r.status_code == 200 and r.json()["token"]
+    assert (await client.post("/auth/verify-otp", json={"phone": shop.phone, "code": CODE})).status_code == 400
+
+
+async def test_a_new_code_does_not_bring_new_guesses(client, factory, shop, sent):
+    """Otherwise asking again is all it takes to guess for ever."""
+    await _code_waiting(factory, shop.phone, attempts=auth_api.OTP_MAX_ATTEMPTS_A_DAY,
+                        created_at=datetime.now(timezone.utc) - timedelta(minutes=30))
+    await client.post("/auth/request-otp", json={"phone": shop.phone})
+    assert sent == []
+
+
+async def test_asking_again_and_again_sends_one_message(client, shop, sent):
+    for _ in range(6):
+        r = await client.post("/auth/request-otp", json={"phone": shop.phone})
+        assert r.status_code == 200
+    assert len(sent) == 1
+    # …and the owner's first code is still the one that works.
+    r = await client.post("/auth/verify-otp", json={"phone": shop.phone, "code": sent[0][1]})
+    assert r.status_code == 200
+
+
+async def test_the_code_door_does_not_tell_who_is_registered(client, factory, shop, sent, monkeypatch):
+    """Live, and nobody else's phone gets a message from the café either."""
+    live = SimpleNamespace(**{**auth_api.get_settings().model_dump(), "environment": "production"})
+    monkeypatch.setattr(auth_api, "get_settings", lambda: live)
+    stranger = "6281100000000"
+    known = await client.post("/auth/request-otp", json={"phone": shop.phone})
+    unknown = await client.post("/auth/request-otp", json={"phone": stranger})
+    assert (known.status_code, known.json()) == (unknown.status_code, unknown.json())
+    assert [phone for phone, _ in sent] == [shop.phone]
+    for _ in range(6):
+        a = await client.post("/auth/verify-otp", json={"phone": shop.phone, "code": "111111"})
+        b = await client.post("/auth/verify-otp", json={"phone": stranger, "code": "111111"})
+        assert (a.status_code, a.json()) == (b.status_code, b.json())
+    async with factory() as s:
+        assert await s.get(LoginOtp, stranger) is None   # a stranger cannot fill the table
+
+
+# ── the owner's PIN ──────────────────────────────────────────────────────────
+
+
+async def test_forty_guesses_at_once_are_not_forty_guesses(client, shop):
+    answers = await asyncio.gather(*(_owner_login(client, shop, pin=f"{n:04d}") for n in range(40)))
+    codes = [r.status_code for r in answers]
+    assert set(codes) <= {401, 429}, codes
+    assert codes.count(401) <= 2, codes          # two plain refusals, then the ladder
+
+
+async def test_the_till_pin_is_guessed_one_at_a_time_too(client, shop):
+    answers = await asyncio.gather(*(_till_login(client, shop, pin=f"{n:04d}") for n in range(40)))
+    codes = [r.status_code for r in answers]
+    assert set(codes) <= {401, 429}, codes
+    assert codes.count(401) <= 4, codes
+
+
+async def test_a_stranger_cannot_keep_the_owner_out(client, shop):
+    """The owner's own browser carries a proof from an earlier login and is
+    counted apart, so somebody else's guessing never reaches it."""
+    mine = (await _owner_login(client, shop)).json()["device"]
+    for _ in range(12):
+        await _owner_login(client, shop, pin="0000")
+    assert (await _owner_login(client, shop)).status_code == 429        # an unknown browser waits
+    assert (await _owner_login(client, shop, device=mine)).status_code == 200
+    # The owner coming in does not hand the stranger a clean slate.
+    assert (await _owner_login(client, shop)).status_code == 429
+
+
+async def test_the_device_proof_is_no_way_in_by_itself(client, shop):
+    mine = (await _owner_login(client, shop)).json()["device"]
+    codes = [(await _owner_login(client, shop, pin="0000", device=mine)).status_code for _ in range(4)]
+    assert codes == [401, 401, 429, 429]                                # guessing with it is counted as well
+    assert (await client.get("/api/business", headers=_auth(mine))).status_code == 403
+    # Somebody else's proof, or a made-up one, is the same as none.
+    other = create_token(business_id=str(shop.bid), scope="owner-device", extra={"phone": "620", "device": "x"})
+    for fake in (other, "nonsense", create_token(business_id=str(shop.bid), scope="owner")):
+        await _owner_login(client, shop, pin="0000", device=fake)
+    assert (await _owner_login(client, shop)).status_code == 429
+
+
+async def test_slow_guessing_is_still_guessing(client, factory, shop):
+    """Waiting a quarter of an hour used to wipe the count: 960 guesses a day."""
+    for _ in range(2):
+        await _owner_login(client, shop, pin="0000")
+    async with factory() as s:
+        await _tenant(s, shop.bid)
+        await s.execute(text("update pin_attempts set last_failed_at = now() - interval '20 minutes'"))
+        await s.commit()
+    assert (await _owner_login(client, shop, pin="0000")).status_code == 429
+
+
+async def test_a_number_without_a_cafe_is_told_to_wait_as_well(client, shop):
+    stranger = f"62822{uuid.uuid4().int % 10**8:08d}"
+    for _ in range(5):
+        a = await _owner_login(client, shop, pin="0000")
+        b = await client.post("/auth/login-pin", json={"phone": stranger, "pin": "0000"})
+        assert (a.status_code, a.json()["detail"][:30]) == (b.status_code, b.json()["detail"][:30])
+
+
+async def test_a_refusal_takes_the_same_time_for_every_number(client, shop, monkeypatch):
+    monkeypatch.setattr(auth_api, "REFUSAL_FLOOR_SECONDS", 0.6)
+    loop = asyncio.get_running_loop()
+    for phone in (shop.phone, "6281100000001"):
+        start = loop.time()
+        await client.post("/auth/login-pin", json={"phone": phone, "pin": "0000"})
+        assert loop.time() - start >= 0.6
+
+
+async def test_wrong_pins_at_the_same_moment_do_not_stall_the_server(client, factory):
+    """Each wrong PIN held one connection while waiting for a second one: ten at
+    once used up the pool and the whole café stood still for thirty seconds."""
+    from app.services import pin_guard
+
+    bids = []
+    async with factory() as s:
+        for n in range(12):
+            biz = Business(name=f"Kafe {n}", owner_phone=f"62833{uuid.uuid4().int % 10**8:08d}")
+            s.add(biz)
+            bids.append(biz)
+        await s.commit()
+    from app.core.db import tenant_session
+
+    async def wrong(bid):
+        async with tenant_session(bid) as s:
+            await pin_guard.check(s, bid, "manager_pin", "asked_by:x")
+            await asyncio.sleep(0.2)      # everybody has a connection by now
+            await pin_guard.record_failure(bid, "manager_pin", "asked_by:x", path="t")
+
+    try:
+        await asyncio.wait_for(asyncio.gather(*(wrong(b.id) for b in bids)), timeout=15)
+    finally:
+        async with factory() as s:
+            for b in bids:
+                await s.delete(await s.get(Business, b.id))
+            await s.commit()
+
+
+# ── a session that is already open ───────────────────────────────────────────
+
+
+async def test_a_switched_off_cashier_is_off_the_till_at_once(client, shop):
+    owner = _auth((await _owner_login(client, shop)).json()["token"])
+    till = _auth((await _till_login(client, shop)).json()["token"])
+    assert (await client.get("/pos/items", headers=till)).status_code == 200
+    await client.post(f"/auth/staff/{shop.sari}/deactivate", headers=owner)
+    assert (await client.get("/pos/items", headers=till)).status_code == 401
+
+
+async def test_a_new_pin_ends_the_till_session_of_the_old_one(client, shop):
+    owner = _auth((await _owner_login(client, shop)).json()["token"])
+    till = _auth((await _till_login(client, shop)).json()["token"])
+    await client.post(f"/auth/staff/{shop.sari}/pin", headers=owner, json={"pin": "9090"})
+    r = await client.get("/pos/items", headers=till)
+    assert r.status_code == 401 and "Perangkat" not in r.json()["detail"]   # the tablet is still paired
+    assert (await _till_login(client, shop, pin="9090")).status_code == 200
+
+
+async def test_a_new_owner_pin_ends_every_other_dashboard(client, shop):
+    stolen = _auth((await _owner_login(client, shop)).json()["token"])
+    mine = _auth((await _owner_login(client, shop)).json()["token"])
+    r = await client.post(f"/auth/staff/{shop.owner}/pin", headers=mine, json={"pin": "9191"})
+    assert r.status_code == 200
+    assert (await client.get("/api/business", headers=stolen)).status_code == 401
+    # The page that made the change is handed its replacement and goes on.
+    assert (await client.get("/api/business", headers=_auth(r.json()["token"]))).status_code == 200
+
+
+async def test_a_session_from_before_this_version_keeps_working(client, shop):
+    """Tablets keep an old token for hours after the server has moved on."""
+    till = create_token(business_id=str(shop.bid), scope="pos", staff_id=str(shop.sari))
+    dash = create_token(business_id=str(shop.bid), scope="owner")
+    assert (await client.get("/pos/items", headers=_auth(till))).status_code == 200
+    assert (await client.get("/api/business", headers=_auth(dash))).status_code == 200

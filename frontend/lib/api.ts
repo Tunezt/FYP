@@ -3,6 +3,9 @@ import { translateApiError } from "@/lib/i18n";
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 export const OWNER_TOKEN_KEY = "wp_owner_token";
+/** Proof that the owner has logged in from this browser before. Sent with the
+ *  next login, so somebody else's wrong PINs do not make this browser wait. */
+export const OWNER_DEVICE_KEY = "wp_owner_device";
 export const POS_TOKEN_KEY = "wp_pos_token";
 export const POS_PAIRING_KEY = "wp_pos_pairing";
 export const POS_DEVICE_KEY = "wp_pos_device";
@@ -69,6 +72,25 @@ export async function api<T>(
     throw new ApiError(res.status, translateApiError(detail), res.headers.get("X-Open-Bill-Id"), detail);
   }
   return res.json() as Promise<T>;
+}
+
+type PinLogin = {
+  registered: boolean;
+  token: string | null;
+  device?: string | null; // an older server does not send it
+  business?: { language_preference?: string | null };
+};
+
+export async function loginWithOwnerPin(phone: string, pin: string): Promise<PinLogin> {
+  let device: string | null = null;
+  try {
+    device = localStorage.getItem(OWNER_DEVICE_KEY);
+  } catch {}
+  const res = await api<PinLogin>("/auth/login-pin", { body: { phone, pin, ...(device ? { device } : {}) } });
+  try {
+    if (res.device) localStorage.setItem(OWNER_DEVICE_KEY, res.device);
+  } catch {}
+  return res;
 }
 
 export function getOwnerToken(): string | null {

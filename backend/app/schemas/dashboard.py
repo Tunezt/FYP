@@ -1,9 +1,10 @@
 import uuid
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
+from zoneinfo import available_timezones
 
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 
 class OverviewOut(BaseModel):
@@ -588,11 +589,21 @@ class NotaConfirmOut(BaseModel):
     expense_amount: Decimal
 
 
+def _real_time_zone(name: str) -> str:
+    """One wrong name and every page and nightly job of that café fails."""
+    if name not in available_timezones():
+        raise ValueError("Zona waktu tidak dikenali")
+    return name
+
+
+TimeZoneName = Annotated[str, AfterValidator(_real_time_zone)]
+
+
 class BusinessUpdateIn(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     business_type: str | None = None
-    language_preference: str | None = None
-    timezone: str | None = None
+    language_preference: Literal["id", "en"] | None = None
+    timezone: TimeZoneName | None = None
     # M15-T4. 0 is the plain calendar day; 4 puts a bill settled at 00:15 on the
     # night before. Bounded here as well as by the DDL check constraint, so a
     # bad value is a 422 in Indonesian rather than a database error.

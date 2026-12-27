@@ -1,4 +1,5 @@
 from functools import lru_cache
+from urllib.parse import urlsplit
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -88,6 +89,16 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def runs_on_this_machine(settings: Settings) -> bool:
+    """A developer's own copy: development, with its database right here.
+    ENVIRONMENT alone does not say so. It is "development" when nobody set it,
+    and forgotten on live that would have let 000000 into every café."""
+    return settings.environment == "development" and urlsplit(settings.database_url).hostname in LOCAL_HOSTS
 
 
 class ProductionRefusal(RuntimeError):

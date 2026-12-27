@@ -17,6 +17,7 @@ from the same priced figures, so the order row and the journal cannot disagree.
 """
 from __future__ import annotations
 
+import asyncio
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -698,7 +699,7 @@ async def verify_manager_pin(
         )
     ).scalars().all()
     for approver in candidates:
-        if verify_pin(pin, approver.pin_hash):
+        if await asyncio.to_thread(verify_pin, pin, approver.pin_hash):
             await pin_guard.clear(session, business_id, "manager_pin", subject)
             return approver
 

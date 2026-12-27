@@ -106,6 +106,10 @@ const EXACT_API_ERRORS: Record<string, string> = {
   "Nomor HP tidak terdaftar": "Phone number is not registered.",
   "Nomor HP atau PIN salah": "Incorrect phone number or PIN.",
   "Nomor atau PIN salah — coba lagi": "Incorrect phone number or PIN — try again.",
+  "Kiriman terlalu besar — coba kirim dalam bagian yang lebih kecil": "This is too large to send — try smaller parts.",
+  "Isi berkas terlalu besar — maksimal 20.000 baris, hapus baris atau kolom kosong yang ikut tersimpan":
+    "This file is too large — 20,000 rows at most. Delete empty rows or columns that were saved with it.",
+  "Kode salah atau sudah kedaluwarsa — minta kode baru ya": "Incorrect or expired code — request a new one.",
   "Kodenya sudah kedaluwarsa — minta kode baru ya": "Code has expired — request a new one.",
   "Terlalu banyak percobaan — minta kode baru ya": "Too many attempts — request a new code.",
   "Kodenya salah — cek lagi ya": "Incorrect code — please check and try again.",

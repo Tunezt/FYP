@@ -2,6 +2,7 @@ import asyncio
 import logging
 import sys
 import time
+from contextlib import asynccontextmanager
 
 if sys.platform == "win32":
     # asyncpg + SSL on Windows defaults to ProactorEventLoop, which hangs or
@@ -11,7 +12,7 @@ if sys.platform == "win32":
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.core.config import get_settings
+from app.core.config import get_settings, runs_on_this_machine
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("app")
@@ -22,7 +23,24 @@ from app.core import otp_fallback  # noqa: E402
 
 otp_fallback.announce(settings)
 
-app = FastAPI(title="Warung Pintar API", version="0.1.0")
+from app.core.body_limit import BodyLimit  # noqa: E402
+from app.core.live_check import KeepKeysOut, refuse_role_without_row_security, refuse_unsafe_live  # noqa: E402
+
+refuse_unsafe_live(settings)
+logging.getLogger("uvicorn.access").addFilter(KeepKeysOut())
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    await refuse_role_without_row_security(settings)
+    yield
+
+
+# The list of every route with its fields is for whoever builds this, not for visitors.
+_docs = {} if runs_on_this_machine(settings) else {"docs_url": None, "redoc_url": None, "openapi_url": None}
+app = FastAPI(title="Warung Pintar API", version="0.1.0", lifespan=lifespan, **_docs)
+
+app.add_middleware(BodyLimit)   # inside CORS, so the page can read the refusal
 
 app.add_middleware(
     CORSMiddleware,
@@ -62,6 +80,10 @@ async def latency_header(request: Request, call_next):
     response = await call_next(request)
     latency_ms = int((time.perf_counter() - start) * 1000)
     response.headers["X-Response-Time-Ms"] = str(latency_ms)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers.setdefault("Cache-Control", "no-store")   # takings and names do not stay in a shared browser
 
     business_id = getattr(request.state, "business_id", None)
     path = request.url.path
@@ -95,7 +117,7 @@ async def health_db():
     from sqlalchemy import text
 
     from app.core.db import plain_session
-    from app.core.db_errors import DB_UNAVAILABLE
+    from app.core.db_errors import db_unavailable
 
     try:
         async with plain_session() as session:
@@ -103,7 +125,7 @@ async def health_db():
         return {"status": "ok", "database": "connected"}
     except Exception as exc:
         logger.warning("database health check failed: %s", exc)
-        return {"status": "error", "database": "unreachable", "detail": DB_UNAVAILABLE}
+        return {"status": "error", "database": "unreachable", "detail": db_unavailable()}
 
 
 def _include_routers() -> None:

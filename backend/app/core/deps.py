@@ -17,11 +17,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.core.db import SessionLocal, set_tenant
-from app.core.security import decode_token
+from app.core.security import decode_token, pin_mark
+from app.models import Staff
 
 # M15-T8: what a till is told when its device has been cut off. The same words
 # as the kiosk's pairing screen, because it is the same situation.
 STALE_DEVICE = "Perangkat ini sudah tidak dipasangkan — minta tautan kasir baru ke pemilik ya"
+
+
+SESSION_ENDED = "Sesi sudah berakhir — silakan masuk lagi ya"
 
 
 @dataclass
@@ -39,7 +43,7 @@ def _extract_claims(request: Request, required_scope: str) -> dict:
     try:
         claims = decode_token(header.removeprefix("Bearer "))
     except pyjwt.PyJWTError:
-        raise HTTPException(status_code=401, detail="Sesi sudah berakhir — silakan masuk lagi ya")
+        raise HTTPException(status_code=401, detail=SESSION_ENDED)
     if claims.get("scope") != required_scope:
         # Explicit rejection, not a silent downgrade: a POS token on an
         # owner-only route (or vice versa) is a 403. The scope name stays in
@@ -49,6 +53,22 @@ def _extract_claims(request: Request, required_scope: str) -> dict:
         )
         raise HTTPException(status_code=403, detail=f"Fitur ini khusus {audience}")
     return claims
+
+
+async def _still_welcome(session: AsyncSession, claims: dict, staff_id: uuid.UUID | None) -> None:
+    """A session ends when its person is switched off or their PIN is changed,
+    not only when its twelve hours are up. `pm` marks the PIN it was opened
+    with; a token from before that existed, still open on a tablet, passes.
+    People are switched off, never deleted, so a missing row ends only a
+    session that carries a mark."""
+    mark = claims.get("pm")
+    if staff_id is None and mark is None:
+        return
+    who = Staff.id == staff_id if staff_id is not None else Staff.role == "owner"
+    rows = (await session.execute(select(Staff.pin_hash, Staff.is_active).where(who))).all()
+    active = [row.pin_hash for row in rows if row.is_active]
+    if (rows and not active) or (mark is not None and mark not in {pin_mark(h) for h in active}):
+        raise HTTPException(status_code=401, detail=SESSION_ENDED)
 
 
 async def _ctx(request: Request, required_scope: str) -> AsyncIterator[AuthContext]:
@@ -69,6 +89,7 @@ async def _ctx(request: Request, required_scope: str) -> AsyncIterator[AuthConte
             ).scalar_one_or_none()
             if current is None or int(current) != int(claims.get("gen", 1)):
                 raise HTTPException(status_code=401, detail=STALE_DEVICE)
+        await _still_welcome(session, claims, staff_id)
         try:
             yield AuthContext(
                 business_id=business_id, scope=required_scope, staff_id=staff_id, session=session

@@ -6,6 +6,7 @@ Three access levels, escalating:
 3. pos JWT → item list + sale recording. Nothing else — owner analytics,
    staff management, and WhatsApp flows all require scope="owner".
 """
+import asyncio
 import hashlib
 import hmac
 import time
@@ -27,7 +28,7 @@ from app.schemas.menu import (
     ActiveOrderOut, DraftIn, LineCancelIn, OpenOrderUpdateIn, PosTicketOut, RepriceIn, SendIn, TicketCancelIn, TicketSettleIn,
 )
 from app.schemas.pos import KitchenBoardOut, KitchenLineIn, KitchenLineOut, KitchenStateIn, KitchenTicketOut
-from app.core.security import create_token, decode_token, verify_pin
+from app.core.security import create_token, decode_token, pin_mark, verify_pin
 from app.models import Business, Item, ItemVariant, Modifier, RequestLog, Staff
 from app.schemas.pos import (
     ItemOut,
@@ -224,7 +225,7 @@ async def pos_login(payload: PosLoginIn, x_till_device: str | None = Header(defa
                 raise HTTPException(status_code=429, detail=_cooldown_message(cooling))
 
         staff = await session.get(Staff, payload.staff_id)
-        if staff is None or not staff.is_active or not verify_pin(payload.pin, staff.pin_hash):
+        if staff is None or not staff.is_active or not await asyncio.to_thread(verify_pin, payload.pin, staff.pin_hash):
             # One message for both wrong-person and wrong-PIN: no oracle. The
             # count is still kept against the id that was tried, so guessing
             # against a staff member who does not exist is throttled too.
@@ -242,7 +243,7 @@ async def pos_login(payload: PosLoginIn, x_till_device: str | None = Header(defa
         await _bind_first_device(session, business, x_till_device)
         token = create_token(
             business_id=str(business_id), scope="pos", staff_id=str(staff.id),
-            generation=business.pairing_generation,
+            generation=business.pairing_generation, extra={"pm": pin_mark(staff.pin_hash)},
         )
         return PosLoginOut(token=token, staff_name=staff.name, business_name=business.name)
 
@@ -353,7 +354,6 @@ async def pos_record_sale(payload: SaleIn, ctx: PosCtx):
             staff_id=ctx.staff_id,
             item_id=payload.item_id,
             quantity=payload.quantity,
-            unit_price=payload.unit_price,
         )
     except ItemNotFound:
         raise HTTPException(status_code=404, detail="Barang tidak ditemukan")
@@ -442,9 +442,7 @@ async def pos_quote(payload: QuoteIn, ctx: PosCtx):
                 raise HTTPException(status_code=404, detail="Varian barang tidak ditemukan atau sudah tidak aktif")
         else:
             variant = await default_variant(ctx.session, item.id)
-        base = Decimal(l.unit_price) if l.unit_price is not None else (
-            Decimal(variant.sell_price) if variant is not None else Decimal(item.sell_price)
-        )
+        base = Decimal(variant.sell_price) if variant is not None else Decimal(item.sell_price)
         extras = Decimal(0)
         for mid in l.modifier_ids:
             m = await ctx.session.get(Modifier, mid)
@@ -519,7 +517,7 @@ async def pos_create_order(payload: OrderIn, ctx: PosCtx):
     start = time.perf_counter()
     specs = [
         OrderLineSpec(item_id=l.item_id, variant_id=l.variant_id, modifier_ids=list(l.modifier_ids),
-                      quantity=l.quantity, unit_price=l.unit_price, notes=l.notes,
+                      quantity=l.quantity, notes=l.notes,
                       line_discount=l.line_discount)
         for l in payload.lines
     ]

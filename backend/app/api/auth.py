@@ -5,16 +5,22 @@ either an owner JWT (existing business) or a registration token → register
 (business profile + owner PIN) → owner JWT. Staff management and POS pairing
 are owner-only.
 """
+import asyncio
+import hmac
 import logging
+import time
+import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import jwt as pyjwt
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, BackgroundTasks, HTTPException
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 
 from app.core import otp_fallback
-from app.core.config import get_settings
+from app.core.config import get_settings, runs_on_this_machine
 from app.core.db import plain_session, tenant_session
 from app.core.db_errors import raise_if_db_unreachable
 from app.schemas.menu import MenuLinkOut
@@ -29,6 +35,7 @@ from app.core.security import (
     generate_otp,
     hash_otp,
     hash_pin,
+    pin_mark,
     verify_pin,
 )
 from app.models import Business, LoginOtp, Staff
@@ -44,6 +51,7 @@ from app.schemas.auth import (
     StaffCreateIn,
     StaffOut,
     StaffPinResetIn,
+    StaffPinResetOut,
     StaffUpdateIn,
 )
 from app.whatsapp.client import send_otp_template
@@ -53,49 +61,100 @@ logger = logging.getLogger("auth")
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 OTP_TTL_MINUTES = 10
-OTP_MAX_ATTEMPTS = 5
+OTP_MAX_ATTEMPTS = 5              # wrong guesses, and the code is dead
+OTP_MAX_ATTEMPTS_A_DAY = 20       # wrong guesses, and no new code for a day
+OTP_RESEND_SECONDS = 60
+OTP_REFUSED = "Kode salah atau sudah kedaluwarsa — minta kode baru ya"
+
+# A refusal at these doors answers no sooner than this. A registered number costs
+# a PIN check and some database work, an unknown one costs nothing, and that
+# difference told a stranger which numbers have a café.
+REFUSAL_FLOOR_SECONDS = 0.6
+
+
+@asynccontextmanager
+async def _even_refusals():
+    start = time.monotonic()
+    try:
+        yield
+    except HTTPException:
+        await asyncio.sleep(max(0.0, REFUSAL_FLOOR_SECONDS - (time.monotonic() - start)))
+        raise
+
+
+def _owner_token(business_id, pin_hash: str | None) -> str:
+    return create_token(business_id=str(business_id), scope="owner",
+                        extra={"pm": pin_mark(pin_hash)} if pin_hash else None)
+
+
+async def _owner_pin_hash(session, phone: str) -> str | None:
+    return (await session.execute(
+        select(Staff.pin_hash).where(Staff.role == "owner", Staff.phone == phone, Staff.is_active.is_(True))
+    )).scalars().first()
 
 
 @router.post("/request-otp")
-async def request_otp(payload: PhoneIn):
+async def request_otp(payload: PhoneIn, background: BackgroundTasks = None):
+    """Sends a login code. Says the same thing whatever happened: a number with
+    a café, one without, or one that asked a moment ago (no second message, the
+    first code still works). A stranger who types numbers here learns nothing,
+    and cannot make the café's WhatsApp write to people it does not know."""
     settings = get_settings()
     code = generate_otp()
     now = datetime.now(timezone.utc)
+    # `registered` says nothing any more; the field stays for a page that reads it.
+    answer = {"sent": True, "registered": True, "ttl_minutes": OTP_TTL_MINUTES}
 
     try:
         async with plain_session() as session:
-            existing = await session.get(LoginOtp, payload.phone)
-            if existing:
-                await session.delete(existing)
-                await session.flush()
-            session.add(
-                LoginOtp(
-                    phone=payload.phone,
-                    code_hash=hash_otp(code),
-                    attempts=0,
-                    expires_at=now + timedelta(minutes=OTP_TTL_MINUTES),
-                )
-            )
             biz_row = (
                 await session.execute(
                     select(Business.id, Business.language_preference).where(Business.owner_phone == payload.phone)
                 )
             ).first()
-            registered = biz_row is not None
+            if biz_row is None and settings.environment == "production":
+                # Cafés are set up by Poernama there (app.bootstrap).
+                return answer
             otp_lang = "en" if (biz_row is not None and biz_row[1] == "en") else None
+            fresh = {
+                "code_hash": hash_otp(code), "created_at": now,
+                "expires_at": now + timedelta(minutes=OTP_TTL_MINUTES),
+            }
+            existing = await session.get(LoginOtp, payload.phone)
+            if existing is None:
+                # Two taps at once: one row, one message.
+                won = (await session.execute(
+                    insert(LoginOtp).values(phone=payload.phone, attempts=0, **fresh)
+                    .on_conflict_do_nothing().returning(LoginOtp.phone)
+                )).first()
+                if won is None:
+                    return answer
+            else:
+                await session.refresh(existing, with_for_update=True)
+                age = now - existing.created_at
+                if age > timedelta(days=1):
+                    existing.attempts = 0
+                elif age < timedelta(seconds=OTP_RESEND_SECONDS) or existing.attempts >= OTP_MAX_ATTEMPTS_A_DAY:
+                    return answer
+                # The wrong guesses of today stay counted: a new code is not
+                # five new guesses for somebody who keeps asking.
+                for field, value in fresh.items():
+                    setattr(existing, field, value)
     except Exception as exc:
         raise_if_db_unreachable(exc)
 
-    if otp_lang:
-        await send_otp_template(payload.phone, code, language=otp_lang)
+    # After the answer: how long WhatsApp takes would give the number away.
+    language = {"language": otp_lang} if otp_lang else {}
+    if background is None:   # called from code, not over HTTP
+        await send_otp_template(payload.phone, code, **language)
     else:
-        await send_otp_template(payload.phone, code)
+        background.add_task(send_otp_template, payload.phone, code, **language)
     otp_fallback.log_code(payload.phone, code)
-    if settings.environment == "development":
+    if runs_on_this_machine(settings):
         # Dev convenience only — real deployments deliver via WhatsApp.
         logger.info("[DEV] OTP for %s is %s", payload.phone, code)
 
-    return {"sent": True, "registered": registered, "ttl_minutes": OTP_TTL_MINUTES}
+    return answer
 
 
 DEV_BYPASS_CODE = "000000"
@@ -104,49 +163,57 @@ DEV_BYPASS_CODE = "000000"
 def is_dev_bypass_code(code: str, settings) -> bool:
     """`000000` logs in without a real code — development only, never production,
     whatever else is switched on (the OTP log fallback included)."""
-    return settings.environment == "development" and code == DEV_BYPASS_CODE
+    return runs_on_this_machine(settings) and code == DEV_BYPASS_CODE
 
 
 @router.post("/verify-otp", response_model=OtpVerifyOut)
 async def verify_otp(payload: OtpVerifyIn):
+    async with _even_refusals():
+        return await _verify_otp(payload)
+
+
+async def _verify_otp(payload: OtpVerifyIn) -> OtpVerifyOut:
     now = datetime.now(timezone.utc)
     settings = get_settings()
     is_dev_bypass = is_dev_bypass_code(payload.code, settings)
 
+    refused = False
+    business = None
     try:
         async with plain_session() as session:
             if not is_dev_bypass:
-                record = await session.get(LoginOtp, payload.phone)
+                record = await session.get(LoginOtp, payload.phone, with_for_update=True)
                 if record is None or record.expires_at < now:
-                    raise HTTPException(
-                        status_code=400, detail="Kodenya sudah kedaluwarsa — minta kode baru ya"
-                    )
-                if record.attempts >= OTP_MAX_ATTEMPTS:
-                    await session.delete(record)
-                    raise HTTPException(
-                        status_code=429, detail="Terlalu banyak percobaan — minta kode baru ya"
-                    )
-                if record.code_hash != hash_otp(payload.code):
+                    refused = True
+                elif not hmac.compare_digest(record.code_hash, hash_otp(payload.code)):
+                    # Raised only after this block has committed: raising in here
+                    # rolls the count back, and the guesses were unlimited.
+                    refused = True
                     record.attempts += 1
-                    raise HTTPException(status_code=400, detail="Kodenya salah — cek lagi ya")
-
-                # Success — single use.
-                await session.delete(record)
-            business = (
-                await session.execute(select(Business).where(Business.owner_phone == payload.phone))
-            ).scalar_one_or_none()
-    except HTTPException:
-        raise
+                    if record.attempts % OTP_MAX_ATTEMPTS == 0:
+                        record.expires_at = now
+                else:
+                    await session.delete(record)   # single use
+            if not refused:
+                business = (
+                    await session.execute(select(Business).where(Business.owner_phone == payload.phone))
+                ).scalar_one_or_none()
     except Exception as exc:
         raise_if_db_unreachable(exc)
 
+    if refused:
+        # One message: "wrong" for one number and "expired" for another says
+        # which of the two is registered.
+        raise HTTPException(status_code=400, detail=OTP_REFUSED)
     if business is None:
         return OtpVerifyOut(
             registered=False, registration_token=create_registration_token(payload.phone)
         )
+    async with tenant_session(business.id) as session:
+        pin_hash = await _owner_pin_hash(session, payload.phone)
     return OtpVerifyOut(
         registered=True,
-        token=create_token(business_id=str(business.id), scope="owner"),
+        token=_owner_token(business.id, pin_hash),
         business=BusinessOut.model_validate(business),
     )
 
@@ -160,6 +227,28 @@ def _cooldown_message(cooling) -> str:
 
 @router.post("/login-pin", response_model=OtpVerifyOut)
 async def login_with_pin(payload: PinLoginIn):
+    async with _even_refusals():
+        return await _login_with_pin(payload)
+
+
+def _known_device(token: str | None, business_id, phone: str) -> str | None:
+    """The browser this owner has logged in with before, from the proof it was
+    given then. Opens nothing by itself: it only decides which count a wrong PIN
+    goes on. Anything else in this field is the same as nothing."""
+    if not token:
+        return None
+    try:
+        claims = decode_token(token)
+    except pyjwt.PyJWTError:
+        return None
+    if (claims.get("scope"), claims.get("business_id"), claims.get("phone")) != (
+        "owner-device", str(business_id), phone
+    ):
+        return None
+    return str(claims.get("device") or "") or None
+
+
+async def _login_with_pin(payload: PinLoginIn) -> OtpVerifyOut:
     """Owner login with the phone and the owner's PIN.
 
     The WhatsApp code is the front door, but it only works once Meta has
@@ -178,7 +267,6 @@ async def login_with_pin(payload: PinLoginIn):
     the ladder is strict and every attempt is logged. Remove this route once
     WhatsApp OTP works (docs/whatsapp-templates.md)."""
     phone = payload.phone
-    who = pin_guard.phone_subject(phone)
     generic = HTTPException(status_code=401, detail="Nomor atau PIN salah — coba lagi")
 
     try:
@@ -190,9 +278,15 @@ async def login_with_pin(payload: PinLoginIn):
         raise_if_db_unreachable(exc)
 
     if business is None:
-        # No business: nothing to throttle against (the counter is per tenant),
-        # and nothing to tell the caller either.
+        # No business: nothing to protect, and nothing to tell the caller either,
+        # so it is told to wait after as many tries as a real number would be.
+        waiting = pin_guard.count_stranger(phone)
+        if waiting is not None:
+            raise HTTPException(status_code=429, detail=_cooldown_message(waiting))
         raise generic
+
+    device = _known_device(payload.device, business.id, phone)
+    who = pin_guard.phone_subject(phone, device)
 
     async with tenant_session(business.id) as session:
         cooling = await pin_guard.check(
@@ -209,7 +303,9 @@ async def login_with_pin(payload: PinLoginIn):
             )
         ).scalars().first()
 
-        if owner is None or not verify_pin(payload.pin, owner.pin_hash):
+        # In a thread: a PIN check is a tenth of a second of pure arithmetic, and
+        # every till in the café waits while the server is doing it.
+        if owner is None or not await asyncio.to_thread(verify_pin, payload.pin, owner.pin_hash):
             earned = await pin_guard.record_failure(
                 business.id, "owner_login", who, path="/auth/login-pin"
             )
@@ -219,11 +315,16 @@ async def login_with_pin(payload: PinLoginIn):
 
         await pin_guard.clear(session, business.id, "owner_login", who)
         business_out = BusinessOut.model_validate(business)
+        pin_hash = owner.pin_hash
 
     return OtpVerifyOut(
         registered=True,
-        token=create_token(business_id=str(business.id), scope="owner"),
+        token=_owner_token(business.id, pin_hash),
         business=business_out,
+        device=create_token(
+            business_id=str(business.id), scope="owner-device", ttl_minutes=365 * 24 * 60,
+            extra={"phone": phone, "device": device or uuid.uuid4().hex[:12]},
+        ),
     )
 
 
@@ -292,10 +393,9 @@ async def register(payload: RegisterIn):
         await ensure_loyalty_settings(session, business_id)  # M8-T2
         business = await session.get(Business, business_id)
         business_out = BusinessOut.model_validate(business)
+        pin_hash = await _owner_pin_hash(session, phone)
 
-    return RegisterOut(
-        token=create_token(business_id=str(business_id), scope="owner"), business=business_out
-    )
+    return RegisterOut(token=_owner_token(business_id, pin_hash), business=business_out)
 
 
 # ── Owner-only staff management + POS pairing ────────────────────────────────
@@ -328,7 +428,7 @@ async def create_staff(payload: StaffCreateIn, ctx: OwnerCtx):
 
 
 @router.patch("/staff/{staff_id}", response_model=StaffOut)
-async def update_staff_role(staff_id: str, payload: StaffUpdateIn, ctx: OwnerCtx):
+async def update_staff_role(staff_id: uuid.UUID, payload: StaffUpdateIn, ctx: OwnerCtx):
     """Promote a cashier to manager when the owner cannot always be on site, or
     take it back. The owner's own row is not demotable: it is the login."""
     staff = await ctx.session.get(Staff, staff_id)
@@ -342,7 +442,7 @@ async def update_staff_role(staff_id: str, payload: StaffUpdateIn, ctx: OwnerCtx
 
 
 @router.post("/staff/{staff_id}/deactivate", response_model=StaffOut)
-async def deactivate_staff(staff_id: str, ctx: OwnerCtx):
+async def deactivate_staff(staff_id: uuid.UUID, ctx: OwnerCtx):
     staff = await ctx.session.get(Staff, staff_id)
     if staff is None:
         raise HTTPException(status_code=404, detail="Staf tidak ditemukan")
@@ -353,7 +453,7 @@ async def deactivate_staff(staff_id: str, ctx: OwnerCtx):
 
 
 @router.post("/staff/{staff_id}/activate", response_model=StaffOut)
-async def activate_staff(staff_id: str, ctx: OwnerCtx):
+async def activate_staff(staff_id: uuid.UUID, ctx: OwnerCtx):
     """Undo a deactivation: the same person, name, role and PIN as before."""
     staff = await ctx.session.get(Staff, staff_id)
     if staff is None:
@@ -362,8 +462,8 @@ async def activate_staff(staff_id: str, ctx: OwnerCtx):
     return staff
 
 
-@router.post("/staff/{staff_id}/pin", response_model=StaffOut)
-async def reset_staff_pin(staff_id: str, payload: StaffPinResetIn, ctx: OwnerCtx):
+@router.post("/staff/{staff_id}/pin", response_model=StaffPinResetOut)
+async def reset_staff_pin(staff_id: uuid.UUID, payload: StaffPinResetIn, ctx: OwnerCtx):
     """A PIN forgotten mid-service (M15-T8). The owner sets a new one from the
     dashboard and the cashier is back on the till on the next screen — no
     support request, no waiting. The old PIN stops working at once; anything
@@ -373,7 +473,12 @@ async def reset_staff_pin(staff_id: str, payload: StaffPinResetIn, ctx: OwnerCtx
         raise HTTPException(status_code=404, detail="Staf tidak ditemukan")
     staff.pin_hash = hash_pin(payload.pin)
     await ctx.session.flush()
-    return staff
+    out = StaffPinResetOut.model_validate(staff)
+    if staff.role == "owner":
+        # Every dashboard opened with the old PIN is closed by this, including
+        # the one that asked. That one gets its replacement here.
+        out.token = _owner_token(ctx.business_id, staff.pin_hash)
+    return out
 
 
 async def _current_business(ctx: OwnerCtx) -> Business:

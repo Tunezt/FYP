@@ -32,7 +32,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Business, Item, ItemVariant, Modifier, ModifierGroup, Uom
 from app.services import catalog, units
-from app.services.stock_import import HEADER_SYNONYMS, StockTemplateError, _dec, _map_headers, apply_stock_template
+from app.services.stock_import import (
+    HEADER_SYNONYMS, MAX_NUMBER, StockTemplateError, _dec, _map_headers, apply_stock_template, read_alone, refuse_unfolding,
+)
 
 SHEETS = {
     "items": {"barang", "stok", "items", "item", "stock", "produk"},
@@ -124,9 +126,11 @@ def _num(v) -> Decimal | None:
     if not s:
         return None
     try:
-        return Decimal(s)
+        number = Decimal(s)
     except (InvalidOperation, ValueError):
         return None
+    # "Infinity" and "NaN" are words Decimal knows and the database does not.
+    return number if number.is_finite() and abs(number) < MAX_NUMBER else None
 
 
 def _sheet_kind(name: str) -> str | None:
@@ -154,6 +158,7 @@ def _cell(record, mapping, field_name):
 # ── parse ───────────────────────────────────────────────────────────────────
 
 def parse_catalog_workbook(data: bytes, *, lang: str = "id") -> Workbook:
+    refuse_unfolding(data)
     try:
         book = pd.read_excel(io.BytesIO(data), sheet_name=None)
     except Exception as exc:
@@ -499,7 +504,7 @@ async def import_catalog(session: AsyncSession, business: Business, data: bytes)
     """parse → validate → apply. Raises StockTemplateError (file/structure) or
     CatalogImportInvalid (row errors) BEFORE anything is written."""
     lang = "en" if getattr(business, "language_preference", "id") == "en" else "id"
-    wb = parse_catalog_workbook(data, lang=lang)
+    wb = await read_alone(parse_catalog_workbook, data, lang=lang)
     errors = validate_catalog_workbook(wb, await load_existing(session), lang=lang)
     if errors:
         raise CatalogImportInvalid(errors)

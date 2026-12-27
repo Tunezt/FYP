@@ -291,12 +291,19 @@ async def inventory(ctx: OwnerCtx):
     return out
 
 
+async def _own_uom(ctx: OwnerCtx, uom_id: uuid.UUID | None) -> None:
+    """A foreign key does not look at row security, so another café's unit fitted."""
+    if uom_id is not None and await ctx.session.get(Uom, uom_id) is None:
+        raise HTTPException(status_code=404, detail="Satuan tidak ditemukan")
+
+
 @router.post("/items", response_model=InventoryItem, status_code=201)
 async def create_item(payload: ItemCreateIn, ctx: OwnerCtx):
     from app.services.catalog import clean_menu_category
 
     data = payload.model_dump()
     data["menu_category"] = clean_menu_category(data.get("menu_category"))   # till-10
+    await _own_uom(ctx, payload.uom_id)
     item = Item(business_id=ctx.business_id, **data)
     if item.uom_id is None:  # M4-T3: link the free-text unit to a real one when it matches
         from app.services.units import uom_by_code
@@ -347,6 +354,7 @@ async def update_item(item_id: uuid.UUID, payload: ItemUpdateIn, ctx: OwnerCtx):
             item.menu_category = None
             del changes["menu_category"]
             item.updated_at = datetime.now(timezone.utc)
+    await _own_uom(ctx, payload.uom_id)
     new_stock = changes.pop("current_stock", None)
     for field, value in changes.items():
         setattr(item, field, value)
@@ -1116,7 +1124,9 @@ def _photo_bytes(image_base64: str) -> bytes:
         raw = base64.b64decode(data, validate=True)
     except (binascii.Error, ValueError):
         raise HTTPException(status_code=422, detail="Foto tidak terbaca — pilih foto lagi")
-    if len(raw) < 100:
+    # What it is, not what it says it is.
+    is_photo = raw[:3] == b"\xff\xd8\xff" or raw[:8] == b"\x89PNG\r\n\x1a\n" or (raw[:4] == b"RIFF" and raw[8:12] == b"WEBP")
+    if len(raw) < 100 or not is_photo:
         raise HTTPException(status_code=422, detail="Foto tidak terbaca — pilih foto lagi")
     return raw
 
@@ -1761,7 +1771,7 @@ async def catalog_import(request: Request, ctx: OwnerCtx):
     Satuan / Konversi / Resep sheets, sent as the raw request body. Validated in
     full first; any bad row means nothing is written and every bad row is named."""
     from app.services.catalog_import import CatalogImportInvalid, import_catalog
-    from app.services.stock_import import StockTemplateError
+    from app.services.stock_import import StockTemplateError, StockTemplateTooBig
 
     data = await request.body()
     if not data:
@@ -1771,6 +1781,8 @@ async def catalog_import(request: Request, ctx: OwnerCtx):
     business = await _business(ctx)
     try:
         result = await import_catalog(ctx.session, business, data)
+    except StockTemplateTooBig as exc:
+        raise HTTPException(status_code=422, detail=exc.id)
     except StockTemplateError as exc:
         reason = str(exc).split(":", 1)[0]
         messages = {
@@ -2039,6 +2051,7 @@ async def _lockout_who(ctx: OwnerCtx, row, *, en: bool = False) -> str:
     if kind == "phone":
         # A dashboard PIN attempt (0043). The number is masked: the owner needs
         # to recognise their own, not to read a stranger's off the screen.
+        value = value.partition("|")[0]   # a browser of the owner's own is counted apart
         tail = value[-4:] if len(value) > 4 else value
         return f"dashboard sign-in from ••••{tail}" if en else f"masuk dashboard dari nomor ••••{tail}"
     return "this POS device" if en else "perangkat kasir ini"
