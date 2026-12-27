@@ -385,24 +385,38 @@ def _cafe_details(business: Business | None) -> list[dict]:
 
 # ── Letters a printer can print ──────────────────────────────────────────────
 
-# Smiles, thanks, hearts: decoration. Anything else a guest may mean (a crossed
-# out onion, a flame) stays and prints as the bridge's "?", so somebody asks.
-_DECORATION = re.compile("[\U0001F600-\U0001F644\U0001F646-\U0001F64F\U0001F917\U0001F923\U0001F929\U0001F970"
-                         "\U0001F44B\U0001F44C\U0001F44D\U0001F44F\U0001F493-\U0001F49F\U0001F389\u2728\u2764\u2665\u263A]")
-_FRACTION = re.compile("(\\d?)([\u00BC-\u00BE\u2150-\u215E])")
+# Smiles, thanks, hearts: decoration, with their skin tones, and the frame of a
+# keycap digit. Anything else a guest may mean (a crossed out onion, a flame, an
+# angry face behind "bawang") stays and prints as the bridge's "?", so somebody asks.
+_DECORATION = re.compile("[\U0001F600-\U0001F611\U0001F613-\U0001F615\U0001F617-\U0001F61F\U0001F622\U0001F625-\U0001F640"
+                         "\U0001F642-\U0001F644\U0001F646-\U0001F64C\U0001F64F\U0001F917\U0001F923\U0001F929\U0001F970"
+                         "\U0001F44B-\U0001F44D\U0001F44F\U0001F493\U0001F495-\U0001F49F\U0001F389\u2728\u2764\u2665\u263A"
+                         "\U0001F3FB-\U0001F3FF\u20E3]")
+# Joiners, direction marks, variation marks: nobody sees them, they come along when pasted.
+_INVISIBLE = re.compile("[\u00AD\u034F\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFE00-\uFE0F\uFEFF\U000E0000-\U000E01EF]")
+# ½ ² ①: signs the bridge turns into bare digits, so "1½" would print as "112".
+_NUMBER_SIGN = "".join(c for c in map(chr, range(0xB2, 0x1F10B))
+                       if not c.isdecimal() and unicodedata.normalize("NFKD", c)[0] in "0123456789")
+_BESIDE_NUMBER = re.compile(f"(?<=[\\d{_NUMBER_SIGN}])(?=[{_NUMBER_SIGN}])|(?<=[{_NUMBER_SIGN}])(?=\\d)")
+_WRITTEN_OUT = str.maketrans({c: unicodedata.normalize("NFKD", c).replace("\u2044", "/") for c in _NUMBER_SIGN}
+                             # The bridge drops the stroke: "≠" would print as "=".
+                             | {"≠": "!=", "≮": "?", "≯": "?", "≤": "<=", "≥": ">=", "\u2044": "/"}
+                             | dict.fromkeys("\u2010\u2011\u2012\u2212", "-"))
 
 
 def paper_text(text: str) -> str:
     """The bridge at the café prints plain ASCII and is not updated from here: it
     turns "½ es" into "12 es" and an emoji into "?", so "tidak pedas 🙏" reads as
-    a question. Written out here, before the slip enters the queue."""
+    a question. Written out here, before the slip enters the queue. What is taken
+    out between two words or numbers leaves a space: "1👍2" is not twelve."""
     if text.isascii():
         return text
-    out = _FRACTION.sub(lambda m: (m[1] and m[1] + " ") + unicodedata.normalize("NFKD", m[2]).replace("\u2044", "/"),
-                        unicodedata.normalize("NFC", text))
-    # Skin tones, joiners and variation marks print as one more "?" each.
-    out = re.sub("[\U0001F3FB-\U0001F3FF\u200D\uFE0F]", "", _DECORATION.sub("", out))
-    return re.sub("(?<=\\S) {2,}", " ", out).rstrip() if out != text else text
+    out = unicodedata.normalize("NFC", _INVISIBLE.sub("", text))
+    out = _BESIDE_NUMBER.sub(" ", out).translate(_WRITTEN_OUT)
+    out = re.sub(r"\s", " ", _DECORATION.sub(" ", out))
+    if out == text:
+        return text
+    return re.sub("(?<=\\S) {2,}", " ", out if text[0].isspace() else out.lstrip()).rstrip()
 
 
 def _paper_block(block: dict) -> dict:
