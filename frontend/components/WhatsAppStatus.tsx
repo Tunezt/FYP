@@ -13,10 +13,13 @@ type WhatsApp = {
   last_connected_at: string | null;
   pairing_code: string | null;
   pairing_code_at: string | null;
+  can_link?: boolean; // absent on an older server, which refuses nobody
+  link_setting?: string | null; // the server setting without which nobody can link
 };
 
 const QUIET_MS = 15 * 60_000; // an update or a short drop is over by then
 const needsPerson = (w: WhatsApp) => w.state === "needs_link" || w.state === "blocked";
+const canLink = (w: WhatsApp) => w.can_link !== false;
 const isUp = (w: WhatsApp) => w.state === "connected" || w.state === "off";
 const lasts = (w: WhatsApp) => !isUp(w) && (needsPerson(w) || (!!w.since && Date.now() - Date.parse(w.since) > QUIET_MS));
 
@@ -60,7 +63,9 @@ export function WhatsAppNotice({ ready }: { ready: boolean }) {
       ? t("Asisten WhatsApp terputus dan perlu disambungkan lagi.", "The WhatsApp assistant is disconnected and must be linked again.")
       : w.state === "blocked"
         ? t("WhatsApp menolak nomor asisten.", "WhatsApp refuses the assistant's number.")
-        : t(`Asisten WhatsApp terputus sejak ${since(w.since)}, masih dicoba lagi sendiri.`, `The WhatsApp assistant has been offline since ${since(w.since)} and keeps retrying.`);
+        : !canLink(w)
+          ? t("Asisten WhatsApp sedang terputus.", "The WhatsApp assistant is offline.")
+          : t(`Asisten WhatsApp terputus sejak ${since(w.since)}, masih dicoba lagi sendiri.`, `The WhatsApp assistant has been offline since ${since(w.since)} and keeps retrying.`);
   return (
     <div className={`notice ${needsPerson(w) ? "notice-bad" : "notice-warn"} mb-6 flex flex-wrap items-center gap-x-3 gap-y-1`} role="status">
       <p className="min-w-0 flex-1 basis-56">
@@ -135,13 +140,25 @@ export function WhatsAppLink() {
       "The WhatsApp server does not answer. It usually recovers by itself. After 30 minutes, restart the gateway service on Railway."
     ),
   }[w.state];
+  // The number is shared by every business on this server, so most owners only hear whether it works.
+  const offline = !canLink(w) && !isUp(w);
 
   return (
     <div className="group-card mb-6" data-whatsapp={w.state}>
       <div className="flex items-start gap-3" aria-live="polite">
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold">{t("Sambungan WhatsApp", "WhatsApp connection")}</p>
-          <p className="ink-soft mt-0.5 max-w-[62ch] text-[13px]">{line}</p>
+          <p className="ink-soft mt-0.5 max-w-[62ch] text-[13px]">
+            {offline ? t("Asisten belum bisa menjawab. Pengelolanya yang menyambungkan lagi.", "The assistant cannot answer right now. Its administrator links it again.") : line}
+          </p>
+          {w.link_setting && (
+            <p className="ink-soft mt-0.5 max-w-[62ch] text-[13px]">
+              {t(
+                `Belum bisa disambungkan dari halaman ini: isi setelan ${w.link_setting} di server (Railway).`,
+                `It cannot be linked from this page yet: fill in the setting ${w.link_setting} on the server (Railway).`
+              )}
+            </p>
+          )}
           {!isUp(w) && w.since && (
             <p className="ink-faint mt-0.5 text-xs">
               {t(`Sejak ${since(w.since)}. Kasir, dapur dan dasbor tetap jalan.`, `Since ${since(w.since)}. The till, kitchen and dashboard keep working.`)}
@@ -154,7 +171,7 @@ export function WhatsAppLink() {
         </span>
       </div>
 
-      {w.state === "needs_link" && (
+      {canLink(w) && w.state === "needs_link" && (
         <div className="mt-4 pt-4" style={{ borderTop: "1px solid var(--hairline)" }}>
           <ol className="ink-soft max-w-[62ch] list-decimal space-y-1.5 pl-5 text-[13px]">
             <li>{t("Siapkan HP yang nomor WhatsApp-nya dipakai asisten.", "Have the phone with the assistant's WhatsApp number at hand.")}</li>
@@ -180,7 +197,7 @@ export function WhatsAppLink() {
         </div>
       )}
 
-      {trying && lasts(w) && (
+      {canLink(w) && trying && lasts(w) && (
         <div className="mt-4 pt-4" style={{ borderTop: "1px solid var(--hairline)" }}>
           {sure ? (
             <>

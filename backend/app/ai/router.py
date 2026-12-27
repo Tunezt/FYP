@@ -341,8 +341,10 @@ async def _answer(session: AsyncSession, business: Business, text: str, call, *,
         )
         return RoutedReply(intent="clarify", reply=reply)
 
+    # The receipt search also gets the owner's own words: the model's query may drop "terakhir".
+    asked = {"asked": text} if call.name == "search_history" else {}
     try:
-        facts = await executor(session, business, dict(call.args or {}))
+        facts = await executor(session, business, {**(call.args or {}), **asked})
     except (QuotaExhausted, AiKeyProblem):
         raise
     except Exception as exc:

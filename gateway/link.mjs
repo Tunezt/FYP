@@ -5,6 +5,7 @@ import { afterClose, STABLE_MS } from './lib.mjs'
 
 const SILENT_MS = 150_000 // WhatsApp is pinged every 30 s, so this long without a byte = a dead line
 const OPENING_MS = 90_000 // a connection that is neither let in nor refused by then is stuck
+const TURNED_OUT = 8 // let in and logged out at once this often (half an hour): the session is over
 
 export function createLink ({
   loadAuth, repair, setAside, keepGoodCopy, makeSocket, getVersion, number, onMessages,
@@ -18,6 +19,7 @@ export function createLink ({
   let heardAt = null
   let failures = 0
   let logouts = 0
+  let turnedOut = 0 // logged out right after being let in, since the link last held a minute
   let paired = false
   let timer = null
   let stopped = false
@@ -26,6 +28,12 @@ export function createLink ({
     if (s.state === state) return
     s.state = state
     s.since = now()
+  }
+
+  function held () {
+    if (!openedAt || now() - openedAt < STABLE_MS) return false
+    failures = turnedOut = 0
+    return true
   }
 
   function drop () {
@@ -53,6 +61,7 @@ export function createLink ({
     try {
       const saved = await repair()
       if (saved === 'restored') log.error('The saved session was unreadable; restored the last good copy.')
+      if (saved === 'unreadable') log.error(`The saved session could not be read and there is no good copy. It is kept in ${await setAside()}; the phone must be linked again.`)
       let auth = await loadAuth()
       paired = !!(auth.state.creds.account || auth.state.creds.registered)
       if (!paired) {
@@ -113,8 +122,9 @@ export function createLink ({
       const status = lastDisconnect?.error?.output?.statusCode ?? null
       s.lastCode = status
       paired = paired || !!(auth.state.creds.account || auth.state.creds.registered) // a code was just typed
-      if (openedAt && now() - openedAt >= STABLE_MS) failures = 0
+      if (!held() && openedAt && status === 401 && ++turnedOut >= TURNED_OUT) logouts = Infinity
       const next = afterClose({ status, paired, failures: failures++, logouts: status === 401 ? logouts++ : logouts })
+      if (status === 401 && turnedOut) next.wait = Math.min(20_000 * 2 ** (turnedOut - 1), 600_000)
       drop()
       set(next.state)
       if (!next.end) {
@@ -123,7 +133,7 @@ export function createLink ({
       }
       if (!paired) return log.error('The pairing code was not used. Ask for a new one in the dashboard, or restart this service.')
       log.error('WhatsApp ended this link (logged out). The old session is set aside; the phone must be linked again.')
-      failures = logouts = 0
+      failures = logouts = turnedOut = 0
       paired = false
       await setAside().catch(e => log.error('Could not set the session aside:', e.message))
       connect({ askCode: true })
@@ -139,7 +149,7 @@ export function createLink ({
       const dead = openedAt ? now() - heardAt > SILENT_MS : paired && now() - startedAt > OPENING_MS
       if (!dead) return
       log.error(openedAt ? 'No sign of life from WhatsApp; connecting again.' : 'The connection attempt is stuck; trying again.')
-      if (openedAt && now() - openedAt >= STABLE_MS) failures = 0
+      held()
       drop()
       set('reconnecting')
       again(afterClose({ paired: true, failures: failures++ }).wait)
@@ -151,7 +161,7 @@ export function createLink ({
       if (paired && !force) return { error: 'still_linked' }
       if (s.codeAt && now() - s.codeAt < 100_000) return { ok: true }
       if (paired) { drop(); await setAside(); paired = false }
-      failures = logouts = 0
+      failures = logouts = turnedOut = 0
       await connect({ askCode: true })
       return { ok: true }
     },

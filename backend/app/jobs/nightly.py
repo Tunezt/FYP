@@ -21,22 +21,29 @@ Safety switch: env NIGHTLY_BUSINESS_IDS (comma-separated business ids or owner
 phone numbers) limits the whole night to those businesses; unset = all. A phone
 survives a demo re-seed, which makes a new business id.
 
-Suggested Railway cron schedule: `30 16 * * *` (= 23:30 WIB, 00:30 WITA) so "today"
-is a nearly-complete business day. Where that day has only just begun (a cafe in WITA
-whose day starts at midnight), the night is about the day that just ended.
+Suggested Railway cron schedule: `30 16 * * *` (= 23:30 WIB, 00:30 WITA). The night is
+about the day that is nearly over (WIB) or has just ended (WITA, WIT). A job that starts
+hours late speaks about that same day.
+
+Each day's summary is sent once. That a day was said is a row in `request_logs` (channel
+`nightly`, path `summary/<day>`), so a second run stays quiet and a night that never ran
+is made up for by the next one (siap-wa2).
 """
 import asyncio
 import logging
 import os
-from datetime import datetime, timedelta, timezone
+import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import date, datetime, timedelta, timezone
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, select
 
-from app.ai.periods import period_range
+from app.ai.periods import business_day, day_bounds, period_range
 from app.core.db import engine, plain_session, tenant_session
-from app.models import Alert, Business, Item
-from app.jobs.delivery import deliver_unsent
+from app.models import Alert, Business, Item, RequestLog
+from app.jobs.delivery import deliver_unsent, surely_not_out
 from app.jobs.rules import run_rules
 from app.jobs.summary import send_summary
 from app.services.anomaly import refresh_baselines
@@ -45,16 +52,27 @@ from app.services.velocity import check_low_stock_for_item
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("jobs.nightly")
 
-JUST_BEGUN = timedelta(hours=3)
+DAY = timedelta(days=1)
+NEARLY_OVER = timedelta(hours=4)  # a day with no more than this left is the day to speak about
+LATE_AFTER = timedelta(hours=3)   # from here on it is no longer "today" for the reader
+MADE_UP = 3                       # summaries of missed nights, at most
 SEND_AGAIN_AFTER = (30, 90)  # seconds: the gateway is usually back within a minute
 
 
 def moment_of(business: Business, now: datetime | None = None) -> datetime:
-    """The moment the night speaks about: now, or the last second of the day before
-    when the business day began less than three hours ago."""
+    """The moment the night speaks about: now while the business day is nearly over,
+    else the last second of the last day that ended, however late the job starts."""
     now = now or datetime.now(timezone.utc)
-    start, _end, _ = period_range("today", business.timezone, now=now, day_start_hour=business.day_start_hour)
-    return start - timedelta(seconds=1) if now - start < JUST_BEGUN else now
+    start, end, _ = period_range("today", business.timezone, now=now, day_start_hour=business.day_start_hour)
+    return now if end - now <= NEARLY_OVER else start - timedelta(seconds=1)
+
+
+@asynccontextmanager
+async def _night(business: Business) -> AsyncIterator:
+    """A tenant session that waits for another night job busy with the same cafe."""
+    async with tenant_session(business.id) as session:
+        await session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f"nightly:{business.id}", 0))))
+        yield session
 
 
 async def nightly_pass(session, business: Business, now=None) -> list[Alert]:
@@ -75,10 +93,10 @@ async def _send(business: Business, what) -> int:
     """`what(session)` sends one message. Tried again only when it surely did not go out."""
     for wait in (*SEND_AGAIN_AFTER, None):
         try:
-            async with tenant_session(business.id) as session:
+            async with _night(business) as session:
                 return int(await what(session))
-        except (httpx.ConnectError, httpx.HTTPStatusError) as exc:
-            refused = isinstance(exc, httpx.ConnectError) or exc.response.status_code == 503
+        except httpx.HTTPError as exc:
+            refused = surely_not_out(exc) or isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 503
             if wait is None or not refused:
                 raise
             logger.warning("WhatsApp is not connected, trying again in %d s", wait)
@@ -86,18 +104,56 @@ async def _send(business: Business, what) -> int:
     return 0
 
 
+async def _owed(session, business: Business, moment: datetime) -> list[date]:
+    """The days whose summary still has to be sent, oldest first, up to the day of `moment`."""
+    today = business_day(moment, business.timezone, business.day_start_hour)
+    rows = await session.execute(select(RequestLog.path).where(
+        RequestLog.channel == "nightly", RequestLog.path.like("summary/%"), RequestLog.created_at >= moment - 14 * DAY,
+    ))
+    said = {date.fromisoformat(path.removeprefix("summary/")) for path in rows.scalars()}
+    if today in said:
+        return []
+    last = max((d for d in said if d < today), default=today - DAY)
+    first = max(last + DAY, today - MADE_UP * DAY)
+    return [first + i * DAY for i in range((today - first).days + 1)]
+
+
+async def _say_day(session, business: Business, day: date, moment: datetime, late: bool) -> bool:
+    if day not in await _owed(session, business, moment):
+        return False  # another run said it meanwhile
+    began, status = time.perf_counter(), "ok"
+    try:
+        if not await send_summary(session, business, moment, late=late):
+            return False
+    except httpx.TransportError as exc:
+        if surely_not_out(exc):
+            raise
+        status = "unconfirmed"  # WhatsApp took it, only the answer is missing: not said twice
+        logger.warning("Summary %s of business %s: no answer from WhatsApp, taken as sent", day, business.id)
+    session.add(RequestLog(
+        business_id=business.id, channel="nightly", path=f"summary/{day}", classified_intent="daily_summary",
+        latency_ms=int((time.perf_counter() - began) * 1000), status=status,
+    ))
+    return True
+
+
 async def process_business(business: Business, now: datetime | None = None) -> int:
     """Runs the full nightly pass for one business; returns alerts delivered."""
+    now = now or datetime.now(timezone.utc)
     moment = moment_of(business, now)
-    async with tenant_session(business.id) as session:
+    async with _night(business) as session:
         await nightly_pass(session, business, moment)
+        owed = await _owed(session, business, moment)
     delivered = 0
     try:
         delivered = await _send(business, lambda s: deliver_unsent(s, business))
     except Exception:
         logger.exception("Alerts of business %s are saved but not sent", business.id)
     try:
-        await _send(business, lambda s: send_summary(s, business, moment))
+        for day in owed:
+            _start, end = day_bounds(day, business.timezone, business.day_start_hour)
+            at = min(moment, end - timedelta(seconds=1))
+            await _send(business, lambda s: _say_day(s, business, day, at, late=now - at > LATE_AFTER))
     except Exception:
         logger.exception("Summary failed for business %s", business.id)
     return delivered
