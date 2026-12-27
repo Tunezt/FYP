@@ -14,6 +14,7 @@ from app.services import printing
 from tests.test_open_bills import (  # noqa: F401 (fixtures)
     _auth, _bill, _cash, _line, _order_jobs, _owner, _stations, _uid, cafe, client, engine, session_factory,
 )
+from tests.test_prep_routing import _printer_token
 from tests.test_print_bridge import _age, _drain, _paper_text, _queue, _worker, pb, printers  # noqa: F401 (fixture)
 
 
@@ -100,11 +101,31 @@ async def test_a_printer_that_has_nothing_of_the_order_prints_nothing(room):
     assert [j.printer for j in await room.moves(drinks)] == ["front"] and await room.jobs(held) == []
 
 
-async def test_food_only_the_front_printer_has_the_table_bill_and_says_kasir(room):
+@pytest.mark.parametrize("drink, food, told", [
+    (False, True, {"kitchen": "DAPUR"}),                       # the front printer has only the table's bill: nobody there needs it
+    (True, False, {"front": "BAR"}),
+    (True, True, {"front": "BAR", "kitchen": "DAPUR"}),
+])
+async def test_only_a_station_that_makes_something_is_told(room, drink, food, told):
+    bill = await room.bill(drink=drink, food=food)
+    await room.print()
+    await room.save(bill, "Dalam 2")
+    assert {j.printer: j.document["blocks"][0]["text"] for j in await room.moves(bill)} == told
+
+
+async def test_the_table_bill_printed_again_and_the_till_have_the_new_table(client, room):
+    """No slip at the till for a food order, so the till itself must be right."""
     bill = await room.bill(drink=False)
     await room.print()
     await room.save(bill, "Dalam 2")
-    assert {j.printer: j.document["blocks"][0]["text"] for j in await room.moves(bill)} == {"front": "KASIR", "kitchen": "DAPUR"}
+    (nota,) = [j for j in await room.jobs(bill) if j.kind == "nota"]
+    again = await client.post(f"/pos/print-jobs/{nota.id}/reprint", headers=_auth(room.c["pos"]), json={})
+    assert again.status_code in (200, 201), again.text
+    await room.print()
+    paper = room.paper("front")[-1]
+    assert "CETAK ULANG" in paper and "DALAM 2" in paper.upper() and "TERAS 5" not in paper.upper()
+    active = (await client.get("/pos/active-orders", headers=_auth(room.c["pos"]))).json()
+    assert [o["table_label"] for o in active] == ["Dalam 2"]
 
 
 # ── one per real move ───────────────────────────────────────────────────────
@@ -292,6 +313,35 @@ async def test_a_slip_waiting_while_the_table_is_taken_away_falls_back_to_the_or
     assert rows[1] == "PESANAN 001" and not any(x == "Pesanan 001" or "TERAS" in x for x in rows)
 
 
+# What POST /print/agent/* answered before this slip existed (live version 7b7140b).
+AGENT_JOB = {
+    "id", "order_id", "printer", "kind", "kind_label", "copy_kind", "status", "order_label", "table_label", "attempts",
+    "claimed_by", "error", "confirmed_by_person", "evidence", "released", "withdrawn_by_person", "created_at",
+    "claimed_at", "printed_at", "reprint_of",
+}
+
+
+async def test_the_installed_print_program_gets_the_same_fields_as_before(client, room):
+    """Nobody can reinstall it at the café, so its answers do not grow with this slip."""
+    bill = await room.bill(drink=False)
+    await room.print()
+    await room.save(bill, "Dalam 2")
+    head = await _printer_token(client, room.c, "kitchen")
+
+    async def claim():
+        return (await client.post("/print/agent/claim", headers=head, json={"device": "dapur"})).json()["job"]
+
+    job = await claim()
+    assert job["document"]["kind"] in printing.MOVE_KINDS
+    assert set(job) == AGENT_JOB | {"document"}
+    back = await client.post(f"/print/agent/jobs/{job['id']}/release", headers=head, json={"device": "dapur", "attempt": job["attempts"]})
+    assert back.status_code == 200 and set(back.json()) == AGENT_JOB, back.text
+    job = await claim()
+    done = await client.post(f"/print/agent/jobs/{job['id']}/result", headers=head,
+                             json={"device": "dapur", "attempt": job["attempts"], "ok": True, "evidence": "printer_status"})
+    assert done.status_code == 200 and set(done.json()) == AGENT_JOB, done.text
+
+
 async def test_the_till_calls_it_by_its_name(client, room):
     bill = await room.bill("Teras 5", drink=False)
     await room.print()
@@ -300,4 +350,4 @@ async def test_the_till_calls_it_by_its_name(client, room):
     assert {j["kind_label"] for j in mine} == {"Pindah meja"} and {j["table_label"] for j in mine} == {"Dalam 2"}
     active = (await client.get("/pos/active-orders", headers=_auth(room.c["pos"]))).json()
     assert sorted((p["kind"], p["moved"]) for p in active[0]["print_jobs"]) == [
-        ("bar_ticket", True), ("kitchen_ticket", False), ("kitchen_ticket", True), ("nota", False)]
+        ("kitchen_ticket", False), ("kitchen_ticket", True), ("nota", False)]

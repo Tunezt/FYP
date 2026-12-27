@@ -873,7 +873,7 @@ _NO_TABLE = {"id": "TANPA MEJA", "en": "NO TABLE"}
 
 async def table_moved(session: AsyncSession, order: Order, was: str | None, *, staff_id: uuid.UUID | None = None) -> list[PrintJob]:
     """An unpaid order changed table, in this transaction. The kitchen has only
-    paper, so every printer that may have a slip of this order on paper (printed,
+    paper, so every station that may have a slip of this order on paper (printed,
     or taken and not answered for) prints where it went. What is still waiting,
     failed, or comes back unprinted carries the new table by itself.
 
@@ -897,12 +897,11 @@ async def table_moved(session: AsyncSession, order: Order, was: str | None, *, s
     when = await _local(session, order.business_id, datetime.now(timezone.utc))
     told: list[PrintJob] = []
     for station, printer in STATION_PRINTER.items():
-        on_paper = [j for j in jobs if j.printer == printer and j.status in ("claimed", "printed")]
+        # The table's bill does not count: the till beside that printer already shows the new table.
+        on_paper = [j for j in jobs if j.printer == printer and j.kind != "nota" and j.status in ("claimed", "printed")]
         if not on_paper:
             continue
         title = (STATION_TITLE_EN if en else STATION_TITLE)[station]
-        if all(j.kind == "nota" for j in on_paper):      # nothing for the bar: only the table's bill came out here
-            title = "CASHIER" if en else "KASIR"
         doc = {"v": 1, "kind": f"{station}_move", "station": station, "blocks": [
             {"t": "title", "text": title},
             {"t": "label", "text": "TABLE MOVED" if en else "PINDAH MEJA"},
