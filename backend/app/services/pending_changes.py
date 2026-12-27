@@ -10,6 +10,7 @@ A stock-book photo (services/receipts.py) uses the same lines.
 """
 import re
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -45,17 +46,18 @@ async def _marks(session: AsyncSession, item_ids: list[uuid.UUID]) -> dict[str, 
     return {str(i): n for i, n in rows}
 
 
+def _stock_line(item: Item, mode: str, amount: Decimal, old: Decimal, mark: int) -> dict:
+    amount = amount.quantize(_QTY)
+    new = amount if mode == "total" else old + (amount if mode == "added" else -amount)
+    return {"type": "stock", "item_id": str(item.id), "item": item.name, "unit": item.unit, "mode": mode,
+            "amount": str(amount), "old": str(old), "new": str(new), "mark": mark}
+
+
 async def stock_lines(session: AsyncSession, wanted: list[tuple[Item, str, Decimal]], **more) -> list[dict]:
     """[(item, "total" | "added" | "used", amount)] as lines with the figures of now. `new` may be
     below zero for "used": the caller has to look."""
     marks = await _marks(session, [i.id for i, _, _ in wanted]) if wanted else {}
-    lines = []
-    for item, mode, amount in wanted:
-        amount, old = Decimal(amount).quantize(_QTY), Decimal(item.current_stock)
-        new = amount if mode == "total" else old + (amount if mode == "added" else -amount)
-        lines.append({"type": "stock", "item_id": str(item.id), "item": item.name, "unit": item.unit, "mode": mode,
-                      "amount": str(amount), "old": str(old), "new": str(new), "mark": marks.get(str(item.id), 0), **more})
-    return lines
+    return [{**_stock_line(item, mode, Decimal(amount), Decimal(item.current_stock), marks.get(str(item.id), 0)), **more} for item, mode, amount in wanted]
 
 
 async def _locked_items(session: AsyncSession, lines: list[dict]) -> dict[str, Item]:
@@ -68,30 +70,45 @@ async def _locked_items(session: AsyncSession, lines: list[dict]) -> dict[str, I
 
 async def settle(session: AsyncSession, lines: list[dict]) -> list[tuple[Item, Decimal]] | None:
     """The item and its new stock for every line, with the rows locked; None when the figures in
-    the question are no longer true and it has to be asked again."""
+    the question are no longer true and it has to be asked again. Two lines on one item: the second
+    goes on from the first."""
     items = await _locked_items(session, lines)
     marks = await _marks(session, [i.id for i in items.values()]) if items else {}
-    out = []
+    out, stock = [], {}
     for line in lines:
         item = items.get(line["item_id"])
         if item is None or marks.get(line["item_id"], 0) != line["mark"]:
             return None
-        new = Decimal(item.current_stock) + Decimal(line["new"]) - Decimal(line["old"])
+        new = stock.get(item.id, Decimal(item.current_stock)) + Decimal(line["new"]) - Decimal(line["old"])
         if new < 0:
             return None
+        stock[item.id] = new
         out.append((item, new))
     return out
 
 
-async def with_figures_of_now(session: AsyncSession, changes: list[dict]) -> list[dict]:
-    """The same changes for a new question. A line whose item is gone, or that would go below zero, drops out."""
-    stock = [c for c in changes if c["type"] == "stock"]
+async def with_figures_of_now(session: AsyncSession, changes: list[dict]) -> tuple[list[dict], list[dict]]:
+    """(the same changes for a new question, those that cannot be done any more: the item is gone,
+    or it would go below zero). The caller names the second ones to the owner."""
+    ids = [uuid.UUID(c["item_id"]) for c in changes if c["type"] == "stock"]
     items = {str(i.id): i for i in (await session.execute(
-        select(Item).where(Item.id.in_([uuid.UUID(c["item_id"]) for c in stock])).execution_options(populate_existing=True)
-    )).scalars()} if stock else {}
-    fresh = iter(await stock_lines(session, [(items[c["item_id"]], c["mode"], Decimal(c["amount"])) for c in stock if c["item_id"] in items]))
-    out = [c if c["type"] != "stock" else next(fresh) for c in changes if c["type"] != "stock" or c["item_id"] in items]
-    return [c for c in out if c["type"] != "stock" or Decimal(c["new"]) >= 0]
+        select(Item).where(Item.id.in_(ids)).execution_options(populate_existing=True))).scalars()} if ids else {}
+    marks = await _marks(session, ids) if ids else {}
+    fresh, gone, stock = [], [], {}
+    for c in changes:
+        if c["type"] == "stock":
+            key = c["item_id"]
+            if key not in items:
+                gone.append(c)
+                continue
+            old = stock.get(key, Decimal(items[key].current_stock))
+            c = {**c, **_stock_line(items[key], c["mode"], Decimal(c["amount"]), old, marks.get(key, 0))}
+            if Decimal(c["new"]) < 0:
+                gone.append(c)
+                continue
+            stock[key] = Decimal(c["new"])
+        fresh.append(c)
+    return fresh, gone
 
 
 # ── the same purchase twice ──────────────────────────────────────────────────
@@ -157,40 +174,104 @@ async def waiting_change(session: AsyncSession, business_id: uuid.UUID, phone: s
     return (await session.execute(query.with_for_update() if lock else query)).scalar_one_or_none()
 
 
-async def park_change(session: AsyncSession, business_id: uuid.UUID, phone: str | None, changes: list[dict], lang: str) -> None:
-    """The newest question replaces the one before it: a YA can only be about what was asked last."""
-    from app.services.receipts import read_out
+MOST_WAITING = 15                      # one WhatsApp message holds 4096 signs, and the "Balas YA" stands at its end
+_KEPT = timedelta(days=1)
 
-    before = await waiting_change(session, business_id, phone, lock=True)
-    if before is not None:
-        await session.delete(before)
-    row = PendingConfirmation(business_id=business_id, kind=KIND, payload={"phone": phone, "changes": changes, "lang": lang},
-                              expires_at=datetime.now(timezone.utc))
-    read_out(row)
-    session.add(row)
+
+@dataclass
+class Parked:
+    """What the open question holds now, and every change that is not in it, to be named."""
+    changes: list[dict]
+    same: list[dict]        # on the list already
+    gone: list[dict]        # cannot be done any more
+    full: list[dict]        # no room left
+    old: list[dict]         # nobody answered for a day
+
+
+def _again(c: dict, before: list[dict]) -> bool:
+    """This very line, sent a second time?"""
+    if c["type"] == "stock":
+        last = next((e for e in reversed(before) if e.get("item_id") == c["item_id"]), None)
+        return last is not None and (last["mode"], Decimal(last["amount"])) == (c["mode"], Decimal(c["amount"]))
+    return any(
+        e["type"] == "expense" and Decimal(e["amount"]) == Decimal(c["amount"]) and e.get("day") == c.get("day")
+        and _words(e.get("description")) == _words(c.get("description"))
+        for e in before
+    )
+
+
+async def park_change(
+    session: AsyncSession, business_id: uuid.UUID, phone: str | None, changes: list[dict], lang: str, sent: datetime | None = None,
+) -> Parked:
+    """The changes join the ones this number has not answered yet: one question lists them all, and
+    a YA is about all of them. `sent`: when the message was written, if it reached us late."""
+    from app.services.receipts import read_out, too_late
+
+    now = datetime.now(timezone.utc)
+    row = await waiting_change(session, business_id, phone, lock=True)
+    held = [{"at": row.payload.get("read_out_at") or now.isoformat(), **c} for c in row.payload["changes"]] if row else []
+    old = [c for c in held if now - datetime.fromisoformat(c["at"]) > _KEPT]
+    held = [c for c in held if c not in old]
+    gone: list[dict] = []
+    if held and (old or too_late(row) or await settle(session, [c for c in held if c["type"] == "stock"]) is None):
+        held, gone = await with_figures_of_now(session, held)
+    same, full, before = [], [], list(held)
+    for c in changes:
+        c = {**c, "at": (sent or now).isoformat()}
+        if _again(c, before):
+            same.append(c)
+            continue
+        if len(held) >= MOST_WAITING:
+            full.append(c)
+            continue
+        last = next((e for e in reversed(held) if c["type"] == "stock" and e.get("item_id") == c["item_id"]), None)
+        if last is not None:                                   # on top of what the list already makes of this item
+            by, amount = c["mode"], Decimal(c["amount"])
+            new = amount if by == "total" else Decimal(last["new"]) + (amount if by == "added" else -amount)
+            c.update(old=last["new"], new=str(new))
+            if new < 0 or new == Decimal(last["new"]):
+                (gone if new < 0 else same).append(c)
+                continue
+        held.append(c)
+    if not held:
+        if row is not None:
+            await session.delete(row)
+        return Parked([], same, gone, full, old)
+    if row is None:
+        row = PendingConfirmation(business_id=business_id, kind=KIND, payload={"phone": phone}, expires_at=now)
+        session.add(row)
+    read_out(row, changes=held, lang=lang)
     await session.flush()
+    return Parked(held, same, gone, full, old)
 
 
-async def write_changes(session: AsyncSession, business: Business, changes: list[dict]) -> list[tuple[str, dict]] | None:
-    """After the YA: [(tool name, facts)] of what was written. None when a figure changed and
-    nothing was written."""
+async def write_changes(session: AsyncSession, business: Business, changes: list[dict]) -> tuple[list[tuple[dict, str, dict]], list[dict]]:
+    """After the YA: ([(change, tool name, facts)] of what was written, the changes whose figures are
+    no longer true). Every change on one item goes or stays together."""
     from app.services.expenses import record_expense
     from app.services.stock import set_absolute_stock
 
-    settled = await settle(session, [c for c in changes if c["type"] == "stock"])
-    if settled is None:
-        return None
-    left, out = iter(settled), []
+    stock = [c for c in changes if c["type"] == "stock"]
+    await _locked_items(session, stock)                        # all at once and in order, so two answers never wait for each other
+    new_stock: dict[int, Decimal] = {}
+    for item_id in dict.fromkeys(c["item_id"] for c in stock):
+        mine = [c for c in stock if c["item_id"] == item_id]
+        for c, (_, new) in zip(mine, await settle(session, mine) or ()):
+            new_stock[id(c)] = new
+    out, left = [], []
     for c in changes:
         if c["type"] == "stock":
-            item, new = next(left)
+            if id(c) not in new_stock:
+                left.append(c)
+                continue
+            item, new = await session.get(Item, uuid.UUID(c["item_id"])), new_stock[id(c)]
             old = Decimal(item.current_stock)
             await set_absolute_stock(session, item, new, reason="correction", source_type="whatsapp", now=datetime.now(timezone.utc))
-            out.append(("correct_stock", {"ok": True, "item": item.name, "unit": item.unit, "old_stock": float(old), "new_stock": float(new),
-                                          "reorder_threshold": float(item.reorder_threshold) if item.reorder_threshold is not None else None}))
+            out.append((c, "correct_stock", {"ok": True, "item": item.name, "unit": item.unit, "old_stock": float(old), "new_stock": float(new),
+                                             "reorder_threshold": float(item.reorder_threshold) if item.reorder_threshold is not None else None}))
         else:
-            at = datetime.fromisoformat(c["occurred_at"]) if c.get("occurred_at") else None
+            at = c.get("occurred_at") or c.get("at")           # typed before midnight, answered after it: the day it was typed
             e = await record_expense(session, business.id, amount=Decimal(c["amount"]), category=c.get("category"),
-                                     description=c.get("description"), source="manual", occurred_at=at)
-            out.append(("record_expense", {"ok": True, "amount": float(e.amount), "category": e.category, "description": e.description}))
-    return out
+                                     description=c.get("description"), source="manual", occurred_at=datetime.fromisoformat(at) if at else None)
+            out.append((c, "record_expense", {"ok": True, "amount": float(e.amount), "category": e.category, "description": e.description}))
+    return out, left

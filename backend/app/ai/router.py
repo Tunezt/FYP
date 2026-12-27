@@ -133,6 +133,7 @@ class RoutedReply:
     tool: str = ""
     args: dict = field(default_factory=dict)
     changes: list[dict] = field(default_factory=list)   # asked in `reply`, written after a YA
+    question: str = ""                                  # the end of `reply` that asks about them
     asked: bool = False                                 # `reply` asks to complete a change
 
 
@@ -221,9 +222,14 @@ async def _answer_all(
         # Nothing halfway: which figure belongs to what is not certain, so none is written.
         logger.warning("%d changes in one message, not each with a figure of its own", len(writes))
         return RoutedReply(intent="write_not_stated", reply=one_at_a_time(lang))
-    plans: list[Plan | None] = [
-        await plan_write(session, business, text, c, many=many, last=last, sent=sent) if c.name in _CHECKED else None for c in calls
-    ]
+
+    async def plan_for(c) -> Plan | None:
+        if c is None or c.name not in _CHECKED:
+            return None
+        rest = [o for o in calls if o is not c and o.name not in WRITES]
+        return await plan_write(session, business, text, c, many=many, last=last, sent=sent, others=_names(rest))
+
+    plans = [await plan_for(c) for c in calls]
     if calls and not (calls[0].name in WRITES and plans[0].run):
         await _let_go(session, business)      # the next tool may ask a model: hold nothing meanwhile
     ids = [p.item_id for p in plans if p and p.item_id]
@@ -231,11 +237,18 @@ async def _answer_all(
         return RoutedReply(intent="write_not_stated", reply=one_at_a_time(lang))
 
     done: list[RoutedReply] = []
-    changes: list[dict] = []
-    for call, plan in zip(calls or [None], plans or [None]):
+    changes = [p.change for p in plans if p is not None and p.change is not None]
+    for n, (call, plan) in enumerate(zip(calls or [None], plans or [None])):
         if plan is not None and plan.change is not None:
-            changes.append(plan.change)
             continue
+        if n and plan is not None and plan.run and call.name in WRITES:
+            # The answers before this one let the café lock go: the other phone may have booked the same meanwhile.
+            plan = plans[n] = await plan_for(call)
+            if plan.change is not None:
+                changes.append(plan.change)
+                continue
+        # Should it fail: this one and what comes after it, but not what is still going to be asked.
+        rest = [c for c, p in zip(calls[n:], plans[n:]) if p is None or p.change is None] + left
         if plan is not None and not plan.run:
             logger.warning("%s not run: the message does not ask for it", call.name)
             if all(plan.text != d.reply for d in done):
@@ -244,26 +257,26 @@ async def _answer_all(
         try:
             answer = await _answer(session, business, text, call, one_of_many=many)
         except (QuotaExhausted, AiKeyProblem):
-            if not done:
+            if not done and not changes:
                 raise
-            answer = await _failed(session, lang, first=False)
+            answer = await _failed(session, lang, rest)
         except _ToolFailed as exc:
             if not many:
                 raise exc.__cause__ or exc
             logger.exception("%s failed after %d answers in one message", call.name, len(done))
-            answer = await _failed(session, lang, first=not done)
+            answer = await _failed(session, lang, rest, first=not done and not changes)
         except Exception:
-            if not done:
+            if not done and not changes:
                 raise
             # What is answered may be booked already: a bare "something went wrong" would have it sent twice.
             logger.exception("%s failed after %d answers in one message", call.name, len(done))
-            answer = await _failed(session, lang, first=False)
+            answer = await _failed(session, lang, rest)
         answer.asked = bool(plan and plan.asked)
         done.append(answer)
         if answer.intent == "partly_failed":
-            changes = []
             break
     failed = bool(done) and done[-1].intent == "partly_failed"
+    question = ""
     parts = [d.reply for d in done]
     late = sent if sent is not None and any(c.name not in (*_CHECKED, "clarify", "out_of_scope") for c in calls) else None
     if late is not None and done:
@@ -274,13 +287,19 @@ async def _answer_all(
                      f"_Belum kukerjakan: {names}. Kirim lagi sendiri ya._")
     if changes:
         zone = getattr(business, "timezone", None) or "Asia/Jakarta"
-        parts.append(change_question(changes, lang, zone, None if late is not None and done else sent))
+        question = change_question(changes, lang, zone, None if late is not None and done else sent)
+        parts.append(question)
     return RoutedReply(
         intent=done[0].intent if done else "write_asked", reply="\n\n".join(parts), changes=changes, asked=any(d.asked for d in done),
+        question=question,
     )
 
 
-async def _failed(session: AsyncSession | None, lang: str, *, first: bool) -> RoutedReply:
+def _names(calls: list) -> str:
+    return ", ".join(thing_named(c, lang) for c in calls for lang in ("id", "en"))
+
+
+async def _failed(session: AsyncSession | None, lang: str, rest: list, *, first: bool = False) -> RoutedReply:
     if session is not None:
         await session.rollback()
     if first:
@@ -289,9 +308,10 @@ async def _failed(session: AsyncSession | None, lang: str, *, first: bool) -> Ro
             if lang == "en" else "Ada yang gagal di sistemku. *Belum ada yang kucatat.* Kirim ulang pesanmu ya."
         )
     else:
+        names = ", ".join(thing_named(c, lang) for c in rest)
         reply = (
-            "The rest of your message failed. Send only that part again."
-            if lang == "en" else "Sisa pesanmu gagal kuproses. Kirim ulang bagian itu saja ya."
+            f"This part failed: {names}. Send only that part again."
+            if lang == "en" else f"Bagian ini gagal kuproses: {names}. Kirim ulang bagian itu saja ya."
         )
     return RoutedReply(intent="partly_failed", reply=reply)
 

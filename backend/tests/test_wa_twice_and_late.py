@@ -205,3 +205,90 @@ async def test_an_old_excel_is_not_applied(phone):  # noqa: F811
         await phone.send(type="document", filename="stok.xlsx", media_b64="UEs=", sent_at=ago(hours=9),
                          mime_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     assert "Belum ada yang berubah" in phone.got[-1] and not apply.await_count
+
+
+# ── two phones, one café ─────────────────────────────────────────────────────
+
+
+async def test_the_second_phone_waits_until_the_first_has_booked(phone, books, session_factory, cafe):  # noqa: F811
+    """The lock per café: looking whether it is booked already and booking it are one step."""
+    import asyncio
+
+    from app.models import Expense
+    from app.services.pending_changes import cafe_lock
+
+    async with session_factory() as other:
+        await _tenant(other, cafe.id)
+        await cafe_lock(other, cafe.id)
+        with picks(cost(88000)):
+            asking = asyncio.create_task(phone.says("beli gas 88rb"))
+            await asyncio.sleep(0.5)
+            assert not asking.done()
+            other.add(Expense(business_id=cafe.id, amount=88000, description="gas", source="manual", category="operasional"))
+            await other.commit()
+            reply = await asking
+    assert "Sudah ada pengeluaran" in reply and "sekali lagi" in reply and (await books())[2] == 1
+
+
+async def test_a_cost_behind_another_question_is_looked_at_again_before_it_is_booked(phone, books, session_factory, cafe):  # noqa: F811
+    """While the first thing is answered the lock is let go, and the other phone books the same cost."""
+    from app.ai.tools import TOOL_EXECUTORS
+    from app.models import Expense
+
+    stock_now = TOOL_EXECUTORS["get_stock"]
+
+    async def meanwhile(*args):
+        async with session_factory() as other:
+            await _tenant(other, cafe.id)
+            other.add(Expense(business_id=cafe.id, amount=61000, description="lap", source="manual", category="operasional"))
+            await other.commit()
+        return await stock_now(*args)
+
+    with picks(("get_stock", {"item_name": "gula aren"}), cost(61000, "lap")), patch.dict(TOOL_EXECUTORS, get_stock=meanwhile):
+        reply = await phone.says("stok gula aren brp, tadi beli lap 61rb")
+    assert "Sudah ada pengeluaran" in reply and (await books())[2] == 1
+
+
+# ── nearly the same nota ─────────────────────────────────────────────────────
+
+
+def _shopping(total=135000, **over):
+    lines = [{"name": n, "quantity": q, "unit": "kg", "unit_price": 20000, "line_total": 20000 * q} for n, q in (("Gula Aren", 1), ("Telur", 2), ("Tepung", 3))]
+    return {**nota("Toko Dahlia", 1, date="2026-12-20"), "items": lines, "total_amount": total, **over}
+
+
+@pytest.mark.parametrize("second", [
+    {"date": "2026-12-21"}, {"date": "2026-12-19"}, {"total_amount": 135500}, {"date": "2026-12-21", "total_amount": 135500}, {"supplier": "TK DAHLIA", "total_amount": 135500},
+])
+async def test_the_same_goods_from_the_same_shop_a_day_apart_or_with_another_total_warn(phone, books, second):  # noqa: F811
+    await phone.photo(_shopping())
+    await phone.says("ya")
+    reply = await phone.photo(_shopping(**second), sender=SECOND)
+    assert "sudah tersimpan" in reply and (await books())[2] == 1
+    await phone.says("ya", sender=SECOND)                                 # it may be a new purchase all the same
+    assert (await books())[2] == 2
+
+
+@pytest.mark.parametrize("second", [
+    {"date": "2026-12-23", "total_amount": 135500}, {"supplier": "Pasar Induk", "total_amount": 135500},
+    {"total_amount": 99000, "items": [{"name": "Gula Aren", "quantity": 1, "line_total": 20000}, {"name": "Susu", "quantity": 4, "line_total": 79000}]},
+])
+async def test_other_days_shops_or_goods_do_not_warn(phone, second):  # noqa: F811
+    await phone.photo(_shopping())
+    await phone.says("ya")
+    assert "sudah tersimpan" not in await phone.photo(_shopping(**second), sender=SECOND)
+
+
+async def test_both_phones_have_it_open_and_say_ya(phone, books):  # noqa: F811
+    await phone.photo(_shopping())
+    await phone.photo(_shopping(total=135500), sender=SECOND)
+    await phone.says("ya")
+    assert "Belum disimpan" in await phone.says("ya", sender=SECOND) and (await books())[2] == 1
+
+
+@pytest.mark.parametrize(("total", "warned"), [(17500, True), (39000, False)])
+async def test_one_line_alone_needs_nearly_the_same_total(phone, total, warned):  # noqa: F811
+    await phone.photo(nota("Toko Dahlia", 1, 17000, date="2026-12-20"))
+    await phone.says("ya")
+    reply = await phone.photo(nota("Toko Dahlia", 1, total, date="2026-12-20"), sender=SECOND)
+    assert ("sudah tersimpan" in reply) is warned

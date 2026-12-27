@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.composer import resolve_reply_language
 from app.ai.reply_format.core import fmt_date, fmt_qty, fmt_rp
-from app.ai.write_check import Read, asks, each_said, part_about, part_with, read_expense, read_stock, says_no, words_of
+from app.ai.write_check import Read, asks, each_said, part_about, part_with, read_expense, read_stock, says_no, small_talk, words_of
 from app.models import Business, Expense, Item
 
 WRITES = {"correct_stock": "new_quantity", "record_expense": "amount"}
@@ -42,15 +42,15 @@ def nothing(lang: str, more: str) -> str:
 
 async def plan_write(
     session: AsyncSession, business: Business, text: str, call, *, many: bool = False,
-    last: dict | None = None, sent: datetime | None = None,
+    last: dict | None = None, sent: datetime | None = None, others: str = "",
 ) -> Plan:
-    """`many`: one of several things in the message. `last`: the turn before (app/ai/memory.py).
+    """`many`: one of several things in the message, `others`: the names of the rest. `last`: the turn before (app/ai/memory.py).
     `sent`: when the message was written, if it reached us late."""
     lang, args = lang_of(business, text), dict(call.args or {})
     if call.name == "correct_stock":
-        return await _plan_stock(session, business, text, args, lang, many, last, sent)
+        return await _plan_stock(session, business, text, args, lang, many, last, sent, others)
     if call.name == "record_expense":
-        return await _plan_expense(session, business, text, args, lang, many, last, sent)
+        return await _plan_expense(session, business, text, args, lang, many, last, sent, others)
     if call.name == "draft_purchase_order":
         return _plan_order(text, args, lang, last, sent)
     return Plan(run=True)
@@ -65,7 +65,7 @@ def _completes(last: dict | None) -> str:
 # ── stock ────────────────────────────────────────────────────────────────────
 
 
-async def _plan_stock(session, business, text, args, lang, many, last, sent) -> Plan:
+async def _plan_stock(session, business, text, args, lang, many, last, sent, others) -> Plan:
     from app.ai.tools import _kept_in_stock, _match_items, _same_name
     from app.services.pending_changes import stock_lines
 
@@ -79,17 +79,18 @@ async def _plan_stock(session, business, text, args, lang, many, last, sent) -> 
         return Plan(run=True, asked=True)         # the tool writes nothing here: it asks which item is meant
     item = matches[0]
     part = part_about(text, item.name, number) if many else None
-    read = read_stock(part or text, item.name, item.unit, number, kind)
+    shelf = Decimal(item.current_stock)
+    read = read_stock(part or text, item.name, item.unit, number, kind, shelf)
     if many and says_no(text):
         read = Read("nothing", "no")
     if read.why == "figure" and _completes(last):
-        again = read_stock(f"{last['said']}, {text}", item.name, item.unit, number, kind)
+        again = read_stock(f"{last['said']}, {text}", item.name, item.unit, number, kind, shelf)
         if again.verdict != "nothing":
             read = again
             read.verdict = "ask"
     if read.verdict == "nothing":
         return Plan(text=_stock_text(item, read.why, lang), asked=read.why in ("figure", "unit"))
-    if read.verdict == "sure" and part != "" and sent is None and not await _could_be_another(session, item, text):
+    if read.verdict == "sure" and part != "" and sent is None and (not many or small_talk(text, others)) and not await _could_be_another(session, item, text):
         return Plan(run=True, item_id=str(item.id))
     line = (await stock_lines(session, [(item, read.mode, read.amount)], unclear=read.unclear))[0]
     now = fmt_qty(item.current_stock, item.unit, lang)
@@ -147,22 +148,24 @@ def _stock_text(item: Item, why: str, lang: str) -> str:
 # ── expenses ─────────────────────────────────────────────────────────────────
 
 
-async def _plan_expense(session, business, text, args, lang, many, last, sent) -> Plan:
+async def _plan_expense(session, business, text, args, lang, many, last, sent, others) -> Plan:
     from app.services.pending_changes import cafe_lock, same_expenses
 
     amount, what = args.get("amount"), str(args.get("description") or "").strip()
     part = part_about(text, what, amount) if many else None
     scope = (part or part_with(text, amount) or text) if many else text
-    read = read_expense(scope, amount, whole=text if many else "")
+    read = read_expense(scope, amount, whole=text if many else "", what=what)
     if many and says_no(text):
         read = Read("nothing", "no", amount=read.amount)
     if read.why == "figure" and _completes(last):
-        again = read_expense(f"{last['said']} {text}", amount)
+        again = read_expense(f"{last['said']} {text}", amount, what=what)
         if again.verdict != "nothing":
             read = again
             read.verdict = "ask"
     if read.verdict == "nothing":
         return Plan(text=await _expense_text(session, business, read, lang), asked=read.why == "figure")
+    if many and not small_talk(text, others):
+        read.verdict = "ask"
     if session is None:
         return Plan(run=read.verdict == "sure")
     await cafe_lock(session, business.id)         # nobody saves the same purchase between this look and the booking
@@ -174,6 +177,8 @@ async def _plan_expense(session, business, text, args, lang, many, last, sent) -
         at = (sent or datetime.now(timezone.utc)) - timedelta(days=1)
     change = {"type": "expense", "amount": str(read.amount), "category": args.get("category"), "description": what,
               "occurred_at": at.isoformat() if at else None, "day": read.day}
+    if read.sum:
+        change["sum"] = f" {read.sum[0]} ".join(fmt_qty(n, "", lang) for n in read.sum[1])
     if already:
         change.update(repeats=expense_name(already[0], business, lang), repeat_ids=[str(e.id) for e in already])
     return Plan(change=change)

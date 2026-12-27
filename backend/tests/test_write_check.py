@@ -102,11 +102,11 @@ def test_figures_are_counted_in_the_unit_of_the_item():
 
 
 @pytest.mark.parametrize(("words", "amount"), [
-    ("tadi beli gas 88 ribu", 88000), ("beli gas 2 tabung 88rb", 176000), ("beli gas 2 tabung 88rb", 88000), ("bayar listrik 1,5 juta", 1500000),
-    ("bayar listrik Rp 850.000", 850000), ("udah bayar listrik 850rb", 850000), ("beli susu uht 10 liter 200rb", 200000), ("beli sayur 15rb sama tempe 10rb", 25000),
+    ("tadi beli gas 88 ribu", 88000), ("beli gas 2 tabung 88rb", 88000), ("bayar listrik 1,5 juta", 1500000),
+    ("bayar listrik Rp 850.000", 850000), ("udah bayar listrik 850rb", 850000), ("beli susu uht 10 liter 200rb", 200000),
     ("bayar gaji Sari dua juta lima ratus ribu", 2500000), ("paid 88k for gas", 88000), ("jangan lupa catat gas 88rb", 88000), ("mau catat gas 88rb", 88000),
     ("beli jajan 20rb", 20000), ("barusan bayar listrik 850rb pake transfer", 850000), ("gajian Sari 1,5jt", 1500000), ("spent 50k on parking", 50000),
-    ("beli gas seharga 88rb", 88000), ("beli es batu 20rb sama Budi", 20000), ("pengeluaran parkir 5rb", 5000), ("belanja 1 juta 500 ribu", 1500000),
+    ("beli gas seharga 88rb", 88000), ("pengeluaran parkir 5rb", 5000), ("belanja 1 juta 500 ribu", 1500000),
 ])
 def test_a_purchase_that_was_said_is_booked(words, amount):
     assert read_expense(words, amount).verdict == "sure"
@@ -118,6 +118,7 @@ def test_a_purchase_that_was_said_is_booked(words, amount):
     ("meja 5 bayar 88rb", 88000), ("ada yang bayar 500rb", 500000), ("harga beli gas 88rb", 88000), ("omzet keluar 500rb", 500000),
     ("biaya gas naik 88rb", 88000), ("customer paid 88k", 88000), ("beli gas 88rb diskon 10rb", 88000), ("beli gas 88rb pake uang pribadi", 88000),
     ("beli gas 88rb pakai uang 100rb", 88000), ("tanggal 12 bayar listrik 850rb", 850000), ("gas 88rb belum dicatat", 88000),
+    ("beli gas 2 tabung 88rb", 176000), ("beli sayur 15rb sama tempe 10rb", 25000), ("beli es batu 20rb sama Budi", 20000),
 ])
 def test_a_purchase_that_is_not_certain_is_asked(words, amount):
     assert read_expense(words, amount).verdict == "ask"
@@ -154,3 +155,73 @@ def test_a_figure_belongs_to_the_thing_it_stands_with():
     assert part_about(words, "Susu UHT", 5) == ""                  # the model swapped them
     assert part_about(words, "gas", 1500000) == "beli gas 1,5 juta"
     assert part_about(words, "listrik", 1500000) is None
+
+
+# ── after the second review ──────────────────────────────────────────────────
+
+
+def cost(words, amount, what, whole=""):
+    return read_expense(words, amount, what=what, whole=whole)
+
+
+@pytest.mark.parametrize(("words", "amount", "how"), [
+    ("beli gas 2 tabung 88rb", 176000, ("x", [2, 88000])), ("beli sabun 2 x 12rb", 24000, ("x", [2, 12000])),
+    ("beli sayur 15rb sama tempe 10rb", 25000, ("+", [15000, 10000])), ("beli gas 88rb, galon 20rb, es 5rb", 113000, ("+", [88000, 20000, 5000])),
+])
+def test_an_amount_that_was_worked_out_is_asked_with_the_sum(words, amount, how):
+    read = read_expense(words, amount)
+    assert read.verdict == "ask" and (read.sum[0], list(read.sum[1])) == how
+
+
+@pytest.mark.parametrize(("words", "amount", "what"), [
+    ("beli gas 88rb", 88000, "gas"), ("tadi pagi beli es batu 15rb", 15000, "es batu"), ("tolong catat bayar gaji Sari 1,5jt", 1500000, "gaji Sari"),
+    ("keluar 25rb buat parkir", 25000, "parkir"), ("beli galon sama es batu 40rb", 40000, "galon, es batu"), ("beli sayur di pasar 65rb", 65000, "sayur"),
+    ("bayar wifi bulan ini 385rb via transfer", 385000, "wifi"), ("catat beli gas 88rb ya", 88000, "gas"), ("we paid the plumber 250k", 250000, "plumber"),
+])
+def test_a_short_order_is_booked(words, amount, what):
+    assert cost(words, amount, what).verdict == "sure"
+
+
+@pytest.mark.parametrize(("words", "amount", "what"), [
+    ("mama transfer 500rb buat belanja", 500000, "belanja"), ("gofood bayar 215rb td", 215000, "gofood"), ("bayar gofood cair 410rb", 410000, "gofood cair"),
+    ("bayar dari shopeefood masuk 340rb", 340000, "shopeefood"), ("sewa ruko 25jt setahun mahal bgt", 25000000, "sewa ruko"), ("gaji umr banjar 3,3jt", 3300000, "gaji umr banjar"),
+    ("sari beli makan siang 25rb pake uang sendiri", 25000, "makan siang"), ("biasanya beli gas 88rb", 88000, "gas"), ("beli gas 88rb ya", 88000, "gas"),
+    ("lupa bayar parkir 5rb", 5000, "parkir"), ("tiap bulan bayar wifi 385rb", 385000, "wifi"), ("beli gas 88rb per tabung", 88000, "gas"), ("beli sabun 3 @15rb", 15000, "sabun"),
+    ("beli gas 88rb wkwk", 88000, "gas"), ("beli lambo 88rb 😂", 88000, "lambo"), ("beli gas 88rb", 88000, ""), ("beli gas 88rb", 88000, "listrik"), ("bayar kos 900rb", 900000, "kos"),
+    ("beli telur 1.250", 1250000, "telur"), ("bayar gas 88", 88, "gas"),
+])
+def test_any_word_outside_the_short_order_leads_to_a_question(words, amount, what):
+    assert cost(words, amount, what).verdict == "ask"
+
+
+def test_a_part_without_its_own_verb_leans_on_the_part_before_it():
+    def eggs(whole):
+        return cost("telur 50rb", 50000, "telur", whole)
+    assert eggs("beli gas 88rb, telur 50rb").verdict == "sure"
+    assert eggs("mama beli gas 88rb, telur 50rb").verdict == "ask" and eggs("kalau beli gas 88rb, telur 50rb").verdict == "ask"
+    assert eggs("kemarin beli gas 88rb, telur 50rb").day == "yesterday"
+
+
+@pytest.mark.parametrize(("words", "number", "unit", "now", "amount"), [
+    ("gula aren sisa 1.500 kg", 1500, "kg", "9.958", "1.5"), ("gula aren sisa 2,500 kg", 2500, "kg", "9.958", "2.5"), ("gula aren sisa 1.500", 1.5, "kg", "9.958", "1.5"),
+    ("gula aren sisa 400", 400, "kg", "9.958", "400"), ("gula aren sisa 0,4", 0.4, "kg", "9.958", "0.4"), ("gula aren sisa 5", 5, "kg", "0", "5"),
+    ("gula aren sisa 1.200", 1.2, "pcs", "1200", "1200"),
+])
+def test_a_figure_that_can_mean_something_else_is_asked(words, number, unit, now, amount):
+    read = read_stock(words, "Gula Aren", unit, number, now=Decimal(now))
+    assert (read.verdict, read.amount) == ("ask", Decimal(amount))          # half a cup does not exist: 1.200 pcs is 1200
+
+
+@pytest.mark.parametrize(("words", "number", "unit", "now"), [
+    ("gula aren sisa 5", 5, "kg", "9.958"), ("gula aren sisa 0,4 kg", 0.4, "kg", "9.958"), ("gula aren sisa 1.100", 1100, "pcs", "1200"),
+])
+def test_a_figure_with_one_meaning_is_booked(words, number, unit, now):
+    assert read_stock(words, "Gula Aren", unit, number, now=Decimal(now)).verdict == "sure"
+
+
+@pytest.mark.parametrize(("words", "number"), [
+    ("gula aren di dapur sisa 1 kg", 1), ("stok gula aren di gudang jadi 10 kg", 10), ("gula aren di kulkas tinggal 2 kg", 2), ("gula aren di freezer abis", 0),
+    ("gula aren sisa 3 kg ya", 3), ("gula aren abis ya", 0), ("gula aren sisa 3 kg ya kak", 3),
+])
+def test_a_part_of_the_stock_and_half_a_question_are_asked(words, number):
+    assert read_stock(words, "Gula Aren", "kg", number).verdict == "ask"

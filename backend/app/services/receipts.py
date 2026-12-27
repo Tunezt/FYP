@@ -32,7 +32,7 @@ PENDING_TTL_MINUTES = 60
 AFFIRMATIVE = {"ya", "yes", "y", "iya", "yup", "ok", "oke", "okay", "betul", "benar", "bener", "bnr",
                "correct", "sip", "gas", "simpan", "save", "confirm", "ye", "boleh", "catat"}
 NEGATIVE = {"no", "tidak", "tak", "ga", "gak", "nggak", "salah", "wrong", "batal",
-            "cancel", "jangan", "hapus", "bukan", "ngga", "enggak", "engga", "gk", "tdk"}
+            "cancel", "jangan", "hapus", "bukan", "ngga", "enggak", "engga", "gk", "tdk", "ndak"}
 # These may just as well answer something else that was said since the question.
 _WEAK_YES = {"ok", "oke", "okay", "sip", "gas", "boleh"}
 
@@ -55,12 +55,12 @@ AFFIRMATIVE_ALL = {"ya semua", "ya semuanya", "semua", "semuanya", "ya tambah se
 _AROUND = {"deh", "dong", "aja", "saja", "kak", "min", "nih", "lah", "tolong", "please", "makasih", "terima", "kasih",
            "terimakasih", "thanks", "thank", "you", "sudah", "udah"}
 # A no whatever stands next to it ("ok batal", "simpan jangan", "ga jadi ya").
-_STOP = {"batal", "batalin", "batalkan", "dibatalkan", "dibatalin", "cancel", "hapus", "hapusin", "hapuskan", "dihapus", "stop", "gajadi", "gakjadi", "gausah"}
+_STOP = {"batal", "batalin", "batalkan", "dibatalkan", "dibatalin", "cancel", "hapus", "hapusin", "hapuskan", "dihapus", "stop", "skip", "tolak", "gajadi", "gakjadi", "gausah"}
 _DONT = {"jangan", "jgn", "jngn", "jgan", "jangn", "dont"}
 _NOT_WORD = r"(?:ga|gak|gk|g|ngga|nggak|enggak|engga|tidak|tdk|tak|ndak)"
-_NOT_GOING = re.compile(rf"\b{_NOT_WORD} (?:jadi|usah|perlu|payah|mau|nak|disimpan|dicatat|simpan)\b|\bnever mind\b|\bdo not\b")
+_NOT_GOING = re.compile(rf"\b{_NOT_WORD} (?:jadi|usah|perlu|payah|mau|nak|disimpan|dicatat|simpan)\b|\bnever mind\b|\bdo not\b|\bbukan (?:nota|foto)\b")
 _AROUND_STOP = _AROUND | AFFIRMATIVE | {
-    "jadi", "usah", "perlu", "payah", "mau", "nak", "disimpan", "dicatat", "yaudah", "yah", "eh", "ini", "itu", "tadi", "yang", "yg",
+    "jadi", "usah", "perlu", "payah", "mau", "nak", "disimpan", "dicatat", "yaudah", "yah", "eh", "ini", "itu", "tadi", "dulu", "yang", "yg",
     "nota", "notanya", "foto", "fotonya", "never", "mind", "do", "not", "it", "this", "that", "the", "then", "semua", "semuanya"}
 _NO_SIGNS, _YES_SIGNS = {"👎", "❌", "🙅", "🚫"}, {"👍", "👌", "✅", "🆗"}
 
@@ -419,6 +419,32 @@ async def _receipts_like(session: AsyncSession, parsed: dict) -> list[Receipt]:
     return found
 
 
+def _lines(parsed: dict) -> set[tuple[str, Decimal]]:
+    return {(" ".join(str(i.get("name") or "").lower().split()), _dec(i.get("quantity"))) for i in parsed.get("items") or []}
+
+
+async def _nearly_like(session: AsyncSession, parsed: dict) -> list[Receipt]:
+    """The same goods from the same shop, with the date read a day off or another total: the second
+    phone's photo of one nota, or a new purchase. Only the owner knows. One line alone, bought again
+    the next day, is what a café does every day: that needs the same date and nearly the same total."""
+    lines, day = _lines(parsed), _parse_date(parsed.get("date")) or datetime.now(timezone.utc)
+    if not lines or not parsed.get("supplier"):
+        return []
+    rows = (await session.execute(
+        select(Receipt)
+        .where(Receipt.supplier.is_not(None), Receipt.occurred_at >= day - timedelta(days=1), Receipt.occurred_at < day + timedelta(days=2))
+        .order_by(Receipt.created_at.desc())
+    )).scalars().all()
+    found = []
+    for r in rows:
+        theirs = _lines(r.parsed_data or {})
+        common, total = len(lines & theirs), _dec(parsed.get("total_amount"))
+        alike = common > 1 or (r.occurred_at.date() == day.date() and abs(total - (r.total_amount or 0)) <= total / 10)
+        if common * 2 > max(len(lines), len(theirs)) and alike and _same_seller(parsed["supplier"], r.supplier, set(), set()):
+            found.append(r)
+    return found
+
+
 def _goods(parsed: dict) -> set[str]:
     return {" ".join(str(i.get("name") or "").lower().split()) for i in parsed.get("items") or []} - {""}
 
@@ -472,6 +498,7 @@ async def repeat_of(session: AsyncSession, parsed: dict, lang: str = "id") -> tu
     if parsed.get("document_type", "receipt") != "receipt":
         return None
     saved = await _receipts_like(session, parsed)
+    saved += [r for r in await _nearly_like(session, parsed) if r not in saved]
     by_hand = await typed_expenses_like(session, _dec(parsed.get("total_amount")), _parse_date(parsed.get("date")))
     ids = [str(row.id) for row in (*saved, *by_hand)]
     if not ids:
@@ -539,14 +566,23 @@ async def waiting_photos(
 
 
 def too_late(pending: PendingConfirmation) -> bool:
+    from app.services.pending_changes import KIND
+
+    if pending.kind == KIND:
+        return datetime.fromisoformat(pending.payload["read_out_at"]) + timedelta(minutes=PENDING_TTL_MINUTES) < datetime.now(timezone.utc)
     return pending.expires_at < datetime.now(timezone.utc)
 
 
 def read_out(pending: PendingConfirmation, **payload) -> None:
     """This photo is the one being asked about, from now on and for an hour."""
+    from app.services.pending_changes import KIND
+
     now = datetime.now(timezone.utc)
     pending.payload = {**pending.payload, **payload, "read_out_at": now.isoformat(), "asked_at": now.isoformat(), "aside": ""}
-    pending.expires_at = now + timedelta(minutes=PENDING_TTL_MINUTES)
+    # The server before this one knows no typed changes and breaks on them; one whose time is over it
+    # deletes, and answers "ya" normally. So going back stays possible: these are always over, and
+    # `too_late` goes by read_out_at.
+    pending.expires_at = now + timedelta(minutes=PENDING_TTL_MINUTES) if pending.kind != KIND else now - timedelta(days=1)
 
 
 def asked_again(pending: PendingConfirmation, aside: str = "") -> None:

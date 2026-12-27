@@ -208,7 +208,7 @@ async def test_an_answer_after_a_day(phone, books, session_factory, cafe):
     assert await books() == (7, 0, 0, 0, 1)
     await phone.says("ya")
     assert await books() == (11, 1, 1, 1, 0)
-    assert "nggak ada foto yang menunggu" in await phone.says("ya")
+    assert "nggak ada yang menunggu" in await phone.says("ya")
 
 
 async def test_a_photo_never_answered_is_named_when_the_next_one_comes(phone, books, session_factory, cafe):
@@ -224,7 +224,7 @@ async def test_a_photo_never_answered_is_named_when_the_next_one_comes(phone, bo
 
 async def test_ya_is_about_the_photo_of_the_number_that_says_it(phone, books):
     await phone.photo(nota("Toko Jaya", 4))
-    assert "nggak ada foto" in await phone.says("ya", sender=SECOND)
+    assert "nggak ada yang menunggu" in await phone.says("ya", sender=SECOND)
     assert "Kabari aja" in await phone.says("ok", sender=SECOND)
     assert await books() == (7, 0, 0, 0, 1)
     await phone.photo(nota("Toko Ibu", 1), sender=SECOND)
@@ -360,7 +360,7 @@ async def test_no_single_question_takes_longer_than_the_limit(monkeypatch):
     ("gula aren masih 5 kg?", "correct_stock", {"item_name": "gula aren", "new_quantity": 5}, False),
     ("tolong benerin stok gula aren", "correct_stock", {"item_name": "gula aren", "new_quantity": 10}, False),
     ("tadi beli gas 88 ribu", "record_expense", {"amount": 88000, "description": "gas"}, True),
-    ("beli gas 2 tabung 88rb", "record_expense", {"amount": 176000, "description": "gas"}, True),
+    ("beli gas 2 tabung 88rb", "record_expense", {"amount": 88000, "description": "gas"}, True),
     ("bayar listrik 1,5 juta", "record_expense", {"amount": 1500000, "description": "listrik"}, True),
     ("bayar listrik Rp 850.000", "record_expense", {"amount": 850000, "description": "listrik"}, True),
     ("bayar listrik 850rb", "record_expense", {"amount": 8500000, "description": "listrik"}, False),
@@ -416,13 +416,13 @@ async def test_two_questions_get_two_answers(phone):
 
 
 @pytest.mark.parametrize(("words", "amounts", "booked"), [
-    ("tadi beli gas 88rb sama telur 50rb", (88000, 50000), 2),
-    ("beli gas 50rb, parkir 50rb", (50000, 50000), 2),
-    ("tadi beli gas 88rb sama telur 50rb", (88000, 50000, 138000), 0),      # the sum is not a third purchase
-    ("beli gas 88rb", (88000, 88000), 0),
+    ("tadi beli gas 88rb sama telur 50rb", {"gas": 88000, "telur": 50000}, 2),
+    ("beli gas 50rb, parkir 50rb", {"gas": 50000, "parkir": 50000}, 2),
+    ("tadi beli gas 88rb sama telur 50rb", {"gas": 88000, "telur": 50000, "gas, telur": 138000}, 0),      # the sum is not a third purchase
+    ("beli gas 88rb", {"gas": 88000, "gas 88rb": 88000}, 0),
 ])
 async def test_two_purchases_are_both_booked_or_neither(phone, books, words, amounts, booked):
-    calls = [("record_expense", {"amount": a, "description": f"belanja {i}"}) for i, a in enumerate(amounts)]
+    calls = [("record_expense", {"amount": a, "description": what}) for what, a in amounts.items()]
     with patch("app.ai.router.force_tool_call", new=_picks(*calls)):
         reply = await phone.says(words)
     assert (await books())[2] == booked, reply
