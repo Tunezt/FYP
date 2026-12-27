@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { IconCalendar, IconChevronLeft, IconChevronRight } from "@/components/icons";
 import { Portal } from "@/components/ui";
+import { cafeBusinessDay, cafeDay, useCafeClock } from "@/lib/cafe-clock";
 import { useLang } from "@/lib/i18n";
 
 const DAY_NAMES_ID = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
@@ -54,7 +55,7 @@ export function DateRangePicker({
   const months = isEn ? MONTHS_EN : MONTHS_ID;
   const [open, setOpen] = useState(false);
   const [month, setMonth] = useState(() => {
-    const base = since ? parse(since) : new Date();
+    const base = parse(since || cafeDay());
     return new Date(base.getFullYear(), base.getMonth(), 1);
   });
   const [pending, setPending] = useState<string | null>(null);
@@ -62,7 +63,9 @@ export function DateRangePicker({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
-  const today = iso(new Date());
+  useCafeClock();
+  // A filter speaks of business days, a form of the date on the wall.
+  const today = single ? cafeDay() : cafeBusinessDay();
   const PANEL_W = 316;
   const PANEL_H = 400;
 
@@ -135,8 +138,8 @@ export function DateRangePicker({
   };
 
   const preset = (days: number) => {
-    const end = new Date();
-    const start = new Date();
+    const end = parse(today);
+    const start = parse(today);
     start.setDate(end.getDate() - (days - 1));
     setPending(null);
     setMonth(new Date(start.getFullYear(), start.getMonth(), 1));

@@ -11,6 +11,7 @@ export type Photo = {
 
 const MAX_SIDE = 1600;
 
+import { cafeDay } from "@/lib/cafe-clock";
 import { getActiveLang } from "@/lib/i18n";
 
 export async function readPhoto(file: File): Promise<Photo> {
@@ -43,9 +44,7 @@ export async function readPhoto(file: File): Promise<Photo> {
   return { base64, mime: "image/jpeg", previewUrl: URL.createObjectURL(file), bytes: Math.round((base64.length * 3) / 4) };
 }
 
-/** Today's date as yyyy-mm-dd on this device (the till and the owner's phone
- *  are both in the café's timezone). */
+/** Today's date in the café as yyyy-mm-dd, whatever this device is set to. */
 export function todayIso(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return cafeDay();
 }

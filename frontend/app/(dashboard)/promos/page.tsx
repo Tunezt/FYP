@@ -4,6 +4,8 @@ import { Fragment, useMemo, useRef, useState } from "react";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { Select } from "@/components/Select";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
+import { cafeDay, fromCafeTime, useCafeClock } from "@/lib/cafe-clock";
+import { fullDateLabel } from "@/lib/dates";
 import { formatQty, formatRupiah } from "@/lib/format";
 import { useLang, type Lang } from "@/lib/i18n";
 import type { InventoryItem, PromoCondition, PromoRow, VoucherRow } from "@/lib/types";
@@ -18,11 +20,7 @@ import { SaveError, usePressSave, useSaveErrorText } from "@/components/SaveErro
 import { IconCheck, IconCopy, IconPlus, IconSearch, IconSpark, IconTicket } from "@/components/icons";
 
 function formatShortDate(iso: string, lang: Lang): string {
-  return new Date(iso).toLocaleDateString(lang === "en" ? "en-GB" : "id-ID", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  });
+  return fullDateLabel(new Date(iso), undefined, lang);
 }
 
 const DAYS_ID = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
@@ -102,6 +100,7 @@ const percentText = (rate: string | number, lang: Lang) =>
 
 export default function PromosPage() {
   const { lang, isEn, t } = useLang();
+  useCafeClock();
   const days = isEn ? DAYS_EN : DAYS_ID;
   const kindLabel = isEn ? KIND_LABEL_EN : KIND_LABEL;
   const errorText = useSaveErrorText();
@@ -148,7 +147,7 @@ export default function PromosPage() {
         batch_name: vdraft.mode === "batch" ? vdraft.batch_name.trim() || null : null,
         max_discount: vdraft.kind === "percent_off" && Number(vdraft.max_discount) > 0 ? Number(vdraft.max_discount).toFixed(2) : null,
         min_spend: Number(vdraft.min_spend || 0).toFixed(2),
-        expires_at: vdraft.expires_at ? new Date(vdraft.expires_at + "T00:00:00").toISOString() : null,
+        expires_at: vdraft.expires_at ? fromCafeTime(`${vdraft.expires_at}T00:00`).toISOString() : null,
         max_uses: Math.max(1, Number(vdraft.max_uses || 1)),
       });
       setMade(Array.isArray(rows) ? rows : null);
@@ -214,8 +213,8 @@ export default function PromosPage() {
       days: cond("day_of_week")?.days_of_week ?? [],
       time_start: (cond("time_window")?.time_start ?? "").slice(0, 5),
       time_end: (cond("time_window")?.time_end ?? "").slice(0, 5),
-      starts_at: cond("date_range")?.starts_at ? cond("date_range")!.starts_at!.slice(0, 10) : "",
-      ends_at: cond("date_range")?.ends_at ? cond("date_range")!.ends_at!.slice(0, 10) : "",
+      starts_at: cond("date_range")?.starts_at ? cafeDay(new Date(cond("date_range")!.starts_at!)) : "",
+      ends_at: cond("date_range")?.ends_at ? cafeDay(new Date(cond("date_range")!.ends_at!)) : "",
       min_spend: cond("min_spend")?.amount ? String(Math.round(Number(cond("min_spend")!.amount))) : "",
     };
     setDraft(now);
@@ -229,8 +228,8 @@ export default function PromosPage() {
     if (draft.starts_at || draft.ends_at)
       conds.push({
         kind: "date_range",
-        starts_at: draft.starts_at ? new Date(draft.starts_at + "T00:00:00").toISOString() : null,
-        ends_at: draft.ends_at ? new Date(draft.ends_at + "T00:00:00").toISOString() : null,
+        starts_at: draft.starts_at ? fromCafeTime(`${draft.starts_at}T00:00`).toISOString() : null,
+        ends_at: draft.ends_at ? fromCafeTime(`${draft.ends_at}T00:00`).toISOString() : null,
       });
     if (Number(draft.min_spend) > 0) conds.push({ kind: "min_spend", amount: Number(draft.min_spend) });
     if (Number(draft.buy_quantity) > 0 && Number(draft.buy_quantity) !== 1) conds.push({ kind: "multiples", quantity: Number(draft.buy_quantity) });

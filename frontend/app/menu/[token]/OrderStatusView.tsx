@@ -353,13 +353,7 @@ export function OrderStatusView({
     : { multiRound: false, groups: [] };
   const displayNo = ticket ? ticket.order_no ?? ticket.code : "";
   const placedTime = ticket?.placed_at ? clockTime(ticket.placed_at, lang) : "";
-  const updatedClock = updatedAt
-    ? updatedAt.toLocaleTimeString(isEn ? "en-GB" : "id-ID", {
-        hour: "2-digit",
-        minute: "2-digit",
-        hour12: false,
-      })
-    : null;
+  const updatedClock = updatedAt ? clockTime(updatedAt.toISOString(), lang) : null;
   const hasBottomBar =
     ticket !== null && ((ticket.can_add && dineIn && !paid && !cancelled) || finished);
   const itemCount = ticket

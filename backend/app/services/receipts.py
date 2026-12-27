@@ -13,6 +13,7 @@ import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -312,12 +313,12 @@ async def find_duplicate_receipt(session: AsyncSession, parsed: dict) -> Receipt
     return next((r for r in rows if " ".join((r.supplier or "").lower().split()) == supplier), None)
 
 
-def duplicate_warning(dup: Receipt, lang: str = "id", *, matched_count: int | None = None) -> str:
+def duplicate_warning(dup: Receipt, lang: str = "id", *, matched_count: int | None = None, tz_name: str = "Asia/Jakarta") -> str:
     """Appended to the read-back, so the last thing the owner reads before replying."""
-    wib = dup.occurred_at.astimezone(timezone(timedelta(hours=7)))
+    local = dup.occurred_at.astimezone(ZoneInfo(tz_name))
     if lang == "en":
         who = " ".join(w.capitalize() if w.islower() else w for w in (dup.supplier or "purchase").split())
-        when = f"{wib.day} {_MONTHS_EN[wib.month - 1]}"
+        when = f"{local.day} {_MONTHS_EN[local.month - 1]}"
         amount = f"Rp {dup.total_amount:,.0f}" if dup.total_amount else "no total"
         note = (
             f"\n\n_If YES, {matched_count} matched {'line' if matched_count == 1 else 'lines'} will be recorded into stock. Or type any correction._"
@@ -330,7 +331,7 @@ def duplicate_warning(dup: Receipt, lang: str = "id", *, matched_count: int | No
             f"> Reply *YES* only if this is a new purchase, or *CANCEL*.{note}"
         )
     who = " ".join(w.capitalize() if w.islower() else w for w in (dup.supplier or "pembelian").split())
-    when = f"{wib.day} {_MONTHS[wib.month - 1]}"
+    when = f"{local.day} {_MONTHS[local.month - 1]}"
     amount = f"Rp {dup.total_amount:,.0f}".replace(",", ".") if dup.total_amount else "tanpa total"
     note = (
         f"\n\n_Jika YA, {matched_count} baris yang cocok dicatat ke stok. Atau tulis koreksinya._"

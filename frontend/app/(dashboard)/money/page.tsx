@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useOwnerData } from "@/lib/hooks";
 import { formatRupiah } from "@/lib/format";
-import { dayLabel, daySubLabel, groupByDay, isRecentDayLabel, timeLabel } from "@/lib/dates";
+import { dayLabel, daySubLabel, groupByDay, isRecentDayLabel, shortDateLabel, timeLabel } from "@/lib/dates";
 import { useLang } from "@/lib/i18n";
 import type {
   ApprovalRow,
@@ -787,7 +787,7 @@ export default function MoneyPage() {
                     <p className="ink-faint text-xs">
                       {receipt.item_count} {isEn ? (receipt.item_count === 1 ? "item" : "items") : "item"}
                       {receipt.occurred_at &&
-                        ` · ${new Date(receipt.occurred_at).toLocaleDateString(isEn ? "en-GB" : "id-ID", { day: "numeric", month: "short" })}`}
+                        ` · ${shortDateLabel(new Date(receipt.occurred_at), tz, lang)}`}
                     </p>
                   </div>
                   {receipt.total_amount && (

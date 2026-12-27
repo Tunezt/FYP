@@ -171,6 +171,7 @@ async def menu(menu_token: str):
         return MenuOut(
             business_name=business.name,
             language_preference=business.language_preference or "id",
+            timezone=business.timezone,
             items=[
                 MenuItemOut(
                     id=i.id, name=i.name, unit=i.unit, sell_price=i.sell_price,

@@ -489,7 +489,7 @@ async def _handle_text(business: Business, text: str, phone: str | None = None) 
                         kind="goods_receipt", extra={"draft": draft},
                     )
                     return "vision_revise", await _draft_prompt_with_duplicate(
-                        session, revision["parsed"], draft, lang=lang, revised=True
+                        session, revision["parsed"], draft, lang=lang, revised=True, tz_name=business.timezone
                     )
                 await create_pending(session, business, revision["parsed"], payload["image_path"])
                 return "vision_revise", _confirmation_prompt(
@@ -565,7 +565,7 @@ async def _handle_image(business: Business, message: dict) -> tuple[str, str | N
 
             draft = await build_draft(session, business, parsed)
             await create_pending(session, business, parsed, image_path, kind="goods_receipt", extra={"draft": draft})
-            return "vision", await _draft_prompt_with_duplicate(session, parsed, draft, lang=lang)
+            return "vision", await _draft_prompt_with_duplicate(session, parsed, draft, lang=lang, tz_name=business.timezone)
 
         from app.services.receipts import new_ledger_items
 
@@ -588,7 +588,7 @@ def _draft_prompt(draft: dict, lang: str = "id", *, revised: bool = False, inclu
 
 
 async def _draft_prompt_with_duplicate(
-    session, parsed: dict, draft: dict, lang: str = "id", *, revised: bool = False
+    session, parsed: dict, draft: dict, lang: str = "id", *, revised: bool = False, tz_name: str = "Asia/Jakarta"
 ) -> str:
     from app.services.receipts import duplicate_warning, find_duplicate_receipt
 
@@ -598,7 +598,7 @@ async def _draft_prompt_with_duplicate(
     body = _draft_prompt(draft, lang=lang, revised=revised, include_confirm=False)
     if lang != "en":
         body += f"\n\n{DUPLICATE_HELP}"
-    return f"{body}\n\n{duplicate_warning(dup, lang=lang, matched_count=len(draft.get('matched') or []))}"
+    return f"{body}\n\n{duplicate_warning(dup, lang=lang, matched_count=len(draft.get('matched') or []), tz_name=tz_name)}"
 
 
 def _menu_draft_prompt(draft: dict, lang: str = "id", *, revised: bool = False) -> str:

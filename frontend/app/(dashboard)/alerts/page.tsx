@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
-import { daySubLabel, groupByDay } from "@/lib/dates";
+import { daySubLabel, groupByDay, shortDateLabel } from "@/lib/dates";
 import { formatAlertText } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import type { AlertRow, Business } from "@/lib/types";
@@ -315,10 +315,7 @@ export default function AlertsPage() {
                           )}
                         </div>
                         <span className="ink-faint mt-0.5 shrink-0 text-xs tabular-nums">
-                          {new Date(alert.created_at).toLocaleDateString(isEn ? "en-GB" : "id-ID", {
-                            day: "numeric",
-                            month: "short",
-                          })}
+                          {shortDateLabel(new Date(alert.created_at), tz, lang)}
                         </span>
                       </button>
                     </li>

@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import QRCode from "qrcode";
 import { api, ApiError } from "@/lib/api";
+import { setCafeClock } from "@/lib/cafe-clock";
+import { fullDateLabel, timeLabel } from "@/lib/dates";
 import { formatQty, formatRupiah } from "@/lib/format";
 import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
 import { orderHeading, paymentLabel, serviceDateLabel, taxLineLabel } from "@/lib/pos";
@@ -75,6 +77,7 @@ export default function ReceiptPage() {
     api<Receipt>(`/public/struk/${encodeURIComponent(code)}`)
       .then((data) => {
         syncLang(data.language_preference);
+        setCafeClock(data);
         const en = normalizeLang(data.language_preference) === "en";
         document.title = en ? `${data.business_name} Receipt` : `Struk ${data.business_name}`;
         setReceipt(data);
@@ -180,16 +183,8 @@ export default function ReceiptPage() {
   const r = receipt;
   const activeLang = normalizeLang(r.language_preference ?? lang);
   const en = activeLang === "en";
-  const whenDate = new Date(r.sold_at).toLocaleDateString(en ? "en-GB" : "id-ID", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  });
-  const whenTime = new Date(r.sold_at).toLocaleTimeString(en ? "en-GB" : "id-ID", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
+  const whenDate = fullDateLabel(new Date(r.sold_at), undefined, activeLang);
+  const whenTime = timeLabel(new Date(r.sold_at), undefined, activeLang);
   const head = orderHeading(r, activeLang);
   // The paper shouts the table for the kitchen; on a phone it is just a line.
   const tableOnly = (r.table_label ?? "").trim().replace(/^(meja|table)\s*/i, "");

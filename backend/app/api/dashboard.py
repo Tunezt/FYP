@@ -11,7 +11,7 @@ import io
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, available_timezones
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
@@ -1390,6 +1390,8 @@ async def get_business(ctx: OwnerCtx):
 async def update_business(payload: BusinessUpdateIn, ctx: OwnerCtx):
     business = await _business(ctx)
     changes = payload.model_dump(exclude_none=True)
+    if "timezone" in changes and changes["timezone"] not in available_timezones():
+        raise HTTPException(status_code=422, detail="Zona waktu tidak dikenal. Pilih WIB, WITA, atau WIT")
     if "receipt_logo" in changes:   # till-12: the café's wordmark on its receipts, or its name in text
         from app.services.business_profile import wordmark_logo
 

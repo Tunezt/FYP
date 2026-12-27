@@ -23,6 +23,7 @@ export type MenuItem = {
 export type Menu = {
   business_name: string;
   language_preference?: string;
+  timezone?: string | null;
   items: MenuItem[];
 };
 

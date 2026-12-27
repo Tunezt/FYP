@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useOwnerData } from "@/lib/hooks";
+import { shortDateLabel } from "@/lib/dates";
 import { formatCompactRupiah, formatQty, formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import type { Business, OrdersPage, StaffMember, TrendPoint } from "@/lib/types";
@@ -100,7 +101,7 @@ export default function SalesPage() {
                     {best && best.revenue > 0 ? (
                       <>
                         <span className="whitespace-nowrap">
-                          {new Date(best.date).toLocaleDateString(isEn ? "en-GB" : "id-ID", { day: "numeric", month: "short" })}
+                          {shortDateLabel(new Date(best.date), "UTC", lang)}
                         </span>
                         <span className="ink-soft block whitespace-nowrap text-[13px] font-medium min-[1700px]:ml-2 min-[1700px]:inline min-[1700px]:text-sm">
                           {formatRupiah(best.revenue, lang)}

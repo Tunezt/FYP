@@ -21,14 +21,18 @@ phone numbers) limits the whole night to those businesses; unset = all. A phone
 survives a demo re-seed, which makes a new business id.
 
 Suggested Railway cron schedule: `30 16 * * *` (= 23:30 WIB) so "today" is a
-nearly-complete business day for Indonesian tenants.
+nearly-complete business day for Indonesian tenants. In WITA and WIT that is
+already past midnight, so there the night reports on the day that just ended
+(`reporting_moment`).
 """
 import asyncio
 import logging
 import os
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
+from app.ai.periods import period_range
 from app.core.db import engine, plain_session, tenant_session
 from app.models import Alert, Business, Item
 from app.jobs.delivery import deliver_unsent
@@ -41,6 +45,18 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("jobs.nightly")
 
 
+JUST_ENDED = timedelta(hours=3)
+
+
+def reporting_moment(business: Business, now: datetime | None = None) -> datetime:
+    """The moment the night reports on: now, or the last second of the business
+    day that ended less than JUST_ENDED ago. Without it a café in WITA would be
+    told at 00:30 about the thirty minutes since midnight."""
+    now = now or datetime.now(timezone.utc)
+    start, _, _ = period_range("today", business.timezone, now=now, day_start_hour=business.day_start_hour)
+    return start - timedelta(seconds=1) if now - start < JUST_ENDED else now
+
+
 async def nightly_pass(session, business: Business, now=None) -> list[Alert]:
     """Everything the night does except sending: baselines, the stock sweep,
     the rules through the policy. Returns the alerts written tonight. Kept
@@ -48,7 +64,7 @@ async def nightly_pass(session, business: Business, now=None) -> list[Alert]:
     await refresh_baselines(session, business)
     item_ids = (await session.execute(select(Item.id))).scalars().all()
     for item_id in item_ids:
-        await check_low_stock_for_item(session, business.id, item_id)
+        await check_low_stock_for_item(session, business.id, item_id, now)
     written = await run_rules(session, business, now)
     if written:
         logger.info("business=%s rules fired: %s", business.id, [a.type for a in written])
@@ -57,12 +73,13 @@ async def nightly_pass(session, business: Business, now=None) -> list[Alert]:
 
 async def process_business(business: Business) -> int:
     """Runs the full nightly pass for one business; returns alerts delivered."""
+    moment = reporting_moment(business)
     async with tenant_session(business.id) as session:
-        await nightly_pass(session, business)
+        await nightly_pass(session, business, moment)
         delivered = await deliver_unsent(session, business)
         try:
             async with session.begin_nested():  # a failure rolls back only the summary's reads
-                await send_summary(session, business)
+                await send_summary(session, business, moment)
         except Exception:
             logger.exception("Summary failed for business %s", business.id)
         return delivered

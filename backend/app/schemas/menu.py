@@ -29,6 +29,7 @@ class MenuItemOut(BaseModel):
 class MenuOut(BaseModel):
     business_name: str
     language_preference: str = "id"
+    timezone: str | None = None      # the café's own clock: every screen shows its times in it
     items: list[MenuItemOut]
 
 

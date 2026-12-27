@@ -71,10 +71,12 @@ function clamp(v: number, lo: number, hi: number) {
   return Math.min(hi, Math.max(lo, v));
 }
 
+// A day without a time: read as UTC and shown as UTC, so no device can turn it
+// into the day before.
 const dayShort = (iso: string, lang: Lang) =>
-  new Date(iso).toLocaleDateString(lang === "en" ? "en-GB" : "id-ID", { day: "numeric", month: "short" });
+  new Date(iso).toLocaleDateString(lang === "en" ? "en-GB" : "id-ID", { day: "numeric", month: "short", timeZone: "UTC" });
 const dayFull = (iso: string, lang: Lang) =>
-  new Date(iso).toLocaleDateString(lang === "en" ? "en-GB" : "id-ID", { weekday: "short", day: "numeric", month: "short" });
+  new Date(iso).toLocaleDateString(lang === "en" ? "en-GB" : "id-ID", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 
 /** Average revenue across completed days (excluding the final in-progress day)
  * so an early-morning Rp 0 never drags the reference figure down. */

@@ -2,10 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "@/lib/api";
+import { dateTimeLabel } from "@/lib/dates";
 import { formatQty, formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import { orderTypeLabel, type OrderType } from "@/lib/types";
-import { lineSummary, orderHeading, orderLabel, paymentLabel, serviceDateLabel, taxLineLabel, withSize } from "@/lib/pos";
+import { clockTime, lineSummary, orderHeading, orderLabel, paymentLabel, serviceDateLabel, taxLineLabel, withSize } from "@/lib/pos";
 import { Wordmark } from "@/components/Wordmark";
 import { missingText } from "@/components/FormHint";
 import { Figure, Hint, Sheet, tableName } from "@/components/pos/parts";
@@ -58,6 +59,7 @@ export type Receipt = {
   business_logo?: boolean; // till-12: the café prints its wordmark
   receipt_footer?: string | null; // till-12: the café's own closing line
   language_preference?: string;
+  timezone?: string | null;
   parent_number?: string | null;
   order_no: string;
   service_date: string | null;
@@ -233,8 +235,7 @@ export function TransactionsView({
     }
   }
 
-  const time = (iso: string) =>
-    new Date(iso).toLocaleTimeString(isEn ? "en-GB" : "id-ID", { hour: "2-digit", minute: "2-digit", hour12: false });
+  const time = (iso: string) => clockTime(iso, lang);
 
   const completedRows = (rows ?? []).filter((r) => r.status === "completed");
   const reversedRows = (rows ?? []).filter((r) => r.status !== "completed");
@@ -702,9 +703,7 @@ export function ReceiptSheet({ receipt, onClose }: { receipt: Receipt; onClose: 
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const when = new Date(receipt.sold_at).toLocaleString(isEn ? "en-GB" : "id-ID", {
-    day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
-  });
+  const when = dateTimeLabel(new Date(receipt.sold_at), undefined, lang);
   const contact = [receipt.business_phone, receipt.business_instagram ? `IG ${receipt.business_instagram}` : null].filter(Boolean).join(" · ");
   const head = orderHeading(receipt, lang);
   const rounding = Number(receipt.rounding);

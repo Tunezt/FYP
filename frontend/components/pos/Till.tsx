@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, POS_PAIRING_KEY, POS_TOKEN_KEY } from "@/lib/api";
+import { setCafeClock } from "@/lib/cafe-clock";
 import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
 import { IconPlugOff } from "@/components/icons";
 import { MoonSpinner } from "@/components/motion";
@@ -33,7 +34,7 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
     localStorage.setItem(POS_PAIRING_KEY, pairingToken);
     api<PosBusiness>(`/pos/business/${pairingToken}`)
       .then((business) => {
-        syncLang(business.language_preference);
+        syncLang(business.language_preference); setCafeClock(business);
         const en = normalizeLang(business.language_preference) === "en";
         document.title = en ? `${business.business_name} POS` : `Kasir ${business.business_name}`;
         setScreen({ kind: "pick-staff", business });
@@ -177,7 +178,7 @@ export function Till({ pairingToken, onReset }: { pairingToken: string; onReset?
         };
         api<PosBusiness>(`/pos/business/${pairingToken}`)
           .then((business) => {
-            syncLang(business.language_preference);
+            syncLang(business.language_preference); setCafeClock(business);
             leave({ kind: "pick-staff", business });
           })
           .catch((e: unknown) => leave({ kind: "error", message: e instanceof ApiError ? e.detail : t("Koneksi terputus.", "Connection lost.") }));

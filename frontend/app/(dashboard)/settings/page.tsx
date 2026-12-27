@@ -4,6 +4,7 @@ import { Wordmark } from "@/components/Wordmark";
 import { useState } from "react";
 import QRCode from "qrcode";
 import { Select } from "@/components/Select";
+import { setCafeClock } from "@/lib/cafe-clock";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { normalizeLang, translateApiError, useLang, type Lang } from "@/lib/i18n";
 import { ORDER_TYPE_LABEL, orderTypeLabel, type Business, type LoyaltySettings, type OrderType, type PricingSettings, type StaffMember } from "@/lib/types";
@@ -133,6 +134,7 @@ export default function SettingsPage() {
     name: string;
     business_type: string;
     language_preference: string;
+    timezone: string;
     day_start_hour: number;
     require_shift: boolean;
   } | null>(null);
@@ -222,6 +224,7 @@ export default function SettingsPage() {
     name: b?.name ?? "",
     business_type: b?.business_type ?? "cafe",
     language_preference: b?.language_preference ?? "id",
+    timezone: b?.timezone ?? "Asia/Jakarta",
     day_start_hour: b?.day_start_hour ?? 0,
     require_shift: b?.require_shift ?? false,
   };
@@ -350,6 +353,7 @@ export default function SettingsPage() {
     now.press("profile", async () => {
       await mutate("/api/business", draft, "PATCH");
       setLang(normalizeLang(draft.language_preference));
+      setCafeClock(draft);
       setProfileDraft(null);
       business.reload();
     });
@@ -535,6 +539,31 @@ export default function SettingsPage() {
                 )}
               </p>
             </div>
+            <div>
+              <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Zona waktu", "Timezone")}</span>
+              <div className="segmented grid w-full max-w-sm grid-cols-3 gap-[3px]" role="group" aria-label={t("Zona waktu", "Timezone")}>
+                {[
+                  { value: "Asia/Jakarta", label: "WIB" },
+                  { value: "Asia/Makassar", label: "WITA" },
+                  { value: "Asia/Jayapura", label: "WIT" },
+                ].map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setProfileDraft({ ...draft, timezone: opt.value })}
+                    aria-pressed={draft.timezone === opt.value}
+                    className="segmented-item min-h-[2.5rem] px-3 text-[13px]"
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <p className="ink-faint mt-1 text-xs">
+                {["Asia/Jakarta", "Asia/Makassar", "Asia/Jayapura"].includes(draft.timezone)
+                  ? t("Jam di semua layar, struk, dan laporan ikut zona ini.", "Times on every screen, receipt and report follow this zone.")
+                  : `${t("Sekarang", "Now")}: ${draft.timezone}`}
+              </p>
+            </div>
             <label className="block">
               <span className="ink-soft mb-1.5 flex items-center gap-2 text-xs font-medium">
                 {t("Hari usaha dimulai jam", "Business day starts at")}
@@ -580,7 +609,6 @@ export default function SettingsPage() {
             </label>
             <div className="hairline-t ink-soft flex flex-wrap gap-x-6 gap-y-1 pt-3 text-xs tabular-nums">
               <span>WhatsApp: +{b?.owner_phone}</span>
-              <span>{t("Zona waktu", "Timezone")}: {b?.timezone}</span>
             </div>
               <div>
                 <SaveError text={now.errorOf("profile")} className="mb-3" />

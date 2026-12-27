@@ -11,6 +11,7 @@ import { PosProductPicker } from "@/components/pos/PosProductPicker";
 import { IconAlert, IconArrowDown, IconArrowUp, IconCheck, IconChevronDown, IconClose, IconLock, IconPlus, IconPrinter, IconSearch, IconWallet } from "@/components/icons";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { formatQty, formatRupiah, initials } from "@/lib/format";
+import { setCafeClock } from "@/lib/cafe-clock";
 import { translateApiError, useLang, type Lang } from "@/lib/i18n";
 import {
   displayName,
@@ -106,7 +107,7 @@ type Quote = {
 
 // till-9: "app" — an ojol order the customer already paid in GoFood/Grab/Shopee.
 type PayMode = "cash" | "qris" | "split" | "app";
-type PosConfig = { require_shift: boolean; receipt_mode: "always" | "ask"; whatsapp_receipts: boolean; language_preference?: string };
+type PosConfig = { require_shift: boolean; receipt_mode: "always" | "ask"; whatsapp_receipts: boolean; language_preference?: string; timezone?: string | null };
 type Shift = {
   id: string;
   staff_name: string;
@@ -1470,6 +1471,7 @@ export function SellScreen({
       .then((cfg) => {
         setConfig(cfg);
         syncLang(cfg.language_preference);
+        setCafeClock(cfg);
       })
       .catch(() => setConfig(null))
       .finally(() => setConfigDone(true));

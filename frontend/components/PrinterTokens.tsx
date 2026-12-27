@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
+import { cafeZone, useCafeClock } from "@/lib/cafe-clock";
 import { isDemo } from "@/lib/demo";
 import { useLang } from "@/lib/i18n";
 import { SaveError, useSaveErrorText } from "@/components/SaveError";
@@ -199,6 +200,7 @@ export function PrinterTokens() {
 
 function BridgeSeen({ devices, loaded }: { devices: PrintDevice[]; loaded: boolean }) {
   const { isEn, t } = useLang();
+  useCafeClock();
   const deviceText = isEn ? DEVICE_TEXT_EN : DEVICE_TEXT_ID;
   if (!loaded) return null;
   if (devices.length === 0) {
@@ -213,7 +215,7 @@ function BridgeSeen({ devices, loaded }: { devices: PrintDevice[]; loaded: boole
       {devices.map((d) => (
         <li key={d.device} className="text-xs" style={{ color: d.silent || !["ready", "reachable"].includes(d.state) ? "var(--warn)" : "var(--ink-soft)" }}>
           Bridge {d.device}: {d.silent ? t("tidak melapor sejak", "silent since") : `${deviceText[d.state] ?? d.state} ·`}{" "}
-          {new Date(d.last_seen_at).toLocaleString(isEn ? "en-GB" : "id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false })}
+          {new Date(d.last_seen_at).toLocaleString(isEn ? "en-GB" : "id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: cafeZone() })}
         </li>
       ))}
     </ul>

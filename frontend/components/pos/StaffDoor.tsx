@@ -7,7 +7,7 @@ import { useLang } from "@/lib/i18n";
 import { BrandMark } from "@/components/ui";
 
 export type StaffLite = { id: string; name: string; role: string };
-export type PosBusiness = { business_name: string; staff: StaffLite[]; language_preference?: string };
+export type PosBusiness = { business_name: string; staff: StaffLite[]; language_preference?: string; timezone?: string | null };
 
 /** The way into a staff screen. The till (/kasir) and the kitchen screen open
  *  the same way: who is on, then their PIN on the pad. */

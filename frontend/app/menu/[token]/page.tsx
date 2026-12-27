@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
+import { setCafeClock } from "@/lib/cafe-clock";
 import { formatRupiah } from "@/lib/format";
 import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
 import { DISH_STAGES, DishPhoto, dishLook, type DishPhotoId, type DishStage } from "@/components/DishPhoto";
@@ -143,6 +144,7 @@ export default function MenuPage() {
     try {
       const m = await api<Menu>(`/menu/${token}`);
       syncLang(m.language_preference);
+      setCafeClock(m);
       const en = normalizeLang(m.language_preference) === "en";
       document.title = en ? `${m.business_name} Menu` : `Menu ${m.business_name}`;
       setMenu(m);

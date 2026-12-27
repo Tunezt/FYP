@@ -12,13 +12,14 @@
  * would let someone move takings between days.
  */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Select } from "@/components/Select";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { FormHint, missingText } from "@/components/FormHint";
 import { DecimalInput, DecimalNote } from "@/components/DecimalInput";
 import { isUnclear } from "@/lib/decimal";
+import { cafeDay, fromCafeTime, useCafeClock } from "@/lib/cafe-clock";
 import { formatRupiah } from "@/lib/format";
 import { todayIso } from "@/lib/photo";
 import { useLang } from "@/lib/i18n";
@@ -41,12 +42,8 @@ const METHODS_EN = [
   { value: "transfer", label: "Bank transfer" },
 ] as const;
 
-function defaultWhen(): string {
-  const d = new Date(Date.now() - 86_400_000);
-  d.setHours(19, 0, 0, 0);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
+/** Yesterday at 19:00, on the café's clock. */
+const defaultWhen = () => `${cafeDay(new Date(Date.now() - 86_400_000))}T19:00`;
 
 export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
   const { lang, isEn, t } = useLang();
@@ -67,6 +64,13 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+
+  // The café's clock is known a moment after the page opens.
+  const clock = useCafeClock();
+  useEffect(() => {
+    setWhen(defaultWhen());
+    setTimeText(defaultWhen().slice(11, 16));
+  }, [clock]);
 
   const active = (staff.data ?? []).filter((s) => s.is_active);
   const catalogue = (items.data ?? []).filter((i) => Number(i.sell_price) > 0);
@@ -113,7 +117,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
     setError(null);
     try {
       const row = await mutate<OrderRow>("/api/backdated-sales", {
-        sold_at: new Date(when).toISOString(),
+        sold_at: fromCafeTime(when).toISOString(),
         staff_id: staffId,
         payment_method: method,
         note: note.trim() || null,

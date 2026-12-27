@@ -5,14 +5,17 @@ import { IconBackspace } from "@/components/icons";
 import { MoonPhase } from "@/components/motion";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { BrandMark } from "@/components/ui";
+import { cafeZone, useCafeClock } from "@/lib/cafe-clock";
 import { initials } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
+import { clockTime } from "@/lib/pos";
 import type { PosBusiness, StaffLite } from "@/components/pos/StaffDoor";
 
 /** Live counter clock (24-hour, updates every 30s) paired with tonight's moon
  *  phase so an idle till reads like a dedicated Poernama counter terminal. */
 function CounterClock() {
-  const { isEn } = useLang();
+  const { lang, isEn } = useLang();
+  useCafeClock();
   const [now, setNow] = useState<Date | null>(null);
   useEffect(() => {
     setNow(new Date());
@@ -20,8 +23,8 @@ function CounterClock() {
     return () => window.clearInterval(id);
   }, []);
   if (!now) return <span className="h-5" aria-hidden />;
-  const clock = now.toLocaleTimeString(isEn ? "en-GB" : "id-ID", { hour: "2-digit", minute: "2-digit", hour12: false });
-  const day = now.toLocaleDateString(isEn ? "en-US" : "id-ID", { weekday: "short", day: "numeric", month: "short" });
+  const clock = clockTime(now.toISOString(), lang);
+  const day = now.toLocaleDateString(isEn ? "en-US" : "id-ID", { weekday: "short", day: "numeric", month: "short", timeZone: cafeZone() });
   return (
     <div className="flex items-center gap-2 text-[15px] font-medium tabular-nums">
       <MoonPhase date={now} className="ink-soft h-4 w-4" />
