@@ -31,15 +31,18 @@ export default function LoginPage() {
   const [error, setError] = useState<{ kind: "auth" | "wait"; said: string } | { kind: "server" | "network" } | null>(null);
   // The server names the wait; until it is over a tap would only be refused again.
   // It belongs to the number that was typed: another number may try at once.
-  const [wait, setWait] = useState<{ until: number; digits: string } | null>(null);
-  const [now, setNow] = useState(0);
+  const [wait, setWait] = useState<{ ms: number; clock: number; page: number; digits: string } | null>(null);
+  const [past, setPast] = useState(0);
   useSteadyTaps();
 
   useEffect(() => {
     if (!wait) return;
     const id = setInterval(() => {
-      setNow(Date.now());
-      if (Date.now() >= wait.until) {
+      // The tablet's clock can be put back during the wait, and the page's own
+      // stands still while the tablet sleeps: whichever has moved on more is right.
+      const gone = Math.max(Date.now() - wait.clock, performance.now() - wait.page);
+      setPast(gone);
+      if (gone >= wait.ms) {
         setWait(null);
         setError((e) => (e?.kind === "wait" ? null : e));
       }
@@ -74,7 +77,7 @@ export default function LoginPage() {
   }
 
   const digits = phone.replace(/\D/g, "");
-  const left = wait && wait.digits === digits ? Math.max(0, Math.ceil((wait.until - now) / 1000)) : 0;
+  const left = wait && wait.digits === digits ? Math.max(0, Math.ceil((wait.ms - past) / 1000)) : 0;
   const ready = digits.length >= 8 && pin.length >= 4 && left === 0;
 
   async function loginWithPin() {
@@ -99,8 +102,8 @@ export default function LoginPage() {
         setError({ kind: e.status === 429 ? "wait" : "auth", said: e.said });
         const told = e.status === 429 && /tunggu\s+(\d+)\s+(detik|menit)/i.exec(e.said);
         if (told) {
-          setNow(Date.now());
-          setWait({ until: Date.now() + Number(told[1]) * (told[2].toLowerCase() === "menit" ? 60_000 : 1000), digits });
+          setPast(0);
+          setWait({ ms: Number(told[1]) * (told[2].toLowerCase() === "menit" ? 60_000 : 1000), clock: Date.now(), page: performance.now(), digits });
         }
       } else {
         setError({ kind: "network" });
