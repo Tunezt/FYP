@@ -369,25 +369,47 @@ log in again afterwards and re-pair any till on it.
 
 ## Backups
 
-### What runs
+### From the owner's laptop: one command
 
-`python -m app.jobs.backup` takes one full dump of the database, checks it can be read
+Double-click **`scripts\cadangan.cmd`** (or run it in PowerShell). It takes about a minute and ends
+with one of two words:
+
+* **BERHASIL**: the data was copied, restored into an empty database on the laptop, and every row
+  of every table is the same as on live. The totals per café are printed under it.
+* **GAGAL**: there is no new backup to rely on. The sentence behind it says why.
+
+The first time it fetches its own Postgres tools (about 30 MB, no installer, no admin rights) and, if
+`backend/.env.production` does not have it yet, asks once for the live `MIGRATION_DATABASE_URL`
+(Railway, the API service, Variables). It only reads from live.
+
+| | |
+|---|---|
+| **Every day by itself** | `scripts\cadangan.cmd --harian` (11:00 laptop time; `--harian 20:30` for another time, `--harian mati` to stop). A laptop that was off does it as soon as it is on and online. A failure shows a message on the screen. |
+| **Where it is** | `C:\Users\<name>\Cadangan Poernama\daily\`, 30 days, plus the first of each month in `monthly\`, 6 months |
+| **What happened last** | `Cadangan Poernama\HASIL TERAKHIR.txt` |
+| **What is in it** | everything the app stores: menu, sales, books, stock, staff (PINs only as hashes), customers and their phone numbers. Keep the folder private. |
+| **What is not in it** | photos of receipts (*nota*). They lie in Supabase Storage, bucket `receipts`; the database only holds their names. The amounts and lines read from them are in the backup. |
+
+It cannot run while the laptop is off, so after two days off there are two days without a backup.
+
+### What the server job does
+
+`python -m app.jobs.backup` is the part inside it that takes the dump, checks it can be read
 back, keeps a copy for the month, deletes anything older than the retention window, and
 writes one line to a log whether it worked or not.
 
 | | |
 |---|---|
 | **Where dumps go** | `BACKUP_DIR/daily/warung-pintar-<timestamp>.dump` |
-| **Month copies** | `BACKUP_DIR/monthly/warung-pintar-<YYYYMM>.dump` — the first good dump of each month |
+| **Month copies** | `BACKUP_DIR/monthly/warung-pintar-<YYYYMM>.dump`, the first good dump of each month |
 | **How many kept** | 30 daily, 6 monthly |
 | **Log of every run** | `BACKUP_DIR/backup-log.jsonl`, one line per run, newest at the bottom |
 | **When a run fails** | a high-severity WhatsApp alert to the owner, immediately, and the process exits 1 |
 
-> **Not live yet.** The schedule itself is created in M12-T4 as a Railway Cron job:
-> `0 19 * * *` (02:00 WIB) running `python -m app.jobs.backup`. On a Windows machine
-> instead, `scripts\schedule-backup.ps1` registers the same thing as a daily task.
-> `BACKUP_DIR` must point at storage on a **different machine and account** from the
-> database — with `ENVIRONMENT=production` the job refuses to run otherwise.
+It can run on a server too (Railway Cron, `0 19 * * *` = 02:00 WIB), but Railway has no storage of
+its own on another account, so that needs a paid place to put the dumps. Not set up.
+`BACKUP_DIR` must point at storage on a **different machine and account** from the
+database: with `ENVIRONMENT=production` the job refuses to run otherwise.
 
 ### "Did the backup work last night?"
 
@@ -407,7 +429,8 @@ arrives, the data is one server failure away from being gone. Deal with it today
 
 | What the error says | What it means | What to do |
 |---|---|---|
-| `pg_dump not found` | the Postgres client tools are missing on the machine running the job | install the Postgres 16 client tools, or set `PG_BIN_DIR` |
+| `pg_dump not found` | the Postgres client tools are missing on the machine running the job | use `scripts\\cadangan.cmd`, which brings them, or install version 17 or newer and set `PG_BIN_DIR` |
+| `server version mismatch` | the tools are older than the database (live is Postgres 17) | the same |
 | `connection to server ... failed` | the database is unreachable | check the database is up before anything else |
 | `row-level security policy` | the job is connecting as the restricted app role | `BACKUP_DATABASE_URL` must be the elevated role, never `DATABASE_URL` |
 | `BACKUP_DIR is unset` / `not off-host` / `inside the deployment tree` | the destination is wrong | point `BACKUP_DIR` at storage on another machine and account |
@@ -457,25 +480,21 @@ the production database has real history — an estimate in a runbook is worth n
 
 ### A real restore, when the live database is gone
 
-1. **Stop writing to the broken database.** Take the till offline. Staff go to pen and
-   paper (M15-T10 enters those sales afterwards).
-2. **Find the newest good dump.** Newest file in `BACKUP_DIR/daily/`. Check it appears in
-   `backup-log.jsonl` with `"ok": true`.
-3. **Prove it restores before you rely on it:**
-   ```bash
-   backend/.venv/Scripts/python.exe scripts/restore-drill.py --dump <path-to-that-dump>
-   ```
-   If that says `FAIL`, try the dump before it, and the month copy after that.
-4. **Create the new database**, then apply `scripts/db-bootstrap.sql` to it — this creates
-   the restricted `app_role` the application connects as. Skipping it means the app cannot
-   log in, and giving the app an elevated role instead **silently turns off every tenant
-   isolation policy in the system**.
-5. **Restore:**
-   ```bash
-   pg_restore --dbname <new-database> --no-owner --single-transaction <dump>
-   ```
-6. **Point the application at it** (`DATABASE_URL`, `MIGRATION_DATABASE_URL`) and confirm
-   the schema: `alembic current` must print the same revision as `alembic heads`.
+1. **Stop the till.** Staff go to pen and paper (M15-T10 enters those sales afterwards).
+2. **Make a new, empty Supabase project** (same region). Connect button, *Session pooler*, copy the
+   address and put the project's password in it.
+3. **Fill it:** `scripts\cadangan.cmd --pulihkan`, paste the address. It takes the newest backup
+   (`--pulihkan <file>` for another one), tries it on the laptop first, creates the restricted
+   `app_role` with a new password, fills the new database and compares every row. A database that
+   already has tables is never touched.
+4. **Point the app at it:** paste the two lines from `Cadangan Poernama\ALAMAT DATABASE BARU.txt`
+   (`DATABASE_URL`, `MIGRATION_DATABASE_URL`) into Railway, Variables, then delete that file.
+   `DATABASE_URL` must stay `app_role`, any other role
+   **silently turns off every tenant isolation policy in the system**.
+5. **Photos:** in the new project make a private bucket `receipts` and set `SUPABASE_URL` and
+   `SUPABASE_SERVICE_ROLE_KEY` in Railway. Old photos only come back if the old project still exists.
+6. **Log in** with the normal number and PIN, open one of yesterday's bills, and pair nothing again:
+   the tablets, the printer program and the QR codes on the tables keep working.
 7. **Check the books before reopening the till:**
    ```bash
    cd backend && ./.venv/Scripts/python.exe -m pytest tests/test_invariants.py -q

@@ -11,7 +11,9 @@ back on its feet":
      `alembic upgrade head` against it is a clean no-op
   3. runs backend/tests/test_invariants.py against the restored database, as
      `app_role`, so RLS is enforced exactly as it is in production
-  4. counts every table on both sides and reports the difference
+  4. counts every table on both sides and reports the difference; when the dump
+     was taken together with fingerprints (scripts/cadangan.py), every row of
+     every table has to be the same instead
 
 Then it drops the scratch database and prints how long each phase took, because
 the number the runbook needs is measured, not estimated.
@@ -38,6 +40,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -62,6 +65,7 @@ if ORIGINAL_CWD != BACKEND:
 try:
     import asyncpg
     from app.core.config import get_settings
+    from app.core.db import ssl_context_for
     from app.jobs.backup import (
         BackupMisconfigured,
         connection_env,
@@ -78,10 +82,8 @@ except ImportError as exc:  # pragma: no cover - a wrong interpreter, not a code
 
 
 def venv_python() -> str:
-    """The interpreter alembic and pytest must run under."""
-    for candidate in (BACKEND / ".venv/Scripts/python.exe", BACKEND / ".venv/bin/python"):
-        if candidate.is_file():
-            return str(candidate)
+    """The interpreter alembic and pytest must run under: this one, which has the
+    backend's packages or the imports above would have failed."""
     return sys.executable
 
 
@@ -128,6 +130,8 @@ class Drill:
     scratch: str
     phases: list[Phase] = field(default_factory=list)
     counts: list[tuple[str, int, int]] = field(default_factory=list)
+    prints: dict[str, tuple[int, str]] = field(default_factory=dict)
+    totals: list[tuple] = field(default_factory=list)
     ok: bool = True
 
     def record(self, name: str, started: float, ok: bool, detail: str = "") -> None:
@@ -142,8 +146,15 @@ class Drill:
 
 # -- the steps ----------------------------------------------------------------
 
+async def connect(url: str) -> asyncpg.Connection:
+    """Verified TLS for a hosted database, plain for one on this machine."""
+    return await asyncpg.connect(
+        asyncpg_url(url), ssl=ssl_context_for(sync_url(url)) or False, statement_cache_size=0
+    )
+
+
 async def create_scratch(admin_url: str, name: str) -> None:
-    conn = await asyncpg.connect(asyncpg_url(with_database(admin_url, "postgres")))
+    conn = await connect(with_database(admin_url, "postgres"))
     try:
         await conn.execute(f'create database "{name}"')
     finally:
@@ -151,7 +162,7 @@ async def create_scratch(admin_url: str, name: str) -> None:
 
 
 async def drop_scratch(admin_url: str, name: str) -> None:
-    conn = await asyncpg.connect(asyncpg_url(with_database(admin_url, "postgres")))
+    conn = await connect(with_database(admin_url, "postgres"))
     try:
         await conn.execute(
             "select pg_terminate_backend(pid) from pg_stat_activity where datname = $1", name
@@ -162,29 +173,67 @@ async def drop_scratch(admin_url: str, name: str) -> None:
 
 
 async def apply_bootstrap(url: str) -> None:
-    conn = await asyncpg.connect(asyncpg_url(url))
+    conn = await connect(url)
     try:
         await conn.execute(BOOTSTRAP_SQL.read_text(encoding="utf-8"))
     finally:
         await conn.close()
 
 
+async def table_names(conn: asyncpg.Connection) -> list[str]:
+    return [
+        row["table_name"]
+        for row in await conn.fetch(
+            "select table_name from information_schema.tables "
+            "where table_schema = 'public' and table_type = 'BASE TABLE' "
+            "order by table_name"
+        )
+    ]
+
+
 async def table_counts(url: str) -> dict[str, int]:
     """Real counts, not planner estimates, read with the elevated role so RLS
     does not hide the very rows the drill is checking for."""
-    conn = await asyncpg.connect(asyncpg_url(url))
+    conn = await connect(url)
     try:
-        names = [
-            row["table_name"]
-            for row in await conn.fetch(
-                "select table_name from information_schema.tables "
-                "where table_schema = 'public' and table_type = 'BASE TABLE' "
-                "order by table_name"
-            )
-        ]
-        return {name: await conn.fetchval(f'select count(*) from "{name}"') for name in names}
+        return {
+            name: await conn.fetchval(f'select count(*) from public."{name}"')
+            for name in await table_names(conn)
+        }
     finally:
         await conn.close()
+
+
+async def fingerprints(conn: asyncpg.Connection) -> dict[str, tuple[int, str]]:
+    """Per table: how many rows, and one number made of every value of every row,
+    whatever order they come back in. Two databases with the same numbers hold
+    the same rows. Worked out on the server, so no customer data travels."""
+    for setting in ("timezone = 'GMT'", "datestyle = 'ISO, MDY'", "intervalstyle = 'postgres'",
+                    "bytea_output = 'hex'", "extra_float_digits = 1", "statement_timeout = 0"):
+        await conn.execute(f"set {setting}")
+    found = {}
+    for name in await table_names(conn):
+        row = await conn.fetchrow(
+            "select count(*) as n, coalesce(sum(('x' || substr(md5(t::text), 1, 15))::bit(60)::bigint), 0)::text as mark "
+            f'from public."{name}" t'
+        )
+        found[name] = (row["n"], row["mark"])
+    return found
+
+
+async def cafe_totals(conn: asyncpg.Connection) -> list[tuple]:
+    """The figures a person can recognise: per cafe the money paid, both sides of
+    the books, and the stock."""
+    rows = await conn.fetch(
+        "select b.name, b.id::text,"
+        " (select count(*) from public.orders o where o.business_id = b.id) as orders,"
+        " (select coalesce(sum(p.amount), 0) from public.payments p where p.business_id = b.id) as paid,"
+        " (select coalesce(sum(l.debit), 0) from public.journal_lines l where l.business_id = b.id) as debit,"
+        " (select coalesce(sum(l.credit), 0) from public.journal_lines l where l.business_id = b.id) as credit,"
+        " (select coalesce(sum(m.qty_delta), 0) from public.stock_movements m where m.business_id = b.id) as stock"
+        " from public.businesses b order by b.created_at, b.id"
+    )
+    return [tuple(row) for row in rows]
 
 
 def run(command: list[str], env: dict[str, str] | None = None, cwd: Path | None = None) -> subprocess.CompletedProcess:
@@ -197,14 +246,34 @@ def run(command: list[str], env: dict[str, str] | None = None, cwd: Path | None 
     )
 
 
+async def prepare_vector(dump: Path, url: str) -> None:
+    """The dump holds a column of type `vector` but not the extension that brings
+    the type, and hosts put it in different schemas. Reads from the dump which
+    schema it expects, and creates the extension there."""
+    ddl = run([str(resolve_binary("pg_restore")), "--schema-only", "--file=-", str(dump)])
+    found = re.search(r'(\w+)\.vector\(\d+\)', ddl.stdout or "")
+    if not found:
+        return
+    conn = await connect(url)
+    try:
+        await conn.execute(f'create schema if not exists "{found[1]}"')
+        await conn.execute(f'create extension if not exists vector schema "{found[1]}"')
+    finally:
+        await conn.close()
+
+
 def restore(dump: Path, url: str) -> subprocess.CompletedProcess:
-    """`--no-owner` because the dump's owner need not exist on the target;
+    """`--no-owner` and `--no-acl` because the roles of the dump's server need not
+    exist on the target (db-bootstrap.sql has already given `app_role` its
+    rights); `--schema` because the target has its own `public` already;
     `--single-transaction` so a broken dump leaves nothing half-restored and
     any error at all fails the drill instead of scrolling past as a warning."""
     return run(
         [
             str(resolve_binary("pg_restore")),
             "--dbname", database_of(url),   # host, user and password come from the environment
+            "--schema=public",
+            "--no-acl",
             "--no-owner",
             "--single-transaction",
             str(dump),
@@ -228,7 +297,25 @@ def invariants(app_url: str) -> subprocess.CompletedProcess:
 
 # -- the drill ----------------------------------------------------------------
 
-async def drill(dump: Path, admin_url: str, app_role_url: str, source: str, keep: bool) -> Drill:
+def compare_rows(result: Drill, expected: dict[str, tuple[int, str]]) -> None:
+    """Every row of every table against what the source held at that moment."""
+    started = time.perf_counter()
+    result.counts = [
+        (table, result.prints.get(table, (0, ""))[0], expected.get(table, (0, ""))[0])
+        for table in sorted(set(result.prints) | set(expected))
+    ]
+    differs = [t for t in sorted(set(result.prints) | set(expected)) if result.prints.get(t) != expected.get(t)]
+    result.record(
+        "every row", started, not differs,
+        "not the same as the source: " + ", ".join(differs) if differs
+        else f"{len(expected)} tables, {sum(n for n, _ in expected.values()):,} rows, all the same",
+    )
+
+
+async def drill(
+    dump: Path, admin_url: str, app_role_url: str, source: str | None, keep: bool,
+    expected: dict[str, tuple[int, str]] | None = None,
+) -> Drill:
     scratch = f"wp_drill_{datetime.now(timezone.utc).strftime('%Y%m%dt%H%M%S')}"
     result = Drill(dump=dump, scratch=scratch)
     scratch_admin = with_database(admin_url, scratch)
@@ -245,11 +332,22 @@ async def drill(dump: Path, admin_url: str, app_role_url: str, source: str, keep
 
     try:
         started = time.perf_counter()
+        await prepare_vector(dump, scratch_admin)
         proc = restore(dump, scratch_admin)
         result.record(
             "pg_restore", started, proc.returncode == 0,
             f"{dump.stat().st_size:,} bytes" if proc.returncode == 0 else (proc.stderr or "").strip()[:600],
         )
+
+        if result.ok:
+            conn = await connect(scratch_admin)
+            try:
+                result.prints = await fingerprints(conn)
+                result.totals = await cafe_totals(conn)
+            finally:
+                await conn.close()
+        if result.ok and expected is not None:
+            compare_rows(result, expected)
 
         if result.ok:
             started = time.perf_counter()
@@ -273,20 +371,21 @@ async def drill(dump: Path, admin_url: str, app_role_url: str, source: str, keep
             result.record("invariants", started, proc.returncode == 0,
                           summary if proc.returncode == 0 else (proc.stdout or "")[-900:])
 
-        started = time.perf_counter()
-        restored = await table_counts(scratch_admin)
-        live = await table_counts(source)
-        emptied = []
-        for table in sorted(set(restored) | set(live)):
-            here, there = restored.get(table, 0), live.get(table, 0)
-            result.counts.append((table, here, there))
-            if there > 0 and here == 0:
-                emptied.append(table)
-        result.record(
-            "row counts", started, not emptied,
-            "restored empty but populated in the source: " + ", ".join(emptied) if emptied
-            else f"{len(restored)} tables, {sum(restored.values()):,} rows",
-        )
+        if source is not None:
+            started = time.perf_counter()
+            restored = await table_counts(scratch_admin)
+            live = await table_counts(source)
+            emptied = []
+            for table in sorted(set(restored) | set(live)):
+                here, there = restored.get(table, 0), live.get(table, 0)
+                result.counts.append((table, here, there))
+                if there > 0 and here == 0:
+                    emptied.append(table)
+            result.record(
+                "row counts", started, not emptied,
+                "restored empty but populated in the source: " + ", ".join(emptied) if emptied
+                else f"{len(restored)} tables, {sum(restored.values()):,} rows",
+            )
     finally:
         if keep:
             print(f"\n[keep] scratch database left in place: {scratch}")
@@ -381,6 +480,12 @@ def main() -> int:
         return 1
 
     app_role_url = settings.database_url
+    if not same_cluster(app_role_url, admin_url):
+        # app_role on the target is the one db-bootstrap.sql creates there.
+        target = urlsplit(admin_url)
+        app_role_url = urlunsplit((
+            "postgresql+asyncpg", f"app_role:app_role@{target.hostname}:{target.port or 5432}", target.path, "", ""
+        ))
     result = asyncio.run(drill(dump, admin_url, app_role_url, source, args.keep))
     report(result, args.all_counts)
     if args.json:

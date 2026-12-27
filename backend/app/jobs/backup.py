@@ -6,7 +6,9 @@ happens to a café's real takings.
 
 One run does five things, in this order, and records all of them:
 
-  1. `pg_dump --format=custom` of the whole database to `<BACKUP_DIR>/daily/`
+  1. `pg_dump --format=custom` of everything this application owns (schema
+     `public`) to `<BACKUP_DIR>/daily/`. A hosted database also holds the
+     host's own schemas and roles, which no other server would take back.
   2. verifies the file: a size floor, and a table of contents that actually
      contains every table this application depends on
   3. keeps the first successful dump of each calendar month in `<BACKUP_DIR>/monthly/`
@@ -40,8 +42,11 @@ project):
     Railway Cron   `0 19 * * *`  (= 02:00 WIB) running `python -m app.jobs.backup`
     Windows        scripts/schedule-backup.ps1 registers the equivalent daily task
 
-Railway's Nixpacks image needs the Postgres 16 client tools on the cron service
-for `pg_dump`/`pg_restore` to exist; set PG_BIN_DIR if they are not on PATH.
+    By hand        scripts/cadangan.py: this job, plus a full restore test
+
+`pg_dump` refuses a server newer than itself, and the hosted database is
+Postgres 17: the client tools must be 17 or newer. scripts/cadangan.py brings
+its own; anywhere else set PG_BIN_DIR if they are not on PATH.
 """
 from __future__ import annotations
 
@@ -60,7 +65,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 
 from app.core.config import get_settings
-from app.core.db import engine, plain_session, tenant_session
+from app.core.db import BUNDLED_SUPABASE_CA, engine, plain_session, tenant_session
 from app.jobs.delivery import deliver_unsent
 from app.models import Alert, Business
 
@@ -118,7 +123,7 @@ def resolve_binary(name: str) -> Path:
         if candidate.is_file():
             return candidate
     raise BackupMisconfigured(
-        f"{name} not found. Install the Postgres 16 client tools or set PG_BIN_DIR."
+        f"{name} not found. Install the Postgres client tools (17 or newer) or set PG_BIN_DIR."
     )
 
 
@@ -160,6 +165,9 @@ def connection_env(url: str) -> dict[str, str]:
         env["PGSSLMODE"] = sslmode[0]
     elif env["PGHOST"] not in LOCAL_HOSTS:
         env["PGSSLMODE"] = "require"
+    if env["PGHOST"].endswith((".supabase.com", ".supabase.co")):
+        # With a root certificate named, `require` also verifies the server against it.
+        env.setdefault("PGSSLROOTCERT", str(BUNDLED_SUPABASE_CA))
     return env
 
 
@@ -209,17 +217,20 @@ def destination() -> Path:
 
 # ── the run ──────────────────────────────────────────────────────────────────
 
-def dump(dest: Path, now: datetime) -> Path:
-    """One custom-format dump of the whole database. Written under a `.partial`
+def dump(dest: Path, now: datetime, snapshot: str | None = None) -> Path:
+    """One custom-format dump of the application's schema. Written under a `.partial`
     name and renamed only once pg_dump has exited cleanly, so a killed run can
-    never leave something that looks like a finished backup."""
+    never leave something that looks like a finished backup. `snapshot` dumps
+    the exact moment another connection exported, so the two can be compared."""
     daily = dest / DAILY
     daily.mkdir(parents=True, exist_ok=True)
     target = daily / f"{DUMP_PREFIX}{now.strftime('%Y%m%dT%H%M%SZ')}{DUMP_SUFFIX}"
     partial = target.with_suffix(PARTIAL_SUFFIX)
     partial.unlink(missing_ok=True)
 
-    command = [str(resolve_binary("pg_dump")), "--format=custom", "--file", str(partial)]
+    command = [str(resolve_binary("pg_dump")), "--format=custom", "--schema=public", "--file", str(partial)]
+    if snapshot:
+        command.append(f"--snapshot={snapshot}")
     try:
         proc = subprocess.run(
             command,
@@ -384,7 +395,7 @@ class BackupResult:
         }
 
 
-def run_backup(now: datetime | None = None) -> BackupResult:
+def run_backup(now: datetime | None = None, snapshot: str | None = None) -> BackupResult:
     """Takes the dump and records the run. Filesystem and subprocess only — no
     database session, so it still reports when the app's own connection is the
     broken thing. Never raises: the failure *is* the output."""
@@ -395,7 +406,7 @@ def run_backup(now: datetime | None = None) -> BackupResult:
     try:
         dest = destination()
         previous = last_success(dest)
-        path = dump(dest, started)
+        path = dump(dest, started, snapshot)
         size, tables = verify(path, settings.backup_min_bytes)
         monthly = promote_monthly(dest, path, started)
         pruned = prune(dest, settings.backup_keep_daily, settings.backup_keep_monthly, started)

@@ -11,6 +11,9 @@
     It creates a per-user task. No admin rights, nothing installed system-wide,
     and `-Remove` takes it away again.
 
+    For the live database, from the owner's laptop, use scripts\cadangan.cmd --harian
+    instead: it brings its own tools and proves every backup by restoring it.
+
     The task inherits whatever BACKUP_DIR is set in backend/.env. Point that at
     storage on a different machine or account before relying on it: a backup
     sitting next to the database is not a backup.
@@ -63,7 +66,7 @@ if (-not $pgDump) {
     if (Test-Path $local) {
         $pgDump = $local
     } else {
-        throw "pg_dump is not on PATH and $local does not exist. Install the Postgres 16 client tools or set PG_BIN_DIR in backend\.env."
+        throw "pg_dump is not on PATH and $local does not exist. Install the Postgres client tools (17 or newer for the hosted database) or set PG_BIN_DIR in backend\.env."
     }
 }
 
