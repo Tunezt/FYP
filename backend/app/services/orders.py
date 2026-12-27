@@ -21,6 +21,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
+from types import SimpleNamespace
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -105,6 +106,15 @@ async def _resolve_modifiers(session: AsyncSession, item: Item, modifier_ids: li
         if g.max_select is not None and n > g.max_select:
             raise ModifierSelectionInvalid("max", g.name)
     return chosen
+
+
+def sent_modifiers(line: dict) -> list[SimpleNamespace]:
+    """The options of an item that went out, by the names and prices the guest saw on the table bill."""
+    ids, names = line.get("modifier_ids", []), line.get("modifier_names", [])
+    return [
+        SimpleNamespace(id=uuid.UUID(i), name=n, price_delta=Decimal(p))
+        for i, n, p in zip(ids, names, line.get("modifier_prices") or ["0"] * len(ids))
+    ]
 
 
 class ChoiceMissing(Exception):
@@ -205,6 +215,12 @@ class OrderLineSpec:
     line_discount: Decimal | None = Decimal(0)  # rupiah off this line (M7-T4b); gated like the bill discount. None: the device did not say
     promos: frozenset[str] | None = None  # the promos this line was ordered with (services/billing.py); None: the ones open now
     promo_id: uuid.UUID | None = None   # set by the engine on a bonus line it added (M8-T3); never from the API
+    sent: dict | None = None            # the open bill's own line, once it went out: its price and choices stand
+    discount_ok: dict | None = None     # the manager's yes to its discount, given when it was sent (services/bills.py)
+
+    @property
+    def unapproved_discount(self) -> Decimal:
+        return max(Decimal(self.line_discount or 0) - Decimal((self.discount_ok or {}).get("amount", 0)), Decimal(0))
 
 
 @dataclass
@@ -306,10 +322,11 @@ async def create_order(
 
     # 0. The discount gate (M7-T4b): when the settings say so, nobody discounts
     #    anything without the manager's PIN — checked before any stock moves.
+    #    A discount the manager approved when it was sent is not asked again.
     config = await pricing_config(session, business_id)
     bill_discount = Decimal(bill_discount or 0)
     discount_approver: Staff | None = None
-    if bill_discount > 0 or any(Decimal(l.line_discount or 0) > 0 for l in lines):
+    if bill_discount > 0 or any(l.unapproved_discount > 0 for l in lines):
         if config.discount_requires_pin:
             if not manager_pin:
                 raise DiscountNeedsManager()
@@ -334,11 +351,15 @@ async def create_order(
             raise ItemNotFound()
         if spec.variant_id is not None:
             variant = await session.get(ItemVariant, spec.variant_id)
-            if variant is None or variant.item_id != item.id or not variant.is_active:
+            # What went out keeps its size and options, also when they left the menu since.
+            if variant is None or variant.item_id != item.id or not (variant.is_active or spec.sent):
                 raise VariantNotFound()
         else:
             variant = await default_variant(session, item.id)
-        modifiers = await _resolve_modifiers(session, item, spec.modifier_ids, ask=spec.promo_id is None and not from_paper)
+        if spec.sent is not None:
+            modifiers = sent_modifiers(spec.sent)
+        else:
+            modifiers = await _resolve_modifiers(session, item, spec.modifier_ids, ask=spec.promo_id is None and not from_paper)
         quantity = Decimal(spec.quantity)
         # Stock: a variant with a recipe is made to order — its components are
         # consumed (converted into each component's unit, guarded per component)
@@ -384,6 +405,8 @@ async def create_order(
         base = Decimal(spec.unit_price) if spec.unit_price is not None else list_price
         # The line's unit price is all-in: base (variant) plus every chosen modifier.
         price = (base + sum((Decimal(m.price_delta) for m in modifiers), Decimal(0))).quantize(TWO_PLACES)
+        if spec.sent is not None:
+            price = Decimal(spec.sent["unit_price"])
         priced.append((spec, item, variant, modifiers, price, cost, Decimal(remaining), takes))
         if not queue and bill is None:
             # 2. Price the bill (M7-T4b): discounts, promos, voucher, tax,
@@ -474,7 +497,21 @@ async def create_order(
         order.cart = {**(order.cart or {}), "bonus_out": await free_lines(session, bill, bill.free.out)}
     await session.flush()
 
-    if discount_approver is not None and figures.discount_total > 0:
+    # Who said yes to which part of the discount: at the send, or just now.
+    approvals: list[tuple[Staff, uuid.UUID | None, Decimal]] = []
+    earlier: dict[tuple[str, str | None], Decimal] = {}
+    for spec, pl in zip(lines, figures.lines):
+        amount = min(pl.line_discount, Decimal((spec.discount_ok or {}).get("amount", 0)))
+        if amount > 0:
+            key = (spec.discount_ok["by"], spec.discount_ok.get("asked_by"))
+            earlier[key] = earlier.get(key, Decimal(0)) + amount
+    for (by, asked_by), amount in earlier.items():
+        approvals.append((await session.get(Staff, uuid.UUID(by)), uuid.UUID(asked_by) if asked_by else None, amount))
+    if discount_approver is not None:
+        approvals.append((discount_approver, staff_id, figures.discount_total - sum(earlier.values(), Decimal(0))))
+    for approver, asked_by, amount in approvals:
+        if amount <= 0:
+            continue
         biz = await session.get(Business, business_id)
         is_en = biz is not None and getattr(biz, "language_preference", "id") == "en"
         discount_note = (
@@ -482,8 +519,8 @@ async def create_order(
             if is_en else f"diskon manual pada penjualan #{str(order.id)[-8:].upper()}"
         )
         await record_approval(
-            session, business_id, action="discount", approver=discount_approver,
-            requested_by=staff_id, order_id=order.id, amount=figures.discount_total,
+            session, business_id, action="discount", approver=approver,
+            requested_by=asked_by, order_id=order.id, amount=amount,
             note=discount_note, created_at=sold_at,
         )
 

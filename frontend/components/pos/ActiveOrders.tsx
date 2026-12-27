@@ -45,7 +45,7 @@ const matches = (o: ActiveOrder, f: Filter) =>
 export type ActiveActions = {
   pay: (o: ActiveOrder) => void;
   resume: (o: ActiveOrder) => void;
-  send: (o: ActiveOrder) => Promise<void>;
+  send: (o: ActiveOrder, pin?: string) => Promise<void>;
   cancel: (o: ActiveOrder, reason: string) => Promise<string | null>;
   reprice: (o: ActiveOrder) => Promise<void>;
 };

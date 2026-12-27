@@ -252,6 +252,7 @@ class DraftIn(BaseModel):
     parent_order_id: uuid.UUID | None = None   # svc-3: held addition to a paid order
     external_ref: str | None = Field(default=None, max_length=40)   # prt-1: a driver's or platform's reference, typed by hand
     send: bool = False   # bill-1: open the table's bill and send it to be made, in one step
+    manager_pin: str | None = Field(default=None, min_length=4, max_length=6)   # when a discount goes out with it
 
 
 class OpenOrderUpdateIn(BaseModel):
@@ -268,6 +269,7 @@ class OpenOrderUpdateIn(BaseModel):
     note: str | None = Field(default=None, max_length=200)
     external_ref: str | None = Field(default=None, max_length=40)
     send: bool = False   # bill-1: save, then send the unsent lines to be made
+    manager_pin: str | None = Field(default=None, min_length=4, max_length=6)   # when a discount goes out with it
 
 
 class ActiveLineOut(BaseModel):
@@ -287,6 +289,7 @@ class ActiveLineOut(BaseModel):
     guest_name: str | None = None
     line_discount: Decimal = Decimal(0)   # the cashier's, off this line; `line_total` is before it
     promo_discount: Decimal = Decimal(0)
+    discount_approved: bool = False       # a manager said yes when it was sent; payment does not ask again
 
 
 class CancelledLineOut(BaseModel):
@@ -376,6 +379,7 @@ class SendIn(BaseModel):
     """Send an open bill's unsent lines to be made (bill-1)."""
 
     rev: int = Field(ge=0)
+    manager_pin: str | None = Field(default=None, min_length=4, max_length=6)   # when a discount goes out with it
 
 
 class LineCancelIn(BaseModel):

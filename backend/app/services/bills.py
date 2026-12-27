@@ -17,6 +17,9 @@ this module adds is the idea of *sending*:
     (`cart.free`), and is cancelled on paper when what earned it is cancelled.
     One that is sold out at that moment is noted (`cart.free_out`) and never
     holds the send up (services/free_items.py).
+  * A discount on an item needs the manager's PIN when the settings say so, and
+    it is asked at the send: before the table bill with that price is printed.
+    The line keeps who said yes (`discount_ok`), so payment does not ask again.
   * Paying a bill that was sent sends whatever is still unsent first, then the
     ordinary sale runs (create_order): stock, costs, payments and the journal
     are written at payment, exactly as for every other order.
@@ -37,10 +40,10 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Item, Order
-from app.services.orders import OrderLineSpec, TicketNotOpen
+from app.services.orders import DiscountNeedsManager, OrderLineSpec, TicketNotOpen, verify_manager_pin
 
 # Keys a cart line keeps across re-pricing: who it is, which round, and whether it went out.
-LINE_META = ("uid", "sent_batch", "sent_at", "guest_ref", "guest_name", "round")   # its promos and discount travel in `spec_of`
+LINE_META = ("uid", "sent_batch", "sent_at", "guest_ref", "guest_name", "round", "discount_ok")   # its promos and discount travel in `spec_of`
 
 
 class TableBusy(Exception):
@@ -118,6 +121,7 @@ def spec_of(line: dict) -> OrderLineSpec:
         notes=line.get("notes"),
         line_discount=Decimal(line.get("line_discount") or 0),
         promos=frozenset(line["promos"]) if line.get("promos") is not None else None,
+        sent=line if line.get("sent_batch") else None, discount_ok=line.get("discount_ok"),
     )
 
 
@@ -232,7 +236,7 @@ async def _check_stock(session: AsyncSession, order: Order, lines: list[dict]) -
 
 
 async def send(session: AsyncSession, *, order: Order, expected_rev: int | None, staff_id: uuid.UUID | None,
-               nota: bool = True, now: datetime | None = None) -> Order:
+               nota: bool = True, now: datetime | None = None, manager_pin: str | None = None) -> Order:
     """Send the bill's unsent lines to be made: batch n, its slips and its nota.
     Under the row lock, so two taps or two tablets cannot send one batch twice."""
     from app.services.tickets import OrderChanged, cart_rev, is_open_order
@@ -252,11 +256,25 @@ async def send(session: AsyncSession, *, order: Order, expected_rev: int | None,
     if not going:
         raise NotSendable("nothing")
     await _check_stock(session, order, going)
-    return await _stamp_batch(session, order, going, staff_id=staff_id, nota=nota, now=now)
+    approved = await _approve_discounts(session, order, going, manager_pin=manager_pin, staff_id=staff_id)
+    return await _stamp_batch(session, order, going, staff_id=staff_id, nota=nota, now=now, discount_ok=approved)
+
+
+async def _approve_discounts(session: AsyncSession, order: Order, going: list[dict], *, manager_pin: str | None,
+                             staff_id: uuid.UUID | None) -> dict | None:
+    """The guest is about to read the discounted price: whoever may say yes to it says so now."""
+    from app.services.pricing import pricing_config
+
+    if not any(spec_of(l).unapproved_discount > 0 for l in going) or not (await pricing_config(session, order.business_id)).discount_requires_pin:
+        return None
+    if not manager_pin:
+        raise DiscountNeedsManager()
+    approver = await verify_manager_pin(session, manager_pin, business_id=order.business_id, acting_staff_id=staff_id)
+    return {"by": str(approver.id), "asked_by": str(staff_id) if staff_id else None}
 
 
 async def _stamp_batch(session: AsyncSession, order: Order, going: list[dict], *, staff_id, nota: bool, now: datetime | None,
-                       bill_discount: Decimal = Decimal(0)) -> Order:
+                       discount_ok: dict | None = None, bill_discount: Decimal = Decimal(0)) -> Order:
     from app.services.billing import apply_to_order, bill_fields, cart_line, free_lines, line_money, price_bill
     from app.services.printing import enqueue_for_send
 
@@ -274,6 +292,8 @@ async def _stamp_batch(session: AsyncSession, order: Order, going: list[dict], *
         l = {**l, **line_money(bill, i)}
         if l.get("uid") in going_uids:
             l = {**l, "sent_batch": n, "sent_at": moment.isoformat()}
+            if discount_ok is not None and Decimal(l["line_discount"]) > 0:
+                l["discount_ok"] = {**discount_ok, "amount": l["line_discount"]}
         lines.append(l)
     free = [{**f, "uid": new_uid(), "sent_batch": n} for f in await free_lines(session, bill, bill.free.new)]
     batches.append({"n": n, "at": moment.isoformat(), "staff_id": str(staff_id) if staff_id else None,

@@ -436,7 +436,10 @@ async def test_the_guest_sees_the_promo_on_the_menu_in_the_cart_and_on_the_order
 async def test_an_item_discount_follows_the_item(client, session_factory, shop, road):
     """Nasi 35.000 − 5.000 = 30.000 · PB1 3.000 = 33.000; the second round adds a teh: 45.000 · 4.500 = 49.500."""
     c, pos, want = shop, _auth(shop["pos"]), D(33000)
-    bill = await _open(client, c, L("nasi", off=5000), send=road != "parked and picked up")
+    # The manager's PIN is asked when the discount goes on the bill, and not again when it is paid.
+    # "reprice" is for what is not sent yet: a sent item keeps its price.
+    parked = road in ("parked and picked up", "reprice")
+    bill = await _open(client, c, L("nasi", off=5000), send=not parked, pin=None if parked else "1234")
     if road == "extra round":
         bill, want = await _add(client, c, bill, L("teh")), D(49500)
     elif road == "move table":
@@ -449,7 +452,7 @@ async def test_an_item_discount_follows_the_item(client, session_factory, shop, 
     elif road == "parked and picked up":
         loaded = await _ok(await client.get(f"/pos/open-orders/{bill['id']}", headers=pos))
         bill = await _ok(await client.put(f"/pos/open-orders/{bill['id']}", headers=pos, json={
-            "rev": loaded["rev"], "lines": _as_loaded(loaded), "send": True}))
+            "rev": loaded["rev"], "lines": _as_loaded(loaded), "send": True, "manager_pin": "1234"}))
     elif road == "reprice":
         async def dearer(s):
             from app.models import ItemVariant
@@ -461,9 +464,10 @@ async def test_an_item_discount_follows_the_item(client, session_factory, shop, 
     assert D(nasi.get("line_discount", 0)) == 5000 and D(fresh["total"]) == want
     quote = await _quote(client, c, _as_loaded(fresh), bill=fresh)
     assert D(quote["total"]) == want and D(quote["discount_total"]) == 5000
-    refused = await _settle(client, c, fresh, quote)
-    assert refused.status_code == 403 and "PIN manajer" in refused.json()["detail"]        # the discount still needs a manager
-    sold = await _ok(await _settle(client, c, fresh, quote, manager_pin="1234"))
+    if road == "reprice":        # paid without being sent first: no manager has seen the discount yet
+        refused = await _settle(client, c, fresh, quote)
+        assert refused.status_code == 403 and "PIN manajer" in refused.json()["detail"]
+    sold = await _ok(await _settle(client, c, fresh, quote, **({"manager_pin": "1234"} if road == "reprice" else {})))
     assert (D(sold["total"]), D(sold["discount_total"])) == (want, 5000)
     line = next(l for l in sold["lines"] if l["item_name"] == "Nasi")
     assert D(line["line_discount"]) == 5000
@@ -1166,6 +1170,9 @@ async def test_part_of_the_free_items_is_left(client, session_factory, shop):
     assert await _stock(session_factory, c, "teh") == 1
 
 
+# ── 11. An item keeps the price it was sent at ──────────────────────────────
+
+
 async def _price(session_factory, c, item, price, *, shot=None):
     async def run(s):
         from app.models import ItemVariant, Modifier
@@ -1174,6 +1181,105 @@ async def _price(session_factory, c, item, price, *, shot=None):
         if shot is not None:
             await s.execute(update(Modifier).where(Modifier.id == c["shot"]).values(price_delta=D(shot)))
     await _db(session_factory, c, run)
+
+
+async def test_a_price_raised_during_the_meal_counts_for_the_next_round(client, session_factory, shop):
+    """Kopi 20.000 + shot 5.000 = 25.000 is on the table. The owner makes them 24.000 and 8.000. The next one costs 32.000:
+    57.000 · PB1 5.700 = 62.700, and the second table bill says where every rupiah comes from."""
+    c, pos = shop, _auth(shop["pos"])
+    kopi = L("kopi", size="standar", mods=("panas", "shot"))
+    bill = await _open(client, c, kopi)
+    assert D(bill["total"]) == 27500
+    await _price(session_factory, c, "kopi", 24000, shot=8000)
+    bill = await _ok(await client.get(f"/pos/open-orders/{bill['id']}", headers=pos))
+    quote = await _quote(client, c, _as_loaded(bill), bill=bill)
+    assert bill["price_changes"] == [] and D(bill["total"]) == D(quote["total"]) == 27500
+    bill = await _add(client, c, bill, kopi)
+    assert D(bill["total"]) == 62700
+    items, rows, total, added = add_up((await _docs(session_factory, c, bill["id"], "nota"))[1])
+    assert (items, rows["Pesanan sebelumnya"], rows["Pesanan ini"], rows["Subtotal"], total, added) == (32000, 25000, 32000, 57000, 62700, 62700)
+    # Another cancel and "perbarui harga" leave the first one alone too.
+    bill = await _ok(await client.post(f"/pos/open-orders/{bill['id']}/reprice", headers=pos, json={"rev": bill["rev"]}))
+    assert D(bill["total"]) == 62700
+    quote = await _quote(client, c, _as_loaded(bill), bill=bill)
+    sold = await _ok(await _settle(client, c, bill, quote))
+    assert D(sold["total"]) == 62700 and [D(l["unit_price"]) for l in sold["lines"]] == [25000, 32000]
+    assert [[D(m["price_delta"]) for m in l["modifiers"]] for l in sold["lines"]] == [[0, 5000], [0, 8000]]
+    items, rows, total, added = add_up((await _docs(session_factory, c, bill["id"], "receipt"))[0])
+    assert (items, total, added) == (57000, 62700, 62700)
+
+
+async def test_a_size_or_option_taken_off_the_menu_does_not_block_a_served_table(client, session_factory, shop):
+    c = shop
+    bill = await _open(client, c, L("kopi", size="large", mods=("panas", "shot")))      # 30.000 · PB1 3.000
+    async def off(s):
+        from app.models import ItemVariant, Modifier
+        await s.execute(update(ItemVariant).where(ItemVariant.id == c["large"]).values(is_active=False))
+        await s.execute(update(Modifier).where(Modifier.id == c["shot"]).values(is_active=False))
+    await _db(session_factory, c, off)
+    bill = await _add(client, c, bill, L("teh"))                                        # 45.000 · PB1 4.500
+    quote = await _quote(client, c, _as_loaded(bill), bill=bill)
+    assert D((await _ok(await _settle(client, c, bill, quote)))["total"]) == 49500
+
+
+async def test_what_waits_unsent_still_asks_before_a_new_price(client, session_factory, shop):
+    """Nothing was made yet: the guest hears the new price before it goes on the bill, as before."""
+    c, pos = shop, _auth(shop["pos"])
+    placed = await _ok(await client.post(f"/menu/{c['menu']}/orders", json={"lines": [_body(c, L("nasi"))], "order_type": "takeaway"}), 201)
+    await _price(session_factory, c, "nasi", 40000)
+    asked = await client.post(f"/pos/tickets/{placed['id']}/settle", headers=pos, json={"payments": [{"method": "cash", "amount": "38500"}]})
+    assert asked.status_code == 409 and "Harga berubah" in asked.json()["detail"]
+
+
+# ── 12. The manager's PIN comes before the guest sees the discount ──────────
+
+
+async def test_a_discount_on_a_table_needs_the_pin_before_it_prints(client, session_factory, shop):
+    """Nasi 35.000 − 20.000 = 15.000 · PB1 1.500 = 16.500. Asked once: at the send, not again at payment."""
+    c, pos = shop, _auth(shop["pos"])
+    body = {"lines": [_till(c, L("nasi", off=20000))], "order_type": "dine_in", "table_label": "7", "send": True}
+    for pin, word in ((None, "perlu PIN"), ("9999", "PIN manajer salah")):
+        refused = await client.post("/pos/drafts", headers=pos, json={**body, "manager_pin": pin})
+        assert refused.status_code == 403 and word in refused.json()["detail"]
+    assert await _db(session_factory, c, lambda s: _count_orders(s)) == 0 and await _db(session_factory, c, _count_jobs) == 0
+    bill = await _ok(await client.post("/pos/drafts", headers=pos, json={**body, "manager_pin": "1234"}), 201)
+    assert D(bill["total"]) == 16500 and bill["lines"][0]["discount_approved"] is True
+    # A round without a discount asks nothing; one with its own discount does, also for a parked bill that is sent later.
+    bill = await _add(client, c, bill, L("teh"))
+    parked = await _add(client, c, bill, L("teh", off=1000), send=False)
+    refused = await client.post(f"/pos/open-orders/{bill['id']}/send", headers=pos, json={"rev": parked["rev"]})
+    assert refused.status_code == 403
+    bill = await _ok(await client.post(f"/pos/open-orders/{bill['id']}/send", headers=pos, json={"rev": parked["rev"], "manager_pin": "1234"}))
+    quote = await _quote(client, c, _as_loaded(bill), bill=bill)
+    assert D(quote["total"]) == 48400                                                    # 65.000 − 21.000 = 44.000 · 4.400
+    sold = await _ok(await _settle(client, c, bill, quote))
+    assert D(sold["total"]) == 48400
+    async def trail(s):
+        from app.models import Approval
+        return [(D(a.amount), a.requested_by) for a in (await s.execute(select(Approval).where(Approval.order_id == uuid.UUID(sold["id"])))).scalars()]
+    assert await _db(session_factory, c, trail) == [(21000, c["sari"])]
+
+
+async def test_a_new_discount_at_payment_still_asks(client, session_factory, shop):
+    c = shop
+    bill = await _open(client, c, L("nasi", off=5000), pin="1234")
+    quote = await _quote(client, c, _as_loaded(bill), bill=bill, bill_discount="1000")
+    assert (await _settle(client, c, bill, quote, bill_discount="1000")).status_code == 403
+    sold = await _ok(await _settle(client, c, bill, quote, bill_discount="1000", manager_pin="1234"))
+    async def trail(s):
+        from app.models import Approval
+        return sorted(D(a.amount) for a in (await s.execute(select(Approval).where(Approval.order_id == uuid.UUID(sold["id"])))).scalars())
+    assert D(sold["total"]) == 31900 and await _db(session_factory, c, trail) == [1000, 5000]
+
+
+async def test_without_the_pin_setting_nothing_is_asked(client, session_factory, shop):
+    c = shop
+    async def off(s):
+        await s.execute(update(PricingSettings).where(PricingSettings.business_id == c["bid"]).values(discount_requires_pin=False))
+    await _db(session_factory, c, off)
+    bill = await _open(client, c, L("nasi", off=5000))
+    quote = await _quote(client, c, _as_loaded(bill), bill=bill)
+    assert D((await _ok(await _settle(client, c, bill, quote)))["total"]) == 33000
 
 
 async def _count_jobs(s):

@@ -446,7 +446,7 @@ async def pos_quote(payload: QuoteIn, ctx: PosCtx):
     """Price the cart without selling it (M7-T4b): the kiosk shows the customer
     exactly what `POST /pos/orders` will charge, from the same pure function,
     so the screen and the ledger cannot disagree by a rupiah. Writes nothing."""
-    from app.services.billing import price_bill, promos_short
+    from app.services.billing import cart_line, price_bill, promos_short
     from app.services.catalog import default_variant
     from app.services.promos import CartLine
     from app.services.vouchers import normalize_code
@@ -460,6 +460,10 @@ async def pos_quote(payload: QuoteIn, ctx: PosCtx):
     stored = {l["uid"]: l for l in cart.get("lines", []) if l.get("uid")}
     lines: list[CartLine] = []
     for l in payload.lines:
+        known = stored.get(l.uid)
+        if known is not None and known.get("sent_batch") and known["item_id"] == str(l.item_id):
+            lines.append(cart_line(known))      # it went out: its price, choices and discount stand
+            continue
         item = await ctx.session.get(Item, l.item_id)
         if item is None:
             raise HTTPException(status_code=404, detail="Barang tidak ditemukan")
@@ -477,7 +481,6 @@ async def pos_quote(payload: QuoteIn, ctx: PosCtx):
             m = await ctx.session.get(Modifier, mid)
             if m is not None:
                 extras += Decimal(m.price_delta)
-        known = stored.get(l.uid)
         promos = known.get("promos") if known is not None and known["item_id"] == str(l.item_id) else None
         lines.append(CartLine(item_id=l.item_id, unit_price=(base + extras).quantize(Decimal("0.01")), quantity=l.quantity,
                               line_discount=l.line_discount, promos=frozenset(promos) if promos is not None else None,
@@ -878,6 +881,12 @@ async def _bill_errors(fn):
         raise HTTPException(status_code=404, detail="Item itu tidak ada di tagihan ini, atau jumlahnya melebihi yang dipesan")
     except ReasonRequired:
         raise HTTPException(status_code=422, detail=_REASON_REQUIRED)
+    except DiscountNeedsManager:
+        raise HTTPException(status_code=403, detail="Diskon perlu PIN manajer — minta pemilik atau manajer memasukkan PIN-nya")
+    except ManagerPinThrottled as exc:
+        raise HTTPException(status_code=429, detail=_cooldown_message(exc.cooldown))
+    except ManagerPinRejected:
+        raise HTTPException(status_code=403, detail="PIN manajer salah — minta pemilik atau manajer untuk memasukkan PIN-nya")
     except StockShort as exc:
         raise HTTPException(status_code=409, detail=f"Stok {exc.item_name} tidak cukup untuk dikirim — tersisa {_qty_text(exc.available)} setelah pesanan meja lain")
     except EmptyOrder:
@@ -902,6 +911,7 @@ async def _active_views(session, orders, tickets_by_id=None):
 
     from app.api.menu import bonus_out
     from app.schemas.menu import ActiveLineOut, ActiveOrderOut, CancelledLineOut
+    from app.services.bills import spec_of
     from app.services.kitchen import order_code
 
     staff_ids = {o.staff_id for o in orders if o.staff_id}
@@ -936,6 +946,7 @@ async def _active_views(session, orders, tickets_by_id=None):
                     uid=l.get("uid"), sent_batch=l.get("sent_batch"),
                     from_guest=bool(l.get("guest_ref")), guest_name=l.get("guest_name"),
                     line_discount=l.get("line_discount") or 0, promo_discount=l.get("promo_discount") or 0,
+                    discount_approved=Decimal(l.get("line_discount") or 0) > 0 and spec_of(l).unapproved_discount == 0,
                 )
                 for l in cart.get("lines", [])
             ]
@@ -1052,7 +1063,7 @@ async def pos_hold_draft(payload: DraftIn, ctx: PosCtx):
         )
         # A replayed "Kirim" finds its bill already sent, and sends nothing twice.
         if payload.send and bills.unsent_lines(order) and order.status == "open":
-            order = await bills.send(ctx.session, order=order, expected_rev=None, staff_id=ctx.staff_id)
+            order = await bills.send(ctx.session, order=order, expected_rev=None, staff_id=ctx.staff_id, manager_pin=payload.manager_pin)
         return order
 
     try:
@@ -1085,7 +1096,7 @@ async def pos_update_open_order(order_id: uuid.UUID, payload: OpenOrderUpdateIn,
             line_uids=[l.uid for l in payload.lines], price_at=price_moment(payload.priced_at),
         )
         if payload.send:
-            updated = await bills.send(ctx.session, order=updated, expected_rev=None, staff_id=ctx.staff_id)
+            updated = await bills.send(ctx.session, order=updated, expected_rev=None, staff_id=ctx.staff_id, manager_pin=payload.manager_pin)
         return updated
 
     try:
@@ -1136,7 +1147,8 @@ async def pos_send_open_order(order_id: uuid.UUID, payload: SendIn, ctx: PosCtx)
         order = await get_open_order(ctx.session, order_id)
     except TicketNotFound:
         raise HTTPException(status_code=404, detail="Pesanan tidak ditemukan")
-    order = await _bill_errors(lambda: bills.send(ctx.session, order=order, expected_rev=payload.rev, staff_id=ctx.staff_id))
+    order = await _bill_errors(lambda: bills.send(ctx.session, order=order, expected_rev=payload.rev, staff_id=ctx.staff_id,
+                                                  manager_pin=payload.manager_pin))
     return (await _active_views(ctx.session, [order]))[0]
 
 

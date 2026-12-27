@@ -93,6 +93,7 @@ export type ActiveLine = {
   from_guest: boolean;             // bill-2: a guest added it from the QR menu
   guest_name: string | null;
   line_discount?: string;          // the cashier's, off this line; `line_total` is before it
+  discount_approved?: boolean;     // a manager's PIN came with it when it was sent
 };
 
 /** A free item a promo adds. Its list price is in the subtotal, and the promo takes it off again. */

@@ -870,9 +870,25 @@ export function SellScreen({
 
   // ── Sending a table's order to the Bar/Dapur (bill-3) ────────────────────
   const [conflict, setConflict] = useState<{ billId: string; message: string } | null>(null);
+  // A discount that goes out on slips and the table's bill needs a manager's yes
+  // there and then (`order`: sent from Pesanan aktif; null: from the panel).
+  const [pinAsk, setPinAsk] = useState<{ order: ActiveOrder | null; pin: string; tried: boolean; error: string | null } | null>(null);
+  function askPin(e: unknown, order: ActiveOrder | null, pin: string | undefined): boolean {
+    if (!(e instanceof ApiError) || e.status !== 403 || !/\bPIN\b/.test(e.detail)) return false;
+    setPinAsk({ order, pin: "", tried: false, error: pin ? e.detail : null });
+    return true;
+  }
+  function submitPin() {
+    if (!pinAsk || busy || busyId) return;
+    if (pinAsk.pin.length < 4) {
+      document.getElementById("send-pin")?.focus();
+      return setPinAsk({ ...pinAsk, tried: true });
+    }
+    void (pinAsk.order ? actions.send(pinAsk.order, pinAsk.pin) : sendCurrent(pinAsk.pin));
+  }
   /** "Kirim ke dapur/bar": save what is new on the table's bill and send it, in
    *  one request. Slips and the table's nota print; payment waits. */
-  async function sendCurrent(): Promise<void> {
+  async function sendCurrent(pin?: string): Promise<void> {
     if (busy) return;
     if (!tableLabel.trim()) {
       setPanelError(t("Isi nomor meja dulu — slip dan nota memakai nomor meja.", "Enter a table number first — tickets and table bills require one."));
@@ -889,7 +905,7 @@ export function SellScreen({
           ? await api<ActiveOrder>(`/pos/open-orders/${ctx.id}`, {
               token,
               method: "PUT",
-              body: { rev: ctx.rev, lines: cartBody(cart), priced_at: pricedAt, order_type: "dine_in", guest_name: guestName, table_label: tableLabel, send: true },
+              body: { rev: ctx.rev, lines: cartBody(cart), priced_at: pricedAt, order_type: "dine_in", guest_name: guestName, table_label: tableLabel, send: true, ...(pin ? { manager_pin: pin } : {}) },
             })
           : await api<ActiveOrder>("/pos/drafts", {
               token,
@@ -901,9 +917,11 @@ export function SellScreen({
                 table_label: tableLabel.trim(),
                 client_ref: holdRef.current,
                 send: true,
+                ...(pin ? { manager_pin: pin } : {}),
               },
             });
       setUnsure(null);
+      setPinAsk(null);
       void loadActive();
       void printQueue.load();
       if (keepRest(saved, typed, again)) return;
@@ -918,6 +936,8 @@ export function SellScreen({
       setDrawer(false);
     } catch (e: unknown) {
       answered(e);
+      if (askPin(e, null, pin)) return;
+      setPinAsk(null);
       const moved = await refused(e, "send");
       if (moved === "changed" || moved === "saved") return;
       if (e instanceof ApiError && e.openBillId) setConflict({ billId: e.openBillId, message: e.detail });
@@ -1130,7 +1150,7 @@ export function SellScreen({
   }
 
   const count = cart.reduce((n, l) => n + l.qty, 0);
-  const anyDiscount = Number(billDiscount || 0) > 0 || cart.some((l) => l.discount > 0) || sentLines.some((l) => Number(l.line_discount ?? 0) > 0);
+  const anyDiscount = Number(billDiscount || 0) > 0 || cart.some((l) => l.discount > 0) || sentLines.some((l) => Number(l.line_discount ?? 0) > 0 && !l.discount_approved);
   const needsPin = anyDiscount && (pricing.last?.discount_requires_pin ?? true);
   const pointValue = Number(loyalty?.point_value ?? 0);
   const pointsUsable =
@@ -1482,7 +1502,7 @@ export function SellScreen({
         setBusyId(null);
       }
     },
-    send: async (o) => {
+    send: async (o, pin) => {
       if (ctx.kind === "open" && ctx.id === o.id && dirty) {
         // The panel holds newer edits of this bill: send from there.
         setView("new");
@@ -1490,7 +1510,8 @@ export function SellScreen({
       }
       setBusyId(o.id);
       try {
-        const sent = await api<ActiveOrder>(`/pos/open-orders/${o.id}/send`, { token, body: { rev: o.rev } });
+        const sent = await api<ActiveOrder>(`/pos/open-orders/${o.id}/send`, { token, body: { rev: o.rev, ...(pin ? { manager_pin: pin } : {}) } });
+        setPinAsk(null);
         showToast(
           t(
             `${orderTitle(sent, lang)} · dikirim ke dapur/bar — nota dicetak`,
@@ -1500,6 +1521,8 @@ export function SellScreen({
         if (ctx.kind === "open" && ctx.id === o.id) loadIntoPanel(sent);
         void printQueue.load();
       } catch (e: unknown) {
+        if (askPin(e, o, pin)) return;
+        setPinAsk(null);
         if (e instanceof ApiError && e.status === 409) lookAgain();
         showToast(e instanceof ApiError ? e.detail : t("Belum terkirim — coba lagi.", "Not sent — try again."), true);
       } finally {
@@ -1852,6 +1875,8 @@ export function SellScreen({
         setDiscarding(false);
       } else if (conflict) {
         setConflict(null);
+      } else if (pinAsk && !busy) {
+        setPinAsk(null);
       } else if (voiding && !busy) {
         setVoiding(null);
       } else if (noteFor) {
@@ -1874,7 +1899,7 @@ export function SellScreen({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [askKept, busy, browserJob, cashSheet, conflict, discarding, drawer, lineDiscountFor, noteFor, paying, picker, previewJob, printSheet, receiptAsk, shiftResult, shiftSheet, voiding]);
+  }, [askKept, busy, browserJob, cashSheet, conflict, discarding, drawer, lineDiscountFor, noteFor, paying, picker, pinAsk, previewJob, printSheet, receiptAsk, shiftResult, shiftSheet, voiding]);
 
   /** One product on the till's menu, in a section or in search results. */
   const productRow = (item: PosItem) => {
@@ -2510,7 +2535,7 @@ export function SellScreen({
                 </dl>
               )}
               {(pricing.last?.discount_requires_pin ?? true) && (
-                <p className="ink-soft mt-4 text-[15px] font-medium">{t("Saat bayar perlu PIN pemilik atau manajer.", "Payment will need an owner or manager PIN.")}</p>
+                <p className="ink-soft mt-4 text-[15px] font-medium">{t("Saat dikirim atau dibayar perlu PIN pemilik atau manajer.", "Sending or paying will need an owner or manager PIN.")}</p>
               )}
             </SheetBody>
           </Sheet>
@@ -3537,6 +3562,52 @@ export function SellScreen({
             ) : kept.seen ? (
               <ItemList title={t("Isinya", "Items")} rows={kept.seen.lines.map((l, i) => ({ uid: l.uid ?? `s${i}`, qty: Number(l.quantity), title: l.size ? `${l.name} · ${l.size}` : l.name, notes: l.notes ?? "" }))} />
             ) : null}
+          </SheetBody>
+        </Sheet>
+      )}
+
+      {pinAsk && (
+        <Sheet
+          z={60}
+          title={t("PIN untuk diskon", "PIN for the discount")}
+          sub={t("Pesanan ini ada diskonnya. Minta pemilik atau manajer mengisi PIN, lalu dikirim.", "This order has a discount. Ask the owner or manager for their PIN, then it is sent.")}
+          onClose={() => !busy && !busyId && setPinAsk(null)}
+          footer={
+            <>
+              <div className="flex gap-3">
+                <button type="button" onClick={() => setPinAsk(null)} disabled={busy || !!busyId} className="till-btn till-btn-lg min-w-[7.5rem]">
+                  {t("Kembali", "Back")}
+                </button>
+                <button type="button" onClick={submitPin} disabled={busy || !!busyId} aria-disabled={pinAsk.pin.length < 4 || undefined} className="till-btn till-btn-lg flex-1" data-tone="primary">
+                  {busy || busyId ? t("Mengirim…", "Sending…") : t("Kirim ke dapur/bar", "Send to bar/kitchen")}
+                </button>
+              </div>
+              <Hint missing={pinAsk.pin.length < 4 ? t("Isi PIN pemilik atau manajer", "Enter the owner or manager PIN") : null} blocked={pinAsk.tried} />
+            </>
+          }
+        >
+          <SheetBody>
+            <label className="mb-2 block text-[16px] font-semibold" htmlFor="send-pin">
+              {t("PIN pemilik / manajer", "Owner / manager PIN")}
+            </label>
+            <input
+              id="send-pin"
+              autoFocus
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              value={pinAsk.pin}
+              onChange={(e) => setPinAsk({ ...pinAsk, pin: e.target.value.replace(/[^0-9]/g, "").slice(0, 6), error: null })}
+              onKeyDown={(e) => e.key === "Enter" && submitPin()}
+              className="till-field !min-h-[3.625rem] !text-[20px] !font-bold tracking-[0.3em]"
+              aria-required="true"
+              aria-invalid={(pinAsk.tried && pinAsk.pin.length < 4) || !!pinAsk.error || undefined}
+            />
+            {pinAsk.error && (
+              <p role="alert" className="till-notice mt-3" data-tone="bad">
+                {pinAsk.error}
+              </p>
+            )}
           </SheetBody>
         </Sheet>
       )}

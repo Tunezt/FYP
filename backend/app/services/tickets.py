@@ -163,18 +163,23 @@ async def price_cart(
 
     `cart` is what the open bill (`order_id`) holds: the promo terms and the
     free items that went out. A new line gets the promos open at `at`; one that
-    already has its promos keeps them.
+    already has its promos keeps them. A line that was sent keeps its price and
+    its choices too: a price the owner raises counts for what is ordered next.
 
     Every choice must be the customer's own (svc-1). Stock is only *checked*
     (an item that is out is refused so nobody waits for nothing); it is taken
-    at settlement. Prices are always today's catalogue prices — the server
+    at settlement. A new line costs today's catalogue price — the server
     decides what things cost, never the device."""
-    await require_explicit_choices(session, lines)
+    await require_explicit_choices(session, [s for s in lines if s.sent is None])
     made_to_order = await made_to_order_item_ids(session)
     cart_lines: list[dict] = []
     inputs: list[CartLine] = []
     wanted: dict[uuid.UUID, Decimal] = {}
     for spec in lines:
+        if spec.sent is not None:
+            cart_lines.append(dict(spec.sent))
+            inputs.append(cart_line(spec.sent))
+            continue
         item = await session.get(Item, spec.item_id)
         if item is None:
             raise ItemNotFound()
@@ -517,7 +522,8 @@ async def update_open_order(
     price_at: datetime | None = None,
 ) -> Order:
     """Replace an unpaid order's cart (svc-2): add items, change quantities or
-    options before payment. Re-priced from today's catalogue.
+    options before payment. What is not sent yet is re-priced from today's
+    catalogue; what is sent keeps its price.
 
     On a bill with sent lines (bill-1) only the *unsent* part is replaced: a
     sent line is kept as it is whether or not the device repeats it, and a
@@ -657,13 +663,16 @@ async def get_open_order(session: AsyncSession, order_id: uuid.UUID) -> Order:
 
 
 async def price_changes(session: AsyncSession, order: Order) -> list[PriceChange]:
-    """What today's catalogue says about an unpaid cart, line by line (svc-5).
+    """What today's catalogue says about the unsent part of an unpaid cart, line
+    by line (svc-5): what was sent keeps the price it was sent at.
     Stock is not checked here — running out is the sale's own refusal, with its
     own message — only whether each line still exists at the price it shows."""
     from app.models import Modifier
 
     changes: list[PriceChange] = []
     for l in (order.cart or {}).get("lines", []):
+        if l.get("sent_batch"):
+            continue
         label = f"{l['item_name']} · {l['variant_name']}" if l.get("variant_name") else l["item_name"]
         was = Decimal(l["unit_price"])
         item = await session.get(Item, uuid.UUID(l["item_id"]))
