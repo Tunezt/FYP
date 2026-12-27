@@ -614,10 +614,11 @@ async def open_tickets(session: AsyncSession) -> list[Order]:
 
 
 async def open_orders(session: AsyncSession) -> list[Order]:
-    """Every unpaid held cart, QR and till alike, oldest first (svc-2)."""
-    return list((await session.execute(
-        select(Order).where(Order.status == "open", Order.cart.is_not(None)).order_by(Order.created_at, Order.id)
-    )).scalars().all())
+    """Every unpaid held cart, QR and till alike, oldest first (svc-2). Sorted
+    here: they are a handful, but the database guesses thousands and spends more
+    on getting ready to sort them than on finding them."""
+    found = (await session.execute(select(Order).where(Order.status == "open", Order.cart.is_not(None)))).scalars().all()
+    return sorted(found, key=lambda o: (o.created_at, o.id))
 
 
 async def get_ticket(session: AsyncSession, order_id: uuid.UUID) -> Order:
@@ -634,6 +635,21 @@ async def get_open_order(session: AsyncSession, order_id: uuid.UUID) -> Order:
     if order is None or not is_open_order(order):
         raise TicketNotFound()
     return order
+
+
+async def catalogue_of(session: AsyncSession, orders: list[Order]) -> list:
+    """The products, sizes and options in these unpaid carts, in three questions.
+    As long as the caller holds the list, `price_changes` asks none of its own."""
+    from app.models import Modifier
+
+    lines = [l for o in orders if o.status == "open" for l in (o.cart or {}).get("lines", [])]
+    wanted = [
+        (Item, {l["item_id"] for l in lines}),
+        (ItemVariant, {l["variant_id"] for l in lines if l.get("variant_id")}),
+        (Modifier, {m for l in lines for m in l.get("modifier_ids", [])}),
+    ]
+    return [row for model, ids in wanted if ids
+            for row in (await session.execute(select(model).where(model.id.in_([uuid.UUID(i) for i in ids])))).scalars()]
 
 
 async def price_changes(session: AsyncSession, order: Order) -> list[PriceChange]:

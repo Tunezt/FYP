@@ -6,11 +6,18 @@ paying must not bring one back or start it over.
 
 Needs the local Postgres (roadmap §2). No skip marker.
 """
+import json
+import re
 import uuid
+from datetime import timedelta
 from decimal import Decimal
+from pathlib import Path
 
-from sqlalchemy import event
+import pytest
+from sqlalchemy import event, text
+from sqlalchemy.ext.asyncio import create_async_engine
 
+from app.core.config import get_settings
 from app.models import KitchenEvent, Order
 from app.services.promos import create_promo
 from tests.test_open_bills import _bill, _qr, _uid
@@ -328,3 +335,138 @@ async def test_a_full_evening_costs_the_board_no_more_reads_than_a_quiet_one(cli
     busy, board = await cost()
     assert len(board["tickets"]) == 16 and len(board["cancellations"]) == 8
     assert busy == quiet
+
+
+async def _opened_earlier(session_factory, c, bill, **ago):
+    """The bill was opened this long ago; its rounds went out when they did."""
+    async with session_factory() as s:
+        await _set_tenant(s, c["bid"])
+        order = await s.get(Order, uuid.UUID(bill["id"]))
+        order.sold_at = order.sold_at - timedelta(**ago)
+        order.created_at = order.created_at - timedelta(**ago)
+        await s.commit()
+
+
+@pytest.mark.parametrize("ago", [{"hours": 13}, {"days": 3}, {"days": 25}])
+async def test_a_bill_opened_long_ago_and_cancelled_just_now_is_told(client, session_factory, cafe, ago):
+    c = cafe
+    bill = await _bill(client, c, _line(c, item="roti"), table="Meja 4")
+    await _opened_earlier(session_factory, c, bill, **ago)
+    assert [t["bill_id"] for t in (await _board(client, c))["tickets"]] == [bill["id"]]
+    gone = await client.post(f"/pos/tickets/{bill['id']}/cancel", headers=_auth(c["pos"]), json={"reason": "tamu pergi"})
+    assert gone.status_code == 200, gone.text
+    board = await _board(client, c)
+    assert board["tickets"] == [] and [(n["bill_id"], n["reversal_reason"]) for n in board["cancellations"]] == [(bill["id"], "tamu pergi")]
+
+
+async def test_what_was_handed_over_late_is_still_in_the_history(client, session_factory, cafe):
+    c = cafe
+    sale = (await client.post("/pos/orders", headers=_auth(c["pos"]), json={"lines": [_line(c, item="roti")], "payments": _cash(15000)})).json()
+    await _hand_over(client, c, (await _board(client, c))["tickets"][0])
+    async with session_factory() as s:
+        await _set_tenant(s, c["bid"])
+        order = await s.get(Order, uuid.UUID(sale["id"]))
+        order.sold_at = order.sold_at - timedelta(hours=14)          # sold at noon, handed over at eleven, now two in the night
+        await s.commit()
+    assert [h["order_id"] for h in (await _board(client, c))["history"]] == [sale["id"]]
+
+
+async def test_the_board_does_not_read_the_orders_of_the_past(client, session_factory, cafe):
+    """The screen asks every few seconds for years: what it reads may depend on today, not on all that was ever sold."""
+    from app.core.db import engine as app_engine
+
+    c = cafe
+    old = 3000
+    async with session_factory() as s:
+        await _set_tenant(s, c["bid"])
+        await s.execute(text("""
+            with o as (
+              insert into orders (business_id, staff_id, status, subtotal, total, sold_at, created_at, source, cart)
+              select :b, :s, 'completed', 1, 1, now() - interval '40 days' - g * interval '10 minutes', now() - interval '40 days', 'pos',
+                     '{"lines": [], "batches": []}'::jsonb
+              from generate_series(1, :n) g returning id, business_id, sold_at)
+            insert into kitchen_events (business_id, order_id, state, created_at) select business_id, id, 'done', sold_at from o"""),
+            {"b": c["bid"], "s": c["sari"], "n": old})
+        await s.commit()
+    keeper = create_async_engine(get_settings().migration_database_url)      # only the owner of a table may count it
+    async with keeper.begin() as conn:
+        await conn.execute(text("analyze orders"))
+        await conn.execute(text("analyze kitchen_events"))
+    await keeper.dispose()
+    bill = await _bill(client, c, _line(c, item="roti"))
+    asked = []
+
+    def note(conn, cursor, statement, parameters, context, _many):
+        if statement.lstrip().upper().startswith("SELECT") and re.search(r"\b(orders|kitchen_events)\b", statement):
+            asked.append((statement, parameters))
+
+    for path in ("/pos/kitchen/board", "/pos/active-orders"):
+        asked.clear()
+        event.listen(app_engine.sync_engine, "before_cursor_execute", note)
+        try:
+            resp = await client.get(path, headers=_auth(c["pos"]))
+        finally:
+            event.remove(app_engine.sync_engine, "before_cursor_execute", note)
+        assert resp.status_code == 200 and bill["id"] in resp.text and asked
+        async with session_factory() as s:
+            await _set_tenant(s, c["bid"])
+            await s.execute(text("set local enable_seqscan = off"))       # a table this small is read whole however it is asked
+            conn = await (await s.connection()).get_raw_connection()
+            for statement, parameters in asked:
+                [[plan]] = await conn.driver_connection.fetch("explain (analyze, format json) " + statement, *parameters)
+                read = [0]
+
+                def walk(node):
+                    if node.get("Relation Name") in ("orders", "kitchen_events"):
+                        read[0] += (node["Actual Rows"] + node.get("Rows Removed by Filter", 0)) * node["Actual Loops"]
+                    for child in node.get("Plans", []):
+                        walk(child)
+
+                walk((json.loads(plan) if isinstance(plan, str) else plan)[0]["Plan"])
+                assert read[0] < old / 10, f"{path} read {read[0]} rows for: {statement[:200]}"
+
+
+async def test_a_tap_on_what_was_just_cancelled_says_so(client, cafe):
+    """The page was a few seconds old: the order is gone, not unpaid and not unknown."""
+    c = cafe
+
+    async def words(ticket, line=None):
+        url = f"/pos/kitchen/{ticket['order_id']}/" + (f"lines/{line['line_id']}" if line else "state")
+        resp = await client.post(url, headers=_auth(c["pos"]), json={"done": True} if line else {"state": "preparing", "expected": "new"})
+        assert resp.status_code == 409, resp.text
+        return resp.json()["detail"]
+
+    whole = "Pesanan ini sudah dibatalkan, jangan dibuat lagi"
+    # The whole bill.
+    bill = await _bill(client, c, _line(c, item="roti"), table="Meja 1")
+    [ticket] = (await _board(client, c))["tickets"]
+    await client.post(f"/pos/tickets/{bill['id']}/cancel", headers=_auth(c["pos"]), json={"reason": "tamu pergi"})
+    assert await words(ticket) == await words(ticket, ticket["lines"][0]) == whole
+    # One item of it, then everything a round had.
+    bill = await _bill(client, c, _line(c, item="roti"), _line(c, variant="standar", mods=["panas"]), table="Meja 2")
+    [ticket] = (await _board(client, c))["tickets"]
+    bill = await _cancel_item(client, c, bill, "Roti", "salah pesan")
+    assert await words(ticket, next(l for l in ticket["lines"] if l["item_name"] == "Roti")) == "Item ini sudah dibatalkan, jangan dibuat lagi"
+    await _cancel_item(client, c, bill, "Americano", "salah pesan")
+    assert await words(ticket) == await words(ticket, ticket["lines"][0]) == whole
+    # A paid order that was given back.
+    sale = (await client.post("/pos/orders", headers=_auth(c["pos"]), json={"lines": [_line(c, item="roti")], "payments": _cash(15000)})).json()
+    ticket = next(t for t in (await _board(client, c))["tickets"] if t["order_id"] == sale["id"])
+    await client.post(f"/pos/orders/{sale['id']}/refund", headers=_auth(c["pos"]), json={"manager_pin": "1234", "note": "salah", "restock": True})
+    assert await words(ticket) == await words(ticket, ticket["lines"][0]) == whole
+
+
+def test_every_refusal_of_the_kitchen_has_its_english():
+    """The till's website puts the server's words into English from a list of its own."""
+    root = Path(__file__).resolve().parents[2]
+    source = (root / "backend/app/api/pos.py").read_text(encoding="utf-8")
+    body = source[source.index("def _kitchen_error("):source.index('@router.post("/kitchen/{order_id}/state"')]
+    said = re.findall(r'detail=(f?)"([^"]+)"', body)
+    assert len(said) == 9
+    english = (root / "frontend/lib/i18n.tsx").read_text(encoding="utf-8")
+    patterns = [re.compile(p, re.I) for p in re.findall(r"^    /(\^.+)/i,$", english, re.M)]
+    for formatted, words in said:
+        if formatted:
+            words = re.sub(r"\{exc\.pending\}", "2", words)
+            words = re.sub(r"\{[^}]+\}", "siap diambil", words)
+        assert f'"{words}":' in english or any(p.search(words) for p in patterns), words

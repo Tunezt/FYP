@@ -216,6 +216,10 @@ const EXACT_API_ERRORS: Record<string, string> = {
   "Pesanan sudah dibatalkan": "This order has already been cancelled.",
   "Pesanan ini sudah dibayar": "This order has already been paid.",
   "Pesanan ini sudah dibatalkan": "This order has already been cancelled.",
+  "Pesanan ini belum dibayar dan belum dikirim ke dapur": "This order is not paid and was not sent to the kitchen.",
+  "Pesanan ini sudah dibatalkan, jangan dibuat lagi": "This order was cancelled, do not make it.",
+  "Item ini sudah dibatalkan, jangan dibuat lagi": "This item was cancelled, do not make it.",
+  // Said by a server from before "Zona waktu"
   "Pesanan belum dibayar — dapur hanya menyiapkan pesanan yang sudah dibayar":
     "Order is unpaid — kitchen only prepares paid orders.",
   "Pesanan ini baru saja diubah di perangkat lain — muat ulang dulu, lalu periksa isinya":

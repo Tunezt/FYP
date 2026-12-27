@@ -58,7 +58,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
@@ -79,6 +79,10 @@ TRANSITIONS = {
 NEXT_STEP = {"new": "preparing", "preparing": "ready", "ready": "done"}
 STATE_LABEL_ID = {"new": "baru", "preparing": "sedang disiapkan", "ready": "siap diambil", "done": "sudah diserahkan"}
 BOARD_WINDOW_HOURS = 12
+# How long ago a bill that is cancelled today can have been opened. Orders are
+# found by when they were sold, and a bill that was never paid keeps the time
+# it was opened: without a limit every question reads all that was ever sold.
+BILL_OPEN_DAYS = 31
 HISTORY_LIMIT = 30
 # Rung up as it happened. The rest was typed in from paper after the fact.
 RUNG_UP = Order.entry_source != "manual_backdated"
@@ -91,9 +95,10 @@ _KEY_BITS = 4095
 
 
 class KitchenInvalid(Exception):
-    """code: not_found · not_paid · transition · conflict (another device moved
-    it) · lines_pending (with how many) · line_not_found · closed (the ticket is
-    past the point where lines change)."""
+    """code: not_found · not_paid (nor sent) · cancelled · line_cancelled ·
+    transition · conflict (another device moved it) · lines_pending (with how
+    many) · line_not_found · closed (the ticket is past the point where lines
+    change)."""
 
     def __init__(self, code: str, current: str | None = None, wanted: str | None = None, pending: int = 0):
         self.code, self.current, self.wanted, self.pending = code, current, wanted, pending
@@ -370,51 +375,60 @@ def _cart_line(order_id: uuid.UUID, line: dict) -> KitchenLine:
     )
 
 
-async def _recent(session: AsyncSession, now: datetime | None) -> list[_Part]:
-    """What reached the kitchen (or was taken back) in the last BOARD_WINDOW_HOURS and is not finished with."""
+async def _recent(session: AsyncSession, now: datetime | None, handed_over: bool = False) -> tuple[list[_Part], list[_Part]]:
+    """What reached the kitchen (or was taken back) in the last BOARD_WINDOW_HOURS
+    and is not finished with, oldest first; and, when asked for, what left the
+    pass in that time, newest first. Every arm has a bound an index knows, and
+    is looked up by itself: one `or` over all of them reads the whole table, and
+    so can a join with what they found."""
     moment = now or datetime.now(timezone.utc)
-    since = moment - timedelta(hours=BOARD_WINDOW_HOURS)
-    orders = (await session.execute(
-        select(Order).where(
-            RUNG_UP,
-            or_(
-                and_(Order.status == "open", Order.cart.has_key("batches")),
-                and_(Order.status != "open", Order.sold_at >= since, Order.sold_at <= moment + timedelta(minutes=5)),
-                # A cancelled bill keeps the time it was opened, which can be long before.
-                Order.cart["cancelled"]["at"].astext >= since.isoformat(),
-            ),
-        )
-    )).scalars().all()
-    parts = [p for p in await _parts_of(session, list(orders)) if p.state != "done" and p.at >= since]
-    return sorted(parts, key=lambda p: (p.at, p.order.id, p.key or 0))
+    window = timedelta(hours=BOARD_WINDOW_HOURS)
+    since = moment - window
+    arms = [
+        and_(Order.status == "open", Order.cart.has_key("batches")),
+        and_(Order.status != "open", Order.sold_at >= since, Order.sold_at <= moment + timedelta(minutes=5)),
+        # A cancelled bill keeps the time it was opened, which can be long before.
+        and_(Order.status == "voided", Order.sold_at >= since - timedelta(days=BILL_OPEN_DAYS), Order.sold_at < since,
+             Order.cart["cancelled"]["at"].astext >= since.isoformat()),
+    ]
+    if handed_over:
+        # Sold before the window, handed over in it.
+        arms.append(and_(
+            Order.status != "open", Order.sold_at >= since - window, Order.sold_at < since,
+            select(KitchenEvent.id).where(KitchenEvent.order_id == Order.id, KitchenEvent.state == "done", KitchenEvent.created_at >= since).exists(),
+        ))
+    found = (await session.execute(union_all(*[select(Order.id).where(RUNG_UP, arm) for arm in arms]))).scalars().all()
+    orders = (await session.execute(select(Order).where(Order.id.in_(found)))).scalars().all() if found else []
+    parts = await _parts_of(session, list(orders))
+    waiting = sorted((p for p in parts if p.state != "done" and p.at >= since), key=lambda p: (p.at, p.order.id, p.key or 0))
+    left = sorted((p for p in parts if p.state == "done" and p.since >= since), key=lambda p: (p.since, p.order.id, p.key or 0), reverse=True)
+    return waiting, left
 
 
 async def board(session: AsyncSession, now: datetime | None = None) -> list[KitchenTicket]:
     """What still has to be made or handed over, oldest first."""
-    return await _views(session, [p for p in await _recent(session, now) if not p.cancelled])
+    return await _views(session, [p for p in (await _recent(session, now))[0] if not p.cancelled])
 
 
 async def cancellations(session: AsyncSession, now: datetime | None = None) -> list[KitchenTicket]:
     """What was taken back before anyone in the kitchen handed it over or
     acknowledged the change: the cooks must see why a ticket went away."""
-    return await _views(session, [p for p in await _recent(session, now) if p.cancelled])
+    return await _views(session, [p for p in (await _recent(session, now))[0] if p.cancelled])
 
 
 async def history(session: AsyncSession, now: datetime | None = None, limit: int = HISTORY_LIMIT) -> list[KitchenTicket]:
     """What left the pass recently, newest handover first — for "did table 4
     get their toastie?"."""
-    moment = now or datetime.now(timezone.utc)
-    since = moment - timedelta(hours=BOARD_WINDOW_HOURS)
-    order_ids = (await session.execute(
-        select(KitchenEvent.order_id).where(KitchenEvent.state == "done", KitchenEvent.created_at >= since)
-        .order_by(KitchenEvent.created_at.desc(), KitchenEvent.id).limit(limit)
-    )).scalars().all()
-    if not order_ids:
-        return []
-    orders = (await session.execute(select(Order).where(Order.id.in_(set(order_ids))))).scalars().all()
-    parts = [p for p in await _parts_of(session, list(orders)) if p.state == "done" and p.since >= since]
-    parts.sort(key=lambda p: (p.since, p.order.id, p.key or 0), reverse=True)
-    return await _views(session, parts[:limit])
+    return await _views(session, (await _recent(session, now, handed_over=True))[1][:limit])
+
+
+async def screen(session: AsyncSession, now: datetime | None = None) -> tuple[list[KitchenTicket], list[KitchenTicket], list[KitchenTicket]]:
+    """`board`, `cancellations` and `history` from one reading, so that the
+    three can never contradict each other."""
+    waiting, left = await _recent(session, now, handed_over=True)
+    views = await _views(session, waiting + left[:HISTORY_LIMIT])
+    open_, over = [v for v in views if v.state != "done"], [v for v in views if v.state == "done"]
+    return [v for v in open_ if v.status == "completed"], [v for v in open_ if v.status != "completed"], over
 
 
 async def current_state(session: AsyncSession, order_id: uuid.UUID) -> tuple[str, datetime | None]:
@@ -440,6 +454,9 @@ async def _find(session: AsyncSession, ticket_id: uuid.UUID) -> tuple[Order, _Pa
     parts = await _parts_of(session, [order])
     part = next((p for p in parts if _ticket_id(order.id, p.key) == ticket_id), None)
     if part is None:
+        key = ticket_id.int ^ order.id.int
+        if "cancelled" in (order.cart or {}) or key < len(_batches(order)):
+            raise KitchenInvalid("cancelled")       # the bill, or everything that was in this send
         if not parts and ticket_id == order.id:
             raise KitchenInvalid("not_paid", current=order.status)
         raise KitchenInvalid("not_found")
@@ -477,7 +494,7 @@ async def set_state(
     order, part = await _find(session, order_id)
     view = await _view(session, part)
     if part.cancelled and state != "done":   # `done` acknowledges a cancellation: the cooks have seen it, clear it
-        raise KitchenInvalid("not_paid", current=order.status)
+        raise KitchenInvalid("cancelled")
     if state == part.state:
         return view
     if expected is not None:
@@ -515,10 +532,11 @@ async def set_line_done(
     lines are fixed once the ticket is ready."""
     order, part = await _find(session, order_id)
     if part.cancelled:
-        raise KitchenInvalid("not_paid", current=order.status)
+        raise KitchenInvalid("cancelled")
     line = next((l for l in (await _view(session, part)).lines if l.line_id == line_id), None)
     if line is None:
-        raise KitchenInvalid("line_not_found")
+        gone = any(_cart_line_id(order.id, v["uid"]) == line_id for v in (order.cart or {}).get("voids", []))
+        raise KitchenInvalid("line_cancelled" if gone else "line_not_found")
     if part.state in ("ready", "done"):
         raise KitchenInvalid("closed", current=part.state)
     if line.done != done:

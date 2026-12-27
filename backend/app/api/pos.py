@@ -907,6 +907,9 @@ async def _active_views(session, orders, tickets_by_id=None):
 
         for pid in parent_ids:
             parents[pid] = await session.get(_Order, pid)
+    from app.services.tickets import catalogue_of, price_changes
+
+    catalogue = await catalogue_of(session, orders)  # noqa: F841 (held, so that price_changes finds it loaded)
     out = []
     for o in orders:
         cart = o.cart or {}
@@ -937,7 +940,6 @@ async def _active_views(session, orders, tickets_by_id=None):
         changes = []
         if o.status == "open":
             from app.schemas.menu import PriceChangeOut
-            from app.services.tickets import price_changes
 
             changes = [PriceChangeOut(name=ch.name, was=ch.was, now=ch.now) for ch in await price_changes(session, o)]
         # One entry per piece of paper: an open bill has a slip per send
@@ -1002,7 +1004,7 @@ async def pos_active_orders(ctx: PosCtx):
             seen = tickets.get(t.bill_id)
             tickets[t.bill_id] = t if seen is None else replace(
                 seen, lines=seen.lines + t.lines, state=min(seen.state, t.state, key=STATES.index))
-    paid = [await ctx.session.get(_Order, oid) for oid in tickets]
+    paid = list((await ctx.session.execute(select(_Order).where(_Order.id.in_(list(tickets))))).scalars()) if tickets else []
     views = await _active_views(ctx.session, unpaid + paid, tickets)
     return sorted(views, key=lambda v: (v.placed_at, str(v.id)))
 
@@ -1549,17 +1551,18 @@ async def pos_kitchen_board(ctx: PosCtx):
     orders reversed before handover, and what left the pass recently."""
     from datetime import datetime, timezone
 
-    from app.services.kitchen import board, cancellations, history
+    from app.services.kitchen import screen
 
     now = datetime.now(timezone.utc)
     business = await ctx.session.get(Business, ctx.business_id)
+    tickets, cancellations, history = await screen(ctx.session, now=now)
     return KitchenBoardOut(
         server_time=now,
         language_preference=(business.language_preference if business else "id") or "id",
         timezone=business.timezone if business else None,
-        tickets=[_kitchen_out(t) for t in await board(ctx.session, now=now)],
-        cancellations=[_kitchen_out(t) for t in await cancellations(ctx.session, now=now)],
-        history=[_kitchen_out(t) for t in await history(ctx.session, now=now)],
+        tickets=[_kitchen_out(t) for t in tickets],
+        cancellations=[_kitchen_out(t) for t in cancellations],
+        history=[_kitchen_out(t) for t in history],
     )
 
 
@@ -1572,7 +1575,11 @@ def _kitchen_error(exc) -> HTTPException:
     if exc.code == "line_not_found":
         return HTTPException(status_code=404, detail="Item pesanan tidak ditemukan")
     if exc.code == "not_paid":
-        return HTTPException(status_code=409, detail="Pesanan belum dibayar — dapur hanya menyiapkan pesanan yang sudah dibayar")
+        return HTTPException(status_code=409, detail="Pesanan ini belum dibayar dan belum dikirim ke dapur")
+    if exc.code == "cancelled":
+        return HTTPException(status_code=409, detail="Pesanan ini sudah dibatalkan, jangan dibuat lagi")
+    if exc.code == "line_cancelled":
+        return HTTPException(status_code=409, detail="Item ini sudah dibatalkan, jangan dibuat lagi")
     if exc.code == "conflict":
         return HTTPException(status_code=409, detail=f"Pesanan ini sudah {label(exc.current)} dari perangkat lain — layar sudah diperbarui")
     if exc.code == "lines_pending":
