@@ -60,7 +60,7 @@ export function summarizePendingItems(tickets: KitchenTicket[]): {
   return { items, totalPortions };
 }
 
-/** Oldest paid first (the kitchen norm); stable for equal times. */
+/** Longest in the kitchen first (the kitchen norm); stable for equal times. */
 export function byOldest<T extends { sold_at: string }>(list: T[]): T[] {
   return [...list].sort((a, b) => new Date(a.sold_at).getTime() - new Date(b.sold_at).getTime());
 }

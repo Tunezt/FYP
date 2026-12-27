@@ -24,6 +24,13 @@ export function unlockAudio() {
   void getContext();
 }
 
+/** The browser holds sound back until the screen is touched once: after a
+ *  reload, or when a tablet has put a long quiet page to rest. */
+export function soundBlocked(): boolean {
+  const ctx = getContext();
+  return ctx !== null && ctx.state !== "running";
+}
+
 function playTone(
   ctx: AudioContext,
   freq: number,
@@ -46,7 +53,7 @@ function playTone(
   osc.stop(now + duration + 0.02);
 }
 
-/** Bright rising two-note bell for a newly arrived paid order. */
+/** Bright rising two-note bell for a newly arrived order. */
 export function playNewOrderChime() {
   const ctx = getContext();
   if (!ctx) return;

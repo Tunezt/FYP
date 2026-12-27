@@ -191,6 +191,7 @@ async def pos_business(pairing_token: str, x_till_device: str | None = Header(de
             business_name=business.name,
             staff=[PosStaffOut.model_validate(s) for s in staff],
             language_preference=business.language_preference or "id",
+            timezone=business.timezone,
         )
 
 
@@ -313,6 +314,7 @@ async def pos_config(ctx: PosCtx):
         receipt_mode=business.receipt_mode if business else "always",
         whatsapp_receipts=whatsapp_live(),
         language_preference=(business.language_preference if business else "id") or "id",
+        timezone=business.timezone if business else None,
     )
 
 
@@ -985,15 +987,23 @@ async def pos_active_orders(ctx: PosCtx):
     """Everything the counter still owes someone (svc-2): unpaid carts from the
     till and the QR menu, and paid orders the kitchen has not handed over.
     Oldest first — the customer who has waited longest is at the top."""
+    from dataclasses import replace
+
     from app.models import Order as _Order
     from app.schemas.menu import ActiveOrderOut  # noqa: F401 (response shape)
-    from app.services.kitchen import board
+    from app.services.kitchen import STATES, board
     from app.services.tickets import open_orders
 
     unpaid = await open_orders(ctx.session)
-    tickets = await board(ctx.session)
-    paid = [await ctx.session.get(_Order, t.order_id) for t in tickets]
-    views = await _active_views(ctx.session, unpaid + paid, {t.order_id: t for t in tickets})
+    tickets = {}
+    for t in await board(ctx.session):
+        if t.paid:
+            # A paid bill can still have several sends in the kitchen; the counter owes it once.
+            seen = tickets.get(t.bill_id)
+            tickets[t.bill_id] = t if seen is None else replace(
+                seen, lines=seen.lines + t.lines, state=min(seen.state, t.state, key=STATES.index))
+    paid = [await ctx.session.get(_Order, oid) for oid in tickets]
+    views = await _active_views(ctx.session, unpaid + paid, tickets)
     return sorted(views, key=lambda v: (v.placed_at, str(v.id)))
 
 
@@ -1207,6 +1217,7 @@ async def receipt_view(session, business_id: uuid.UUID, order_id: uuid.UUID) -> 
         business_logo=bool(business and business.receipt_logo),
         receipt_footer=business.receipt_footer if business else None,
         language_preference=(business.language_preference if business else "id") or "id",
+        timezone=business.timezone if business else None,
         parent_number=order_number(order.parent_order_id) if order.parent_order_id else None,
         order_no=service_label(order), service_date=order.service_date, batch_no=order.batch_no or 0,
         external_ref=order.external_ref,
@@ -1504,7 +1515,8 @@ async def pos_cash_movements(ctx: PosCtx):
 
 # ── Kitchen display (M11-T2) ─────────────────────────────────────────────────
 #
-# Every paid order is a kitchen ticket; the board is what is not yet bumped.
+# Every paid order and every send of a table's bill is a kitchen ticket; the
+# board is what is not yet bumped.
 # State changes append to kitchen_events and only move forward.
 
 
@@ -1515,7 +1527,7 @@ def _kitchen_out(t) -> KitchenTicketOut:
         sold_at=t.sold_at, state=t.state, state_since=t.state_since, parent_code=t.parent_code,
         order_no=t.order_no, batch_no=t.batch_no,
         status=t.status, reversal_reason=t.reversal_reason, reversed_by=t.reversed_by, reversed_at=t.reversed_at,
-        state_by=t.state_by,
+        state_by=t.state_by, paid=t.paid, bill_id=t.bill_id, item_only=t.item_only,
         lines=[
             KitchenLineOut(name=l.name, quantity=l.quantity, modifiers=l.modifiers, notes=l.notes, line_id=l.line_id,
                            item_name=l.item_name, size=l.size, done=l.done)
@@ -1544,6 +1556,7 @@ async def pos_kitchen_board(ctx: PosCtx):
     return KitchenBoardOut(
         server_time=now,
         language_preference=(business.language_preference if business else "id") or "id",
+        timezone=business.timezone if business else None,
         tickets=[_kitchen_out(t) for t in await board(ctx.session, now=now)],
         cancellations=[_kitchen_out(t) for t in await cancellations(ctx.session, now=now)],
         history=[_kitchen_out(t) for t in await history(ctx.session, now=now)],

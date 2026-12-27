@@ -169,7 +169,7 @@ export function TicketCard({
           </span>
         </div>
 
-        <div className="mt-1 flex flex-nowrap items-center justify-between gap-x-2">
+        <div className={`mt-1 flex items-center justify-between gap-x-2 gap-y-1 ${tk.paid === false ? "flex-wrap" : "flex-nowrap"}`}>
           <div className="flex min-w-0 items-center gap-1.5">
             {isTableMain && !hasExtras ? (
               <>
@@ -194,8 +194,11 @@ export function TicketCard({
               </>
             )}
           </div>
-          <span className={`${styles.cardMeta} shrink-0 whitespace-nowrap`}>
-            {t("bayar", "paid")} {clockTime(tk.sold_at, lang)}
+          <span className={`${styles.cardMeta} flex shrink-0 items-center gap-1.5 whitespace-nowrap`}>
+            {tk.paid === false ? <span className={styles.sourceTag}>{t("Belum dibayar", "Unpaid")}</span> : null}
+            <span>
+              {t("masuk", "in")} {clockTime(tk.sold_at, lang)}
+            </span>
           </span>
         </div>
 

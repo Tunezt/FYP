@@ -9,6 +9,7 @@ import { IconAlert, IconChevronRight, IconLock, IconPlugOff } from "@/components
 import { SlideIndicator } from "@/components/motion";
 import { useSteadyTaps } from "@/components/taps";
 import { BrandMark } from "@/components/ui";
+import { setCafeClock } from "@/lib/cafe-clock";
 import { formatQty } from "@/lib/format";
 import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
 import { clockTime, orderLabel, type KitchenBoard, type KitchenLine, type KitchenTicket, type PrepState } from "@/lib/pos";
@@ -16,13 +17,13 @@ import { AllDayRail, allDayKey, byOldest } from "./AllDayRail";
 import { CancelBanners } from "./CancelBanners";
 import { KitchenHistory } from "./KitchenHistory";
 import { IconRefresh, IconVolumeOff, IconVolumeOn } from "./KitchenIcons";
-import { playCancelChime, playNewOrderChime, unlockAudio } from "./sound";
+import { playCancelChime, playNewOrderChime, soundBlocked, unlockAudio } from "./sound";
 import { TicketCard, kitchenHeading, type CodedTicket } from "./TicketCard";
 import styles from "./kitchen.module.css";
 
 // Kitchen display (M11-T2, svc-4/7). Same pairing link as the till, a
-// different page. Paid orders only, oldest first, in the order the work
-// happens: Baru -> Disiapkan -> Siap diambil -> Diserahkan. Every move sends
+// different page. Paid orders and what tables have sent, oldest first, in the
+// order the work happens: Baru -> Disiapkan -> Siap diambil -> Diserahkan. Every move sends
 // the state this screen was showing, so two screens cannot skip a step for
 // each other. Polled every few seconds; a kitchen's wifi is not to be trusted
 // with a socket, and a failed refresh keeps the last board on screen.
@@ -88,6 +89,7 @@ export default function KitchenPage() {
     api<PosBusiness>(`/pos/business/${pairingToken}`)
       .then((b) => {
         syncLang(b.language_preference);
+        setCafeClock(b);
         const en = normalizeLang(b.language_preference) === "en";
         document.title = en ? `${b.business_name} Kitchen` : `Dapur ${b.business_name}`;
         setBusiness(b);
@@ -252,9 +254,19 @@ function Board({
   // kasir-6: and after it moved, the spot that was tapped takes no taps for a moment.
   useSteadyTaps();
   const lastPress = useRef(-Infinity);
+  // Sound on, but the browser is still holding it back: the button says so.
+  const [quiet, setQuiet] = useState(false);
+  useEffect(() => {
+    const look = () => setQuiet(soundBlocked());
+    look();
+    const id = window.setInterval(look, 5000);
+    return () => window.clearInterval(id);
+  }, []);
   useEffect(() => {
     const pressed = () => {
       lastPress.current = performance.now();
+      unlockAudio();
+      window.setTimeout(() => setQuiet(soundBlocked()), 600);
     };
     window.addEventListener("pointerdown", pressed, true);
     return () => window.removeEventListener("pointerdown", pressed, true);
@@ -288,6 +300,10 @@ function Board({
 
   function toggleSound() {
     unlockAudio();
+    if (soundOn && quiet) {
+      playNewOrderChime(); // the tap that lets it sound must not also mute it
+      return;
+    }
     setSoundOn((prev) => {
       const next = !prev;
       soundOnRef.current = next;
@@ -315,7 +331,7 @@ function Board({
       }
       syncLang(data.language_preference);
 
-      // Detect newly arrived paid orders & cancellations after the first board load.
+      // Detect newly arrived orders & cancellations after the first board load.
       const nextTicketIds = new Set(data.tickets.map((tk) => tk.order_id));
       const nextCancelIds = new Set(data.cancellations.map((tk) => tk.order_id));
       if (seenTicketIds.current !== null) {
@@ -349,6 +365,7 @@ function Board({
       seenTicketIds.current = nextTicketIds;
       seenCancelIds.current = nextCancelIds;
 
+      setCafeClock(data);
       setBoard(data);
       setOffset(new Date(data.server_time).getTime() - Date.now());
       setLastOk(Date.now());
@@ -510,7 +527,7 @@ function Board({
   }
 
   const columns: { state: PrepState; title: string; hint: string; empty: string }[] = [
-    { state: "new", title: t("Baru", "New"), hint: t("Sudah dibayar, belum dimulai", "Paid, not started yet"), empty: t("Tidak ada pesanan baru", "No new orders") },
+    { state: "new", title: t("Baru", "New"), hint: t("Belum dimulai", "Not started yet"), empty: t("Tidak ada pesanan baru", "No new orders") },
     { state: "preparing", title: t("Disiapkan", "Preparing"), hint: t("Centang item jika ada beberapa menu", "Tick items on multi-item orders"), empty: t("Belum ada yang dimasak", "Nothing preparing") },
     { state: "ready", title: t("Siap diambil", "Ready"), hint: t("Tunggu sampai diserahkan", "Waiting for handover"), empty: t("Belum ada yang siap", "Nothing ready") },
   ];
@@ -545,6 +562,12 @@ function Board({
     lanesRef.current?.querySelectorAll("[data-lane]").forEach((lane) => lane.scrollTo({ top: 0 }));
   }, [activeFocusKey]);
   const historyCount = board?.history.length ?? 0;
+  const audible = soundOn && !quiet;
+  const soundLabel = audible
+    ? t("Suara aktif", "Chime on")
+    : soundOn
+      ? t("Ketuk untuk suara", "Tap for sound")
+      : t("Suara mati", "Sound off");
   const isPoernama = !businessName || businessName.trim().toLowerCase() === "poernama";
   const wallClock = mounted ? clockTime(new Date(now).toISOString(), lang) : "";
 
@@ -647,17 +670,17 @@ function Board({
             <button
               type="button"
               onClick={toggleSound}
-              aria-pressed={soundOn}
-              aria-label={soundOn ? t("Suara pesanan aktif — ketuk untuk bisukan", "Order chime on — tap to mute") : t("Suara mati — ketuk untuk aktifkan suara pesanan", "Sound off — tap to enable order chime")}
-              title={soundOn ? t("Suara aktif", "Chime on") : t("Suara mati — ketuk untuk aktifkan", "Sound off — tap to enable")}
-              className={`${styles.shellIconBtn} ${soundOn ? "" : styles.shellIconBtnMuted}`}
+              aria-pressed={audible}
+              aria-label={audible ? t("Suara pesanan aktif — ketuk untuk bisukan", "Order chime on — tap to mute") : t("Suara mati — ketuk untuk aktifkan suara pesanan", "Sound off — tap to enable order chime")}
+              title={audible ? soundLabel : t("Suara mati — ketuk untuk aktifkan", "Sound off — tap to enable")}
+              className={`${styles.shellIconBtn} ${audible ? "" : styles.shellIconBtnMuted}`}
             >
-              {soundOn ? (
+              {audible ? (
                 <IconVolumeOn className="h-[19px] w-[19px] shrink-0" />
               ) : (
                 <>
                   <IconVolumeOff className="h-[18px] w-[18px] shrink-0" />
-                  <span className="max-lg:hidden">{t("Suara mati", "Sound off")}</span>
+                  <span className="max-lg:hidden">{soundLabel}</span>
                 </>
               )}
             </button>
@@ -796,12 +819,12 @@ function Board({
                       </span>
                     </p>
                   ) : (
-                    <p className={`${styles.emptyMetaPill} ${soundOn ? "" : styles.emptyMetaPillWarn}`} role="status">
-                      <span className={`${styles.emptyLiveDot} ${soundOn ? "" : styles.emptyLiveDotWarn}`} aria-hidden />
+                    <p className={`${styles.emptyMetaPill} ${audible ? "" : styles.emptyMetaPillWarn}`} role="status">
+                      <span className={`${styles.emptyLiveDot} ${audible ? "" : styles.emptyLiveDotWarn}`} aria-hidden />
                       <span>
-                        {t("Siap menerima pesanan", "Listening for paid orders")}
+                        {t("Siap menerima pesanan", "Listening for orders")}
                         {" · "}
-                        {soundOn ? t("Suara aktif", "Chime on") : t("Suara mati", "Sound off")}
+                        {soundLabel}
                       </span>
                     </p>
                   )}
@@ -810,8 +833,8 @@ function Board({
                   </h1>
                   <p className="ink-soft mt-2 text-balance text-base leading-relaxed">
                     {t(
-                      "Pesanan yang sudah dibayar muncul di sini otomatis, yang terlama di atas.",
-                      "Paid orders appear here automatically, oldest first."
+                      "Pesanan yang sudah dibayar atau dikirim kasir muncul di sini otomatis, yang terlama di atas.",
+                      "Paid orders and orders sent by the till appear here automatically, oldest first."
                     )}
                   </p>
                   {board.history.length > 0 ? (() => {

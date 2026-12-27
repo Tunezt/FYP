@@ -186,9 +186,17 @@ function Banner({
   const head = kitchenHeading(tk, lang);
 
   const table = tableOf(tk);
-  const others = table ? tickets.filter((o) => o.order_id !== tk.order_id && tableOf(o)?.toLowerCase() === table.toLowerCase()) : [];
-  const nos = others.map((o) => o.order_no).join(", ");
-  const carryOn = others.length > 0 && table ? t(`Pesanan lain ${tableName(table, "id")} (${nos}) tetap berjalan.`, `Other ${tableName(table, "en")} orders (${nos}) carry on.`) : "";
+  const sameBill = tickets.some((o) => o.order_id !== tk.order_id && !!tk.bill_id && o.bill_id === tk.bill_id);
+  const others = table
+    ? tickets.filter((o) => o.order_id !== tk.order_id && (!tk.bill_id || o.bill_id !== tk.bill_id) && tableOf(o)?.toLowerCase() === table.toLowerCase())
+    : [];
+  const nos = [...new Set(others.map((o) => o.order_no))].join(", ");
+  const carryOn = [
+    sameBill ? t("Item lain di pesanan ini tetap dibuat.", "Everything else on this order carries on.") : "",
+    others.length > 0 && table ? t(`Pesanan lain ${tableName(table, "id")} (${nos}) tetap berjalan.`, `Other ${tableName(table, "en")} orders (${nos}) carry on.`) : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
   const removed = short
     ? carryOn ? "" : t("Jangan dibuat.", "Do not make these.")
     : t("Sudah dihapus dari antrean — jangan buat item ini.", "Removed from the queue — do not make these items.");
@@ -203,7 +211,7 @@ function Banner({
         <p className={styles.cancelItems}>
           <span className={`${styles.brandNum} ${styles.cancelTitle}`}>
             {head.main}
-            {head.sub ? ` · ${head.sub}` : ""} {tk.status === "refunded" ? t("dikembalikan", "refunded") : t("dibatalkan", "voided")}
+            {head.sub ? ` · ${head.sub}` : ""} {tk.status === "refunded" ? t("dikembalikan", "refunded") : tk.item_only ? t("batal item", "item voided") : t("dibatalkan", "voided")}
           </span>{" "}
           <Dishes lines={tk.lines} />
         </p>
@@ -214,7 +222,7 @@ function Banner({
           {tk.reversed_by || tk.reversal_reason ? (
             <span className={styles.cancelMeta}>
               {[
-                tk.reversed_by ? `${t("Disetujui", "Approved by")} ${tk.reversed_by}` : null,
+                tk.reversed_by ? `${tk.item_only || tk.paid === false ? t("Oleh", "By") : t("Disetujui", "Approved by")} ${tk.reversed_by}` : null,
                 tk.reversal_reason ? `${t("Alasan:", "Reason:")} ${tk.reversal_reason}` : null,
               ]
                 .filter(Boolean)

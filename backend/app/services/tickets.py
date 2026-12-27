@@ -43,6 +43,7 @@ from sqlalchemy import Integer, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Item, ItemVariant, Order, OrderLine, OrderLineModifier, Payment
+from app.models.models import in_entry_order
 from app.services.catalog import default_variant, made_to_order_item_ids
 from app.services.orders import (
     TWO_PLACES,
@@ -516,11 +517,14 @@ async def update_open_order(
     a payment or a cancellation in between is a conflict, not a silent overwrite.
     What each revision came to is appended to `cart.revisions` — the cart of an
     unpaid order is not ledger data, but who changed it and when is kept."""
+    from app.services.bills import (
+        SentLineLocked, carry_meta, ensure_table_free, lock_order, same_line, sent_lines, spec_of, table_key,
+    )
+    # The whole cart is written back below; the row lock keeps what the kitchen
+    # ticks in it meanwhile (kitchen.set_line_done does not move the revision).
+    order = await lock_order(session, order)
     if order.status != "open" or not is_open_order(order):
         raise TicketNotOpen(order.status)
-    from app.services.bills import (
-        SentLineLocked, carry_meta, ensure_table_free, same_line, sent_lines, spec_of, table_key,
-    )
     from app.services.orders import EmptyOrder
 
     allowed = MENU_ORDER_TYPES if order.source == "menu" else POS_DRAFT_ORDER_TYPES
@@ -684,15 +688,15 @@ async def replay_created(session: AsyncSession, order: Order) -> CreatedOrder:
     created = CreatedOrder(order=order)
     lines = (await session.execute(
         select(OrderLine, Item).join(Item, Item.id == OrderLine.item_id)
-        .where(OrderLine.order_id == order.id, OrderLine.quantity > 0).order_by(OrderLine.created_at, OrderLine.id)
+        .where(OrderLine.order_id == order.id, OrderLine.quantity > 0).order_by(*in_entry_order(OrderLine))
     )).all()
     for line, item in lines:
         mods = (await session.execute(
-            select(OrderLineModifier).where(OrderLineModifier.order_line_id == line.id).order_by(OrderLineModifier.created_at)
+            select(OrderLineModifier).where(OrderLineModifier.order_line_id == line.id).order_by(*in_entry_order(OrderLineModifier))
         )).scalars().all()
         created.lines.append(CreatedLine(line=line, item_name=item.name, remaining_stock=Decimal(item.current_stock), modifiers=list(mods)))
     created.payments = list((await session.execute(
-        select(Payment).where(Payment.order_id == order.id, Payment.amount > 0).order_by(Payment.created_at)
+        select(Payment).where(Payment.order_id == order.id, Payment.amount > 0).order_by(*in_entry_order(Payment))
     )).scalars().all())
     return created
 

@@ -13,16 +13,16 @@ import styles from "./kitchen.module.css";
 
 function useWallClock() {
   const { lang } = useLang();
-  const [label, setLabel] = useState("");
+  const [now, setNow] = useState("");
 
   useEffect(() => {
-    const update = () => setLabel(clockTime(new Date().toISOString(), lang));
+    const update = () => setNow(new Date().toISOString());
     update();
     const id = window.setInterval(update, 15000);
     return () => window.clearInterval(id);
-  }, [lang]);
+  }, []);
 
-  return label;
+  return now ? clockTime(now, lang) : "";
 }
 
 function roleLabel(role: string, t: (id: string, en: string) => string): string {

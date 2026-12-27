@@ -236,7 +236,7 @@ export function KitchenHistory({
                     {isReversed && (tk.reversed_by || tk.reversal_reason) ? (
                       <p className={`${styles.historyReversedNote} ${tk.status === "refunded" ? "!text-[color:var(--ink-soft)]" : ""}`}>
                         {[
-                          tk.reversed_by ? `${t("Disetujui", "Approved by")} ${tk.reversed_by}` : null,
+                          tk.reversed_by ? `${tk.item_only || tk.paid === false ? t("Oleh", "By") : t("Disetujui", "Approved by")} ${tk.reversed_by}` : null,
                           tk.reversal_reason ? `${t("Alasan:", "Reason:")} ${tk.reversal_reason}` : null,
                         ]
                           .filter(Boolean)
@@ -248,7 +248,7 @@ export function KitchenHistory({
                   <div className="shrink-0 sm:text-right">
                     {isReversed ? (
                       <span className={`${tk.status === "refunded" ? "pill-quiet" : "pill-bad"} text-xs`}>
-                        {tk.status === "refunded" ? t("Dikembalikan", "Refunded") : t("Dibatalkan", "Voided")}
+                        {tk.status === "refunded" ? t("Dikembalikan", "Refunded") : tk.item_only ? t("Item dibatalkan", "Item voided") : t("Dibatalkan", "Voided")}
                       </span>
                     ) : (
                       <div className="flex flex-wrap items-center gap-2 sm:justify-end">
@@ -273,7 +273,8 @@ export function KitchenHistory({
                       {tk.state_by ? ` · ${tk.state_by}` : ""}
                     </p>
                     <p className={`${styles.cardMeta} mt-0.5`}>
-                      {t("bayar", "paid")} {clockTime(tk.sold_at, lang)}
+                      {t("masuk", "in")} {clockTime(tk.sold_at, lang)}
+                      {tk.paid === false && !isReversed ? ` · ${t("belum dibayar", "unpaid")}` : ""}
                     </p>
                   </div>
                 </li>

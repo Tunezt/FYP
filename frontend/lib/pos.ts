@@ -3,6 +3,7 @@
 // (numeric(12,2) / numeric(12,3)); they become numbers only to be drawn.
 
 import type { Modifier, ModifierGroup, Variant } from "@/lib/choices";
+import { timeLabel } from "@/lib/dates";
 import { getActiveLang, type Lang } from "@/lib/i18n";
 
 export type PosItem = {
@@ -188,6 +189,7 @@ export type KitchenTicket = {
   guest_name: string | null;
   note: string | null;
   delivery_address: string | null;
+  /** When the kitchen got it: paid, or (a table's bill) sent. */
   sold_at: string;
   state: PrepState;
   state_since: string | null;
@@ -200,11 +202,18 @@ export type KitchenTicket = {
   reversed_by: string | null;
   reversed_at: string | null;
   state_by: string | null;
+  /** A table pays when it leaves. Missing (an older server) = paid. */
+  paid?: boolean;
+  /** The order itself; a bill's later sends have an `order_id` of their own. */
+  bill_id?: string | null;
+  /** A cancellation of one item: the rest of the order is still to be made. */
+  item_only?: boolean;
 };
 
 export type KitchenBoard = {
   server_time: string;
   language_preference?: string;
+  timezone?: string | null;
   tickets: KitchenTicket[];
   cancellations: KitchenTicket[];
   history: KitchenTicket[];
@@ -385,7 +394,7 @@ export function waitLabel(minutes: number, lang: Lang = getActiveLang()): string
 }
 
 export function clockTime(iso: string, lang: Lang = getActiveLang()): string {
-  return new Date(iso).toLocaleTimeString(lang === "en" ? "en-GB" : "id-ID", { hour: "2-digit", minute: "2-digit", hour12: false });
+  return timeLabel(new Date(iso), undefined, lang);
 }
 
 export function lineSummary(

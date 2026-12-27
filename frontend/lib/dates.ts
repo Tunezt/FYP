@@ -3,7 +3,8 @@
  * All bucketing/labels are computed in the BUSINESS timezone (not the
  * browser's): the backend's "today" numbers use the business tz, and a sale at
  * 23:30 WIB must not jump to "besok" for an owner whose laptop is set to
- * Malaysia time. Pass `business.timezone`; falls back to the browser tz.
+ * Malaysia time. Pass `business.timezone`; without it the café's clock the page
+ * set is used (lib/cafe-clock), and the browser's only when no café is known.
  *
  * They are also computed on the business's DAY BOUNDARY (M15-T4). A café that
  * closes at 23:30 settles bills after midnight; with `day_start_hour = 4` the
@@ -15,6 +16,7 @@
  * calendar day it starts on, so one subtraction does the whole job. Indonesia
  * and Malaysia have no DST, which is what makes a fixed offset exact here. */
 
+import { cafeZone } from "@/lib/cafe-clock";
 import { getActiveLang, type Lang } from "@/lib/i18n";
 
 function localeOf(lang: Lang) {
@@ -22,7 +24,7 @@ function localeOf(lang: Lang) {
 }
 
 function fmt(tz: string | undefined, opts: Intl.DateTimeFormatOptions, lang: Lang = getActiveLang()) {
-  return new Intl.DateTimeFormat(localeOf(lang), { ...opts, ...(tz ? { timeZone: tz } : {}) });
+  return new Intl.DateTimeFormat(localeOf(lang), { ...opts, timeZone: tz ?? cafeZone() });
 }
 
 /** The instant whose calendar day, in `tz`, is this instant's BUSINESS day. */
@@ -33,7 +35,7 @@ function onBusinessDay(d: Date, dayStartHour = 0): Date {
 /** YYYY-MM-DD of the business day (en-CA gives ISO-like ordering). */
 function dayKey(d: Date, tz?: string, dayStartHour = 0): string {
   return new Intl.DateTimeFormat("en-CA", {
-    ...(tz ? { timeZone: tz } : {}),
+    timeZone: tz ?? cafeZone(),
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -91,6 +93,11 @@ export function fullDateLabel(date: Date, tz?: string, lang: Lang = getActiveLan
 
 export function dateTimeLabel(date: Date, tz?: string, lang: Lang = getActiveLang()): string {
   return fmt(tz, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }, lang).format(date);
+}
+
+/** "Minggu, 27 Desember". */
+export function longDayLabel(date: Date, tz?: string, lang: Lang = getActiveLang()): string {
+  return fmt(tz, { weekday: "long", day: "numeric", month: "long" }, lang).format(date);
 }
 
 export type DayGroup<T> = { key: string; date: Date; label: string; rows: T[] };

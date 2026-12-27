@@ -17,6 +17,7 @@ class PosBusinessOut(BaseModel):
     business_name: str
     staff: list[PosStaffOut]
     language_preference: str = "id"
+    timezone: str | None = None      # the café's own clock: every screen shows its times in it
 
 
 class PosLoginIn(BaseModel):
@@ -319,6 +320,7 @@ class ReceiptOut(BaseModel):
     business_logo: bool = False        # till-12: the café prints its wordmark; screens draw the same lettering
     receipt_footer: str | None = None  # till-12: the café's own closing line
     language_preference: str = "id"
+    timezone: str | None = None      # the café's own clock: every screen shows its times in it
     parent_number: str | None = None   # svc-3: printed as "Tambahan untuk #..."
     order_no: str = ""                 # prt-1: "042"
     service_date: date | None = None
@@ -413,6 +415,7 @@ class PosConfigOut(BaseModel):
     receipt_mode: str = "always"     # till-5b: 'ask' = Kertas / QR / WhatsApp / Tidak perlu after payment
     whatsapp_receipts: bool = False  # till-5b/7: the bot's number is live; until then "Belum aktif"
     language_preference: str = "id"
+    timezone: str | None = None      # the café's own clock: every screen shows its times in it
 
 
 class ReceiptChoiceIn(BaseModel):
@@ -528,6 +531,9 @@ class KitchenTicketOut(BaseModel):
     reversed_by: str | None = None
     reversed_at: datetime | None = None
     state_by: str | None = None
+    paid: bool = True                # a table's bill is made before it is paid; `sold_at` is then when it was sent
+    bill_id: uuid.UUID | None = None  # the order itself: later sends of a bill have an `order_id` of their own
+    item_only: bool = False          # a cancellation of one item; the rest of the order is still to be made
 
 
 class KitchenBoardOut(BaseModel):
@@ -536,6 +542,7 @@ class KitchenBoardOut(BaseModel):
 
     server_time: datetime
     language_preference: str = "id"
+    timezone: str | None = None      # the café's own clock: every screen shows its times in it
     tickets: list[KitchenTicketOut]
     cancellations: list[KitchenTicketOut]
     history: list[KitchenTicketOut]

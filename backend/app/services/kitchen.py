@@ -1,9 +1,17 @@
 """Kitchen display (roadmap M11-T2, svc-4): tickets, states, per-line progress.
 
-Every *paid* order is a kitchen ticket — a till sale, a settled QR order, or an
-addition to a paid order alike; an unpaid one is not (counter service: the
-kitchen starts when the money is in). A ticket's state is the latest row in
-`kitchen_events`:
+What the kitchen has to make is a ticket, from the moment it is told to make it:
+
+* **A paid order** — a till sale, a settled QR order, or an addition to a paid
+  order — is one ticket. Its lines are its `order_lines`.
+* **A table's bill** (bill-1) is made before it is paid: every send is a ticket
+  of its own, marked unpaid until the bill is settled, exactly like its paper
+  slip. Its lines come from the bill's `cart`, before *and* after payment, so
+  paying neither brings a ticket back nor starts it over. What was not sent (a
+  draft, a QR order nobody confirmed, a takeaway waiting for its money) is not
+  a ticket.
+
+A ticket's state is the latest of its rows in `kitchen_events`:
 
     new ──→ preparing ──→ ready ──→ done
     Baru    Disiapkan     Siap diambil   Diserahkan
@@ -11,28 +19,33 @@ kitchen starts when the money is in). A ticket's state is the latest row in
 `new` is the absence of rows. States only move forward; a repeat of the
 current state is a no-op (a double tap is not an error). Nothing is updated:
 every change appends a row with who made it and when, so the history is the
-data. The board is the completed orders of the last BOARD_WINDOW_HOURS whose
-latest state is not `done` — a ticket nobody handed over does not haunt
-tomorrow.
+data. The board is the tickets of the last BOARD_WINDOW_HOURS whose latest
+state is not `done` — a ticket nobody handed over does not haunt tomorrow.
 
-svc-4 adds three things without changing those rules:
-
-* **Line progress** (`kitchen_line_events`). Ticking a line on a `new` ticket
-  starts it. Once any line has been ticked, `ready` is refused while a line is
-  unfinished — "ready" means the whole order is made. A ticket nobody ticked
-  line by line can still be called ready as a whole (the M11-T2 behaviour, and
-  the only sensible one for a single coffee); calling it ready completes every
-  line.
+* **Line progress.** Ticking a line on a `new` ticket starts it. Once any line
+  has been ticked, `ready` is refused while a line is unfinished — "ready"
+  means the whole ticket is made. A ticket nobody ticked line by line can still
+  be called ready as a whole; calling it ready completes every line. A paid
+  order's ticks are rows in `kitchen_line_events`; a bill has no order lines
+  yet, so its ticks are kept in the cart (`made`, by line uid).
 * **The expected state.** A device sends the state it is looking at. If another
   device moved the ticket in between, the move is refused with the current
   state instead of silently skipping a step — two tablets tapping "Siap" and
   "Diserahkan" on a ticket they both saw as `preparing` cannot hand over an
   order nobody called. With an expected state the move must also be exactly
   one step, so there is no shortcut from `new` to `done`.
-* **Cancellations the cooks need to see.** A paid order voided or refunded
-  before it was handed over disappears from the board (it is no longer a sale)
-  and reappears in `cancellations()` with who approved it and why, until
-  somebody in the kitchen acknowledges it. Acknowledging appends `done`.
+* **Cancellations the cooks need to see.** A ticket whose order is voided,
+  refunded or (a bill) cancelled before it was handed over leaves the board and
+  reappears in `cancellations()` with who did it and why, until somebody in the
+  kitchen acknowledges it. One item taken off a bill does the same for that
+  item alone, while the rest of its ticket carries on. Acknowledging appends
+  `done`.
+
+Several tickets can belong to one bill, and a kitchen tablet knows a ticket by
+one id. That id is the order's own with the ticket's number folded into its
+last bits (`_ticket_id`), so the first send of a bill and every ordinary order
+keep the order's id, and a tablet with an older page open keeps working. The
+events of a bill's tickets carry an id made from the ticket and the state.
 
 A sale typed in from paper afterwards (M15-T10) is never a ticket: it was made
 and handed over while the tablet was down. It is neither on the board nor, when
@@ -45,12 +58,14 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
-    Approval, Item, ItemVariant, KitchenEvent, KitchenLineEvent, Order, OrderLine, OrderLineModifier, Staff,
+    Approval, Item, ItemVariant, KitchenEvent, KitchenLineEvent, Order, OrderLine, OrderLineModifier, PromoApplication,
+    Staff,
 )
+from app.models.models import in_entry_order
 from app.services.service_numbers import service_label
 from app.services.tickets import ticket_code
 
@@ -67,6 +82,12 @@ BOARD_WINDOW_HOURS = 12
 HISTORY_LIMIT = 30
 # Rung up as it happened. The rest was typed in from paper after the fact.
 RUNG_UP = Order.entry_source != "manual_backdated"
+
+# A bill's tickets, by number: send n is n - 1, the k-th cancelled item is
+# _VOID + k, and what a promo added when the bill was paid is _BONUS.
+_VOID = 1024
+_BONUS = 4095
+_KEY_BITS = 4095
 
 
 class KitchenInvalid(Exception):
@@ -92,7 +113,7 @@ class KitchenLine:
 
 @dataclass
 class KitchenTicket:
-    order_id: uuid.UUID
+    order_id: uuid.UUID              # the ticket's id; the order's own except for a bill's later sends
     code: str
     source: str
     order_type: str
@@ -100,7 +121,7 @@ class KitchenTicket:
     guest_name: str | None
     note: str | None
     delivery_address: str | None
-    sold_at: datetime
+    sold_at: datetime                # when the kitchen got it: paid, or sent (a bill)
     state: str
     state_since: datetime | None
     lines: list[KitchenLine] = field(default_factory=list)
@@ -112,6 +133,27 @@ class KitchenTicket:
     reversed_by: str | None = None
     reversed_at: datetime | None = None
     state_by: str | None = None
+    paid: bool = True
+    bill_id: uuid.UUID | None = None
+    item_only: bool = False          # a notice about one item; the rest of the order stands
+
+
+@dataclass
+class _Part:
+    """One ticket before its lines and names are looked up."""
+
+    order: Order
+    at: datetime
+    key: int | None = None           # None: a paid order, whole, from its order_lines
+    cart_lines: list[dict] = field(default_factory=list)
+    void: dict | None = None         # the one cancelled item this notice is about
+    state: str = "new"
+    since: datetime | None = None
+    staff_id: uuid.UUID | None = None
+
+    @property
+    def cancelled(self) -> bool:
+        return self.void is not None or self.order.status in ("voided", "refunded")
 
 
 def order_code(order: Order) -> str:
@@ -120,160 +162,242 @@ def order_code(order: Order) -> str:
     return ticket_code(order.id) if order.source == "menu" else f"#{str(order.id)[-4:].upper()}"
 
 
-async def latest_events(session: AsyncSession, order_ids: list[uuid.UUID]) -> dict[uuid.UUID, KitchenEvent]:
-    if not order_ids:
+def _ticket_id(order_id: uuid.UUID, key: int | None) -> uuid.UUID:
+    return uuid.UUID(int=order_id.int ^ (key or 0))
+
+
+def _event_id(order_id: uuid.UUID, key: int, state: str) -> uuid.UUID:
+    return uuid.uuid5(order_id, f"kitchen:{key}:{state}")
+
+
+def _cart_line_id(order_id: uuid.UUID, uid: str) -> uuid.UUID:
+    return uuid.uuid5(order_id, f"line:{uid}")
+
+
+def _batches(order: Order) -> list[dict]:
+    return list((order.cart or {}).get("batches", []))
+
+
+async def _order_lines(session: AsyncSession, orders: list[Order]) -> dict[uuid.UUID, list[KitchenLine]]:
+    """The positive lines of paid orders as they were entered, every choice
+    written out. A cook reading a ticket twice, or its slip, sees one list."""
+    if not orders:
         return {}
     rows = (await session.execute(
-        select(KitchenEvent).where(KitchenEvent.order_id.in_(order_ids)).order_by(KitchenEvent.created_at, KitchenEvent.id)
-    )).scalars().all()
-    latest: dict[uuid.UUID, KitchenEvent] = {}
-    for ev in rows:          # ordered oldest → newest, so the last write wins
-        latest[ev.order_id] = ev
-    return latest
-
-
-async def current_state(session: AsyncSession, order_id: uuid.UUID) -> tuple[str, datetime | None]:
-    ev = (await latest_events(session, [order_id])).get(order_id)
-    return (ev.state, ev.created_at) if ev is not None else ("new", None)
-
-
-async def _line_progress(session: AsyncSession, order_id: uuid.UUID) -> dict[uuid.UUID, bool]:
-    rows = (await session.execute(
-        select(KitchenLineEvent).where(KitchenLineEvent.order_id == order_id)
-        .order_by(KitchenLineEvent.created_at, KitchenLineEvent.id)
-    )).scalars().all()
-    progress: dict[uuid.UUID, bool] = {}
-    for ev in rows:
-        progress[ev.order_line_id] = ev.done
-    return progress
-
-
-async def _paid_lines(session: AsyncSession, order_id: uuid.UUID) -> list[OrderLine]:
-    return list((await session.execute(
-        select(OrderLine).where(OrderLine.order_id == order_id, OrderLine.quantity > 0)
-    )).scalars().all())
-
-
-async def _lines_of(session: AsyncSession, order: Order, state: str = "new") -> list[KitchenLine]:
-    # By item name, not by insertion: `order_lines.created_at` is the
-    # transaction's clock, identical for every line of one sale, so any
-    # "insertion order" would really be the random uuid order. A cook reading
-    # the same ticket twice must see the same list.
-    rows = (await session.execute(
-        select(OrderLine, Item.name).join(Item, Item.id == OrderLine.item_id)
-        .where(OrderLine.order_id == order.id, OrderLine.quantity > 0).order_by(Item.name, OrderLine.id)
+        select(OrderLine, Item.name, ItemVariant).join(Item, Item.id == OrderLine.item_id)
+        .outerjoin(ItemVariant, ItemVariant.id == OrderLine.variant_id)
+        .where(OrderLine.order_id.in_([o.id for o in orders]), OrderLine.quantity > 0).order_by(*in_entry_order(OrderLine))
     )).all()
-    lines = [row[0] for row in rows]
-    names = {row[0].id: row[1] for row in rows}
-    if not lines:
-        return []
-    mods = (await session.execute(
-        select(OrderLineModifier).where(OrderLineModifier.order_line_id.in_([l.id for l in lines])).order_by(OrderLineModifier.name)
-    )).scalars().all()
-    mods_by_line: dict[uuid.UUID, list[str]] = {}
-    for m in mods:
-        mods_by_line.setdefault(m.order_line_id, []).append(m.name)
-    progress = await _line_progress(session, order.id)
-    finished = state in ("ready", "done")
-    sizes_of: dict[uuid.UUID, int] = {}
-    out: list[KitchenLine] = []
-    for l in lines:
-        item_name = names[l.id]
-        name, size = item_name, None
-        if l.variant_id is not None:
-            variant = await session.get(ItemVariant, l.variant_id)
-            if l.item_id not in sizes_of:
-                sizes_of[l.item_id] = (await session.execute(
-                    select(func.count(ItemVariant.id)).where(ItemVariant.item_id == l.item_id)
-                )).scalar_one()
-            # The size the customer chose is written out whenever the product
-            # has sizes — "Standar" included (svc-4). A product with one size
-            # has nothing to read.
-            if variant is not None and (not variant.is_default or sizes_of[l.item_id] > 1):
-                size = variant.name
-                name = f"{item_name} · {variant.name}"
-        out.append(KitchenLine(
-            name=name, quantity=Decimal(l.quantity), modifiers=mods_by_line.get(l.id, []), notes=l.notes,
-            line_id=l.id, item_name=item_name, size=size, done=finished or progress.get(l.id, False),
+    if not rows:
+        return {}
+    mods: dict[uuid.UUID, list[str]] = {}
+    for m in (await session.execute(
+        select(OrderLineModifier).where(OrderLineModifier.order_line_id.in_([l.id for l, _, _ in rows]))
+        .order_by(*in_entry_order(OrderLineModifier))
+    )).scalars():
+        mods.setdefault(m.order_line_id, []).append(m.name)
+    sizes = dict((await session.execute(
+        select(ItemVariant.item_id, func.count(ItemVariant.id)).where(ItemVariant.item_id.in_({l.item_id for l, _, _ in rows}))
+        .group_by(ItemVariant.item_id)
+    )).all())
+    out: dict[uuid.UUID, list[KitchenLine]] = {}
+    for l, item_name, variant in rows:
+        # The size the customer chose is written out whenever the product has
+        # sizes — "Standar" included (svc-4). A product with one size has
+        # nothing to read.
+        size = variant.name if variant is not None and (not variant.is_default or sizes.get(l.item_id, 0) > 1) else None
+        out.setdefault(l.order_id, []).append(KitchenLine(
+            name=f"{item_name} · {size}" if size else item_name, quantity=Decimal(l.quantity), modifiers=mods.get(l.id, []),
+            notes=l.notes, line_id=l.id, item_name=item_name, size=size,
         ))
     return out
 
 
-async def _staff_name(session: AsyncSession, staff_id: uuid.UUID | None) -> str | None:
-    if staff_id is None:
-        return None
-    staff = await session.get(Staff, staff_id)
-    return staff.name if staff is not None else None
+async def _lines_of(session: AsyncSession, order: Order) -> list[KitchenLine]:
+    return (await _order_lines(session, [order])).get(order.id, [])
 
 
-async def ticket_view(session: AsyncSession, order: Order, event: KitchenEvent | None) -> KitchenTicket:
-    cart = order.cart or {}
-    parent = await session.get(Order, order.parent_order_id) if order.parent_order_id else None
-    state = event.state if event is not None else "new"
-    return KitchenTicket(
-        parent_code=order_code(parent) if parent is not None else None,
-        order_no=service_label(order), batch_no=order.batch_no or 0,
-        order_id=order.id, code=order_code(order), source=order.source, order_type=order.order_type,
-        table_label=order.table_label, guest_name=order.guest_name, note=cart.get("note"),
-        delivery_address=order.delivery_address,
-        sold_at=order.sold_at,
-        state=state,
-        state_since=event.created_at if event is not None else None,
-        lines=await _lines_of(session, order, state),
-        status=order.status,
-        state_by=await _staff_name(session, event.staff_id) if event is not None else None,
+async def _ticks(session: AsyncSession, order_ids: list[uuid.UUID]) -> dict[uuid.UUID, dict[uuid.UUID, bool]]:
+    """Per paid order, the lines somebody ever ticked and whether they are ticked now."""
+    out: dict[uuid.UUID, dict[uuid.UUID, bool]] = {}
+    if order_ids:
+        for ev in (await session.execute(
+            select(KitchenLineEvent).where(KitchenLineEvent.order_id.in_(order_ids))
+            .order_by(KitchenLineEvent.created_at, KitchenLineEvent.id)
+        )).scalars():
+            out.setdefault(ev.order_id, {})[ev.order_line_id] = ev.done
+    return out
+
+
+async def _parts_of(session: AsyncSession, orders: list[Order]) -> list[_Part]:
+    """Every ticket and cancellation notice these orders ever were, with its state."""
+    if not orders:
+        return []
+    events: dict[uuid.UUID, list[KitchenEvent]] = {}
+    for ev in (await session.execute(
+        select(KitchenEvent).where(KitchenEvent.order_id.in_([o.id for o in orders])).order_by(KitchenEvent.created_at, KitchenEvent.id)
+    )).scalars():
+        events.setdefault(ev.order_id, []).append(ev)
+    # A free item from a promo goes out with the send that earned it (`free` in
+    # the cart). One that was only added while the bill was being paid is in no
+    # send, so it is a ticket of its own.
+    settled = [o.id for o in orders if _batches(o) and o.status != "open" and not o.cart.keys() & {"cancelled", "free"}]
+    with_bonus = set((await session.execute(
+        select(PromoApplication.order_id).where(PromoApplication.order_id.in_(settled), PromoApplication.bonus_quantity > 0)
+    )).scalars()) if settled else set()
+    out: list[_Part] = []
+    for o in orders:
+        mine = events.get(o.id, [])
+        if not _batches(o):
+            if o.status == "open" or "cancelled" in (o.cart or {}):
+                continue             # never paid and never sent: the kitchen has not heard of it
+            part = _Part(order=o, at=o.sold_at)
+            if mine:
+                part.state, part.since, part.staff_id = mine[-1].state, mine[-1].created_at, mine[-1].staff_id
+            out.append(part)
+            continue
+        parts = [_Part(order=o, key=b["n"] - 1, at=datetime.fromisoformat(b["at"])) for b in _batches(o)]
+        voids = list(o.cart.get("voids", []))
+        notices = [
+            _Part(order=o, key=_VOID + k, at=datetime.fromisoformat(v["at"]), void=v,
+                  cart_lines=[v] + [f for f in _free(o, "free_cancelled") if f["at"] == v["at"]]) for k, v in enumerate(voids)
+        ]
+        bonus = [_Part(order=o, key=_BONUS, at=o.sold_at)] if o.id in with_bonus else []
+        known = {_event_id(o.id, p.key, s): p for p in parts + notices + bonus for s in STATES}
+        for ev in mine:
+            # Rows from before a send was a ticket spoke for the whole bill as it then stood.
+            for p in [known[ev.id]] if ev.id in known else [p for p in parts + notices + bonus if p.at <= ev.created_at]:
+                p.state, p.since, p.staff_id = ev.state, ev.created_at, ev.staff_id
+        for p in parts:
+            p.cart_lines = [l for l in o.cart.get("lines", []) + _free(o, "free") if l.get("sent_batch") == p.key + 1]
+            for v in voids:
+                if v["sent_batch"] == p.key + 1 and _handed_over(p, v):
+                    # It was on the tray: the history keeps saying so.
+                    same = next((l for l in p.cart_lines if l["uid"] == v["uid"]), None)
+                    p.cart_lines = [l for l in p.cart_lines if l is not same] + [
+                        {**(same or v), "quantity": str(Decimal(v["quantity"]) + (Decimal(same["quantity"]) if same else 0))}
+                    ]
+        sends = {p.key + 1: p for p in parts}
+        out += [p for p in parts if p.cart_lines]
+        out += [p for p in notices if p.void["sent_batch"] in sends and not _handed_over(sends[p.void["sent_batch"]], p.void)]
+        out += bonus
+    return out
+
+
+def _free(order: Order, key: str) -> list[dict]:
+    """The bill's free items (`free`, `free_cancelled`), named so that they can be ticked."""
+    return [{**f, "uid": f"free:{f['promo']}:{f['item_id']}:{f['sent_batch']}"} for f in order.cart.get(key, [])]
+
+
+def _handed_over(part: _Part, void: dict) -> bool:
+    """The item was taken off the bill after its ticket had left the kitchen."""
+    return part.state == "done" and part.since <= datetime.fromisoformat(void["at"])
+
+
+async def _views(session: AsyncSession, parts: list[_Part]) -> list[KitchenTicket]:
+    whole = [p.order for p in parts if p.key is None]
+    bonus = [p.order for p in parts if p.key == _BONUS]
+    lines_by = await _order_lines(session, whole + bonus)
+    ticks = await _ticks(session, [o.id for o in whole])
+    free = set((await session.execute(
+        select(PromoApplication.order_line_id)
+        .where(PromoApplication.order_id.in_([o.id for o in bonus]), PromoApplication.bonus_quantity > 0)
+    )).scalars()) if bonus else set()
+    reversed_ids = {p.order.id for p in parts if p.void is None and p.order.status in ("voided", "refunded")}
+    reversals: dict[uuid.UUID, Approval] = {}
+    if reversed_ids:
+        for a in (await session.execute(
+            select(Approval).where(Approval.order_id.in_(reversed_ids), Approval.action.in_(("void", "refund"))).order_by(Approval.created_at)
+        )).scalars():
+            reversals[a.order_id] = a
+    parent_ids = {p.order.parent_order_id for p in parts} - {None}
+    parents = {o.id: o for o in (await session.execute(select(Order).where(Order.id.in_(parent_ids)))).scalars()} if parent_ids else {}
+    staff = dict((await session.execute(select(Staff.id, Staff.name))).all()) if parts else {}
+    out: list[KitchenTicket] = []
+    for p in parts:
+        o, cart = p.order, p.order.cart or {}
+        made = cart.get("made", {})
+        if p.key is None:
+            lines = lines_by.get(o.id, [])
+            done_of = ticks.get(o.id, {})
+        elif p.key == _BONUS:
+            lines = [l for l in lines_by.get(o.id, []) if l.line_id in free]
+            done_of = {l.line_id: made.get(str(l.line_id), False) for l in lines}
+        else:
+            lines = [_cart_line(o.id, l) for l in p.cart_lines]
+            done_of = {_cart_line_id(o.id, l["uid"]): made.get(l["uid"], False) for l in p.cart_lines}
+        for l in lines:
+            l.done = p.state in ("ready", "done") or done_of.get(l.line_id, False)
+        if not lines:
+            continue
+        parent = parents.get(o.parent_order_id)
+        view = KitchenTicket(
+            order_id=_ticket_id(o.id, p.key), bill_id=o.id, code=order_code(o), source=o.source, order_type=o.order_type,
+            table_label=o.table_label, guest_name=o.guest_name, note=cart.get("note") if p.void is None else None,
+            delivery_address=o.delivery_address, sold_at=p.at, state=p.state, state_since=p.since, lines=lines,
+            parent_code=order_code(parent) if parent is not None else None, order_no=service_label(o),
+            batch_no=_batch_no(p), state_by=staff.get(p.staff_id),
+            # `status` says whether the ticket still stands; an unpaid one does.
+            status="voided" if p.void is not None else "completed" if o.status == "open" else o.status,
+            paid=o.status != "open" and "cancelled" not in cart, item_only=p.void is not None,
+        )
+        if p.cancelled:
+            gone = p.void or cart.get("cancelled")
+            if gone is not None:
+                view.reversal_reason, view.reversed_at = gone["reason"], datetime.fromisoformat(gone["at"])
+                view.reversed_by = staff.get(uuid.UUID(gone["staff_id"])) if gone.get("staff_id") else None
+            elif (a := reversals.get(o.id)) is not None:
+                view.reversal_reason, view.reversed_at = a.note, a.created_at
+                view.reversed_by = staff.get(a.approved_by)
+        out.append(view)
+    return out
+
+
+def _batch_no(part: _Part) -> int:
+    """As the paper says it: 0 for the first send, then "Tambahan"."""
+    if part.void is not None:
+        return part.void["sent_batch"] - 1
+    if part.key == _BONUS:
+        return len(_batches(part.order))
+    return part.key if part.key is not None else part.order.batch_no or 0
+
+
+def _cart_line(order_id: uuid.UUID, line: dict) -> KitchenLine:
+    name, size = line["item_name"], line.get("variant_name")
+    return KitchenLine(
+        name=f"{name} · {size}" if size else name, quantity=Decimal(line["quantity"]), modifiers=list(line.get("modifier_names", [])),
+        notes=line.get("notes"), line_id=_cart_line_id(order_id, line["uid"]), item_name=name, size=size,
     )
 
 
-async def board(session: AsyncSession, now: datetime | None = None) -> list[KitchenTicket]:
-    """Paid orders of the last BOARD_WINDOW_HOURS not yet handed over, oldest first."""
+async def _recent(session: AsyncSession, now: datetime | None) -> list[_Part]:
+    """What reached the kitchen (or was taken back) in the last BOARD_WINDOW_HOURS and is not finished with."""
     moment = now or datetime.now(timezone.utc)
     since = moment - timedelta(hours=BOARD_WINDOW_HOURS)
     orders = (await session.execute(
-        select(Order).where(Order.status == "completed", RUNG_UP, Order.sold_at >= since, Order.sold_at <= moment + timedelta(minutes=5))
-        .order_by(Order.sold_at, Order.id)
+        select(Order).where(
+            RUNG_UP,
+            or_(
+                and_(Order.status == "open", Order.cart.has_key("batches")),
+                and_(Order.status != "open", Order.sold_at >= since, Order.sold_at <= moment + timedelta(minutes=5)),
+                # A cancelled bill keeps the time it was opened, which can be long before.
+                Order.cart["cancelled"]["at"].astext >= since.isoformat(),
+            ),
+        )
     )).scalars().all()
-    latest = await latest_events(session, [o.id for o in orders])
-    tickets: list[KitchenTicket] = []
-    for o in orders:
-        ev = latest.get(o.id)
-        if ev is not None and ev.state == "done":
-            continue
-        tickets.append(await ticket_view(session, o, ev))
-    return tickets
+    parts = [p for p in await _parts_of(session, list(orders)) if p.state != "done" and p.at >= since]
+    return sorted(parts, key=lambda p: (p.at, p.order.id, p.key or 0))
 
 
-async def _reversal_of(session: AsyncSession, order: Order) -> tuple[str | None, str | None, datetime | None]:
-    row = (await session.execute(
-        select(Approval).where(Approval.order_id == order.id, Approval.action.in_(("void", "refund")))
-        .order_by(Approval.created_at.desc()).limit(1)
-    )).scalar_one_or_none()
-    if row is None:
-        return None, None, None
-    return row.note, await _staff_name(session, row.approved_by), row.created_at
+async def board(session: AsyncSession, now: datetime | None = None) -> list[KitchenTicket]:
+    """What still has to be made or handed over, oldest first."""
+    return await _views(session, [p for p in await _recent(session, now) if not p.cancelled])
 
 
 async def cancellations(session: AsyncSession, now: datetime | None = None) -> list[KitchenTicket]:
-    """Paid orders voided or refunded before anyone in the kitchen handed them
-    over or acknowledged the change: the cooks must see why a ticket went away."""
-    moment = now or datetime.now(timezone.utc)
-    since = moment - timedelta(hours=BOARD_WINDOW_HOURS)
-    orders = (await session.execute(
-        select(Order).where(Order.status.in_(("voided", "refunded")), RUNG_UP, Order.sold_at >= since, Order.cart.is_(None) | ~Order.cart.has_key("cancelled"))
-        .order_by(Order.sold_at, Order.id)
-    )).scalars().all()
-    latest = await latest_events(session, [o.id for o in orders])
-    out: list[KitchenTicket] = []
-    for o in orders:
-        ev = latest.get(o.id)
-        if ev is not None and ev.state == "done":
-            continue
-        if not await _paid_lines(session, o.id):
-            continue
-        view = await ticket_view(session, o, ev)
-        view.reversal_reason, view.reversed_by, view.reversed_at = await _reversal_of(session, o)
-        out.append(view)
-    return out
+    """What was taken back before anyone in the kitchen handed it over or
+    acknowledged the change: the cooks must see why a ticket went away."""
+    return await _views(session, [p for p in await _recent(session, now) if p.cancelled])
 
 
 async def history(session: AsyncSession, now: datetime | None = None, limit: int = HISTORY_LIMIT) -> list[KitchenTicket]:
@@ -281,20 +405,61 @@ async def history(session: AsyncSession, now: datetime | None = None, limit: int
     get their toastie?"."""
     moment = now or datetime.now(timezone.utc)
     since = moment - timedelta(hours=BOARD_WINDOW_HOURS)
-    done_rows = (await session.execute(
-        select(KitchenEvent).where(KitchenEvent.state == "done", KitchenEvent.created_at >= since)
+    order_ids = (await session.execute(
+        select(KitchenEvent.order_id).where(KitchenEvent.state == "done", KitchenEvent.created_at >= since)
         .order_by(KitchenEvent.created_at.desc(), KitchenEvent.id).limit(limit)
     )).scalars().all()
-    out: list[KitchenTicket] = []
-    for ev in done_rows:
-        order = await session.get(Order, ev.order_id)
-        if order is None:
-            continue
-        view = await ticket_view(session, order, ev)
-        if order.status in ("voided", "refunded"):
-            view.reversal_reason, view.reversed_by, view.reversed_at = await _reversal_of(session, order)
-        out.append(view)
-    return out
+    if not order_ids:
+        return []
+    orders = (await session.execute(select(Order).where(Order.id.in_(set(order_ids))))).scalars().all()
+    parts = [p for p in await _parts_of(session, list(orders)) if p.state == "done" and p.since >= since]
+    parts.sort(key=lambda p: (p.since, p.order.id, p.key or 0), reverse=True)
+    return await _views(session, parts[:limit])
+
+
+async def current_state(session: AsyncSession, order_id: uuid.UUID) -> tuple[str, datetime | None]:
+    """Where a whole order is, for the guest who ordered it: a bill is ready
+    when its last send is, and being made as soon as its first one is."""
+    order = await session.get(Order, order_id)
+    parts = [p for p in await _parts_of(session, [order]) if p.void is None] if order is not None else []
+    if not parts:
+        return "new", None
+    last = max((p.since for p in parts if p.since is not None), default=None)
+    state = min((p.state for p in parts), key=STATES.index)
+    return ("preparing" if state == "new" and last is not None else state), last
+
+
+async def _find(session: AsyncSession, ticket_id: uuid.UUID) -> tuple[Order, _Part]:
+    """A ticket by the id its tablet knows, with its order's row locked."""
+    order = (await session.execute(
+        select(Order).where(Order.id.between(uuid.UUID(int=ticket_id.int & ~_KEY_BITS), uuid.UUID(int=ticket_id.int | _KEY_BITS)))
+        .with_for_update().execution_options(populate_existing=True)
+    )).scalar_one_or_none()
+    if order is None:
+        raise KitchenInvalid("not_found")
+    parts = await _parts_of(session, [order])
+    part = next((p for p in parts if _ticket_id(order.id, p.key) == ticket_id), None)
+    if part is None:
+        if not parts and ticket_id == order.id:
+            raise KitchenInvalid("not_paid", current=order.status)
+        raise KitchenInvalid("not_found")
+    return order, part
+
+
+async def _view(session: AsyncSession, part: _Part) -> KitchenTicket:
+    views = await _views(session, [part])
+    if not views:
+        raise KitchenInvalid("not_paid", current=part.order.status)
+    return views[0]
+
+
+async def _append(session: AsyncSession, part: _Part, state: str, staff_id: uuid.UUID | None, at: datetime) -> None:
+    event = KitchenEvent(business_id=part.order.business_id, order_id=part.order.id, state=state, staff_id=staff_id, created_at=at)
+    if part.key is not None:
+        event.id = _event_id(part.order.id, part.key, state)
+    session.add(event)
+    await session.flush()
+    part.state, part.since, part.staff_id = state, at, staff_id
 
 
 async def set_state(
@@ -309,35 +474,37 @@ async def set_state(
     wanted state, which is the same tap arriving twice."""
     if state not in STATES:
         raise KitchenInvalid("transition", wanted=state)
-    order = await session.get(Order, order_id, with_for_update=True)
-    if order is None:
-        raise KitchenInvalid("not_found")
-    if order.status in ("voided", "refunded") and state == "done" and await _paid_lines(session, order_id):
-        # Acknowledging a cancellation: the cooks have seen it, clear it.
-        pass
-    elif order.status != "completed":
+    order, part = await _find(session, order_id)
+    view = await _view(session, part)
+    if part.cancelled and state != "done":   # `done` acknowledges a cancellation: the cooks have seen it, clear it
         raise KitchenInvalid("not_paid", current=order.status)
-    current, _since = await current_state(session, order_id)
-    if state == current:
-        return await ticket_view(session, order, (await latest_events(session, [order_id])).get(order_id))
+    if state == part.state:
+        return view
     if expected is not None:
-        if current != expected:
-            raise KitchenInvalid("conflict", current=current, wanted=state)
-        if order.status == "completed" and NEXT_STEP.get(current) != state:
-            raise KitchenInvalid("transition", current=current, wanted=state)
-    if state not in TRANSITIONS[current]:
-        raise KitchenInvalid("transition", current=current, wanted=state)
-    if state == "ready" and order.status == "completed":
-        progress = await _line_progress(session, order_id)
-        if progress:
-            pending = [l for l in await _paid_lines(session, order_id) if not progress.get(l.id, False)]
-            if pending:
-                raise KitchenInvalid("lines_pending", current=current, wanted=state, pending=len(pending))
-    event = KitchenEvent(business_id=business_id, order_id=order_id, state=state, staff_id=staff_id,
-                         created_at=now or datetime.now(timezone.utc))
-    session.add(event)
-    await session.flush()
-    return await ticket_view(session, order, event)
+        if part.state != expected:
+            raise KitchenInvalid("conflict", current=part.state, wanted=state)
+        if not part.cancelled and NEXT_STEP.get(part.state) != state:
+            raise KitchenInvalid("transition", current=part.state, wanted=state)
+    if state not in TRANSITIONS[part.state]:
+        raise KitchenInvalid("transition", current=part.state, wanted=state)
+    if state == "ready":
+        pending = [l for l in view.lines if not l.done]
+        if pending and await _ever_ticked(session, part, view):
+            raise KitchenInvalid("lines_pending", current=part.state, wanted=state, pending=len(pending))
+    await _append(session, part, state, staff_id, now or datetime.now(timezone.utc))
+    return await _view(session, part)
+
+
+async def _ever_ticked(session: AsyncSession, part: _Part, view: KitchenTicket) -> bool:
+    if part.key is None:
+        return bool(await _ticks(session, [part.order.id]))
+    made = (part.order.cart or {}).get("made", {})
+    return any(_uid_of(part, l) in made for l in view.lines)
+
+
+def _uid_of(part: _Part, line: KitchenLine) -> str:
+    """The name a line's tick goes by in the cart."""
+    return next((l["uid"] for l in part.cart_lines if _cart_line_id(part.order.id, l["uid"]) == line.line_id), str(line.line_id))
 
 
 async def set_line_done(
@@ -346,23 +513,23 @@ async def set_line_done(
 ) -> KitchenTicket:
     """Tick (or untick) one line. Ticking a line on a `new` ticket starts it;
     lines are fixed once the ticket is ready."""
-    order = await session.get(Order, order_id, with_for_update=True)
-    if order is None:
-        raise KitchenInvalid("not_found")
-    if order.status != "completed":
+    order, part = await _find(session, order_id)
+    if part.cancelled:
         raise KitchenInvalid("not_paid", current=order.status)
-    line = await session.get(OrderLine, line_id)
-    if line is None or line.order_id != order_id or line.quantity <= 0:
+    line = next((l for l in (await _view(session, part)).lines if l.line_id == line_id), None)
+    if line is None:
         raise KitchenInvalid("line_not_found")
-    current, _ = await current_state(session, order_id)
-    if current in ("ready", "done"):
-        raise KitchenInvalid("closed", current=current)
-    moment = now or datetime.now(timezone.utc)
-    progress = await _line_progress(session, order_id)
-    if progress.get(line_id, False) != done:
-        if current == "new" and done:
-            session.add(KitchenEvent(business_id=business_id, order_id=order_id, state="preparing", staff_id=staff_id, created_at=moment))
-        session.add(KitchenLineEvent(business_id=business_id, order_id=order_id, order_line_id=line_id, done=done,
-                                     staff_id=staff_id, created_at=moment))
+    if part.state in ("ready", "done"):
+        raise KitchenInvalid("closed", current=part.state)
+    if line.done != done:
+        moment = now or datetime.now(timezone.utc)
+        if part.state == "new" and done:
+            await _append(session, part, "preparing", staff_id, moment)
+        if part.key is None:
+            session.add(KitchenLineEvent(business_id=business_id, order_id=order.id, order_line_id=line_id, done=done,
+                                         staff_id=staff_id, created_at=moment))
+        else:
+            # Not a new version of the bill: `rev` stays, so the cashier's open page stays good.
+            order.cart = {**order.cart, "made": {**order.cart.get("made", {}), _uid_of(part, line): done}}
         await session.flush()
-    return await ticket_view(session, order, (await latest_events(session, [order_id])).get(order_id))
+    return await _view(session, part)
