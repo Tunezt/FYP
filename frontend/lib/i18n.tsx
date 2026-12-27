@@ -99,7 +99,8 @@ const EXACT_API_ERRORS: Record<string, string> = {
   "PIN pemilik atau manajer salah": "Incorrect owner or manager PIN.",
   "PIN manajer salah — minta pemilik atau manajer untuk memasukkan PIN-nya":
     "Incorrect manager PIN — ask the owner or manager to enter their PIN.",
-  "Diskon perlu PIN pemilik atau manajer": "Discounts require an owner or manager PIN.",
+  "PIN yang tadi masih dicek — coba sekali lagi": "Still checking the previous PIN — please try once more.",
+  "Diskon perlu PIN pemilik atau manajer":"Discounts require an owner or manager PIN.",
   "Diskon perlu PIN manajer — minta pemilik atau manajer memasukkan PIN-nya":
     "Discounts require a manager PIN — ask the owner or manager to enter their PIN.",
   "PIN harus 4 angka": "PIN must be 4 digits.",

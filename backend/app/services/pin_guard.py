@@ -90,9 +90,14 @@ LADDER: dict[str, tuple[tuple[int, timedelta], ...]] = {
 # 24 hours: on average 33 days to hit one 4-digit PIN, 67 for all of them.
 STRANGERS_A_DAY = 150
 # When those are used up, a place that has not guessed yet still gets its first tries,
-# because it may be the owner with a new phone. Only a guesser with some fifty addresses
-# a day can use that up too: 17 days on average, 33 for all PINs.
-WITH_NEW_PLACES_A_DAY = 300
+# because it may be the owner with a new phone. Only a guesser with some forty addresses
+# a day can use that up too.
+WITH_NEW_PLACES_A_DAY = 270
+# The last thirty are for places where a till is signed in, so that the café's Wi-Fi
+# still lets the owner's new phone in. A till key can make any address such a place, so
+# it lifts no limit: this is the end for everybody together, staff included. For a 4-digit
+# PIN that is 17 days on average, 33 for all of them.
+EVERYBODY_A_DAY = 300
 FIRST_TRIES = 3
 CROWDED = ("Nomor ini lagi banyak dicoba dari tempat lain. Masuk dari HP atau laptop yang biasa dipakai, "
            "atau lewat Wi-Fi kafe")
@@ -131,29 +136,34 @@ def network_of(real_ip: str | None) -> str | None:
     return hashlib.sha256(f"{get_settings().jwt_secret}|{address}".encode()).hexdigest()[:12]
 
 
-# Places where somebody of the café is signed in now or was lately: the till's Wi-Fi,
-# the owner's home. shortcut: kept in this process; after a restart a place is known
-# again at the first request of any till or dashboard there.
-_home: dict[tuple[uuid.UUID, str], datetime] = {}
+# Places where somebody of the café is signed in now or was lately: "owner" the
+# dashboard, "pos" the till. shortcut: kept in this process; after a restart a place is
+# known again at the first request of any till or dashboard there.
+_home: dict[tuple[uuid.UUID, str, str], datetime] = {}
 
 
-def remember_home(business_id: uuid.UUID, network: str | None) -> None:
+def remember_home(business_id: uuid.UUID, network: str | None, scope: str) -> None:
     if network is None:
         return
-    _home.pop((business_id, network), None)
+    key = (business_id, network, scope)
+    _home.pop(key, None)
     if len(_home) >= 5000:
         _home.pop(next(iter(_home)))
-    _home[(business_id, network)] = datetime.now(timezone.utc)
+    _home[key] = datetime.now(timezone.utc)
 
 
-def _is_home(business_id: uuid.UUID, network: str) -> bool:
-    seen = _home.get((business_id, network))
+def _is_home(business_id: uuid.UUID, network: str, scope: str) -> bool:
+    seen = _home.get((business_id, network, scope))
     return seen is not None and datetime.now(timezone.utc) - seen < timedelta(days=30)
 
 
 async def crowded(session: AsyncSession, business_id: uuid.UUID, phone: str, network: str | None) -> bool:
-    """Too many wrong PINs today from places that are not the café's."""
-    if network is None or _is_home(business_id, network):
+    """Too many wrong PINs today. A place with the owner's dashboard and no till has
+    only its own count: nobody of the staff is there."""
+    if network is None:
+        return False
+    till = _is_home(business_id, network, "pos")
+    if not till and _is_home(business_id, network, "owner"):
         return False
     here = RequestLog.classified_intent == f"owner_login:{phone_subject(phone, network=network)}"
     wrong, wrong_here = (await session.execute(
@@ -163,7 +173,7 @@ async def crowded(session: AsyncSession, business_id: uuid.UUID, phone: str, net
             RequestLog.classified_intent.startswith(f"owner_login:phone:{phone}@", autoescape=True),
         )
     )).one()
-    return _used_up(wrong, wrong_here)
+    return wrong >= EVERYBODY_A_DAY if till else _used_up(wrong, wrong_here)
 
 
 def _used_up(wrong: int, wrong_here: int) -> bool:
@@ -208,13 +218,18 @@ async def _row(session: AsyncSession, business_id: uuid.UUID, scope: str, subjec
     ).scalar_one_or_none()
 
 
+# Tries of a twentieth of a second. A refund keeps its turn until it is written, so the
+# same cashier's second one waits for that instead of being sent away.
+PATIENCE = {"manager_pin": 60}
+
+
 async def _alone(session: AsyncSession, business_id: uuid.UUID, scope: str, subject: str) -> bool:
     """One guess at a time per person, until the caller's transaction ends.
     Without it forty requests sent together all read "no cooldown yet" and all
     forty PINs were checked. Asks instead of queueing, because everybody in the
     queue would be holding a database connection."""
     key = func.hashtextextended(f"pin:{business_id}:{scope}:{subject}", 0)
-    for attempt in range(6):
+    for attempt in range(PATIENCE.get(scope, 6)):
         if attempt:
             await asyncio.sleep(0.05)
         if (await session.execute(select(func.pg_try_advisory_xact_lock(key)))).scalar_one():
@@ -234,7 +249,9 @@ async def check(
     sits on the mildest penalty forever and the log shows five lines instead of
     the hundred that actually happened. Somebody who reads "wait 30 seconds" and
     waits is never counted. The owner's login does not pass it: there a tap too
-    early must not make the wait longer, and a refused try is no guess."""
+    early must not make the wait longer, and a refused try is no guess.
+
+    An answer with no `failures` means only that somebody else is having their turn."""
     assert scope in SCOPES, scope
     moment = now or datetime.now(timezone.utc)
     # Not for the shared tablet: two cashiers logging in together is a normal day.

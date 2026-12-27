@@ -387,6 +387,69 @@ async def test_many_places_together_do_not_get_many_guesses(client, factory, sho
     assert (await _login_from(client, CAFE, shop.phone, OWNER_PIN)).status_code == 200
 
 
+async def _guessed_today(factory, shop, how_many):
+    """So many wrong PINs, each from a place of its own."""
+    async with factory() as s:
+        await _tenant(s, shop.bid)
+        await s.execute(text(
+            "insert into request_logs (business_id, channel, path, classified_intent, latency_ms, status)"
+            " select :b, 'pos', 't', 'owner_login:phone:' || :p || '@x' || n, 0, 'pin_failed' from generate_series(1, :n) n"
+        ), {"b": shop.bid, "p": shop.phone, "n": how_many})
+        await s.commit()
+
+
+async def test_a_till_key_does_not_buy_guesses_at_the_owners_pin(client, factory, shop):
+    """Every address became a place of the café after one ordinary till request, and those
+    were outside the day's limit: 1,200 of 1,200 PINs were looked at."""
+    till = _auth((await _till_login(client, shop)).json()["token"])
+    await _guessed_today(factory, shop, 296)
+    said = []
+    for n in range(8):
+        place = {"x-real-ip": f"8.8.7.{n + 1}"}
+        assert (await client.get("/pos/items", headers={**till, **place})).status_code == 200
+        said.append((await _login_from(client, place, shop.phone, "0000")).json()["detail"])
+    assert ["tempat lain" in x for x in said] == [False] * 4 + [True] * 4, said
+
+
+async def test_a_till_beside_the_owners_dashboard_does_not_lift_the_limit(client, factory, shop):
+    """The owner opens the dashboard on the café's Wi-Fi, where the staff is too."""
+    owner = _auth((await _owner_login(client, shop)).json()["token"])
+    till = _auth((await _till_login(client, shop)).json()["token"])
+    for key, path in ((till, "/pos/items"), (owner, "/api/business")):
+        assert (await client.get(path, headers={**key, **CAFE})).status_code == 200
+    await _guessed_today(factory, shop, 300)
+    assert "tempat lain" in (await _login_from(client, CAFE, shop.phone, "0000")).json()["detail"]
+
+
+async def test_the_owner_and_the_cafe_stay_in_when_the_guesses_are_used_up(client, factory, shop):
+    login = (await _login_from(client, THERE, shop.phone, OWNER_PIN)).json()
+    till = _auth((await _till_login(client, shop)).json()["token"])
+    from app.services import pin_guard
+
+    pin_guard._home.clear()                                              # the server was restarted
+    await _guessed_today(factory, shop, 280)
+    assert (await _login_from(client, CAFE, shop.phone, OWNER_PIN)).status_code == 429
+    for new_address in (CAFE, {"x-real-ip": "9.9.8.1"}, {"x-real-ip": "9.9.8.2"}):      # the provider changes it
+        await client.get("/pos/items", headers={**till, **new_address})
+        assert (await _login_from(client, new_address, shop.phone, OWNER_PIN)).status_code == 200
+    await _guessed_today(factory, shop, 100)
+    assert (await _login_from(client, THERE, shop.phone, OWNER_PIN)).status_code == 429
+    known = {"phone": shop.phone, "pin": OWNER_PIN, "device": login["device"]}
+    assert (await client.post("/auth/login-pin", json=known, headers=THERE)).status_code == 200
+    # At home abroad the dashboard is open on a laptop, and no till: a new phone gets in there.
+    await client.get("/api/business", headers={**_auth(login["token"]), **THERE})
+    assert (await _login_from(client, THERE, shop.phone, OWNER_PIN)).status_code == 200
+
+
+def test_a_wait_is_never_said_shorter_than_it_is():
+    """Said in whole minutes: 2 minutes and a second is 3, or the owner comes back too early."""
+    from app.services.pin_guard import Cooldown
+
+    for seconds, said in ((30, "30 detik"), (61, "2 menit"), (119, "2 menit"), (850, "15 menit")):
+        until = datetime.now(timezone.utc) + timedelta(seconds=seconds)
+        assert f"tunggu {said} " in auth_api._cooldown_message(Cooldown("owner_login", "x", until, 5)), seconds
+
+
 def test_a_place_is_what_the_network_says_and_cannot_be_read_back():
     from app.services.pin_guard import network_of
 
@@ -410,3 +473,27 @@ async def test_one_pin_is_looked_at_while_another_is(factory, shop):
         assert await pin_guard.check(b, shop.bid, "owner_login", "phone:2") is None     # somebody else does not wait
         await a.commit()
         assert await pin_guard.check(b, shop.bid, "owner_login", "phone:1") is None
+
+
+async def test_the_right_pin_twice_at_once_is_not_called_wrong(factory, shop):
+    """One cashier, two refunds: the second waits for the first, which keeps its turn
+    until it is written. It read "Terlalu banyak PIN salah" with the right PIN."""
+    from app.api.pos import _cooldown_message
+    from app.services import pin_guard
+    from app.services.orders import ManagerPinThrottled, verify_manager_pin
+
+    asked = dict(business_id=shop.bid, acting_staff_id=shop.sari)
+    async with factory() as a, factory() as b:
+        await _tenant(a, shop.bid)
+        await _tenant(b, shop.bid)
+        await verify_manager_pin(a, OWNER_PIN, **asked)
+        second = asyncio.ensure_future(verify_manager_pin(b, OWNER_PIN, **asked))
+        await asyncio.sleep(1)
+        await a.commit()
+        assert (await second).id == shop.owner
+        # And when the first takes really long, the words do not blame the PIN.
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(pin_guard, "PATIENCE", {"manager_pin": 2}, raising=False)
+            with pytest.raises(ManagerPinThrottled) as refused:
+                await verify_manager_pin(a, OWNER_PIN, **asked)
+        assert _cooldown_message(refused.value.cooldown) == "PIN yang tadi masih dicek — coba sekali lagi"

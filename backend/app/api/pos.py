@@ -198,6 +198,8 @@ async def pos_business(pairing_token: str, x_till_device: str | None = Header(de
 def _cooldown_message(cooldown) -> str:
     """M15-T12. Says how long to wait, because "salah" for the fourth time with
     no explanation is how a cashier concludes the tablet is broken."""
+    if cooldown.failures == 0:
+        return "PIN yang tadi masih dicek — coba sekali lagi"
     seconds = cooldown.seconds
     if seconds < 60:
         wait = f"{seconds} detik"

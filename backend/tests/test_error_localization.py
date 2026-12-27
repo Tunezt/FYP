@@ -90,7 +90,7 @@ def test_the_new_refusals_have_english_words():
     for call in ast.walk(too_big):
         if isinstance(call, ast.Call) and getattr(call.func, "id", "") == "StockTemplateTooBig" and isinstance(call.args[0], ast.Constant):
             said.append(call.args[0].value)
-    said.append("Jumlahnya belum pas, pesan per porsi utuh ya")
+    said += ["Jumlahnya belum pas, pesan per porsi utuh ya", "PIN yang tadi masih dicek — coba sekali lagi"]
     assert len(said) >= 9
     assert [s for s in said if f'"{s}":' not in english] == []
     for pattern in ("terlalu besar: ada isi atau format di bawah baris", "terlalu besar: ada isi atau format sampai kolom", "Zona waktu tidak dikenali"):

@@ -91,7 +91,7 @@ async def _ctx(request: Request, required_scope: str) -> AsyncIterator[AuthConte
             if current is None or int(current) != int(claims.get("gen", 1)):
                 raise HTTPException(status_code=401, detail=STALE_DEVICE)
         await _still_welcome(session, claims, staff_id)
-        pin_guard.remember_home(business_id, pin_guard.network_of(request.headers.get("x-real-ip")))
+        pin_guard.remember_home(business_id, pin_guard.network_of(request.headers.get("x-real-ip")), required_scope)
         try:
             yield AuthContext(
                 business_id=business_id, scope=required_scope, staff_id=staff_id, session=session
