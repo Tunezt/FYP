@@ -306,9 +306,16 @@ export function PrintQueueSheet({
   const { lang, t } = useLang();
   const [tab, setTab] = useState<"open" | "recent">("open");
   const [recent, setRecent] = useState<PrintJob[] | null>(null);
+  const [recentFailed, setRecentFailed] = useState(false);
   useEffect(() => {
     if (tab !== "recent") return;
-    api<PrintJob[]>("/pos/print-jobs?scope=recent", { token }).then(setRecent).catch(() => setRecent([]));
+    // Asked again with every fresh queue, so a failure repairs itself within seconds.
+    api<PrintJob[]>("/pos/print-jobs?scope=recent", { token })
+      .then((jobs) => {
+        setRecent(jobs);
+        setRecentFailed(false);
+      })
+      .catch(() => setRecentFailed(true));
   }, [tab, token, queue.open]);
   const rows = tab === "open" ? queue.open : recent;
   const troubled = queue.devices.filter(deviceTrouble).length;
@@ -383,12 +390,21 @@ export function PrintQueueSheet({
             {queue.error} — {t("status di bawah mungkin tidak terbaru.", "status below may be outdated.")}
           </p>
         )}
+        {tab === "recent" && recentFailed && recent && !queue.error && (
+          <p className="till-notice mt-3" data-tone="warn">
+            {t("Daftar ini belum bisa diperbarui, jadi mungkin tidak terbaru. Dicoba lagi otomatis.", "Could not refresh this list, so it may be outdated. Trying again automatically.")}
+          </p>
+        )}
         <PrinterDevices devices={queue.devices} />
         <div className="till-line mt-4" />
       </div>
       <div className="till-scroll flex-1 px-6 pb-6 sm:px-8">
           {rows === null ? (
-            <p className="ink-soft py-16 text-center text-[16px] font-medium">{t("Memuat…", "Loading…")}</p>
+            <p className="ink-soft mx-auto max-w-[22rem] py-16 text-center text-[16px] font-medium leading-relaxed">
+              {tab === "recent" && recentFailed
+                ? t("Daftar cetakan belum bisa dimuat. Dicoba lagi otomatis.", "Could not load the print jobs. Trying again automatically.")
+                : t("Memuat…", "Loading…")}
+            </p>
           ) : rows.length === 0 ? (
             <p className="ink-soft mx-auto max-w-[22rem] py-16 text-center text-[16px] font-medium leading-relaxed">
               {tab === "open"
