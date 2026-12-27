@@ -214,9 +214,9 @@ OLD_ALERTS_EN = [
     ("supplier_price", "medium", 9, "supplier_price",
      "Palm Sugar price from Metro Wholesale rose 11.1%: Rp 36,000 → Rp 40,000 per kg.", "sugar"),
     ("stockout_risk", "medium", 9, "days_remaining",
-     "Butter Croissant: stock runs out in ~3.2 days, next delivery is usually 7 days away (8 pcs @ 2.5/day). Reorder now.", "croissant"),
+     "Butter Croissant: stock runs out in ~3.2 days, next delivery is usually 7 days away (8 pcs @ 2.5/day). Plan a reorder.", "croissant"),
     ("low_stock", "medium", 12, None,
-     "Fresh UHT Milk has 4 liter left (minimum 10 liter). Restock soon.", "milk"),
+     "Fresh UHT Milk has 4 liter left (minimum 10 liter). Plan a reorder.", "milk"),
 ]
 
 VOUCHER_USES_EN = [

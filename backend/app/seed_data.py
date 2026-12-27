@@ -172,9 +172,9 @@ OLD_ALERTS = [
     ("supplier_price", "medium", 9, "supplier_price",
      "Harga Gula Aren dari Grosir Barokah naik 11.1%: Rp 36.000 → Rp 40.000 per kg.", "gula"),
     ("stockout_risk", "medium", 9, "days_remaining",
-     "Croissant: stok habis dalam ±3.2 hari, pengiriman berikutnya biasanya 7 hari lagi (8 pcs @ 2.5/hari). Pesan sekarang.", "croissant"),
+     "Croissant: stok habis dalam ±3.2 hari, pengiriman berikutnya biasanya 7 hari lagi (8 pcs @ 2.5/hari). Siapkan pesanan ulang.", "croissant"),
     ("low_stock", "medium", 12, None,
-     "Susu UHT tinggal 4 liter (batas minimal 10 liter). Segera belanja.", "susu"),
+     "Susu UHT tinggal 4 liter (batas minimal 10 liter). Siapkan pesanan ulang.", "susu"),
 ]
 
 # One sale per voucher use, planned by day offset: the first order of that day with

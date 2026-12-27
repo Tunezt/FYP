@@ -8,7 +8,7 @@ never a cross-tenant query):
      before the next likely delivery, a cashier's void rate, a supplier price
      move, takings and expense anomalies (the z-score rule) — written through
      the alert policy (M10-T2): dedup, same-as-last-week suppression, at most
-     five new alerts a night
+     five new alerts a night besides the stock warnings
   4. deliver unsent alerts via the approved WhatsApp Utility TEMPLATE
   5. the owner's daily summary, and on Monday last week's (jobs/summary.py,
      fin-p1-3); a failure here never undoes the alerts already sent

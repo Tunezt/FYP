@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import DEMO_OWNER_PHONES, get_settings
 from app.models import Alert, Business
+from app.services.velocity import STOCK_ALERTS
 from app.whatsapp.client import send_template
 
 logger = logging.getLogger("jobs.delivery")
@@ -38,9 +39,12 @@ ALERT_KIND_LABEL_EN = {
 
 async def deliver_unsent(session: AsyncSession, business: Business) -> int:
     """One template send carrying every alert not yet sent for this business,
-    the red ones first and marked. One the owner already answered on the
-    dashboard, or that a worse one replaced, is not sent. Marks them sent. Returns how many went out. The session must already be
-    scoped to the business."""
+    the red ones first and marked. Within a colour the stock warnings come last:
+    there can be many of them, and the rest must not be lost behind them. What
+    does not fit is counted, with the page that has it. One the owner already
+    answered on the dashboard, or that a worse one replaced, is not sent. Marks
+    them sent. Returns how many went out. The session must already be scoped to
+    the business."""
     if business.owner_phone in DEMO_OWNER_PHONES:
         # demo-1: the demo café's number is made up, so it may belong to someone.
         # Its alerts stay on its dashboard, unsent, and nobody is messaged.
@@ -50,7 +54,7 @@ async def deliver_unsent(session: AsyncSession, business: Business) -> int:
             await session.execute(
                 select(Alert)
                 .where(Alert.is_sent.is_(False), Alert.is_acknowledged.is_(False))
-                .order_by(Alert.severity.desc(), Alert.created_at)
+                .order_by(Alert.severity.desc(), Alert.type.in_(STOCK_ALERTS), Alert.created_at, Alert.message)
             )
         )
         .scalars()
@@ -74,7 +78,8 @@ async def deliver_unsent(session: AsyncSession, business: Business) -> int:
         if sum(len(x) + 2 for x in detail_lines) + len(line) > MAX_DETAIL_CHARS:
             rem = len(unsent) - len(detail_lines)
             detail_lines.append(
-                f"(+{rem} more {'alert' if rem == 1 else 'alerts'})" if en else f"(+{rem} peringatan lain)"
+                f"(+{rem} more {'alert' if rem == 1 else 'alerts'}, see all on the Alerts page)" if en
+                else f"(+{rem} peringatan lain, lihat semua di halaman Peringatan)"
             )
             break
         detail_lines.append(line)

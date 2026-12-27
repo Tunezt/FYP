@@ -28,7 +28,7 @@ Rules and their thresholds (deterministic; the model only narrates):
 Every threshold is a module constant so a test can manufacture the condition
 exactly; every message is Indonesian. Writing goes through `alert_policy`
 (M10-T2): dedup by rule_key, suppress a subject alerted in the last week,
-at most MAX_NEW_PER_NIGHT new alerts a night.
+at most MAX_NEW_PER_NIGHT new alerts a night besides the stock warnings.
 """
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.periods import business_day, period_range
 from app.metrics import compute, local_day_windows, series
 from app.models import Alert, Business, GoodsReceipt, GoodsReceiptLine, Order, Staff
-from app.services.velocity import stock_severity
+from app.services.velocity import REORDER, stock_severity
 
 MARGIN_DROP_POINTS = Decimal(10)      # percentage points
 MARGIN_MIN_REVENUE = Decimal(500000)  # per window, or the margin is noise
@@ -170,16 +170,18 @@ async def rule_stockout_risk(session: AsyncSession, business: Business, now: dat
         stock_s = _num(r["stock"], lang)
         usage_s = _num(r["daily_usage"], lang)
         day_word = "day" if days_s == "1" else "days"
+        severity = stock_severity(days)
+        act = REORDER[lang][severity]
         msg = (
-            f"{r['name']}: runs out in ~{days_s} {day_word} ({stock_s} {r['unit']}, uses {usage_s}/day); deliveries usually take {horizon} days. Reorder now."
+            f"{r['name']}: runs out in ~{days_s} {day_word} ({stock_s} {r['unit']}, uses {usage_s}/day); deliveries usually take {horizon} days. {act}"
             if en else
-            f"{r['name']}: sisa ±{days_s} hari ({stock_s} {r['unit']}, pakai {usage_s}/hari); kiriman biasa {horizon} hari. Pesan ulang sekarang."
+            f"{r['name']}: sisa ±{days_s} hari ({stock_s} {r['unit']}, pakai {usage_s}/hari); kiriman biasa {horizon} hari. {act}"
         )
         if r["stock"] <= 0:
-            msg = f"{r['name']}: out of stock. Reorder now." if en else f"{r['name']}: habis. Pesan ulang sekarang."
+            msg = f"{r['name']}: out of stock. {act}" if en else f"{r['name']}: habis. {act}"
         found.append(RuleAlert(
             type="stockout_risk", rule_key=f"stock:{r['item_id']}:{local_day(business, moment)}", metric="days_remaining",
-            related_item_id=r["item_id"], severity=stock_severity(days),
+            related_item_id=r["item_id"], severity=severity,
             message=msg,
             details={"days_remaining": days, "delivery_days": horizon, "stock": r["stock"], "daily_usage": r["daily_usage"]},
         ))

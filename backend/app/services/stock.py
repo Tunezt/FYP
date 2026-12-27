@@ -24,7 +24,7 @@ pass None. Never a guess.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -76,6 +76,13 @@ async def record_movement(
         movement.created_at = created_at
     session.add(movement)
     await session.flush()
+    if movement.qty_delta > 0:
+        # Stock came in, by whatever way: the warnings it answers are over.
+        from app.services.velocity import close_what_is_over
+
+        item = await session.get(Item, item_id)
+        await session.refresh(item, ["current_stock"])       # a refund raises it in the database only
+        await close_what_is_over(session, item, datetime.now(timezone.utc), restocked=True)
     return movement
 
 

@@ -190,7 +190,7 @@ _ALERT_LIST = {
     "id": ("⚠️ *{0} peringatan untuk {1}*", "Balas pesan ini untuk detail."),
     "en": ("⚠️ *{0} alerts for {1}*", "Reply to this message for details."),
 }
-_MORE = re.compile(r"\(\+(\d+) (?:peringatan lain|more alerts?)\)")  # delivery's overflow line
+_MORE = re.compile(r"\(\+(\d+) (?:peringatan lain|more alerts?)[^)]*\)")  # delivery's overflow line
 # The one figure per alert the owner looks for, in this order: days left, a percentage, an amount.
 _KEY_FIGURE = (
     re.compile(r"[±~]\d+(?:[.,]\d+)? (?:hari|days?)"),
