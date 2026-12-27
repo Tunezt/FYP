@@ -364,6 +364,12 @@ async def test_every_place_says_the_same_price(client, session_factory, shop, ca
     public = await _ok(await client.get(f"/public/struk/{choice['receipt_code']}"))
     assert {k: D(public[k]) for k in want} == {k: D(v) for k, v in want.items()}
 
+    # The paper adds up without a calculator of our own making.
+    paper = (await _docs(session_factory, c, sold["id"], "receipt"))[0]
+    assert max(len(l) for l in _paper_lines(paper)) <= 48
+    items, rows, total, added = add_up(paper)
+    assert total == case.total == added and rows.get("Subtotal", total) == items == case.subtotal
+
     # The drawer holds exactly the cash that was due, whatever was handed over.
     shift = await _ok(await client.get("/pos/shift", headers=pos))
     assert D(shift["expected_cash"]) == 100000 + cash

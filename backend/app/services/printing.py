@@ -265,7 +265,8 @@ async def render_receipt(session: AsyncSession, order: Order) -> dict:
             "t": "item_priced", "qty": _qty(line.quantity), "name": entry["item_name"], "size": k.size if k else None,
             "unit_price": _num(line.unit_price, lang=lang),
             "modifiers": [m.name + (f" +{_rp(m.price_delta, lang=lang)}" if Decimal(m.price_delta) else "") for m in entry["modifiers"]],
-            "notes": line.notes, "amount": _num(line.line_total, lang=lang),
+            # Before its discount: what comes off is said once, under the Subtotal these lines add up to.
+            "notes": line.notes, "amount": _num(Decimal(line.unit_price) * Decimal(line.quantity), lang=lang),
         })
     blocks.append({"t": "rule"})
     blocks.append({"t": "kv", "left": "Items" if en else "Total item", "right": _qty(count)})
