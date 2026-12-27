@@ -68,7 +68,15 @@ export function useOwnerData<T>(path: string | null) {
 
   useEffect(load, [load]);
 
-  return { data, error, loading, reload: load };
+  /** Show what a save just answered. An older answer still on its way is dropped. */
+  const put = useCallback((value: T) => {
+    generation.current++;
+    setData(value);
+    setError(null);
+    setLoading(false);
+  }, []);
+
+  return { data, error, loading, reload: load, put };
 }
 
 export function useOwnerMutation() {

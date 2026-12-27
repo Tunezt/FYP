@@ -530,8 +530,8 @@ export default function SettingsPage() {
               </div>
               <p className="ink-faint mt-1 text-xs">
                 {t(
-                  "Berlaku untuk dashboard, layar kasir, menu QR, struk, dan balasan WhatsApp usaha ini.",
-                  "Applies to the dashboard, POS terminal, QR menu, receipts, and WhatsApp replies for this business."
+                  "Berlaku untuk dashboard, layar kasir, menu QR, struk, slip dapur dan bar, dan balasan WhatsApp usaha ini.",
+                  "Applies to the dashboard, POS terminal, QR menu, receipts, kitchen and bar slips, and WhatsApp replies for this business."
                 )}
               </p>
             </div>

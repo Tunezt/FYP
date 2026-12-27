@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { isDemo } from "@/lib/demo";
 import { useLang } from "@/lib/i18n";
@@ -75,26 +75,29 @@ export function PrinterTokens() {
   const devices = useOwnerData<PrintDevice[]>("/api/printers/devices");
   const routing = useOwnerData<Routing>("/api/printers/routing");
   const [testing, setTesting] = useState<string | null>(null);
-  // What the loop below reads: `devices.data` inside it is the list from before the press.
-  const seenNow = useRef(devices.data);
-  seenNow.current = devices.data;
+  const waiting = (printer: PrinterToken["printer"]) => latestTest(devices.data, printer)?.test_state === "waiting";
+
+  // Ask again until the slip has an answer, each time only after the last list has arrived.
+  const { loading, reload } = devices;
+  const anyWaiting = waiting("front") || waiting("kitchen");
+  useEffect(() => {
+    if (!anyWaiting || loading) return;
+    const next = setTimeout(reload, 1200);
+    return () => clearTimeout(next);
+  }, [anyWaiting, loading, reload]);
 
   async function printTest(printer: PrinterToken["printer"]) {
     setTesting(printer);
     setError(null);
     try {
-      await mutate(`/api/printers/${printer}/test`, {});
-      for (let i = 0; i < 12; i++) {
-        devices.reload();
-        await new Promise((r) => setTimeout(r, 1200));
-        const seen = (seenNow.current ?? []).find((d) => d.printer === printer);
-        if (seen && seen.test_state && seen.test_state !== "waiting") break;
-      }
+      // The answer already has this press on it, waiting; the result of an earlier one is gone.
+      const list = await mutate<PrintDevice[]>(`/api/printers/${printer}/test`, {});
+      if (!isDemo()) devices.put(list);
     } catch (e) {
       setError({ at: printer, text: errorText(e, t("Tes cetak belum bisa dijalankan. Coba lagi.", "Could not start test print. Try again.")) });
+      devices.reload();
     } finally {
       setTesting(null);
-      devices.reload();
     }
   }
 
@@ -163,8 +166,8 @@ export function PrinterTokens() {
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
-                <button onClick={() => void printTest(p.id)} disabled={testing !== null} className="btn-quiet px-4 py-2 text-sm">
-                  {testing === p.id ? t("Mencetak tes…", "Printing test…") : t("Cetak tes", "Test print")}
+                <button onClick={() => void printTest(p.id)} disabled={testing !== null || waiting(p.id)} className="btn-quiet px-4 py-2 text-sm">
+                  {testing === p.id || waiting(p.id) ? t("Mencetak tes…", "Printing test…") : t("Cetak tes", "Test print")}
                 </button>
                 <button onClick={() => issue(p.id)} disabled={busy !== null} className="btn-quiet px-4 py-2 text-sm">
                   {busy === p.id
@@ -177,7 +180,7 @@ export function PrinterTokens() {
             </div>
             <SaveError text={errorOf(p.id)} row className="!mt-3" />
             <BridgeSeen devices={(devices.data ?? []).filter((d) => d.printer === p.id)} loaded={devices.data !== null} />
-            <TestResult devices={(devices.data ?? []).filter((d) => d.printer === p.id)} />
+            {testing !== p.id && <TestResult latest={latestTest(devices.data, p.id)} />}
             {tokens[p.id] && (
               <div className="space-y-1">
                 <CopyField value={tokens[p.id]!.token} />
@@ -223,16 +226,19 @@ function BridgeSeen({ devices, loaded }: { devices: PrintDevice[]; loaded: boole
   );
 }
 
-function TestResult({ devices }: { devices: PrintDevice[] }) {
+const latestTest = (devices: PrintDevice[] | null, printer: PrinterToken["printer"]) =>
+  (devices ?? []).filter((d) => d.printer === printer && d.test_state).sort((a, b) => (b.test_at ?? "").localeCompare(a.test_at ?? ""))[0];
+
+function TestResult({ latest }: { latest: PrintDevice | undefined }) {
   const { isEn, t } = useLang();
   const testText = isEn ? TEST_TEXT_EN : TEST_TEXT_ID;
-  const latest = devices.filter((d) => d.test_state).sort((a, b) => (b.test_at ?? "").localeCompare(a.test_at ?? ""))[0];
   if (!latest || !latest.test_state) return null;
   const shown = testText[latest.test_state] ?? { text: latest.test_state, tone: "quiet" as const };
   const color = { good: "var(--good)", warn: "var(--warn)", bad: "var(--bad)", quiet: "var(--ink-soft)" }[shown.tone];
   return (
     <p className="text-xs" style={{ color }}>
-      {t("Tes cetak", "Test print")}: {shown.text}
+      {t("Tes cetak", "Test print")}
+      {latest.test_at && ` ${new Date(latest.test_at).toLocaleString(isEn ? "en-GB" : "id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false })}`}: {shown.text}
       {latest.test_detail && latest.test_state !== "printed" ? ` — ${latest.test_detail}` : ""}
     </p>
   );
