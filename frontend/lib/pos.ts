@@ -129,6 +129,7 @@ export type ActiveOrder = {
     status: "pending" | "held" | "sending" | "uncertain" | "delivered" | "printed" | "failed" | "cancelled";
     reprints: number;
     batch: number | null;
+    moved?: boolean; // a PINDAH MEJA slip; an older server does not say
   }[];
   order_no: string;
   service_date: string | null;
@@ -164,7 +165,8 @@ export const PRINT_KIND_LABEL_EN: Record<string, string> = {
   bar_cancel: "Bar void",
   kitchen_cancel: "Kitchen void",
 };
-export function printKindLabel(kind: string, lang: Lang = getActiveLang()): string {
+export function printKindLabel(kind: string, lang: Lang = getActiveLang(), moved = false): string {
+  if (moved) return lang === "en" ? "Table moved" : "Pindah meja";
   return (lang === "en" ? PRINT_KIND_LABEL_EN[kind] : PRINT_KIND_LABEL[kind]) ?? kind;
 }
 

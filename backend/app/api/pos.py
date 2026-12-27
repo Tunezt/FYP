@@ -895,7 +895,7 @@ async def _active_views(session, orders, tickets_by_id=None):
 
     today = await service_day(session, orders[0].business_id) if orders else None
     from app.schemas.menu import PrintSummaryOut
-    from app.services.printing import display_status, jobs_for_orders
+    from app.services.printing import display_status, is_move, jobs_for_orders
 
     jobs_by_order = await jobs_for_orders(session, [o.id for o in orders])
     parents = {}
@@ -953,7 +953,8 @@ async def _active_views(session, orders, tickets_by_id=None):
             batch = int(parts[2]) if len(parts) > 3 and parts[1] == "send" else None
             key = (j.kind, batch, j.dedupe_key)
             key_of[j.id] = key
-            summaries[key] = PrintSummaryOut(job_id=j.id, kind=j.kind, printer=j.printer, status=display_status(j), batch=batch)
+            summaries[key] = PrintSummaryOut(job_id=j.id, kind=j.kind, printer=j.printer, status=display_status(j), batch=batch,
+                                             moved=is_move(j))
         out.append(ActiveOrderOut(
             sent_batches=len(cart.get("batches", [])),
             unsent_count=sum(1 for l in cart.get("lines", []) if not l.get("sent_batch")) if o.status == "open" else 0,

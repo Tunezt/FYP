@@ -77,6 +77,7 @@ class PrintJobOut(BaseModel):
     claimed_at: datetime | None = None
     printed_at: datetime | None = None
     reprint_of: uuid.UUID | None = None
+    moved: bool = False               # a PINDAH MEJA slip; `kind` is the station's ordinary slip
 
 
 class PrintJobDocumentOut(PrintJobOut):
@@ -187,7 +188,8 @@ class PrinterTokenOut(BaseModel):
 def job_out(job: PrintJob, order: Order | None, model=PrintJobOut, now: datetime | None = None, document: dict | None = None):
     extra = {"document": document if document is not None else job.document} if model is PrintJobDocumentOut else {}
     return model(
-        id=job.id, order_id=job.order_id, printer=job.printer, kind=job.kind, kind_label=KIND_LABEL.get(job.kind, job.kind),
+        id=job.id, order_id=job.order_id, printer=job.printer, kind=job.kind,
+        kind_label="Pindah meja" if printing.is_move(job) else KIND_LABEL.get(job.kind, job.kind), moved=printing.is_move(job),
         copy_kind=job.copy, status=printing.display_status(job, now), attempts=job.attempts,
         order_label=batch_label(order) if order is not None else "",
         table_label=order.table_label if order is not None and order.order_type == "dine_in" else None,

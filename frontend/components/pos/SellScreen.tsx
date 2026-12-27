@@ -2241,7 +2241,7 @@ export function SellScreen({
                       key={p.job_id}
                       compact
                       job={{ id: p.job_id, status: p.status, printer: p.printer }}
-                      title={printKindLabel(p.kind, lang)}
+                      title={printKindLabel(p.kind, lang, p.moved)}
                       meta={
                         <>
                           {printerLabel(p.printer, lang)}

@@ -31,6 +31,10 @@ total and BELUM DIBAYAR. When a bill that was sent is paid, only the receipt
 prints; whatever was still unsent goes out as one last batch of slips first.
 A sent item that is cancelled gets a BATAL notice naming only that item, or its
 slip is withdrawn if nothing has taken it and nothing else is on it.
+
+When a sent bill changes table, each printer that may have paper of it gets a
+short PINDAH MEJA slip (old table, new table, order number); whatever has not
+been printed yet comes out with the new table (table_moved).
 """
 from __future__ import annotations
 
@@ -55,6 +59,9 @@ STATION_TITLE_EN = {"bar": "BAR", "kitchen": "KITCHEN"}
 STATION_PRINTER = {"bar": "front", "kitchen": "kitchen"}
 TICKET_KIND = {"bar": "bar_ticket", "kitchen": "kitchen_ticket"}
 CANCEL_KIND = {"bar": "bar_cancel", "kitchen": "kitchen_cancel"}
+# A PINDAH MEJA slip travels as an ordinary bar_ticket or kitchen_ticket job, kinds the
+# database and the version before it know; only its document says what it is.
+MOVE_KINDS = ("bar_move", "kitchen_move")
 # A device that took a job and has not reported back within this long leaves
 # the outcome unknown: the screen says so rather than guessing.
 UNCERTAIN_AFTER = timedelta(seconds=90)
@@ -87,23 +94,34 @@ def _lang_of(business: Business | None) -> str:
     return "en" if (business is not None and getattr(business, "language_preference", "id") == "en") else "id"
 
 
+def _table_name(label: str | None, lang: str = "id") -> str | None:
+    table = (label or "").strip()
+    if table.lower().startswith("meja"):
+        table = table[4:].strip()
+    elif table.lower().startswith("table"):
+        table = table[5:].strip()
+    return f"{'TABLE' if lang == 'en' else 'MEJA'} {table.upper()}" if table else None
+
+
+def _number(order: Order, lang: str = "id") -> str:
+    return f"{'Order' if lang == 'en' else 'Pesanan'} {_label(order)}"
+
+
+def _who_blocks(order: Order, *, lang: str = "id") -> list[dict]:
+    """The table over the order number, or the number alone."""
+    table = _table_name(order.table_label, lang) if order.order_type == "dine_in" else None
+    if table is None:
+        return [{"t": "banner", "text": _number(order, lang).upper()}]
+    return [{"t": "banner", "text": table}, {"t": "line", "text": _number(order, lang), "style": "bold", "size": "large"}]
+
+
 def heading_blocks(order: Order, batch: int | None = None, *, lang: str = "id") -> list[dict]:
     """"MEJA 7" / "TABLE 7" over "Pesanan 042" / "Order 042" for dine-in with a table;
     otherwise "PESANAN 042" / "ORDER 042". The batch and a driver reference follow,
     never replace. `batch` overrides the order's own (an open bill's later sends)."""
     en = lang == "en"
     batch = order.batch_no if batch is None else batch
-    table = (order.table_label or "").strip()
-    if table.lower().startswith("meja"):
-        table = table[4:].strip()
-    elif table.lower().startswith("table"):
-        table = table[5:].strip()
-    blocks: list[dict] = []
-    if order.order_type == "dine_in" and table:
-        blocks.append({"t": "banner", "text": f"{'TABLE' if en else 'MEJA'} {table.upper()}"})
-        blocks.append({"t": "line", "text": f"{'Order' if en else 'Pesanan'} {_label(order)}", "style": "bold", "size": "large"})
-    else:
-        blocks.append({"t": "banner", "text": f"{'ORDER' if en else 'PESANAN'} {_label(order)}"})
+    blocks = _who_blocks(order, lang=lang)
     if batch:
         blocks.append({"t": "line", "text": f"{'Add-on' if en else 'Tambahan'} {batch}", "style": "bold", "size": "large"})
     if order.external_ref:
@@ -807,7 +825,7 @@ async def reprint(session: AsyncSession, *, job_id: uuid.UUID, staff_id: uuid.UU
     business = await session.get(Business, original.business_id)
     en = _lang_of(business) == "en"
     stamp = await _local(session, original.business_id, datetime.now(timezone.utc))
-    doc = dict(original.document)
+    doc = dict(_with_table_now(original.document, order))
     blocks = list(doc.get("blocks", []))
     insert_at = 1 if blocks and blocks[0].get("t") == "title" else 0
     if en:
@@ -821,6 +839,90 @@ async def reprint(session: AsyncSession, *, job_id: uuid.UUID, staff_id: uuid.UU
     doc["blocks"], doc["reprint"] = blocks, n
     return await _add_job(session, order, printer=original.printer, kind=original.kind, document=doc,
                           key=f"{original_id}:reprint:{n}", staff_id=staff_id, copy="reprint", reprint_of=original_id)
+
+
+# ── A table that moves ──────────────────────────────────────────────────────
+
+
+def is_move(job: PrintJob) -> bool:
+    return (job.document or {}).get("kind") in MOVE_KINDS
+
+
+def _with_table_now(doc: dict, order: Order) -> dict:
+    """A slip that is still to be printed, with the table the order is at now. A
+    PINDAH MEJA slip keeps the move it tells and says where the guests are since."""
+    blocks = [b for b in doc["blocks"] if not b.get("now")]
+    at = next((i for i, b in enumerate(blocks) if b.get("t") == "banner"), None)
+    if at is None:
+        return doc
+    head = blocks[at]["text"]
+    lang = "en" if head.startswith(("TABLE ", "ORDER ", "NO TABLE")) else "id"
+    if doc.get("kind") in MOVE_KINDS:
+        place = _paper_block({"t": "line", "text": _table_name(order.table_label, lang) or _NO_TABLE[lang]})["text"]
+        if place != head:
+            blocks.insert(at + 1, {"t": "line", "text": f"{'Now' if lang == 'en' else 'Sekarang'}: {place}", "style": "bold",
+                                   "size": "large", "now": True})
+        return {**doc, "blocks": blocks}
+    # The order number stands under the table, except on a slip that had none.
+    numbered = blocks[at + 1:at + 2] and blocks[at + 1].get("text") in (_number(order), _number(order, "en"))
+    return {**doc, "blocks": blocks[:at] + [_paper_block(b) for b in _who_blocks(order, lang=lang)] + blocks[at + (2 if numbered else 1):]}
+
+
+_NO_TABLE = {"id": "TANPA MEJA", "en": "NO TABLE"}
+
+
+async def table_moved(session: AsyncSession, order: Order, was: str | None, *, staff_id: uuid.UUID | None = None) -> list[PrintJob]:
+    """An unpaid order changed table, in this transaction. The kitchen has only
+    paper, so every printer that may have a slip of this order on paper (printed,
+    or taken and not answered for) prints where it went. What is still waiting,
+    failed, or comes back unprinted carries the new table by itself.
+
+    Keyed on the cart's revision: one slip per saved move, whoever repeats it."""
+    from app.services.bills import table_key
+
+    if table_key(was) == table_key(order.table_label):
+        return []
+    # Locked, so a bridge asking for work right now takes a slip either before
+    # this (then it counts as paper) or after it, with the new table.
+    jobs = (await session.execute(
+        select(PrintJob).where(PrintJob.order_id == order.id).order_by(PrintJob.id)
+        .with_for_update().execution_options(populate_existing=True)
+    )).scalars().all()
+    for job in jobs:
+        if job.status in ("pending", "claimed", "failed"):
+            job.document = _with_table_now(job.document, order)
+    business = await session.get(Business, order.business_id)
+    lang = _lang_of(business)
+    en = lang == "en"
+    when = await _local(session, order.business_id, datetime.now(timezone.utc))
+    told: list[PrintJob] = []
+    for station, printer in STATION_PRINTER.items():
+        on_paper = [j for j in jobs if j.printer == printer and j.status in ("claimed", "printed")]
+        if not on_paper:
+            continue
+        title = (STATION_TITLE_EN if en else STATION_TITLE)[station]
+        if all(j.kind == "nota" for j in on_paper):      # nothing for the bar: only the table's bill came out here
+            title = "CASHIER" if en else "KASIR"
+        doc = {"v": 1, "kind": f"{station}_move", "station": station, "blocks": [
+            {"t": "title", "text": title},
+            {"t": "label", "text": "TABLE MOVED" if en else "PINDAH MEJA"},
+            {"t": "line", "text": _table_name(was, lang) or _NO_TABLE[lang], "style": "bold", "size": "large"},
+            {"t": "line", "text": "moved to" if en else "pindah ke"},
+            {"t": "banner", "text": _table_name(order.table_label, lang) or _NO_TABLE[lang]},
+            {"t": "line", "text": _number(order, lang), "style": "bold", "size": "large"},
+            {"t": "kv", "left": (SERVICE_LABEL_EN if en else SERVICE_LABEL).get(order.order_type, order.order_type),
+             "right": when.strftime("%H:%M" if en else "%H.%M")},
+            {"t": "kv", "left": f"Ref {ticket_ref(order, station, 0)}", "right": when.strftime("%d/%m")},
+            {"t": "rule"},
+            {"t": "text", "text": "The order itself is unchanged." if en else "Isi pesanannya tetap sama.", "style": "bold"},
+        ]}
+        job = await _add_job(session, order, printer=printer, kind=TICKET_KIND[station], document=doc,
+                             key=f"{order.id}:move:{(order.cart or {}).get('rev', 0)}:{TICKET_KIND[station]}", staff_id=staff_id)
+        # Before an extra round sent with the same tap: both would carry the same time.
+        job.created_at -= timedelta(microseconds=1)
+        told.append(job)
+    await session.flush()
+    return told
 
 
 async def confirm_printed(session: AsyncSession, *, job_id: uuid.UUID, staff_id: uuid.UUID | None,

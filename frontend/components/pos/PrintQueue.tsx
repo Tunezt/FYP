@@ -39,6 +39,7 @@ export type PrintJob = {
   claimed_at: string | null;
   printed_at: string | null;
   reprint_of: string | null;
+  moved?: boolean; // a PINDAH MEJA slip; an older server does not say
 };
 
 export const PRINTER_LABEL = { front: "Printer depan", kitchen: "Printer dapur" } as const;
@@ -417,7 +418,7 @@ export function PrintQueueSheet({
                           job={j}
                           title={
                             <>
-                              {printKindLabel(j.kind, lang)}
+                              {printKindLabel(j.kind, lang, j.moved)}
                               {j.copy_kind === "reprint" ? t(" · cetak ulang", " · reprint") : ""}
                             </>
                           }
@@ -503,16 +504,16 @@ export function BrowserPrintSheet({
 }) {
   const { lang, t } = useLang();
   const [doc, setDoc] = useState<PrintDoc | null>(null);
-  const [meta, setMeta] = useState<{ printer: "front" | "kitchen"; kind?: string; kind_label?: string; order_label?: string } | null>(null);
+  const [meta, setMeta] = useState<{ printer: "front" | "kitchen"; kind?: string; kind_label?: string; order_label?: string; moved?: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [asked, setAsked] = useState(false);
   const [busy, setBusy] = useState(false);
   // Preview first; the job is only taken when the dialog is actually opened.
   useEffect(() => {
-    api<{ document: PrintDoc; printer: "front" | "kitchen"; kind?: string; kind_label?: string; order_label?: string }>(`/pos/print-jobs/${jobId}`, { token })
+    api<{ document: PrintDoc; printer: "front" | "kitchen"; kind?: string; kind_label?: string; order_label?: string; moved?: boolean }>(`/pos/print-jobs/${jobId}`, { token })
       .then((j) => {
         setDoc(j.document);
-        setMeta({ printer: j.printer, kind: j.kind ?? j.document.kind, kind_label: j.kind_label, order_label: j.order_label });
+        setMeta({ printer: j.printer, kind: j.kind ?? j.document.kind, kind_label: j.kind_label, order_label: j.order_label, moved: j.moved });
       })
       .catch((e: unknown) => setError(e instanceof ApiError ? e.detail : t("Slip tidak bisa diambil", "Could not load slip")));
   }, [jobId, token, t]);
@@ -550,7 +551,7 @@ export function BrowserPrintSheet({
     return () => window.removeEventListener("keydown", onKey);
   }, [asked, onDone]);
 
-  const previewTitle = meta?.kind ? printKindLabel(meta.kind, lang) : meta?.kind_label ?? t("Lihat slip", "View slip");
+  const previewTitle = meta?.kind ? printKindLabel(meta.kind, lang, meta.moved) : meta?.kind_label ?? t("Lihat slip", "View slip");
   const orderSub = meta?.order_label ? localizeOrderLabel(meta.order_label, lang) : null;
 
   return (
