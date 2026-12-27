@@ -8,11 +8,17 @@ Needs the local Postgres (roadmap §2). No skip marker: unreachable DB fails.
 """
 import asyncio
 import importlib.util
+import os
 import struct
+import subprocess
 import sys
+import time
 import uuid
+from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
+import asyncpg
 import pytest
 
 from app.core.config import get_settings
@@ -173,3 +179,181 @@ def test_a_failed_daily_run_shows_a_message(cadangan, monkeypatch, tmp_path):
     assert cadangan.main() == 1
     assert "internet mati" in shown[0]
     assert "GAGAL" in (tmp_path / "HASIL TERAKHIR.txt").read_text(encoding="utf-8")
+
+
+# ── a run always ends with a clear word (siap-aman, after the review) ────────
+
+
+@pytest.fixture
+def run(cadangan, monkeypatch):
+    """main() with its two outside parts replaced: fetching the tools and the backup."""
+    for name in ("PG_BIN_DIR", "ENVIRONMENT"):
+        monkeypatch.setenv(name, os.environ.get(name, ""))   # main() sets them; put back afterwards
+    monkeypatch.chdir(ROOT / "backend")
+    shown = []
+    monkeypatch.setattr(cadangan, "show_message", shown.append)
+    monkeypatch.setattr(cadangan, "fetch_tools", lambda: None)
+    monkeypatch.setattr(cadangan, "live_address", lambda may_ask: "postgresql+asyncpg://u:RAHASIA@h/db")
+
+    def go(end, *argv):
+        async def back_up_and_prove(url):
+            if isinstance(end, BaseException):
+                raise end
+            return end(url) if callable(end) else end
+
+        monkeypatch.setattr(cadangan, "back_up_and_prove", back_up_and_prove)
+        monkeypatch.setattr(sys, "argv", ["cadangan.py", *argv])
+        shown.clear()
+        return cadangan.main(), list(shown)
+
+    return go
+
+
+def _file(tmp_path):
+    return (tmp_path / "HASIL TERAKHIR.txt").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("end", [
+    KeyError("RAHASIA"), SystemExit("RAHASIA"), KeyboardInterrupt(), TimeoutError(), MemoryError(),
+    asyncpg.InterfaceError("connection is closed"),
+], ids=lambda e: type(e).__name__)
+def test_every_error_is_said_and_keeps_the_password_out(run, tmp_path, capsys, end):
+    code, shown = run(end, "--diam")
+    assert code == 1
+    assert "GAGAL. " in _file(tmp_path) and len(_file(tmp_path).splitlines()[1]) > 25
+    assert len(shown) == 1 and "GAGAL" in shown[0]
+    assert "RAHASIA" not in capsys.readouterr().out + _file(tmp_path) + shown[0]
+
+
+def test_while_it_runs_no_old_word_stands_for_today(run, tmp_path):
+    (tmp_path / "HASIL TERAKHIR.txt").write_text("26-12-2026 11:00\nBERHASIL. 51 tabel\n", encoding="utf-8")
+    seen = []
+
+    def during(url):
+        seen.append(_file(tmp_path))
+        return "BERHASIL. 51 tabel"
+
+    assert run(during) == (0, [])
+    assert "SEDANG BERJALAN" in seen[0] and "BERHASIL" not in seen[0]
+    assert "BERHASIL" in _file(tmp_path)
+
+
+def test_a_result_file_that_cannot_be_written_does_not_silence_the_message(run, tmp_path):
+    (tmp_path / "HASIL TERAKHIR.txt").mkdir()   # stands for: open in another program, disk full
+    code, shown = run(TimeoutError(), "--diam")
+    assert code == 1 and "GAGAL" in shown[0]
+    code, shown = run("BERHASIL. 51 tabel", "--diam")
+    assert code == 0 and "tidak bisa ditulis" in shown[0]
+
+
+def test_a_day_without_a_good_copy_is_said(run, tmp_path):
+    assert run("BERHASIL. 51 tabel", "--diam") == (0, [])        # the first one ever, nothing missed
+    proven = tmp_path / "alat" / "terakhir-berhasil.txt"
+    good = datetime.now() - timedelta(days=4)
+    proven.write_text(good.isoformat(timespec="minutes"), encoding="ascii")
+    code, shown = run(TimeoutError(), "--diam", "--nanti-lagi")  # the task tries again: no message yet
+    assert (code, shown) == (1, [])
+    code, shown = run(TimeoutError(), "--diam")
+    assert f"{good:%d-%m-%Y %H:%M}" in shown[0]
+    code, shown = run("BERHASIL. 51 tabel", "--diam")
+    assert code == 0 and "3 hari" in shown[0]
+    assert run("BERHASIL. 51 tabel", "--diam") == (0, [])
+
+
+def test_the_daily_task_tries_again_and_speaks_at_the_last_try(cadangan, tmp_path):
+    """The real command of the task, in PowerShell, with waiting and the message replaced."""
+    def tried(python, codes=""):
+        log = tmp_path / "log.txt"
+        log.write_text("", encoding="ascii")
+        script = tmp_path / "it's here.py"
+        script.write_text(
+            "import sys\n"
+            f"log = open(r'{log}', 'a+'); log.write(' '.join(sys.argv[1:]) + chr(10)); log.seek(0)\n"
+            f"sys.exit({codes or [1]}[min(len(log.readlines()), {len(codes or [1])}) - 1])\n", encoding="utf-8")
+        stand_ins = ("function Start-Sleep { }; function New-Object { [pscustomobject]@{} |"
+                     " Add-Member ScriptMethod Popup { Write-Output ('POPUP ' + $args[0]) } -PassThru };"
+                     " function Out-Null { process { Write-Host $_ } }; ")
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", stand_ins + cadangan.daily_command(python, script)],
+                             capture_output=True, text=True, timeout=60)
+        return log.read_text(encoding="ascii").splitlines(), "POPUP" in out.stdout
+
+    quiet, loud = "--diam --nanti-lagi", "--diam"
+    assert tried(sys.executable) == ([quiet] * 4 + [loud], False)            # the script itself shows the message
+    assert tried(sys.executable, [1, 1, 0]) == ([quiet] * 3, False)
+    assert tried(tmp_path / "gone" / "python.exe") == ([], True)              # nobody else could say it
+
+
+def test_a_line_that_goes_silent_or_breaks_ends_with_a_sentence(cadangan, monkeypatch, small_db):
+    monkeypatch.setattr(cadangan, "ONE_QUESTION_SECONDS", 1, raising=False)
+    monkeypatch.setattr(backup_job, "DUMP_TIMEOUT_SECONDS", backup_job.DUMP_TIMEOUT_SECONDS)   # put back afterwards
+    monkeypatch.setattr(get_settings(), "backup_database_url", None)
+    monkeypatch.setattr(backup_job, "run_backup", lambda now, snapshot: SimpleNamespace(ok=True, path="x.dump"))
+
+    async def silent(conn):
+        await conn.fetchval("select pg_sleep(8)")
+
+    async def broken(conn):
+        conn.terminate()
+        await conn.fetchval("select 1")
+
+    for counting in (silent, broken):
+        monkeypatch.setattr(drill_module, "fingerprints", counting)
+        start = time.monotonic()
+        with pytest.raises(cadangan.Gagal, match="putus atau diam"):
+            asyncio.run(cadangan.back_up(drill_module, small_db))
+        assert time.monotonic() - start < 5
+
+
+# ── restoring never touches something that is in use ─────────────────────────
+
+
+@pytest.fixture
+def fill(cadangan, monkeypatch, small_db):
+    """The real fill() up to the point where it starts to write tables."""
+    class Reached(Exception):
+        pass
+
+    async def stop(url):
+        raise Reached
+
+    monkeypatch.setattr(drill_module, "apply_bootstrap", stop)
+
+    def go():
+        # The password the local role has anyway: with a guard gone, this test must
+        # not change the login of every other database on this server.
+        try:
+            asyncio.run(cadangan.fill(drill_module, Path("x.dump"), small_db, "app_role", {}))
+        except Reached:
+            return "writes"
+        except cadangan.Gagal as exc:
+            return str(exc)
+
+    return go
+
+
+def _sql(url, *statements):
+    async def go():
+        conn = await drill_module.connect(url)
+        try:
+            for statement in statements:
+                await conn.execute(statement)
+        finally:
+            await conn.close()
+
+    asyncio.run(go())
+
+
+def test_a_database_that_holds_something_is_never_filled(fill, small_db):
+    _sql(small_db, "create table pesanan (id int)")
+    assert "sudah ada isinya" in fill()
+
+
+def test_a_server_that_an_app_already_uses_is_left_alone(fill, small_db):
+    """Roles belong to the whole server: a new password for app_role would stop the
+    café that runs on another database of it."""
+    assert "app_role sudah ada" in fill()                        # as on this machine, where it does
+    _sql(small_db, "comment on role app_role is 'cadangan.py: pemulihan belum selesai'")
+    try:
+        assert fill() == "writes"                                # left by a run that was cut off: goes on
+    finally:
+        _sql(small_db, "comment on role app_role is null")

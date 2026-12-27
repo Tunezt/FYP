@@ -12,7 +12,8 @@ moment every table of the source gets a fingerprint. The dump is then restored
 into an empty Postgres that exists only for this run, on this machine, and every
 table has to have the same fingerprint there. The books are checked on the copy
 too (tests/test_invariants.py). Anything else than "BERHASIL" means there is no
-new backup to trust.
+new backup to trust. The result file says "SEDANG BERJALAN" from the first second
+on, so what stands there is never yesterday's word for today.
 
 It brings its own Postgres 18: pg_dump refuses a server newer than itself, the
 hosted database is 17, and scripts/local-pg.py has 16. Those tools are built
@@ -39,8 +40,11 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
+import time
+import traceback
 import zipfile
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote, urlsplit, urlunsplit
@@ -51,7 +55,14 @@ LIVE_ENV = BACKEND / ".env.production"
 HOME = Path(os.environ.get("BACKUP_DIR") or Path.home() / "Cadangan Poernama")
 TOOLS = HOME / "alat" / "pg18"
 RESULT_FILE = HOME / "HASIL TERAKHIR.txt"
+PROVEN_FILE = HOME / "alat" / "terakhir-berhasil.txt"
 TASK = "Poernama-Cadangan"
+
+# A run takes about a minute. These only end a run that would otherwise wait for ever.
+ONE_QUESTION_SECONDS = 60
+COPY_SECONDS = 600
+WHOLE_RUN_SECONDS = 45 * 60
+UNFINISHED = "cadangan.py: pemulihan belum selesai"
 
 # Postgres 18.6 with pgvector for Windows, from PyPI. The hash pins the file.
 WHEEL = "pixeltable-pgserver==0.7.2"
@@ -61,6 +72,30 @@ WHEEL_PREFIX = "pixeltable_pgserver/pginstall18/"
 
 class Gagal(Exception):
     """Said to the owner as it is."""
+
+
+def reason(exc: BaseException) -> str:
+    """One sentence for the owner. An error nobody expected is named by its kind and
+    place only: its text may hold an address with the password in it."""
+    if isinstance(exc, KeyboardInterrupt):
+        return "dihentikan sebelum selesai."
+    if isinstance(exc, (Gagal, OSError)) and str(exc):
+        return str(exc)
+    spot = traceback.extract_tb(exc.__traceback__)[-1]
+    return (f"ada kesalahan yang tidak terduga ({type(exc).__name__}, {Path(spot.filename).name} "
+            f"baris {spot.lineno}). Kirim tulisan ini ke teknisi.")
+
+
+@contextmanager
+def line_to(which: str):
+    """A line that breaks or goes silent halfway, said as that."""
+    import asyncpg
+
+    try:
+        yield
+    except (TimeoutError, ConnectionError, asyncpg.PostgresConnectionError, asyncpg.InterfaceError) as exc:
+        raise Gagal(f"sambungan ke {which} putus atau diam di tengah jalan ({type(exc).__name__}). "
+                    "Cek internet, lalu jalankan lagi.") from exc
 
 
 # -- what the run needs --------------------------------------------------------
@@ -200,6 +235,11 @@ class EmptyPostgres:
     port, with a password nobody knows, and gone afterwards."""
 
     def __enter__(self) -> EmptyPostgres:
+        # A run that was cut off (window closed, laptop off) could not clean up its copy.
+        for left in (HOME / "alat").glob("uji-*"):
+            if time.time() - left.stat().st_mtime > 2 * WHOLE_RUN_SECONDS:
+                self.folder = left
+                self.__exit__()
         self.folder = Path(tempfile.mkdtemp(prefix="uji-", dir=HOME / "alat"))
         password = secrets.token_hex(16)
         words = self.folder / "pw"
@@ -271,24 +311,26 @@ def show_totals(totals: list[tuple]) -> list[str]:
 
 async def back_up(drill, url: str) -> tuple[Path, dict, list[tuple]]:
     from app.core.config import get_settings
-    from app.jobs.backup import run_backup
+    from app.jobs import backup
 
     try:
-        conn = await drill.connect(url)
+        conn = await drill.connect(url, command_timeout=ONE_QUESTION_SECONDS)
     except Exception as exc:
         raise Gagal(f"database live tidak bisa dihubungi ({type(exc).__name__}). "
                     "Cek internet dan MIGRATION_DATABASE_URL.") from exc
     # run_backup reads its address from the settings.
     get_settings().backup_database_url = url
+    backup.DUMP_TIMEOUT_SECONDS = COPY_SECONDS
     try:
-        async with conn.transaction(isolation="repeatable_read", readonly=True):
+        with line_to("database live"):
+            await conn.execute("begin isolation level repeatable read read only")
             snapshot = await conn.fetchval("select pg_export_snapshot()")
-            result = await asyncio.to_thread(run_backup, None, snapshot)
+            result = await asyncio.to_thread(backup.run_backup, None, snapshot)
             if not result.ok:
                 raise Gagal(f"cadangan tidak jadi: {result.error}")
             return Path(result.path), await drill.fingerprints(conn), await drill.cafe_totals(conn)
     finally:
-        await conn.close()
+        conn.terminate()   # a polite goodbye would wait for an answer on a line that went silent
 
 
 async def back_up_and_prove(url: str) -> str:
@@ -328,7 +370,8 @@ async def restore_for_real(dump: Path, target: str) -> str:
 
     password = secrets.token_urlsafe(24)
     async with tunnel(target) as near:
-        totals = await fill(drill, dump, near, password, tried.prints)
+        with line_to("database baru"):
+            totals = await fill(drill, dump, near, password, tried.prints)
 
     parts = urlsplit(target)
     project = (parts.username or "").partition(".")[2]
@@ -355,9 +398,16 @@ async def fill(drill, dump: Path, target: str, password: str, prints: dict) -> l
     try:
         if await drill.table_names(conn):
             raise Gagal("database tujuan sudah ada isinya, jadi tidak disentuh. Bikin project Supabase baru yang kosong.")
+        # Roles belong to the whole server: a new password here would lock out an app that
+        # runs on another database of it. Only one that an unfinished run left is ours.
+        found = await conn.fetchval(
+            "select coalesce(shobj_description(oid, 'pg_authid'), '') from pg_roles where rolname = 'app_role'")
+        if found not in (None, UNFINISHED):
+            raise Gagal("server ini sudah dipakai aplikasi (app_role sudah ada), jadi tidak disentuh: sandinya akan "
+                        "ikut keganti dan aplikasi yang jalan di situ mati. Bikin project Supabase baru yang kosong.")
         # Before db-bootstrap.sql, which would create the role with its example password.
-        exists = await conn.fetchval("select 1 from pg_roles where rolname = 'app_role'")
-        await conn.execute(f"{'alter' if exists else 'create'} role app_role login password '{password}'")
+        await conn.execute(f"{'create' if found is None else 'alter'} role app_role login password '{password}';"
+                           f"comment on role app_role is '{UNFINISHED}'")
     finally:
         await conn.close()
     print("Mengisi database baru ...")
@@ -370,6 +420,8 @@ async def fill(drill, dump: Path, target: str, password: str, prints: dict) -> l
     try:
         same = await drill.fingerprints(conn) == prints
         totals = await drill.cafe_totals(conn)
+        if same:
+            await conn.execute("comment on role app_role is null")
     finally:
         await conn.close()
     if not same:
@@ -378,6 +430,24 @@ async def fill(drill, dump: Path, target: str, password: str, prints: dict) -> l
 
 
 # -- every day -----------------------------------------------------------------
+
+def quoted(value: object) -> str:
+    return str(value).replace("'", "''")
+
+
+def daily_command(python: object, script: object) -> str:
+    """Five tries within about an hour; only the last one says on the screen that it
+    failed. When Windows does not start Python at all (it sometimes refuses for a few
+    minutes, or the folder was moved), this command says so itself."""
+    return (
+        f"foreach ($wait in 0,600,600,600,1800) {{ Start-Sleep $wait; $global:LASTEXITCODE = 99;"
+        f" $quiet = @(if ($wait -ne 1800) {{ '--nanti-lagi' }});"
+        f" & '{quoted(python)}' '{quoted(script)}' --diam @quiet; if ($LASTEXITCODE -eq 0) {{ exit }} }};"
+        " if ($LASTEXITCODE -ne 1) { (New-Object -ComObject WScript.Shell).Popup('Cadangan data Poernama hari ini"
+        " GAGAL: programnya tidak mau jalan. Klik dua kali scripts\\cadangan.cmd, atau kasih tahu teknisi.',"
+        " 0, 'Cadangan Poernama', 4144) | Out-Null }"
+    )
+
 
 def schedule(at: str) -> str:
     def ps(script: str) -> None:
@@ -394,26 +464,74 @@ def schedule(at: str) -> str:
     except ValueError:
         raise Gagal("jamnya ditulis seperti 11:00") from None
 
-    def quoted(value: object) -> str:
-        return str(value).replace("'", "''")
-
-    # Windows sometimes refuses to start Python at all for a few minutes (code other
-    # than 0 or 1); this script cannot say so itself, so the task tries again.
-    inner = (f"foreach ($i in 1..4) {{ & '{quoted(sys.executable)}' '{quoted(Path(__file__).resolve())}' --diam;"
-             " if ($LASTEXITCODE -in 0,1) { exit }; Start-Sleep 600 }").replace("'", "''")
+    inner = quoted(daily_command(sys.executable, Path(__file__).resolve()))
     ps(
         f"$a = New-ScheduledTaskAction -Execute powershell.exe -Argument ('-NoProfile -WindowStyle Hidden -Command \"{inner}\"');"
         f"$t = New-ScheduledTaskTrigger -Daily -At '{at}';"
-        "$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -RunOnlyIfNetworkAvailable -AllowStartIfOnBatteries"
-        " -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 1);"
+        # Without internet it runs too: that day has no copy either, and has to be said.
+        "$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries"
+        " -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 8);"
         f"Register-ScheduledTask -TaskName '{TASK}' -Action $a -Trigger $t -Settings $s -Force | Out-Null"
     )
-    return (f"Cadangan jalan sendiri tiap hari jam {at} waktu laptop ini, atau begitu laptop nyala dan online "
-            f"kalau jam itu mati. Kalau gagal, muncul pesan di layar. Hasil: {RESULT_FILE}")
+    return (f"Cadangan jalan sendiri tiap hari jam {at} waktu laptop ini, atau begitu laptop nyala "
+            "kalau jam itu mati. Kalau gagal, dicoba lagi sampai lima kali dalam sejam, lalu muncul pesan di layar. "
+            f"Hasil: {RESULT_FILE}")
 
 
 def show_message(words: str) -> None:
     ctypes.windll.user32.MessageBoxW(0, words, "Cadangan Poernama", 0x40030)   # warning sign, on top
+
+
+def write_result(words: str) -> bool:
+    try:
+        RESULT_FILE.write_text(f"{datetime.now():%d-%m-%Y %H:%M}\n{words}\n", encoding="utf-8")
+        return True
+    except OSError as exc:   # open in another program, disk full
+        print(f"{RESULT_FILE.name} tidak bisa ditulis ({type(exc).__name__}), jadi isinya bukan dari sekarang.")
+        return False
+
+
+def last_proven() -> datetime | None:
+    try:
+        return datetime.fromisoformat(PROVEN_FILE.read_text(encoding="ascii").strip())
+    except (OSError, ValueError):
+        return None
+
+
+def finish(verdict: str, args: argparse.Namespace) -> int:
+    """However a run ends, it ends here: on the screen, in the file, and for the daily
+    task in a message when there is something the owner has to know."""
+    ok = verdict.startswith("BERHASIL")
+    before = last_proven()
+    missed = (datetime.now().date() - before.date()).days - 1 if before else 0
+    if before and not ok:
+        verdict += f"\nCadangan terakhir yang terbukti baik: {before:%d-%m-%Y %H:%M}."
+    print("\n" + verdict)
+    written = write_result(verdict)
+    if ok and args.pulihkan is None:
+        try:
+            PROVEN_FILE.parent.mkdir(exist_ok=True)
+            PROVEN_FILE.write_text(datetime.now().isoformat(timespec="minutes"), encoding="ascii")
+        except OSError as exc:
+            print(f"{PROVEN_FILE.name} tidak bisa ditulis ({type(exc).__name__}).")
+    if args.nanti_lagi:
+        return 0 if ok else 1
+    if args.diam and not ok:
+        show_message(f"Cadangan data Poernama hari ini {verdict[:700]}")
+    elif args.diam and missed > 0:
+        show_message(f"Cadangan data Poernama hari ini BERHASIL, tapi {missed} hari sebelumnya tidak ada cadangan "
+                     f"(yang terakhir {before:%d-%m-%Y}). Nyalakan laptop tiap hari sekitar jam cadangan.")
+    elif args.diam and not written:
+        show_message(f"Cadangan data Poernama hari ini BERHASIL, tapi {RESULT_FILE.name} tidak bisa ditulis. "
+                     "Tutup dulu file itu kalau sedang terbuka.")
+    return 0 if ok else 1
+
+
+def give_up(args: argparse.Namespace) -> None:
+    args.nanti_lagi = False
+    code = finish(f"GAGAL. tidak selesai dalam {WHOLE_RUN_SECONDS // 60} menit, jadi dihentikan.", args)
+    sys.stdout and sys.stdout.flush()
+    os._exit(code)   # whatever it waits for cannot be woken up
 
 
 def main() -> int:
@@ -423,14 +541,20 @@ def main() -> int:
     parser.add_argument("--harian", nargs="?", const="11:00", metavar="JAM", help="jalan sendiri tiap hari (atau: mati)")
     parser.add_argument("--pulihkan", nargs="?", const="", metavar="FILE", help="isi database baru yang kosong")
     parser.add_argument("--diam", action="store_true", help="dipakai jadwal harian: tidak bertanya, pesan kalau gagal")
+    parser.add_argument("--nanti-lagi", action="store_true", help="dipakai jadwal harian: masih akan dicoba lagi, jadi jangan ada pesan dulu")
     args = parser.parse_args()
     chosen = Path(args.pulihkan).resolve() if args.pulihkan else None
-    HOME.mkdir(parents=True, exist_ok=True)
+    limit = threading.Timer(WHOLE_RUN_SECONDS, give_up, [args])
+    limit.daemon = True
     try:
+        HOME.mkdir(parents=True, exist_ok=True)
         if args.harian:
             live_address(may_ask=True)
             print(schedule(args.harian))
             return 0
+        write_result("SEDANG BERJALAN, belum ada hasil. Kalau satu jam lagi tulisan ini masih ada, cadangannya tidak jadi: "
+                     "jalankan scripts\\cadangan.cmd.")
+        limit.start()
         fetch_tools()
         # The backup job reads these; set before the app's settings are first loaded.
         os.environ.update(BACKUP_DIR=str(HOME), PG_BIN_DIR=str(TOOLS / "bin"), ENVIRONMENT="development")
@@ -446,14 +570,10 @@ def main() -> int:
             target = os.environ.get("PULIHKAN_KE") or session_address(ask_address(
                 "Tempel alamat database BARU yang masih kosong (Supabase, tombol Connect, Session pooler)."))
             verdict = asyncio.run(restore_for_real(chosen or dumps[-1], target))
-    except (Gagal, OSError) as exc:
-        verdict = f"GAGAL. {exc}"
-    ok = verdict.startswith("BERHASIL")
-    print("\n" + verdict)
-    RESULT_FILE.write_text(f"{datetime.now():%d-%m-%Y %H:%M}\n{verdict}\n", encoding="utf-8")
-    if args.diam and not ok:
-        show_message(f"Cadangan data Poernama hari ini {verdict[:700]}")
-    return 0 if ok else 1
+    except BaseException as exc:   # also Ctrl+C and a wrong Python: every end is said
+        verdict = f"GAGAL. {reason(exc)}"
+    limit.cancel()
+    return finish(verdict, args)
 
 
 if __name__ == "__main__":

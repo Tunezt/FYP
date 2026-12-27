@@ -376,7 +376,11 @@ with one of two words:
 
 * **BERHASIL**: the data was copied, restored into an empty database on the laptop, and every row
   of every table is the same as on live. The totals per café are printed under it.
-* **GAGAL**: there is no new backup to rely on. The sentence behind it says why.
+* **GAGAL**: there is no new backup to rely on. The sentence behind it says why, and when the last
+  proven one was made.
+
+While it runs, `HASIL TERAKHIR.txt` says **SEDANG BERJALAN**. If that still stands there an hour
+later, the run was cut off (window closed, laptop off): there is no new backup.
 
 The first time it fetches its own Postgres tools (about 30 MB, no installer, no admin rights) and, if
 `backend/.env.production` does not have it yet, asks once for the live `MIGRATION_DATABASE_URL`
@@ -384,7 +388,7 @@ The first time it fetches its own Postgres tools (about 30 MB, no installer, no 
 
 | | |
 |---|---|
-| **Every day by itself** | `scripts\cadangan.cmd --harian` (11:00 laptop time; `--harian 20:30` for another time, `--harian mati` to stop). A laptop that was off does it as soon as it is on and online. A failure shows a message on the screen. |
+| **Every day by itself** | `scripts\cadangan.cmd --harian` (11:00 laptop time; `--harian 20:30` for another time, `--harian mati` to stop). A laptop that was off does it as soon as it is on. A failed try is repeated, five times within about an hour; then a message on the screen says so, also when there was no internet. The first good backup after days without one says how many days are missing. After an update of this script, run `--harian` once more: Windows keeps the old command. |
 | **Where it is** | `C:\Users\<name>\Cadangan Poernama\daily\`, 30 days, plus the first of each month in `monthly\`, 6 months |
 | **What happened last** | `Cadangan Poernama\HASIL TERAKHIR.txt` |
 | **What is in it** | everything the app stores: menu, sales, books, stock, staff (PINs only as hashes), customers and their phone numbers. Keep the folder private. |

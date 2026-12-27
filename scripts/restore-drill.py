@@ -146,10 +146,10 @@ class Drill:
 
 # -- the steps ----------------------------------------------------------------
 
-async def connect(url: str) -> asyncpg.Connection:
+async def connect(url: str, **options) -> asyncpg.Connection:
     """Verified TLS for a hosted database, plain for one on this machine."""
     return await asyncpg.connect(
-        asyncpg_url(url), ssl=ssl_context_for(sync_url(url)) or False, statement_cache_size=0
+        asyncpg_url(url), ssl=ssl_context_for(sync_url(url)) or False, statement_cache_size=0, **options
     )
 
 
