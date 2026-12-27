@@ -17,11 +17,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.core.db import SessionLocal, set_tenant
+from app.core.once import read_ref
 from app.core.security import decode_token
 
 # M15-T8: what a till is told when its device has been cut off. The same words
 # as the kiosk's pairing screen, because it is the same situation.
 STALE_DEVICE = "Perangkat ini sudah tidak dipasangkan — minta tautan kasir baru ke pemilik ya"
+# The person at the till was switched off in Pengaturan while still signed in.
+SWITCHED_OFF = "Akun kasir ini sudah dinonaktifkan — masuk dengan nama lain, atau minta pemilik mengaktifkannya lagi"
 
 
 @dataclass
@@ -30,6 +33,7 @@ class AuthContext:
     scope: str
     staff_id: uuid.UUID | None
     session: AsyncSession
+    once: tuple[str, str, str] | None = None   # core/once.py: this save's own reference
 
 
 def _extract_claims(request: Request, required_scope: str) -> dict:
@@ -57,21 +61,29 @@ async def _ctx(request: Request, required_scope: str) -> AsyncIterator[AuthConte
     staff_id = uuid.UUID(claims["staff_id"]) if claims.get("staff_id") else None
     # For the request-logging middleware (never read for authorization).
     request.state.business_id = business_id
+    once = await read_ref(request)
     async with SessionLocal() as session:
         await set_tenant(session, business_id)
         if required_scope == "pos":
             # Re-pairing a lost tablet must end the sessions it was holding, not
             # only stop new logins (M15-T8). One indexed read per till request.
-            from app.models import Business
+            # The same read says whether this cashier was switched off meanwhile.
+            from app.models import Business, Staff
 
-            current = (
-                await session.execute(select(Business.pairing_generation).where(Business.id == business_id))
-            ).scalar_one_or_none()
-            if current is None or int(current) != int(claims.get("gen", 1)):
+            row = (
+                await session.execute(
+                    select(Business.pairing_generation, Staff.is_active)
+                    .outerjoin(Staff, (Staff.business_id == Business.id) & (Staff.id == staff_id))
+                    .where(Business.id == business_id)
+                )
+            ).one_or_none()
+            if row is None or int(row.pairing_generation) != int(claims.get("gen", 1)):
                 raise HTTPException(status_code=401, detail=STALE_DEVICE)
+            if row.is_active is False:
+                raise HTTPException(status_code=401, detail=SWITCHED_OFF)
         try:
             yield AuthContext(
-                business_id=business_id, scope=required_scope, staff_id=staff_id, session=session
+                business_id=business_id, scope=required_scope, staff_id=staff_id, session=session, once=once
             )
             await session.commit()
         except Exception:

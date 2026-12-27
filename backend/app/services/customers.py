@@ -88,10 +88,11 @@ async def update_customer(session: AsyncSession, customer: Customer, **changes) 
             if other is not None and other.id != customer.id:
                 raise CustomerInvalid("duplicate_phone")
         customer.phone = digits
+    # Sent empty means emptied; not sent means left alone.
     for field in ("address", "notes"):
-        if field in changes and changes[field] is not None:
-            setattr(customer, field, changes[field].strip() or None)
-    if "birthday" in changes and changes["birthday"] is not None:
+        if field in changes:
+            setattr(customer, field, (changes[field] or "").strip() or None)
+    if "birthday" in changes:
         customer.birthday = changes["birthday"]
     if changes.get("is_active") is not None:
         customer.is_active = bool(changes["is_active"])

@@ -34,13 +34,14 @@ from sqlalchemy import select
 
 from app.core.db import SessionLocal, set_tenant
 from app.core.deps import OwnerCtx, PosCtx
+from app.core.once import OnceRoute
 from app.core.security import create_token, decode_token
 from app.models import Business, Order, PrintJob
 from app.services import printing
 from app.services.service_numbers import batch_label
 
 agent_router = APIRouter(prefix="/print/agent", tags=["print-agent"])
-pos_router = APIRouter(prefix="/pos/print-jobs", tags=["pos"])
+pos_router = APIRouter(prefix="/pos/print-jobs", tags=["pos"], route_class=OnceRoute)
 owner_router = APIRouter(prefix="/api/printers", tags=["dashboard"])
 
 KIND_LABEL = {

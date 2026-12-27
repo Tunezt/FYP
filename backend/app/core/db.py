@@ -61,7 +61,9 @@ def ssl_context_for(database_url: str, root_cert: str | None = None) -> ssl.SSLC
 
 settings = get_settings()
 
-_connect_args: dict = {"statement_cache_size": 0, "timeout": 5}
+# command_timeout: a database that stops answering in the middle must not hold
+# the till for minutes; the page gets a plain answer and asks again.
+_connect_args: dict = {"statement_cache_size": 0, "timeout": 5, "command_timeout": 30}
 _ssl = ssl_context_for(settings.database_url, settings.database_ssl_root_cert)
 if _ssl is not None:
     _connect_args["ssl"] = _ssl
@@ -73,6 +75,7 @@ engine = create_async_engine(
     pool_pre_ping=True,
     pool_size=5,
     max_overflow=5,
+    pool_timeout=10,
     connect_args=_connect_args,
 )
 

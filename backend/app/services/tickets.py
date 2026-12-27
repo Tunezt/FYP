@@ -283,7 +283,7 @@ def key_ref_for(order: Order, key: str | None) -> str | None:
     cart = order.cart or {}
     keys = [cart.get("access_key")] + [g.get("key") for g in cart.get("guests", [])]
     for k in keys:
-        if k and secrets.compare_digest(k, key):
+        if k and secrets.compare_digest(k.encode(), key.encode()):
             return guest_ref(k)
     return None
 

@@ -19,6 +19,7 @@ from app.core.db import plain_session, tenant_session
 from app.core.db_errors import raise_if_db_unreachable
 from app.schemas.menu import MenuLinkOut
 from app.core.deps import OwnerCtx
+from app.core.once import OnceRoute, not_remembered
 from app.services import pin_guard
 from app.core.security import (
     create_menu_token,
@@ -50,7 +51,7 @@ from app.whatsapp.client import send_otp_template
 
 logger = logging.getLogger("auth")
 
-router = APIRouter(prefix="/auth", tags=["auth"])
+router = APIRouter(prefix="/auth", tags=["auth"], route_class=OnceRoute)
 
 OTP_TTL_MINUTES = 10
 OTP_MAX_ATTEMPTS = 5
@@ -384,6 +385,7 @@ async def _current_business(ctx: OwnerCtx) -> Business:
 
 
 @router.post("/pos-pairing", response_model=PairingOut)
+@not_remembered   # the answer is a link that opens the till or the menu
 async def create_pos_pairing(ctx: OwnerCtx):
     """The link for the tablet at the counter. Showing it again is safe: it is
     minted under the current generation and cuts nobody off (M15-T8)."""
@@ -393,6 +395,7 @@ async def create_pos_pairing(ctx: OwnerCtx):
 
 
 @router.post("/pos-pairing/reset", response_model=PairingOut)
+@not_remembered   # the answer is a link that opens the till or the menu
 async def reset_pos_pairing(ctx: OwnerCtx):
     """The tablet is gone — stolen, sold, or simply not coming back (M15-T8).
 
@@ -412,6 +415,7 @@ async def reset_pos_pairing(ctx: OwnerCtx):
 
 
 @router.post("/menu-link", response_model=MenuLinkOut)
+@not_remembered   # the answer is a link that opens the till or the menu
 async def create_menu_link(ctx: OwnerCtx):
     """The QR e-menu link (M11-T1): print it as a QR code on every table."""
     token = create_menu_token(str(ctx.business_id))

@@ -21,6 +21,7 @@ from app.core.db import tenant_session
 from app.ai.periods import period_range
 from app.services import pin_guard
 from app.core.deps import PosCtx
+from app.core.once import OnceRoute, not_remembered
 from app.schemas.pos import CashMovementIn, CashMovementOut, PosConfigOut, PosSupplierOut, ShiftCloseIn, ShiftOpenIn, ShiftOut
 from app.schemas.pos import ReceiptChoiceIn, ReceiptChoiceOut
 from app.schemas.menu import (
@@ -94,7 +95,7 @@ from app.services.sales import InsufficientStock, ItemNotFound, record_sale
 from app.services.service_numbers import service_label
 from app.services.velocity import check_low_stock_for_item
 
-router = APIRouter(prefix="/pos", tags=["pos"])
+router = APIRouter(prefix="/pos", tags=["pos"], route_class=OnceRoute)
 
 
 STALE_PAIRING = "Perangkat ini sudah tidak dipasangkan — minta tautan kasir baru ke pemilik ya"
@@ -423,6 +424,7 @@ _PRICING_ERRORS = {
 
 
 @router.post("/quote", response_model=QuoteOut)
+@not_remembered   # stores nothing
 async def pos_quote(payload: QuoteIn, ctx: PosCtx):
     """Price the cart without selling it (M7-T4b): the kiosk shows the customer
     exactly what `POST /pos/orders` will charge, from the same pure function,
@@ -685,12 +687,14 @@ async def pos_settle_ticket(order_id: uuid.UUID, payload: TicketSettleIn, ctx: P
     from app.services.tickets import OrderChanged, PricesChanged, TicketNotFound, find_by_client_ref, get_open_order, settle_ticket
 
     start = time.perf_counter()
-    await require_open_shift(ctx)
     try:
         # The lock on the reference comes before the row is read, so a second
         # copy of the same tap waits for the first and then replays it (svc-2).
         await find_by_client_ref(ctx.session, ctx.business_id, payload.client_ref)
         ticket = await get_open_order(ctx.session, order_id)
+        # A payment already taken is answered again; new money needs a shift.
+        if not payload.client_ref or (ticket.cart or {}).get("paid_ref") != payload.client_ref:
+            await require_open_shift(ctx)
         created = await settle_ticket(
             ctx.session, business_id=ctx.business_id, ticket=ticket, staff_id=ctx.staff_id,
             payments=[PaymentSpec(method=p.method, amount=p.amount, reference=p.reference, tendered=p.tendered) for p in payload.payments],

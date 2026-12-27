@@ -20,6 +20,8 @@ from sqlalchemy.orm import aliased
 
 from app.ai.periods import business_day, day_bounds
 from app.core.deps import OwnerCtx
+from app.core.once import OnceRoute
+from app.core.stale import locked, refuse_if_changed
 from app.models import (
     Account, Alert, Approval, Business, Expense, GoodsReceipt, Item, ItemVariant, Modifier, ModifierGroup, PoLine, PostingRule,
     PurchaseOrder, Receipt, RecipeLine, Sale, Staff, Supplier, Uom, UomConversion,
@@ -47,6 +49,7 @@ from app.schemas.dashboard import (
     PointsMovementOut,
     PromoCreateIn,
     PromoOut,
+    PromoConditionIn,
     PromoUpdateIn,
     VoucherCreateIn,
     VoucherOut,
@@ -109,7 +112,7 @@ from app.schemas.dashboard import (
 from app.schemas.auth import BusinessOut
 from app.whatsapp.storage import create_signed_url
 
-router = APIRouter(prefix="/api", tags=["dashboard"])
+router = APIRouter(prefix="/api", tags=["dashboard"], route_class=OnceRoute)
 
 
 async def _business(ctx) -> Business:
@@ -339,6 +342,8 @@ async def update_item(item_id: uuid.UUID, payload: ItemUpdateIn, ctx: OwnerCtx):
     if item is None:
         raise HTTPException(status_code=404, detail="Barang tidak ditemukan")
     changes = payload.model_dump(exclude_none=True)
+    if payload.was:
+        refuse_if_changed(payload.was, changes, await locked(ctx.session, item))
     if "menu_category" in changes:   # till-10: "" takes the item out of any section
         from app.services.catalog import clean_menu_category
 
@@ -424,6 +429,8 @@ async def edit_variant(variant_id: uuid.UUID, payload: VariantUpdateIn, ctx: Own
     if variant is None:
         raise HTTPException(status_code=404, detail="Varian barang tidak ditemukan")
     item = await ctx.session.get(Item, variant.item_id)
+    if payload.was:
+        refuse_if_changed(payload.was, payload.model_dump(exclude_none=True), await locked(ctx.session, variant))
     try:
         variant = await update_variant(ctx.session, variant, item, **payload.model_dump(exclude_none=True))
     except VariantInvalid as exc:
@@ -515,6 +522,8 @@ async def edit_supplier(supplier_id: uuid.UUID, payload: SupplierUpdateIn, ctx: 
     supplier = await ctx.session.get(Supplier, supplier_id)
     if supplier is None:
         raise HTTPException(status_code=404, detail="Supplier tidak ditemukan")
+    if payload.was:
+        refuse_if_changed(payload.was, payload.model_dump(exclude_none=True), await locked(ctx.session, supplier))
     try:
         supplier = await update_supplier(ctx.session, supplier, **payload.model_dump(exclude_none=True))
     except SupplierInvalid as exc:
@@ -1053,6 +1062,8 @@ async def edit_modifier(modifier_id: uuid.UUID, payload: ModifierUpdateIn, ctx: 
     modifier = await ctx.session.get(Modifier, modifier_id)
     if modifier is None:
         raise HTTPException(status_code=404, detail="Pilihan tidak ditemukan")
+    if payload.was:
+        refuse_if_changed(payload.was, payload.model_dump(exclude_none=True), await locked(ctx.session, modifier))
     try:
         modifier = await update_modifier(ctx.session, modifier, **payload.model_dump(exclude_none=True))
     except ModifierInvalid as exc:
@@ -1390,6 +1401,9 @@ async def get_business(ctx: OwnerCtx):
 async def update_business(payload: BusinessUpdateIn, ctx: OwnerCtx):
     business = await _business(ctx)
     changes = payload.model_dump(exclude_none=True)
+    if payload.was:
+        stored = await locked(ctx.session, business)
+        refuse_if_changed(payload.was, changes, stored | {"receipt_logo": bool(stored["receipt_logo"])})
     if "receipt_logo" in changes:   # till-12: the café's wordmark on its receipts, or its name in text
         from app.services.business_profile import wordmark_logo
 
@@ -1493,6 +1507,8 @@ async def edit_customer(customer_id: uuid.UUID, payload: CustomerUpdateIn, ctx: 
     if row is None:
         status, detail = _CUSTOMER_ERRORS["not_found"]
         raise HTTPException(status_code=status, detail=detail)
+    if payload.was:
+        refuse_if_changed(payload.was, payload.model_dump(exclude_unset=True), await locked(ctx.session, row))
     try:
         row = await update_customer(ctx.session, row, **payload.model_dump(exclude_unset=True))
     except CustomerInvalid as exc:
@@ -1519,6 +1535,8 @@ async def update_loyalty_settings(payload: LoyaltySettingsPatch, ctx: OwnerCtx):
     from app.services.points import ensure_loyalty_settings
 
     row = await ensure_loyalty_settings(ctx.session, ctx.business_id)
+    if payload.was:
+        refuse_if_changed(payload.was, payload.model_dump(exclude_none=True), await locked(ctx.session, row))
     for field, value in payload.model_dump(exclude_none=True).items():
         setattr(row, field, value)
     row.updated_at = datetime.now(timezone.utc)
@@ -1607,6 +1625,14 @@ async def add_promo(payload: PromoCreateIn, ctx: OwnerCtx):
     return await _promo_out(ctx.session, promo)
 
 
+def _plain_conditions(rows) -> list[dict]:
+    """Two sets of conditions that mean the same look the same, whoever wrote them."""
+    try:
+        return [PromoConditionIn.model_validate(r, from_attributes=True).model_dump(mode="json", exclude_none=True) for r in rows or []]
+    except ValueError:
+        return []
+
+
 @router.patch("/promos/{promo_id}", response_model=PromoOut)
 async def edit_promo(promo_id: uuid.UUID, payload: PromoUpdateIn, ctx: OwnerCtx):
     from app.models import Promo
@@ -1617,6 +1643,14 @@ async def edit_promo(promo_id: uuid.UUID, payload: PromoUpdateIn, ctx: OwnerCtx)
         status, detail = _PROMO_ERRORS["not_found"]
         raise HTTPException(status_code=status, detail=detail)
     data = payload.model_dump(exclude_unset=True)
+    if payload.was:
+        was, stored = dict(payload.was), await locked(ctx.session, promo)
+        if "conditions" in was and "conditions" in data:
+            from app.services.promos import promo_view
+
+            stored["conditions"] = _plain_conditions((await promo_view(ctx.session, promo))["conditions"])
+            was["conditions"] = _plain_conditions(was["conditions"])
+        refuse_if_changed(was, data | ({"conditions": _plain_conditions(data["conditions"])} if data.get("conditions") is not None else {}), stored)
     conditions = data.pop("conditions", None)
     try:
         promo = await update_promo(ctx.session, promo, conditions=conditions, **data)
@@ -1737,6 +1771,8 @@ async def update_pricing_settings(payload: PricingSettingsPatch, ctx: OwnerCtx):
     from app.services.pricing import ensure_pricing_settings
 
     row = await ensure_pricing_settings(ctx.session, ctx.business_id)
+    if payload.was:
+        refuse_if_changed(payload.was, payload.model_dump(exclude_none=True), await locked(ctx.session, row))
     for field, value in payload.model_dump(exclude_none=True).items():
         setattr(row, field, value)
     row.updated_at = datetime.now(timezone.utc)
