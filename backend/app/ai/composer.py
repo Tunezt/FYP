@@ -441,12 +441,13 @@ def _sanitize_lead(raw: str, spec: ReplySpec, lang: str) -> str:
 
 
 async def compose_reply(
-    business: Business, user_message: str, intent: str, facts: dict
+    business: Business, user_message: str, intent: str, facts: dict, *, fixed: bool = False
 ) -> str:
+    """`fixed`: no model writes the opening line (one of several answers in one reply)."""
     reply_lang = resolve_reply_language(user_message, getattr(business, "language_preference", "id") or "id")
     tz_name = getattr(business, "timezone", None) or "Asia/Jakarta"
     spec = build_reply_spec(intent, facts, user_message, reply_lang, tz_name=tz_name)
-    if spec is not None and spec.lock_lead:
+    if spec is not None and (spec.lock_lead or fixed):
         clear_last_call_meta()
         return spec.render(spec.fallback_lead)
 

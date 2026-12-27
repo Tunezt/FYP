@@ -251,10 +251,12 @@ async def force_tool_call(
     system: str,
     message: str,
     tools: list[types.FunctionDeclaration],
-) -> types.FunctionCall | None:
+    many: bool = False,
+) -> types.FunctionCall | list[types.FunctionCall] | None:
     """One Flash call, forced to pick exactly one function (mode=ANY). The
     chosen function IS the intent classification — routing and argument
-    extraction in a single round-trip."""
+    extraction in a single round-trip. `many`: all it picked, for a message
+    that asks more than one thing."""
     config = types.GenerateContentConfig(
         system_instruction=system,
         tools=[types.Tool(function_declarations=tools)],
@@ -270,6 +272,8 @@ async def force_tool_call(
         ),
     )
     calls = response.function_calls
+    if many:
+        return list(calls or [])
     return calls[0] if calls else None
 
 

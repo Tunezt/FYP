@@ -472,7 +472,7 @@ async def _handle_text(
     saved first, and a slow or dead AI holds nothing a sale needs."""
     from app.ai.router import handle_text as route_text
     from app.ai.vision import revise_parse
-    from app.services.receipts import classify_reply_keyword, read_out_after, too_late, waiting_photos
+    from app.services.receipts import classify_reply_keyword, is_thanks, read_out_after, too_late, waiting_photos
 
     lang = _lang(business)
     verdict = classify_reply_keyword(text)
@@ -482,6 +482,16 @@ async def _handle_text(
     async with tenant_session(business.id) as session:
         waiting = await waiting_photos(session, business.id, phone)
         asked = waiting[0] if waiting and not too_late(waiting[0]) and not read_out_after(waiting[0], arrived) else None
+
+    if is_thanks(text):
+        en = _reply_lang(business, text) == "en"
+        if asked is not None:
+            name = _photo_name(asked, "en" if en else "id")
+            return "thanks", (
+                f"You're welcome! {name[0].upper()}{name[1:]} is not saved yet: reply *YES* to save it, or *NO*."
+                if en else f"Sama-sama! {name[0].upper()}{name[1:]} belum disimpan: balas *YA* untuk menyimpan, atau *BATAL*."
+            )
+        return "thanks", "You're welcome! Ask me anything, anytime." if en else "Sama-sama! Kabari aja kalau mau cek yang lain."
 
     async with _ai_slots:
         if asked is not None:
@@ -526,6 +536,8 @@ async def _answer_photo(
     en = lang == "en"
     async with tenant_session(business.id) as session:
         waiting = await waiting_photos(session, business.id, phone, lock=True)
+        if not waiting and re.match(r"\W*(?:ok|oke|okay|sip|gas)\b", text, re.I):
+            return "nothing_waiting", "Okay. Ask me anything, anytime." if en else "Oke. Kabari aja kalau mau cek yang lain."
         if not waiting:
             return "nothing_waiting", (
                 "Okay. No photo is waiting for your answer right now."

@@ -90,10 +90,23 @@ _VOID_HELP = {
           "Buka Keuangan › Otorisasi manajer. Pada baris *batal*, lihat nama selepas “diminta”.",
 }
 
+# An order, not a question: "no data on changing the price" was the answer to "ubah harga ...".
+_CHANGE_WORD = re.compile(
+    r"^\s*(?:(?:tolong|coba|please|can you|bisa|boleh)\s+)*(?:ubah|ganti|hapus|tambah|naik(?=kan|in)|turun(?=kan|in)|matikan|nyalakan|aktifkan|batalkan|buatkan|tukar"
+    r"|change|set|delete|remove|add|update|create|raise|lower|turn)(?:kan|in|an)?\b", re.I)
+_CHANGE_HELP = {
+    "id": "Maaf, itu belum bisa kuubah dari chat. Ubahnya di dasbor ya.",
+    "en": "Sorry, I can't change that from this chat. Please do it on the dashboard.",
+    "ms": "Maaf, itu belum boleh saya ubah dari chat. Sila ubah di papan pemuka.",
+}
+
 # Marker words that belong to ONE language. Words shared by Indonesian and
 # Malay (berapa, stok, harga, bulan, minggu, hari ini) are deliberately absent:
 # they cannot tell the two apart, and a tie goes to the business's preference.
 _MS_MARKERS = re.compile(r"\b(baki|jualan|pembekal|belian|syif|tempoh|boleh|awak|nak|tak|agaknya|kedai|kat|macam mana|ramalan|perbelanjaan|juruwang)\b", re.I)
+# Of those, the ones an Indonesian owner never writes. "Jualan hari ini berapa?" and
+# "boleh cek stok?" are everyday Indonesian too, so the rest count only next to one of these.
+_MS_ONLY = re.compile(r"\b(baki|pembekal|belian|syif|awak|nak|agaknya|kat|macam mana|perbelanjaan|juruwang|(?:hari|minggu|bulan) ni)\b", re.I)
 _EN_MARKERS = re.compile(r"\b(how|what|much|many|the|sales|stock|profit|today|week|month|customer|price|is|are|do|can|please|will|my)\b", re.I)
 _ID_MARKERS = re.compile(r"\b(penjualan|pelanggan|bisa|gimana|kenapa|udah|belum|tolong|dong|brp|sy|yg|ga|nggak|kira-kira|sebelah|karyawan|pengeluaran|kasir)\b", re.I)
 
@@ -115,7 +128,7 @@ def detect_language(text: str, default: str = "id") -> str:
     preference."""
     default = default if default in LANGUAGES else "id"
     scores = {
-        "ms": len(_MS_MARKERS.findall(text or "")),
+        "ms": len(_MS_MARKERS.findall(text or "")) if _MS_ONLY.search(text or "") else 0,
         "en": len(_EN_MARKERS.findall(text or "")),
         "id": len(_ID_MARKERS.findall(text or "")),
     }
@@ -154,6 +167,8 @@ def refusal_reply(business: Business, user_message: str, topic: str | None = Non
     topic = (topic or "").strip().rstrip("?.!")
     if _VOID_WORD.search(user_message) and _STAFF_WORD.search(user_message):
         intro = _VOID_HELP[language]
+    elif _CHANGE_WORD.search(user_message):
+        intro = _CHANGE_HELP[language]
     elif topic and not looks_like_a_figure(topic):
         intro = _INTRO[language].format(topic=topic)
     else:

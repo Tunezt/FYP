@@ -5,6 +5,8 @@ risk in this project, so the schema demands a confidence signal + explicit
 ambiguity list, and app/services/receipts.py gates low-confidence extractions
 behind a WhatsApp confirmation instead of writing them.
 """
+from datetime import date, datetime, timedelta, timezone
+
 from app.ai.gemini import generate_json_from_image, generate_text
 
 RECEIPT_SCHEMA = {
@@ -99,6 +101,15 @@ def _num(value) -> float:
         return 0.0
 
 
+def _notes_in(lang: str) -> str:
+    """The owner reads the ambiguities as they come."""
+    return f"\n- Write every ambiguity in {'English' if lang == 'en' else 'everyday Indonesian'}, one short sentence each, for a cafe owner."
+
+
+def _rp(value: float, en: bool) -> str:
+    return f"{value:,.0f}" if en else f"{value:,.0f}".replace(",", ".")
+
+
 def normalize_parse(parsed: dict, lang: str = "id") -> dict:
     """Apply the guards above in place and return the parse. Idempotent, and
     tolerant of parses produced before the *_written flags existed (a pending
@@ -128,9 +139,9 @@ def normalize_parse(parsed: dict, lang: str = "id") -> dict:
             unit_price = 0.0
         if unit_price > 0 and line_total > 0 and qty > 0 and abs(unit_price * qty - line_total) > _TOLERANCE:
             ambiguities.append(
-                f"Line '{name}': {qty:g} × {unit_price:,.0f} does not match line total {line_total:,.0f}"
+                f"Line '{name}': {qty:g} × {_rp(unit_price, en)} does not match line total {_rp(line_total, en)}"
                 if en else
-                f"Baris '{name}': {qty:g} × {unit_price:,.0f} tidak sama dengan total baris {line_total:,.0f}"
+                f"Baris '{name}': {qty:g} × {_rp(unit_price, en)} tidak sama dengan total baris {_rp(line_total, en)}"
             )
         if line_total > 0:
             any_line_total = True
@@ -139,9 +150,22 @@ def normalize_parse(parsed: dict, lang: str = "id") -> dict:
     total = _num(parsed.get("total_amount"))
     if total > 0 and any_line_total and abs(lines_sum - total) > _TOLERANCE:
         ambiguities.append(
-            f"Sum of lines ({lines_sum:,.0f}) does not match written total ({total:,.0f})"
+            f"Sum of lines ({_rp(lines_sum, en)}) does not match written total ({_rp(total, en)})"
             if en else
-            f"Jumlah semua baris ({lines_sum:,.0f}) tidak sama dengan total yang tertulis ({total:,.0f})"
+            f"Jumlah semua baris ({_rp(lines_sum, en)}) tidak sama dengan total yang tertulis ({_rp(total, en)})"
+        )
+
+    try:
+        written = date.fromisoformat(str(parsed.get("date") or ""))
+    except ValueError:
+        written = None
+    if written is not None and written > (datetime.now(timezone.utc) + timedelta(days=1)).date():
+        # A misread year. Saved as it is, the expense would be in no report until that day comes.
+        parsed["date"] = ""
+        ambiguities.append(
+            f"The date reads {written.isoformat()}, which is still to come. It will be saved as today's"
+            if en else
+            f"Tanggalnya terbaca {written.isoformat()}, padahal belum lewat. Akan dicatat hari ini"
         )
 
     # Dedupe while keeping order (idempotence on re-normalisation).
@@ -152,7 +176,7 @@ def normalize_parse(parsed: dict, lang: str = "id") -> dict:
 
 async def parse_business_document(image_bytes: bytes, mime_type: str, lang: str = "id") -> dict:
     parsed = await generate_json_from_image(
-        system=_SYSTEM,
+        system=_SYSTEM + _notes_in(lang),
         prompt="Extract this document.",
         image_bytes=image_bytes,
         mime_type=mime_type,
@@ -217,7 +241,7 @@ Rules:
 async def parse_menu_photo(image_bytes: bytes, mime_type: str, lang: str = "id") -> dict:
     default_vname = "Regular" if lang == "en" else "Standar"
     parsed = await generate_json_from_image(
-        system=_MENU_SYSTEM,
+        system=_MENU_SYSTEM + _notes_in(lang),
         prompt="Extract this menu.",
         image_bytes=image_bytes,
         mime_type=mime_type,
@@ -279,11 +303,11 @@ def _total_from_lines(before: dict, revised: dict, lang: str = "id") -> dict:
     if old_total > 0 and old_sum > 0 and abs(old_total - old_sum) > _TOLERANCE:
         revised["ambiguities"].append(
             (
-                f"Total recalculated from lines ({new_sum:,.0f}); receipt total {old_total:,.0f} "
+                f"Total recalculated from lines ({_rp(new_sum, en)}); receipt total {_rp(old_total, en)} "
                 "did not match the line sum"
             )
             if en else (
-                f"Total dihitung ulang dari baris ({new_sum:,.0f}); total di nota tadi {old_total:,.0f} "
+                f"Total dihitung ulang dari baris ({_rp(new_sum, en)}); total di nota tadi {_rp(old_total, en)} "
                 "tidak sama dengan jumlah barisnya"
             )
         )
@@ -295,7 +319,7 @@ async def revise_parse(parsed: dict, owner_message: str, lang: str = "id") -> di
     import json
 
     reply = await generate_text(
-        system=_REVISE_SYSTEM,
+        system=_REVISE_SYSTEM + _notes_in(lang),
         message=(
             f"Current extraction:\n{json.dumps(parsed, ensure_ascii=False)}\n\n"
             f"Owner's reply:\n{owner_message}\n\nReturn only the JSON."

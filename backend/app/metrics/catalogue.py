@@ -423,8 +423,7 @@ async def purchase_history(session: AsyncSession, ctx: MetricContext) -> MetricR
         .outerjoin(GoodsReceiptLine, GoodsReceiptLine.receipt_id == GoodsReceipt.id)
         .where(GoodsReceipt.received_at >= ctx.since, GoodsReceipt.received_at < ctx.until)
         .group_by(GoodsReceipt.id, Supplier.name)
-        .order_by(GoodsReceipt.received_at.desc())
-        .limit(max(ctx.limit, 20))
+        .order_by(GoodsReceipt.received_at.desc())  # all of them: the value is their total
     )
     if ctx.supplier_id is not None:
         stmt = stmt.where(GoodsReceipt.supplier_id == ctx.supplier_id)
@@ -512,7 +511,7 @@ async def shift_summary(session: AsyncSession, ctx: MetricContext) -> MetricResu
 
     shifts = (await session.execute(
         select(Shift).where(Shift.status == "closed", Shift.closed_at >= ctx.since, Shift.closed_at < ctx.until)
-        .order_by(Shift.closed_at.desc()).limit(max(ctx.limit, 20))
+        .order_by(Shift.closed_at.desc())  # all of them: the value is their total
     )).scalars().all()
     rows = []
     for sh in shifts:

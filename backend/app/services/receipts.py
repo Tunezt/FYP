@@ -54,6 +54,16 @@ _AROUND = {"deh", "dong", "aja", "saja", "kak", "min", "nih", "lah", "tolong", "
 _AROUND_NO = {"jadi", "usah", "disimpan", "dicatat", "simpan"}
 
 
+_THANKS = re.compile(
+    r"^\W*(?:makasih|makasi|mksh|terima\s*kasih|trims|thanks|thank you|thx|tq|ty)(?:\s+(?:ya+|yah|kak|min|banyak|banget|bgt|deh|a lot|so much|very much))*\W*$",
+    re.I)
+
+
+def is_thanks(text: str) -> bool:
+    """"Makasih ya" is thanks; the "ya" in it saves no nota. "Ya, makasih" is a yes."""
+    return bool(_THANKS.match(text))
+
+
 def classify_reply_keyword(text: str) -> str:
     """'confirm' | 'confirm_all' | 'deny' | 'other' — pure keyword fast path."""
     word = " ".join(re.sub(r"[,.!…]", " ", text.lower()).split())
@@ -64,6 +74,8 @@ def classify_reply_keyword(text: str) -> str:
     # "yaa", "iyaaa", "okee": a letter held down is the same word.
     words = [w if w in AFFIRMATIVE | NEGATIVE | _AROUND | _AROUND_NO else re.sub(r"(.)\1+", r"\1", w) for w in word.split()]
     said = set(words)
+    if is_thanks(text):
+        return "other"
     if said & AFFIRMATIVE and said <= AFFIRMATIVE | _AROUND:
         return "confirm"
     if words and words[0] in NEGATIVE and said <= NEGATIVE | _AROUND | _AROUND_NO and "salah" not in said - {words[0]}:

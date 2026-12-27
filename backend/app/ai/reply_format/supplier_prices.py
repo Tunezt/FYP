@@ -40,7 +40,13 @@ def format_supplier_prices(facts: dict, _user_message: str, lang: str, tz_name: 
     if not isinstance(prices, list):
         return None
     if not prices:
+        q = str(facts.get("query") or "").strip()
         lead = _t(
+            lang,
+            f"Belum ada harga beli *{q}* yang tercatat.",
+            f"No purchase price recorded for *{q}* yet.",
+            f"Tiada rekod harga belian *{q}* lagi.",
+        ) if q else _t(
             lang,
             "Belum ada riwayat harga beli supplier.",
             "No supplier purchase prices recorded yet.",

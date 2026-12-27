@@ -49,3 +49,19 @@ def said_it(number, texts: list[str]) -> bool:
 
 def asks(text: str) -> bool:
     return bool(_ASKS.search(text))
+
+
+def each_said(numbers: list, text: str) -> bool:
+    """Several changes in one message: every one has a figure of its own. No adding up here,
+    or "gas 88rb, telur 50rb" could be booked a third time as 138rb."""
+    left = [_readings(m[1], _TIMES.get((m[2] or "").lower(), 1)) for m in _NUMBER.finditer(text)]
+    for number in numbers:
+        try:
+            want = Decimal(str(number))
+        except ArithmeticError:
+            return False
+        mine = next((r for r in left if want in r), None)
+        if mine is None:
+            return False
+        left.remove(mine)
+    return True

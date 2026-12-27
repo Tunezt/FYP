@@ -22,7 +22,7 @@ from app.ai.composer import VOICE_RULE, compose_reply, resolve_reply_language
 from app.ai.gemini import force_tool_call
 from app.ai.memory import with_history
 from app.ai.refusal import looks_like_a_figure, refusal_reply
-from app.ai.write_check import asks, said_it
+from app.ai.write_check import asks, each_said, said_it
 from app.core.db import release
 from app.models import Business
 from app.whatsapp.answer_copy import LOOKUP_HELP
@@ -109,6 +109,18 @@ follow-up does not change (the function, the item, the period) and change what i
 names. A message that is complete on its own is routed on its own."""
 
 
+# "jualan kemarin brp sm stok susu?" got one answer, and of "beli gas 88rb sama telur
+# 50rb" one purchase was booked: the other half was dropped without a word.
+_MANY_RULE = """
+
+Exception to "exactly one function": when the message plainly asks for two or three
+separate things ("jualan kemarin brp sama stok susu tinggal berapa", "tadi beli gas 88rb
+sama telur 50rb"), call one function for each of them, in the order written. One thing
+asked is one call: never add a call for something the message does not ask."""
+_MOST_CALLS = 3
+_WRITES = {"correct_stock": "new_quantity", "record_expense": "amount"}
+
+
 @dataclass
 class RoutedReply:
     intent: str
@@ -153,11 +165,61 @@ async def handle_text(
     """`history`: the chat's last turns (app/ai/memory.py), for follow-ups."""
     system = _classifier_system(business, text, history)
     await _let_go(session, business)
-    call = await force_tool_call(system=system, message=with_history(text, history or []), tools=_declarations())
+    picked = await force_tool_call(
+        system=system + _MANY_RULE, message=with_history(text, history or []), tools=_declarations(), many=True,
+    )
+    calls = _separate(picked)
+    if len(calls) > 1:
+        return await _answer_each(session, business, text, calls)
+    call = calls[0] if calls else None
     routed = _not_said(business, text, call, history or []) or await _answer(session, business, text, call)
     if call is not None:
         routed.tool, routed.args = call.name, dict(call.args or {})
     return routed
+
+
+def _separate(picked) -> list:
+    """What was picked, each thing once; a greeting next to a question is not a second one."""
+    calls: list = []
+    for call in picked if isinstance(picked, list) else [picked]:
+        if call is not None and all((call.name, call.args) != (c.name, c.args) for c in calls):
+            calls.append(call)
+    asked = [c for c in calls if c.name not in ("clarify", "out_of_scope")]
+    return (asked + [c for c in calls if c.name == "out_of_scope"])[:_MOST_CALLS] if asked else calls[:1]
+
+
+async def _answer_each(session: AsyncSession, business: Business, text: str, calls: list) -> RoutedReply:
+    """Two or three things in one message: an answer to each, in one reply."""
+    writes = [c for c in calls if c.name in _WRITES]
+    if len(writes) > 1 and not each_said([(c.args or {}).get(_WRITES[c.name]) for c in writes], text):
+        # Nothing halfway: which figure belongs to what is not certain, so none is written.
+        logger.warning("%d changes in one message, not each with a figure of its own", len(writes))
+        en = resolve_reply_language(text, getattr(business, "language_preference", "id") or "id") == "en"
+        return RoutedReply(intent="write_not_stated", reply=(
+            "Nothing was changed.\n\nSend them one at a time, each with its number."
+            if en else "Belum ada yang kucatat.\n\nKirim satu-satu ya, masing-masing dengan angkanya."
+        ))
+    done: list[RoutedReply] = []
+    for call in calls:
+        try:
+            done.append(_not_said(business, text, call, []) or await _answer(session, business, text, call, one_of_many=True))
+        except Exception:
+            if not done:
+                raise
+            # What is answered may be booked already: a bare "something went wrong" would have it sent twice.
+            logger.exception("%s failed after %d answers in one message", call.name, len(done))
+            if session is not None:
+                await session.rollback()
+            en = resolve_reply_language(text, getattr(business, "language_preference", "id") or "id") == "en"
+            done.append(RoutedReply(intent="partly_failed", reply=(
+                "The rest of your message failed. Send only that part again."
+                if en else "Sisa pesanmu gagal kuproses. Kirim ulang bagian itu saja ya."
+            )))
+            break
+    first = calls[0]
+    return RoutedReply(
+        intent=done[0].intent, reply="\n\n".join(d.reply for d in done), tool=first.name, args=dict(first.args or {}),
+    )
 
 
 async def _let_go(session: AsyncSession | None, business: Business) -> None:
@@ -187,11 +249,11 @@ def _not_said(business: Business, text: str, call, history: list[dict]) -> Route
     return RoutedReply(intent="write_not_stated", reply=reply)
 
 
-async def _answer(session: AsyncSession, business: Business, text: str, call) -> RoutedReply:
-
+async def _answer(session: AsyncSession, business: Business, text: str, call, *, one_of_many: bool = False) -> RoutedReply:
     if call is not None and call.name == "out_of_scope":
         # Deterministic: no model writes this reply, so it cannot carry a figure.
-        return RoutedReply(intent="refuse", reply=refusal_reply(business, text, (call.args or {}).get("topic")))
+        reply = refusal_reply(business, text, (call.args or {}).get("topic"))
+        return RoutedReply(intent="refuse", reply=reply.split("\n\n")[0] if one_of_many else reply)
 
     if call is None or call.name == "clarify":
         reply = (call.args or {}).get("reply") if call else None
@@ -223,7 +285,7 @@ async def _answer(session: AsyncSession, business: Business, text: str, call) ->
         en = resolve_reply_language(text, getattr(business, "language_preference", "id") or "id") == "en"
         return RoutedReply(intent="rag_unavailable", reply=RECEIPT_CHECK_FAILED_REPLY_EN if en else RECEIPT_CHECK_FAILED_REPLY)
     await _let_go(session, business)
-    reply = await compose_reply(business, text, call.name, facts)
+    reply = await compose_reply(business, text, call.name, facts, **({"fixed": True} if one_of_many else {}))
     # request_logs vocabulary: the RAG path is logged as 'rag' (per Section 6),
     # data tools keep their specific names (strictly more evaluable than the
     # generic 'function_call').

@@ -224,7 +224,8 @@ async def test_a_photo_never_answered_is_named_when_the_next_one_comes(phone, bo
 
 async def test_ya_is_about_the_photo_of_the_number_that_says_it(phone, books):
     await phone.photo(nota("Toko Jaya", 4))
-    assert "nggak ada foto" in await phone.says("ok", sender=SECOND)
+    assert "nggak ada foto" in await phone.says("ya", sender=SECOND)
+    assert "Kabari aja" in await phone.says("ok", sender=SECOND)
     assert await books() == (7, 0, 0, 0, 1)
     await phone.photo(nota("Toko Ibu", 1), sender=SECOND)
     assert "Toko Ibu" in phone.got[-1] and "giliran" not in phone.got[-1]
@@ -376,9 +377,78 @@ async def test_the_number_must_stand_in_the_message(phone, books, words, tool, a
 
 
 @pytest.mark.parametrize(("words", "verdict"), [
+    ("ya, makasih", "confirm"), ("oke makasih", "confirm"), ("makasih ya", "other"), ("terima kasih banyak ya", "other"),
     ("Yaa", "confirm"), ("iya deh", "confirm"), ("oke, simpan", "confirm"), ("👍", "confirm"), ("YA SEMUA!", "confirm_all"),
     ("ga jadi", "deny"), ("batal aja", "deny"), ("jangan disimpan", "deny"), ("nggak usah", "deny"),
     ("ya tapi gulanya 3 kg", "other"), ("ga ada gula", "other"), ("simpan di gudang", "other"), ("tidak salah", "other"),
 ])
 def test_yes_and_no_as_people_type_them(words, verdict):
     assert classify_reply_keyword(words) == verdict
+
+
+async def test_thanks_is_not_a_yes(phone, books):
+    assert "Sama-sama" in await phone.says("makasih ya")
+    assert "Kabari aja" in await phone.says("oke")
+    await phone.photo(nota("Toko Jaya", 4))
+    before = await books()
+    reply = await phone.says("makasih ya")
+    assert "belum disimpan" in reply and await books() == before
+    assert "sudah dicatat" in await phone.says("ya makasih")
+
+
+# ── more than one thing in a message ─────────────────────────────────────────
+
+
+def _picks(*calls):
+    from types import SimpleNamespace
+
+    return AsyncMock(return_value=[SimpleNamespace(name=n, args=a) for n, a in calls])
+
+
+async def test_two_questions_get_two_answers(phone):
+    stock = ("get_stock", {"item_name": "gula aren"})
+    with patch("app.ai.router.force_tool_call", new=_picks(("get_sales_summary", {"period": "last_week"}), stock, stock, ("clarify", {"reply": "Halo"}))):
+        reply = await phone.says("jualan minggu lalu brp sm stok gula aren?")
+    assert "minggu lalu" in reply and reply.count("Gula Aren") == 1 and "Halo" not in reply
+    with patch("app.ai.router.force_tool_call", new=_picks(stock, ("out_of_scope", {"topic": "cuaca besok"}))):
+        reply = await phone.says("stok gula aren sama cuaca besok gimana?")
+    assert "Gula Aren" in reply and "cuaca besok" in reply and "Yang bisa kubantu" not in reply
+
+
+@pytest.mark.parametrize(("words", "amounts", "booked"), [
+    ("tadi beli gas 88rb sama telur 50rb", (88000, 50000), 2),
+    ("beli gas 50rb, parkir 50rb", (50000, 50000), 2),
+    ("tadi beli gas 88rb sama telur 50rb", (88000, 50000, 138000), 0),      # the sum is not a third purchase
+    ("beli gas 88rb", (88000, 88000), 0),
+])
+async def test_two_purchases_are_both_booked_or_neither(phone, books, words, amounts, booked):
+    calls = [("record_expense", {"amount": a, "description": f"belanja {i}"}) for i, a in enumerate(amounts)]
+    with patch("app.ai.router.force_tool_call", new=_picks(*calls)):
+        reply = await phone.says(words)
+    assert (await books())[2] == booked, reply
+    assert ("Belum ada yang kucatat" in reply) is (booked == 0)
+
+
+async def test_an_order_it_cannot_do_is_sent_to_the_dashboard(phone):
+    with patch("app.ai.router.force_tool_call", new=_picks(("out_of_scope", {"topic": "ubah harga menu"}))):
+        reply = await phone.says("ubah harga es kopi susu jadi 10rb")
+    assert reply.startswith("Maaf, itu belum bisa kuubah dari chat") and "dasbor" in reply
+
+
+async def test_a_failure_in_the_second_half_tells_what_was_booked(phone, books):
+    from app.ai import tools
+
+    async def broken(*_):
+        raise RuntimeError("no database")
+
+    calls = _picks(("record_expense", {"amount": 88000, "description": "gas"}), ("get_stock", {"item_name": "gula aren"}))
+    with patch("app.ai.router.force_tool_call", new=calls), patch.dict(tools.TOOL_EXECUTORS, get_stock=broken):
+        reply = await phone.says("beli gas 88rb sama cek stok gula aren")
+    assert "88.000" in reply and "Kirim ulang bagian itu saja" in reply and (await books())[2] == 1
+
+
+def test_a_question_is_not_an_order():
+    from app.ai.refusal import _CHANGE_WORD
+
+    assert not any(_CHANGE_WORD.search(q) for q in ("naik berapa harga BBM?", "turun ga harga cabai?", "gimana cara tambah modal"))
+    assert all(_CHANGE_WORD.search(q) for q in ("naikin harga kopi 2rb", "tolong hapus menu roti", "change the latte price"))

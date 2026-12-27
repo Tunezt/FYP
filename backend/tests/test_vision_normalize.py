@@ -119,3 +119,19 @@ def test_missing_sections_get_defaults():
     assert out["items"] == [] and out["ambiguities"] == []
     assert out["confidence"] == "low" and out["document_type"] == "other"
     assert needs_confirmation(out)
+
+
+def test_a_date_still_to_come_is_not_saved():
+    """A misread year put the expense in a month nobody looks at."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.ai.vision import normalize_parse
+
+    today = datetime.now(timezone.utc).date()
+    late = {"date": (today + timedelta(days=400)).isoformat(), "items": []}
+    out = normalize_parse(late)
+    assert out["date"] == "" and "Akan dicatat hari ini" in out["ambiguities"][0]
+    assert normalize_parse(out)["ambiguities"] == out["ambiguities"]
+    assert normalize_parse({"date": today.isoformat(), "items": []})["date"] == today.isoformat()
+    line = normalize_parse({"items": [{"name": "Gula", "quantity": 2, "unit_price": 15000, "line_total": 40000}]})
+    assert "2 × 15.000 tidak sama dengan total baris 40.000" in line["ambiguities"][0]
