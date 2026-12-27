@@ -387,8 +387,11 @@ async def test_a_refund_brings_the_stock_back_and_ends_the_warning_it_answers(se
         sale = await create_order(s, business_id=c["bid"], staff_id=c["sari"], lines=[OrderLineSpec(item_id=c["roti"], quantity=D(1))],
                                   payments=[PaymentSpec(method="cash", amount=D(15000))])
         assert "habis" in (await check_low_stock_for_item(s, c["bid"], c["roti"])).message
+        roti = await s.get(Item, c["roti"])                                         # held, still saying 0: the refund adds in the database only
+        await s.refresh(roti)
+        assert roti.current_stock == 0
         await refund_order(s, business_id=c["bid"], order_id=sale.order.id, staff_id=c["sari"], manager_pin="1234")
-        assert await _open(s, c) == []                                              # one is back: not out any more
+        assert roti.current_stock == 1 and await _open(s, c) == []                  # one is back: not out any more
         await nightly_pass(s, await s.get(Business, c["bid"]))
         [left] = (await s.execute(select(Alert).where(Alert.related_item_id == c["roti"], Alert.is_acknowledged.is_(False)))).scalars().all()
         assert left.severity == "high" and "habis" not in left.message and not left.is_sent
