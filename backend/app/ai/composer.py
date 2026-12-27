@@ -5,6 +5,7 @@ turns them into one natural WhatsApp reply in the owner's language. Kept
 separate from the "figure it out" logic so the two concerns never tangle.
 """
 import json
+import logging
 import re
 from decimal import Decimal
 
@@ -19,6 +20,8 @@ from app.ai.reply_format import (
     build_reply_spec,
 )
 from app.models import Business
+
+logger = logging.getLogger("ai.composer")
 
 _EN = {
     "the", "is", "are", "what", "what's", "how", "much", "many", "did", "do", "does", "i", "my", "me", "we", "our",
@@ -467,7 +470,12 @@ async def compose_reply(
             "Do NOT repeat counts or attached rows, do NOT add a second line, do NOT invent warnings, "
             f"and do NOT sum separate fields.{hint_line}"
         )
-        raw = await generate_text(system=system, message=prompt, temperature=0.15)
+        try:
+            raw = await generate_text(system=system, message=prompt, temperature=0.15)
+        except Exception as exc:
+            # The figures are already here; only the wording of the first line is lost.
+            logger.warning("opening line not written (%s); sending the fixed one", exc)
+            raw = ""
         return spec.render(_sanitize_lead(raw, spec, reply_lang))
 
     prompt = (

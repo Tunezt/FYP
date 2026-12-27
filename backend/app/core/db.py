@@ -18,7 +18,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy import text
+from sqlalchemy import event, text
 
 from app.core.config import get_settings
 
@@ -104,6 +104,21 @@ async def tenant_session(business_id: uuid.UUID | str) -> AsyncIterator[AsyncSes
         except Exception:
             await session.rollback()
             raise
+
+
+async def release(session: AsyncSession, business_id: uuid.UUID | str) -> None:
+    """Commit, and hand the connection back while something slow (an AI model, an
+    upload) runs: a till must never wait for rows or connections held through that.
+    The session stays usable; its next statement opens a transaction for the same tenant."""
+    await session.commit()
+    if not session.info.get("tenant_follows"):
+        session.info["tenant_follows"] = True
+        event.listen(
+            session.sync_session, "after_begin",
+            lambda _s, _t, conn: conn.execute(
+                text("select set_config('app.current_business_id', :bid, true)"), {"bid": str(business_id)}
+            ),
+        )
 
 
 @asynccontextmanager

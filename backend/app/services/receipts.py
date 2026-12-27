@@ -10,11 +10,12 @@ Gate rule — a correctness requirement, not polish:
 """
 import hashlib
 import logging
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
-from sqlalchemy import delete, select
+from sqlalchemy import or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Business, Item, PendingConfirmation, Receipt
@@ -47,14 +48,25 @@ AFFIRMATIVE_ALL = {"ya semua", "ya semuanya", "semua", "semuanya", "ya tambah se
                    "ya tambahkan semua", "yes all", "all"}
 
 
+# Words that may stand around a yes or a no without changing it.
+_AROUND = {"deh", "dong", "aja", "saja", "kak", "min", "nih", "lah", "tolong", "please", "makasih", "terima", "kasih",
+           "terimakasih", "thanks", "thank", "you", "sudah", "udah"}
+_AROUND_NO = {"jadi", "usah", "disimpan", "dicatat", "simpan"}
+
+
 def classify_reply_keyword(text: str) -> str:
     """'confirm' | 'confirm_all' | 'deny' | 'other' — pure keyword fast path."""
-    word = " ".join(text.lower().replace(",", " ").split()).rstrip("!.…")
+    word = " ".join(re.sub(r"[,.!…]", " ", text.lower()).split())
     if word in AFFIRMATIVE_ALL:
         return "confirm_all"
-    if word in AFFIRMATIVE:
+    if word == "👍":
         return "confirm"
-    if word in NEGATIVE:
+    # "yaa", "iyaaa", "okee": a letter held down is the same word.
+    words = [w if w in AFFIRMATIVE | NEGATIVE | _AROUND | _AROUND_NO else re.sub(r"(.)\1+", r"\1", w) for w in word.split()]
+    said = set(words)
+    if said & AFFIRMATIVE and said <= AFFIRMATIVE | _AROUND:
+        return "confirm"
+    if words and words[0] in NEGATIVE and said <= NEGATIVE | _AROUND | _AROUND_NO and "salah" not in said - {words[0]}:
         return "deny"
     return "other"
 
@@ -258,16 +270,23 @@ async def commit_parse(
             if en else "kirim ulang fotonya lalu balas YA SEMUA, atau Tambah barang di halaman Stok"
         )
 
-    # Embed for RAG (Phase 4). Import here so a Gemini outage can't break the
-    # commit itself — embedding failures degrade search, not data.
-    try:
-        from app.services.rag import embed_receipt
-
-        await embed_receipt(session, receipt)
-    except Exception:
-        logger.exception("Embedding failed for receipt %s (non-fatal)", receipt.id)
-
     return facts
+
+
+async def embed_saved(business_id: uuid.UUID, receipt_id: uuid.UUID | str) -> None:
+    """The search vector of a receipt that is already saved. Run it after the commit:
+    it asks Gemini, and while the save is open that would hold the stock rows a sale
+    needs. Never raises: without a vector only the search by meaning misses it."""
+    from app.core.db import release, tenant_session
+    from app.services.rag import embed_receipt
+
+    try:
+        async with tenant_session(business_id) as session:
+            receipt = await session.get(Receipt, uuid.UUID(str(receipt_id)))
+            await release(session, business_id)
+            await embed_receipt(session, receipt)
+    except Exception:
+        logger.exception("Embedding failed for receipt %s (non-fatal)", receipt_id)
 
 
 # ── duplicate receipt check (fin-n1-dup-receipt) ─────────────────────────────
@@ -349,21 +368,29 @@ async def with_duplicate_note(session: AsyncSession, parsed: dict, prompt: str, 
     return prompt if dup is None else f"{prompt}\n\n{duplicate_warning(dup, lang=lang)}"
 
 
-# ── pending confirmation lifecycle ───────────────────────────────────────────
+# ── photos waiting for the owner's answer ────────────────────────────────────
+#
+# One row per photo. They are answered one at a time, oldest first, each by the
+# number that sent it: "YA" is always about the one read out last. A later photo
+# waits its turn and is read out when the one before it is answered. The row is
+# kept when its hour is over, so a late "YA" can be told what happened.
+
+
+def _of_sender(phone: str | None):
+    """`payload.phone` is missing on rows from before photos had a sender."""
+    sender = PendingConfirmation.payload["phone"].astext
+    return true() if phone is None else or_(sender == phone, sender.is_(None))
 
 
 async def create_pending(
     session: AsyncSession, business: Business, parsed: dict, image_path: str,
-    kind: str | None = None, extra: dict | None = None,
+    kind: str | None = None, phone: str | None = None,
 ) -> PendingConfirmation:
-    # One pending at a time per business: a new photo supersedes the old wait.
-    await session.execute(
-        delete(PendingConfirmation).where(PendingConfirmation.business_id == business.id)
-    )
+    """Joins the end of the sender's queue."""
     pending = PendingConfirmation(
         business_id=business.id,
         kind=kind or ("stock_import" if parsed.get("document_type") == "stock_ledger" else "receipt"),
-        payload={"parsed": parsed, "image_path": image_path, **(extra or {})},
+        payload={"parsed": parsed, "image_path": image_path, "phone": phone},
         expires_at=datetime.now(timezone.utc) + timedelta(minutes=PENDING_TTL_MINUTES),
     )
     session.add(pending)
@@ -371,22 +398,34 @@ async def create_pending(
     return pending
 
 
-async def get_active_pending(
-    session: AsyncSession, business_id: uuid.UUID
-) -> PendingConfirmation | None:
-    pending = (
-        await session.execute(
-            select(PendingConfirmation)
-            .where(PendingConfirmation.business_id == business_id)
-            .order_by(PendingConfirmation.created_at.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    if pending and pending.expires_at < datetime.now(timezone.utc):
-        await session.delete(pending)
-        await session.flush()
-        return None
-    return pending
+async def waiting_photos(
+    session: AsyncSession, business_id: uuid.UUID, phone: str | None = None, *, lock: bool = False
+) -> list[PendingConfirmation]:
+    """The sender's unanswered photos, oldest first. `lock`: nobody else can answer them meanwhile."""
+    query = (
+        select(PendingConfirmation)
+        .where(PendingConfirmation.business_id == business_id, _of_sender(phone))
+        .order_by(PendingConfirmation.created_at, PendingConfirmation.id)
+    )
+    return list((await session.execute(query.with_for_update() if lock else query)).scalars().all())
+
+
+def too_late(pending: PendingConfirmation) -> bool:
+    return pending.expires_at < datetime.now(timezone.utc)
+
+
+def read_out(pending: PendingConfirmation, **payload) -> None:
+    """This photo is the one being asked about, from now on and for an hour."""
+    now = datetime.now(timezone.utc)
+    pending.payload = {**pending.payload, **payload, "read_out_at": now.isoformat()}
+    pending.expires_at = now + timedelta(minutes=PENDING_TTL_MINUTES)
+
+
+def read_out_after(pending: PendingConfirmation, moment: datetime | None) -> bool:
+    """True when the owner wrote before this photo was read out to them: that answer
+    was about something else."""
+    at = pending.payload.get("read_out_at")
+    return bool(moment and at and datetime.fromisoformat(at) > moment)
 
 
 async def discard_pending(session: AsyncSession, pending: PendingConfirmation) -> None:

@@ -22,6 +22,8 @@ from app.ai.composer import VOICE_RULE, compose_reply, resolve_reply_language
 from app.ai.gemini import force_tool_call
 from app.ai.memory import with_history
 from app.ai.refusal import looks_like_a_figure, refusal_reply
+from app.ai.write_check import asks, said_it
+from app.core.db import release
 from app.models import Business
 from app.whatsapp.answer_copy import LOOKUP_HELP
 
@@ -150,11 +152,39 @@ async def handle_text(
 ) -> RoutedReply:
     """`history`: the chat's last turns (app/ai/memory.py), for follow-ups."""
     system = _classifier_system(business, text, history)
+    await _let_go(session, business)
     call = await force_tool_call(system=system, message=with_history(text, history or []), tools=_declarations())
-    routed = await _answer(session, business, text, call)
+    routed = _not_said(business, text, call, history or []) or await _answer(session, business, text, call)
     if call is not None:
         routed.tool, routed.args = call.name, dict(call.args or {})
     return routed
+
+
+async def _let_go(session: AsyncSession | None, business: Business) -> None:
+    """Whatever a tool wrote is saved, and no row or connection is held, before a model is asked."""
+    if session is not None:
+        await release(session, business.id)
+
+
+def _not_said(business: Business, text: str, call, history: list[dict]) -> RoutedReply | None:
+    """A change the owner did not spell out is not made; they are asked to say it in full."""
+    if call is None or call.name not in ("correct_stock", "record_expense"):
+        return None
+    args = dict(call.args or {})
+    stock = call.name == "correct_stock"
+    number = args.get("new_quantity" if stock else "amount")
+    if not asks(text) and said_it(number, [text, *(t["said"] for t in history)]):
+        return None
+    logger.warning("%s not run: %r is not stated in the message", call.name, number)
+    lang = resolve_reply_language(text, getattr(business, "language_preference", "id") or "id")
+    item = str(args.get("item_name") or "").strip()
+    if lang == "en":
+        example = f"stock {item or 'sugar'} is 5 kg" if stock else "bought gas 88,000"
+        reply = f"Nothing was changed.\n\nTo record it, write it with the number, for example: *{example}*"
+    else:
+        example = f"stok {item or 'gula'} jadi 5 kg" if stock else "beli gas 88 ribu"
+        reply = f"Belum ada yang kucatat.\n\nKalau mau dicatat, tulis lengkap dengan angkanya, misalnya: *{example}*"
+    return RoutedReply(intent="write_not_stated", reply=reply)
 
 
 async def _answer(session: AsyncSession, business: Business, text: str, call) -> RoutedReply:
@@ -192,6 +222,7 @@ async def _answer(session: AsyncSession, business: Business, text: str, call) ->
         # Deterministic: "no receipt found" here would be a silent false negative (fin-rag-judge).
         en = resolve_reply_language(text, getattr(business, "language_preference", "id") or "id") == "en"
         return RoutedReply(intent="rag_unavailable", reply=RECEIPT_CHECK_FAILED_REPLY_EN if en else RECEIPT_CHECK_FAILED_REPLY)
+    await _let_go(session, business)
     reply = await compose_reply(business, text, call.name, facts)
     # request_logs vocabulary: the RAG path is logged as 'rag' (per Section 6),
     # data tools keep their specific names (strictly more evaluable than the

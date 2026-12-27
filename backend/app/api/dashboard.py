@@ -13,12 +13,13 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import aliased
 
 from app.ai.periods import business_day, day_bounds
+from app.core.db import release
 from app.core.deps import OwnerCtx
 from app.models import (
     Account, Alert, Approval, Business, Expense, GoodsReceipt, Item, ItemVariant, Modifier, ModifierGroup, PoLine, PostingRule,
@@ -1124,6 +1125,24 @@ def _photo_bytes(image_base64: str) -> bytes:
 def _vision_failure(exc: Exception) -> HTTPException:
     """Free-tier Gemini allows 5 requests a minute: say so plainly, so the
     owner waits a minute instead of concluding the button is broken."""
+    from app.ai.gemini import AiKeyProblem, QuotaExhausted
+
+    if isinstance(exc, AiKeyProblem):
+        return HTTPException(
+            status_code=503,
+            detail=(
+                "Saldo AI di Google habis, jadi foto belum bisa dibaca — catat manual lewat Tambah pengeluaran"
+                if exc.reason == "credit" else
+                "Kunci AI ditolak Google, jadi foto belum bisa dibaca — catat manual lewat Tambah pengeluaran"
+            ),
+        )
+    if isinstance(exc, QuotaExhausted) and exc.daily:
+        return HTTPException(
+            status_code=429,
+            detail="Jatah AI hari ini sudah habis — coba lagi besok, atau catat manual lewat Tambah pengeluaran",
+        )
+    if isinstance(exc, QuotaExhausted):
+        return HTTPException(status_code=429, detail="Pembaca foto sedang ramai — tunggu satu menit lalu coba lagi")
     text_ = f"{getattr(exc, 'code', '')} {exc}"
     if "429" in text_ or "RESOURCE_EXHAUSTED" in text_:
         return HTTPException(
@@ -1195,6 +1214,7 @@ async def scan_nota(payload: NotaScanIn, ctx: OwnerCtx):
 
     business = await _business(ctx)
     raw = _photo_bytes(payload.image_base64)
+    await release(ctx.session, ctx.business_id)  # the upload and the model may take a minute
     path = await storage.upload_receipt_image(ctx.business_id, raw, payload.mime_type)
     try:
         en = business.language_preference == "en"
@@ -1217,7 +1237,7 @@ async def scan_nota(payload: NotaScanIn, ctx: OwnerCtx):
 
 
 @router.post("/receipts/confirm", response_model=NotaConfirmOut, status_code=201)
-async def confirm_nota(payload: NotaConfirmIn, ctx: OwnerCtx):
+async def confirm_nota(payload: NotaConfirmIn, ctx: OwnerCtx, background: BackgroundTasks):
     """The owner checked the lines. Exactly what a WhatsApp YA writes: the
     photo kept as a receipt, a goods receipt for the lines matched to an item
     (stock in, moving-average cost), and the nota total as an expense of which
@@ -1225,6 +1245,7 @@ async def confirm_nota(payload: NotaConfirmIn, ctx: OwnerCtx):
     import re
 
     from app.services.invoice_draft import build_draft, confirm_draft
+    from app.services.receipts import embed_saved
 
     business = await _business(ctx)
     if not re.fullmatch(rf"{ctx.business_id}/[0-9a-f-]{{36}}\.(jpg|png|webp|bin)", payload.image_path):
@@ -1256,6 +1277,7 @@ async def confirm_nota(payload: NotaConfirmIn, ctx: OwnerCtx):
         raise HTTPException(status_code=422, detail="Tanggal nota tidak boleh setelah hari ini")
     draft = await build_draft(ctx.session, business, parsed)
     facts = await confirm_draft(ctx.session, business, draft, payload.image_path, parsed, received_by=ctx.staff_id)
+    background.add_task(embed_saved, ctx.business_id, facts["receipt_id"])
     return NotaConfirmOut(
         receipt_id=uuid.UUID(facts["receipt_id"]),
         goods_receipt_number=facts.get("goods_receipt_number"),

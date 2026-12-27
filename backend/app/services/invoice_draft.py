@@ -323,13 +323,4 @@ async def confirm_draft(
         facts["expense_recorded"] = True
         facts["total_amount"] = float(total)
     await session.flush()
-
-    try:
-        from app.services.rag import embed_receipt
-
-        await embed_receipt(session, receipt)
-    except Exception:  # embedding degrades search, never the commit
-        import logging
-
-        logging.getLogger("invoice_draft").exception("Embedding failed for receipt %s (non-fatal)", receipt.id)
-    return facts
+    return facts  # the caller runs receipts.embed_saved once this is committed
