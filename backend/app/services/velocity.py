@@ -176,6 +176,13 @@ async def _state(session: AsyncSession, item: Item, moment: datetime) -> tuple[V
     return reading, days, "medium" if 0 < item.current_stock <= minimum else None
 
 
+async def warned_about(session: AsyncSession, item_ids: list[uuid.UUID]) -> list[uuid.UUID]:
+    """Which of these items ever had a stock warning: a long import asks once, not once per item."""
+    return list((await session.execute(
+        select(Alert.related_item_id).where(Alert.related_item_id.in_(item_ids), Alert.type.in_(STOCK_ALERTS))
+        .distinct().order_by(Alert.related_item_id))).scalars())
+
+
 async def close_what_is_over(session: AsyncSession, item: Item, moment: datetime, *, restocked: bool = False) -> None:
     """Close the warnings that are no longer true: all of them when the item is
     not low any more, and after new stock also those that say something worse

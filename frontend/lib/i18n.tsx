@@ -99,7 +99,8 @@ const EXACT_API_ERRORS: Record<string, string> = {
   "PIN pemilik atau manajer salah": "Incorrect owner or manager PIN.",
   "PIN manajer salah — minta pemilik atau manajer untuk memasukkan PIN-nya":
     "Incorrect manager PIN — ask the owner or manager to enter their PIN.",
-  "Diskon perlu PIN pemilik atau manajer": "Discounts require an owner or manager PIN.",
+  "PIN yang tadi masih dicek — coba sekali lagi": "Still checking the previous PIN — please try once more.",
+  "Diskon perlu PIN pemilik atau manajer":"Discounts require an owner or manager PIN.",
   "Diskon perlu PIN manajer — minta pemilik atau manajer memasukkan PIN-nya":
     "Discounts require a manager PIN — ask the owner or manager to enter their PIN.",
   "PIN harus 4 angka": "PIN must be 4 digits.",
@@ -108,6 +109,22 @@ const EXACT_API_ERRORS: Record<string, string> = {
   "Nomor HP tidak terdaftar": "Phone number is not registered.",
   "Nomor HP atau PIN salah": "Incorrect phone number or PIN.",
   "Nomor atau PIN salah — coba lagi": "Incorrect phone number or PIN — try again.",
+  "Kiriman terlalu besar — coba kirim dalam bagian yang lebih kecil": "This is too large to send — try smaller parts.",
+  "Isi berkas terlalu besar. Hapus gambar dan sheet yang tidak dipakai, atau pecah jadi beberapa berkas.":
+    "The file holds too much. Remove pictures and unused sheets, or split it into several files.",
+  "Isi berkas terlalu besar. Pecah jadi beberapa berkas, lalu kirim satu per satu.":
+    "The file holds too much. Split it into several files and send them one by one.",
+  "Masih membaca berkas lain. Tunggu sebentar, lalu kirim lagi.":
+    "Still reading another file. Wait a moment, then send it again.",
+  "Angkanya terlalu besar, periksa lagi": "That number is too large — please check it.",
+  "Ada tanda yang tidak bisa disimpan, ketik ulang tulisannya":
+    "One of the characters cannot be saved — please type the text again.",
+  "Lagi dipakai barengan, coba sekali lagi": "Someone else was saving at the same moment — please try once more.",
+  "Jumlahnya belum pas, pesan per porsi utuh ya": "Please order whole portions.",
+  "Database tidak dapat dihubungi — coba lagi sebentar lagi ya": "Could not reach the database — please try again in a moment.",
+  "Nomor ini lagi banyak dicoba dari tempat lain. Masuk dari HP atau laptop yang biasa dipakai, atau lewat Wi-Fi kafe":
+    "Too many tries on this number from other places. Sign in on the phone or laptop you usually use, or on the café's Wi-Fi.",
+  "Kode salah atau sudah kedaluwarsa — minta kode baru ya": "Incorrect or expired code — request a new one.",
   "Kodenya sudah kedaluwarsa — minta kode baru ya": "Code has expired — request a new one.",
   "Terlalu banyak percobaan — minta kode baru ya": "Too many attempts — request a new code.",
   "Kodenya salah — cek lagi ya": "Incorrect code — please check and try again.",
@@ -400,6 +417,8 @@ const _PREP_EN: Record<string, string> = {
 };
 
 const _VALIDATION_FIELDS_EN: [RegExp, string][] = [
+  [/\bZona waktu tidak dikenali\b/gi, "unknown time zone"],
+  [/\btimezone\b/gi, "time zone"],
   [/\buang diterima hanya untuk tunai dan tidak boleh kurang dari jumlahnya\b/gi, "cash tendered is only for cash payments and cannot be less than the amount"],
   [/\bcatatan di bawah struk\b/gi, "receipt footer"],
   [/\balamat pengantaran\b/gi, "delivery address"],
@@ -467,6 +486,16 @@ const PATTERN_API_ERRORS: [RegExp, (...m: string[]) => string][] = [
   [
     /^Terlalu banyak (?:PIN salah|percobaan).*tunggu\s+(\d+)\s+menit/i,
     (_all, mins) => `Too many wrong PIN attempts — wait ${mins} minute${mins === "1" ? "" : "s"} and try again.`,
+  ],
+  [
+    /^Sheet '(.+)' terlalu besar: ada isi atau format di bawah baris ([\d.]+)\./i,
+    (_all, sheet, row) =>
+      `Sheet '${sheet}' is too big: there is content or formatting below row ${row.replace(/\./g, ",")}. Delete all rows below the table, save, and send it again.`,
+  ],
+  [
+    /^Sheet '(.+)' terlalu besar: ada isi atau format sampai kolom (\w+)\./i,
+    (_all, sheet, col) =>
+      `Sheet '${sheet}' is too big: there is content or formatting up to column ${col}. Delete all columns to the right of the table, save, and send it again.`,
   ],
   [
     /^Minimal belanja\s+Rp\s*([\d.,]+)/i,

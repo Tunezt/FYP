@@ -17,6 +17,7 @@ from the same priced figures, so the order row and the journal cannot disagree.
 """
 from __future__ import annotations
 
+import asyncio
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -44,7 +45,7 @@ from app.services.promos import CartLine
 from app.services.vouchers import redeem as redeem_voucher, reverse_for_order as reverse_voucher
 from app.services.sales import ATOMIC_DECREMENT, InsufficientStock, ItemNotFound
 from app.services.service_numbers import number_order, service_label
-from app.services.stock import record_movement
+from app.services.stock import hold_stock, record_movement
 from app.services.units import UnitConversionMissing
 
 TWO_PLACES = Decimal("0.01")
@@ -345,6 +346,7 @@ async def create_order(
     # take stock and cost exactly like a paid line.
     queue: list[OrderLineSpec] = list(lines)
     bill: Bill | None = None
+    await hold_stock(session, [l.item_id for l in lines])
     while queue:
         spec = queue.pop(0)
         item = await session.get(Item, spec.item_id)
@@ -722,7 +724,7 @@ async def verify_manager_pin(
         )
     ).scalars().all()
     for approver in candidates:
-        if verify_pin(pin, approver.pin_hash):
+        if await asyncio.to_thread(verify_pin, pin, approver.pin_hash):
             await pin_guard.clear(session, business_id, "manager_pin", subject)
             return approver
 
@@ -775,7 +777,8 @@ async def _reverse(
     restock: bool,
     note: str | None,
 ) -> Reversal:
-    order = await session.get(Order, order_id)
+    # Held until the end: the same sale is never given back twice.
+    order = await session.get(Order, order_id, with_for_update=True, populate_existing=True)
     if order is None or order.business_id != business_id:
         raise OrderNotFound()
     if order.status != "completed":
@@ -787,6 +790,9 @@ async def _reverse(
         )
     ).scalars().all()
     payments = (await session.execute(select(Payment).where(Payment.order_id == order_id))).scalars().all()
+
+    if restock:
+        await hold_stock(session, [l.item_id for l in originals])
 
     now = datetime.now(timezone.utc)
     reason = "sale_void" if kind == "void" else "refund"

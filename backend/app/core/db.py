@@ -18,9 +18,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy import text
+from sqlalchemy import ARRAY, Select, func, insert, literal, select, text
+from sqlalchemy.pool import NullPool
 
-from app.core.config import get_settings
+from app.core.config import LOCAL_HOSTS, get_settings
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 # Supabase's pooler presents a certificate chained to Supabase's own root CA,
@@ -28,7 +29,6 @@ BACKEND_DIR = Path(__file__).resolve().parents[2]
 # fails with CERTIFICATE_VERIFY_FAILED. The CA is public (downloaded from the
 # project's Database settings) and committed here so verification stays ON.
 BUNDLED_SUPABASE_CA = BACKEND_DIR / "certs" / "supabase-ca.crt"
-LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 
 def ssl_context_for(database_url: str, root_cert: str | None = None) -> ssl.SSLContext | None:
@@ -106,6 +106,23 @@ async def tenant_session(business_id: uuid.UUID | str) -> AsyncIterator[AsyncSes
             raise
 
 
+# For the one write that happens while the caller still holds a connection of its
+# own (a wrong PIN, app/services/pin_guard.py). Taken from the same pool, ten
+# wrong PINs at once each held one connection and waited for a second, and the
+# server stood still for thirty seconds. No pool: nothing here to wait for.
+_side_engine = create_async_engine(settings.database_url, poolclass=NullPool, connect_args=_connect_args)
+_SideSession = async_sessionmaker(_side_engine, class_=AsyncSession, expire_on_commit=False)
+
+
+@asynccontextmanager
+async def side_session(business_id: uuid.UUID | str) -> AsyncIterator[AsyncSession]:
+    """`tenant_session` for code that runs inside somebody else's transaction."""
+    async with _SideSession() as session:
+        await set_tenant(session, business_id)
+        yield session
+        await session.commit()
+
+
 @asynccontextmanager
 async def plain_session() -> AsyncIterator[AsyncSession]:
     """Session with no tenant context — for tenant-resolution lookups only
@@ -118,3 +135,15 @@ async def plain_session() -> AsyncIterator[AsyncSession]:
         except Exception:
             await session.rollback()
             raise
+
+
+def as_rows(model, rows: list[dict]) -> Select:
+    """These rows as a query, one array per column. Every row names the same columns.
+    One statement for all of them: the session sends new objects one by one, which with
+    the database some milliseconds away takes minutes for five hundred."""
+    columns = model.__table__.c
+    return select(*(func.unnest(literal([row[name] for row in rows], ARRAY(columns[name].type))).label(name) for name in rows[0]))
+
+
+async def insert_rows(session: AsyncSession, model, rows: list[dict]) -> None:
+    await session.execute(insert(model.__table__).from_select(list(rows[0]), as_rows(model, rows)))

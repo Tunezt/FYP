@@ -24,14 +24,19 @@ pass None. Never a guess.
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
 
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import set_committed_value
 
-from app.models import Item, StockMovement
+from app.core.db import as_rows, insert_rows
+from app.models import Item, ItemVariant, Promo, RecipeLine, StockMovement
 
 MONEY = Decimal("0.01")
+QTY = Decimal("0.001")
 
 
 def moving_average(on_hand: Decimal, old_cost: Decimal, qty_in: Decimal, unit_cost: Decimal) -> Decimal:
@@ -86,96 +91,142 @@ async def record_movement(
     return movement
 
 
-async def set_absolute_stock(
+async def hold_stock(session: AsyncSession, item_ids: list[uuid.UUID]) -> None:
+    """Take these items, what a promo gives with them and what the recipes of all
+    of those use, always in the same order.
+    Two tills selling the same two dishes the other way round would otherwise
+    each wait for the other, and the database throws one sale away. Everything
+    that changes more than one item takes them in this order (`write_stock` too),
+    before its first journal entry: a sale also takes stock first and the journal
+    after it."""
+    gifts = select(func.coalesce(Promo.bonus_item_id, Promo.item_id)).where(Promo.kind == "bonus_item", Promo.item_id.in_(item_ids))
+    used = (
+        select(RecipeLine.component_item_id).join(ItemVariant, ItemVariant.id == RecipeLine.variant_id)
+        .where(ItemVariant.item_id.in_(item_ids) | ItemVariant.item_id.in_(gifts), RecipeLine.is_active.is_(True))
+    )
+    await session.execute(
+        select(Item.id).where(Item.id.in_(item_ids) | Item.id.in_(gifts) | Item.id.in_(used)).order_by(Item.id).with_for_update(key_share=True)
+    )
+
+
+@dataclass
+class StockChange:
+    """What has to happen to one item in `write_stock`: a `count` replaces the
+    running figure, `add` comes on top of it, neither leaves the stock alone.
+    `fields`: other columns of the item, written with it."""
+
+    item: Item
+    count: Decimal | None = None
+    add: Decimal | None = None
+    unit_cost: Decimal | None = None
+    source_id: uuid.UUID | None = None
+    fields: dict = field(default_factory=dict)
+    old: Decimal = Decimal(0)     # filled in by write_stock
+    new: Decimal = Decimal(0)
+
+
+_WRITTEN = ("current_stock", "cost_price", "sell_price", "reorder_threshold", "uom_id", "updated_at")
+
+
+async def write_stock(
     session: AsyncSession,
-    item: Item,
-    new_qty: Decimal,
+    changes: list[StockChange],
     *,
     reason: str,
     source_type: str | None = None,
     source_id: uuid.UUID | None = None,
-    unit_cost: Decimal | None = None,
     staff_id: uuid.UUID | None = None,
     now: datetime | None = None,
-) -> StockMovement:
+) -> None:
+    """Change the stock of one item or of five hundred: figure, ledger row and
+    books. From the first line to the caller's commit every sale of these items
+    waits, and at the end every sale of the café (the journal). So it is the last
+    thing a caller does, and it asks the database the same few times however
+    long the list is.
+
+    A count posts its difference at the item's average cost (StockCounted, M6-T4).
+    A purchase with a known unit cost recomputes that average (roadmap M4-T5):
+    what was on hand at the old average against what came in at the new price.
+    `items.cost_price` is therefore "today's cost"; every sale snapshots it onto
+    its line, and historical margin never reads it again."""
+    if not changes:
+        return
+    # Read again now that they are held: writing over what was read earlier would
+    # wipe out a sale made in between.
+    held = {item.id: item for item in (await session.execute(
+        select(Item).where(Item.id.in_({c.item.id for c in changes})).order_by(Item.id)
+        .with_for_update(key_share=True).execution_options(populate_existing=True))).scalars()}
+    business_id = changes[0].item.business_id
+    movements: list[dict] = []
+    counted: list[tuple[dict, dict]] = []
+    repriced: set[uuid.UUID] = set()
+    for c in changes:
+        item, write = held[c.item.id], dict(c.fields)
+        c.old = c.new = Decimal(item.current_stock)
+        if c.count is not None:
+            c.new = Decimal(c.count).quantize(QTY, rounding=ROUND_HALF_UP)
+        elif c.add is not None:
+            c.new = (c.old + Decimal(c.add)).quantize(QTY, rounding=ROUND_HALF_UP)
+            if reason == "purchase" and c.unit_cost is not None and c.add > 0:
+                write["cost_price"] = moving_average(c.old, Decimal(item.cost_price), Decimal(c.add), Decimal(c.unit_cost))
+        if c.count is not None or c.add is not None:
+            # A zero delta too: a count that confirms the figure is real history.
+            delta, movement_id = c.new - c.old, uuid.uuid4()
+            movements.append({"id": movement_id, "business_id": business_id, "item_id": item.id, "qty_delta": delta, "reason": reason,
+                              "source_type": source_type, "source_id": c.source_id or source_id, "unit_cost": c.unit_cost, "staff_id": staff_id})
+            value = (abs(delta) * Decimal(item.cost_price or 0)).quantize(MONEY)
+            if c.count is not None and value > 0:
+                counted.append(({"variance_loss" if delta < 0 else "variance_gain": value},
+                                {"source_type": "stock_movement", "source_id": movement_id, "created_by": staff_id,
+                                 "memo": f"selisih {reason} {item.name}: {delta:+.3f} {item.unit}"}))
+        if "cost_price" in write or "sell_price" in write:
+            repriced.add(item.id)
+        write["current_stock"] = c.new
+        if now is not None:
+            write["updated_at"] = now
+        for column, v in write.items():     # as saved: the one UPDATE below writes it, not the session row by row
+            set_committed_value(item, column, v)
+
+    items = Item.__table__
+    new = as_rows(Item, [{column: getattr(i, column) for column in ("id", *_WRITTEN)} for i in held.values()]).subquery()
+    await session.execute(update(items).where(items.c.id == new.c.id).values({column: new.c[column] for column in _WRITTEN}))
+    if repriced:
+        # The default variant is what a sale prices from (M4-T1): it mirrors the item.
+        mirrored = (await session.execute(
+            update(ItemVariant).where(ItemVariant.item_id == Item.id, ItemVariant.is_default.is_(True), Item.id.in_(repriced))
+            .values(sell_price=Item.sell_price, cost_price=Item.cost_price, updated_at=func.now())
+            .returning(ItemVariant).execution_options(populate_existing=True, synchronize_session=False))).scalars().all()
+        for missing in repriced - {v.item_id for v in mirrored}:
+            from app.services.catalog import ensure_default_variant
+
+            await ensure_default_variant(session, held[missing])
+    if movements:
+        await insert_rows(session, StockMovement, movements)
+        # Stock came in, by whatever way: the warnings it answers are over (as in record_movement).
+        from app.services.velocity import close_what_is_over, warned_about
+
+        came_in = [m["item_id"] for m in movements if m["qty_delta"] > 0]
+        for item_id in await warned_about(session, came_in) if came_in else ():
+            await close_what_is_over(session, held[item_id], datetime.now(timezone.utc), restocked=True)
+    from app.services.posting import post_events
+
+    await post_events(session, business_id, "StockCounted", counted)
+
+
+async def set_absolute_stock(
+    session: AsyncSession, item: Item, new_qty: Decimal, *, reason: str, unit_cost: Decimal | None = None, **about,
+) -> None:
     """Replace an item's running figure with a counted one and ledger the
     difference. Used by every 'set the stock to X' path (opname, correction).
-    The variance is also posted to the books at the item's average cost
-    (StockCounted, M6-T4) in the same transaction."""
-    old = Decimal(item.current_stock)
-    new_qty = Decimal(new_qty)
-    item.current_stock = new_qty
-    if now is not None:
-        item.updated_at = now
-    movement = await record_movement(
-        session,
-        business_id=item.business_id,
-        item_id=item.id,
-        qty_delta=new_qty - old,
-        reason=reason,
-        source_type=source_type,
-        source_id=source_id,
-        unit_cost=unit_cost,
-        staff_id=staff_id,
-    )
-    delta = new_qty - old
-    value = (abs(delta) * Decimal(item.cost_price or 0)).quantize(MONEY)
-    if delta != 0 and value > 0:
-        from app.services.posting import post_event
-
-        await post_event(
-            session, item.business_id, "StockCounted",
-            {"variance_loss": value if delta < 0 else Decimal(0), "variance_gain": value if delta > 0 else Decimal(0)},
-            source_type="stock_movement", source_id=movement.id,
-            memo=f"selisih {reason} {item.name}: {delta:+.3f} {item.unit}", created_by=staff_id,
-        )
-    return movement
+    `about`: source_type, source_id, staff_id, now."""
+    await write_stock(session, [StockChange(item, count=new_qty, unit_cost=unit_cost)], reason=reason, **about)
 
 
 async def add_stock(
-    session: AsyncSession,
-    item: Item,
-    qty: Decimal,
-    *,
-    reason: str = "purchase",
-    source_type: str | None = None,
-    source_id: uuid.UUID | None = None,
-    unit_cost: Decimal | None = None,
-    staff_id: uuid.UUID | None = None,
-    now: datetime | None = None,
-) -> StockMovement:
-    """Goods in: increase the running figure and ledger the same positive delta.
-
-    A purchase with a known unit cost also recomputes the item's moving-average
-    cost (roadmap M4-T5): the new average weights what was on hand at the old
-    average against what came in at the new price. `items.cost_price` is
-    therefore "today's cost"; every sale snapshots it onto its line, and
-    historical margin never reads it again."""
-    qty = Decimal(qty)
-    on_hand = Decimal(item.current_stock)
-    repriced = reason == "purchase" and unit_cost is not None and qty > 0
-    if repriced:
-        item.cost_price = moving_average(on_hand, Decimal(item.cost_price), qty, Decimal(unit_cost))
-    item.current_stock = on_hand + qty
-    if now is not None:
-        item.updated_at = now
-    if repriced:
-        # The default variant is what a sale prices its cost from (M4-T1);
-        # keep it in step here so every purchase path gets it for free.
-        from app.services.catalog import sync_default_from_item
-
-        await sync_default_from_item(session, item)
-    return await record_movement(
-        session,
-        business_id=item.business_id,
-        item_id=item.id,
-        qty_delta=qty,
-        reason=reason,
-        source_type=source_type,
-        source_id=source_id,
-        unit_cost=unit_cost,
-        staff_id=staff_id,
-    )
+    session: AsyncSession, item: Item, qty: Decimal, *, reason: str = "purchase", unit_cost: Decimal | None = None, **about,
+) -> None:
+    """Goods in: increase the running figure and ledger the same positive delta."""
+    await write_stock(session, [StockChange(item, add=Decimal(qty), unit_cost=unit_cost)], reason=reason, **about)
 
 
 async def open_item_stock(

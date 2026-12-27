@@ -261,6 +261,39 @@ def test_a_dump_missing_a_table_is_not_accepted(configure, dest, monkeypatch):
         verify(Path(result.path), get_settings().backup_min_bytes)
 
 
+def test_a_dump_that_fails_its_check_never_looks_like_a_backup(configure, dest, monkeypatch):
+    """It used to keep the name of a good one, and the next good run counted it
+    when it decided which old copy could go."""
+    configure(backup_dir=str(dest), environment="development", backup_keep_daily=2)
+    _touch_dumps(dest / "daily", ["20260901T020000Z", "20260902T020000Z"])
+    kept = _dump_files(dest)
+    with monkeypatch.context() as broken:
+        broken.setattr(backup_job, "REQUIRED_TABLES", ("a_table_nobody_has",))
+        assert run_backup(NOW).ok is False
+    assert _dump_files(dest) == kept and _dump_files(dest, "monthly") == []
+
+    good = run_backup(NOW + timedelta(minutes=10))
+    assert good.ok, good.error
+    assert _dump_files(dest) == [kept[1], Path(good.path)]
+    assert len(list((dest / "daily").iterdir())) == 2
+
+
+def test_a_month_copy_that_was_cut_off_is_not_a_month_copy(configure, dest, monkeypatch):
+    """Under its final name half a file would stand for that month for ever."""
+    configure(backup_dir=str(dest), environment="development")
+
+    def disk_full(source, target):
+        Path(target).write_bytes(Path(source).read_bytes()[:1000])
+        raise OSError("No space left on device")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(backup_job.shutil, "copy2", disk_full)
+        assert run_backup(NOW).ok is False
+    assert _dump_files(dest, "monthly") == []
+    again = run_backup(NOW + timedelta(minutes=10))
+    assert again.monthly and Path(again.monthly).stat().st_size == again.bytes
+
+
 def test_the_restricted_role_cannot_take_the_backup(configure, dest):
     """pg_dump runs with `row_security = off`, so `app_role` fails outright
     instead of quietly writing a dump with no tenant's rows in it. That failure

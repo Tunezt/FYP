@@ -39,6 +39,12 @@ def verify_pin(pin: str, stored: str) -> bool:
         return False
 
 
+def pin_mark(pin_hash: str) -> str:
+    """Goes into a session so a new PIN ends it. The stored hash is salted, so
+    the same PIN set again counts as new, and nothing can be read back from it."""
+    return hashlib.sha256(pin_hash.encode()).hexdigest()[:16]
+
+
 def create_token(
     *,
     business_id: str,

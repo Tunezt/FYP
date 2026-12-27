@@ -40,7 +40,7 @@ class TicketLineIn(BaseModel):
     item_id: uuid.UUID
     variant_id: uuid.UUID | None = None
     modifier_ids: list[uuid.UUID] = Field(default_factory=list, max_length=20)
-    quantity: Decimal = Field(gt=0, le=Decimal("99"))
+    quantity: Decimal = Field(ge=Decimal("0.001"), le=Decimal("99"))
     notes: str | None = Field(default=None, max_length=200)
     # bill-1: the line's identity on an open order, as the server gave it
     uid: str | None = Field(default=None, min_length=6, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")

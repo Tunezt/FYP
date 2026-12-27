@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, computed_field, Field, field_validator
 
+from app.schemas.dashboard import TimeZoneName
 from app.whatsapp.client import normalize_phone, to_international_phone
 
 
@@ -27,6 +28,8 @@ class PinLoginIn(PhoneIn):
     """The owner's own PIN — the same one they use at the till."""
 
     pin: str = Field(min_length=4, max_length=12, pattern=r"^\d+$")
+    # siap-aman: `device` from an earlier login in this browser, if it has one.
+    device: str | None = Field(default=None, max_length=1000)
 
 
 class OwnerNumberOut(BaseModel):
@@ -72,6 +75,9 @@ class OtpVerifyOut(BaseModel):
     token: str | None = None  # owner JWT when registered
     registration_token: str | None = None  # when the phone has no business yet
     business: BusinessOut | None = None
+    # siap-aman: kept by the browser and sent with the next login, so somebody
+    # else's wrong PINs do not make this one wait.
+    device: str | None = None
 
 
 class RegisterIn(BaseModel):
@@ -80,8 +86,8 @@ class RegisterIn(BaseModel):
     business_type: str = "cafe"
     owner_name: str = Field(min_length=1, max_length=80)
     owner_pin: str = Field(min_length=4, max_length=6, pattern=r"^\d{4,6}$")
-    language_preference: str = "id"
-    timezone: str = "Asia/Jakarta"
+    language_preference: Literal["id", "en"] = "id"
+    timezone: TimeZoneName = "Asia/Jakarta"
 
 
 class RegisterOut(BaseModel):
@@ -122,6 +128,10 @@ class StaffOut(BaseModel):
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class StaffPinResetOut(StaffOut):
+    token: str | None = None   # siap-aman: the owner's own PIN changed; use this session from now on
 
 
 class PairingOut(BaseModel):

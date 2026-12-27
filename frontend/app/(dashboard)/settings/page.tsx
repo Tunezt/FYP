@@ -4,6 +4,7 @@ import { Wordmark } from "@/components/Wordmark";
 import { useState } from "react";
 import QRCode from "qrcode";
 import { Select } from "@/components/Select";
+import { OWNER_TOKEN_KEY } from "@/lib/api";
 import { setCafeClock } from "@/lib/cafe-clock";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { normalizeLang, translateApiError, useLang, type Lang } from "@/lib/i18n";
@@ -462,7 +463,9 @@ export default function SettingsPage() {
     setPinBusy(true);
     setPinError(null);
     try {
-      await mutate(`/auth/staff/${pinFor.id}/pin`, { pin: pinDraft });
+      // The owner's own new PIN closes every open dashboard; this one goes on with the new session.
+      const saved = await mutate<{ token?: string | null }>(`/auth/staff/${pinFor.id}/pin`, { pin: pinDraft });
+      if (saved.token) localStorage.setItem(OWNER_TOKEN_KEY, saved.token);
       setPinSubmitted(false);
       setPinFor(null);
       setPinDraft("");

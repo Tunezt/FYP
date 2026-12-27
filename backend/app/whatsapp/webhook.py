@@ -14,7 +14,7 @@ import logging
 
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query, Request, Response
 
-from app.core.config import get_settings, is_placeholder
+from app.core.config import get_settings, is_placeholder, runs_on_this_machine
 from app.whatsapp.gateway import GatewayMediaInvalid, GatewayMessageIn, to_cloud_payload
 from app.whatsapp.processor import process_webhook_payload
 
@@ -30,7 +30,9 @@ async def verify_webhook(
     hub_challenge: str = Query(default="", alias="hub.challenge"),
 ):
     settings = get_settings()
-    if hub_mode == "subscribe" and hub_verify_token == settings.whatsapp_verify_token:
+    expected = settings.whatsapp_verify_token
+    known = runs_on_this_machine(settings) or not is_placeholder(expected)
+    if hub_mode == "subscribe" and known and hmac.compare_digest(hub_verify_token.encode(), expected.encode()):
         return Response(content=hub_challenge, media_type="text/plain")
     raise HTTPException(status_code=403, detail="Verify token tidak cocok")
 
@@ -49,7 +51,7 @@ async def receive_webhook(request: Request, background: BackgroundTasks):
 
     if is_placeholder(settings.whatsapp_app_secret):
         # No Meta app configured (local/dev simulation). Never allowed in prod.
-        if settings.environment == "production":
+        if not runs_on_this_machine(settings):
             raise HTTPException(status_code=500, detail="WHATSAPP_APP_SECRET belum dikonfigurasi")
         logger.warning("Signature validation skipped — placeholder app secret (dev only)")
     elif not _signature_valid(raw, request.headers.get("X-Hub-Signature-256"), settings.whatsapp_app_secret):

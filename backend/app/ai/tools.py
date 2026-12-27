@@ -50,9 +50,8 @@ def _num(value: Decimal | None) -> float | None:
 async def _match_items(session: AsyncSession, name_query: str) -> list[Item]:
     """Case-insensitive substring match; tolerant of partial names the owner
     types ('arabica' matches 'Kopi Arabica')."""
-    pattern = f"%{name_query.strip()}%"
     rows = (
-        await session.execute(select(Item).where(Item.name.ilike(pattern)).order_by(Item.name))
+        await session.execute(select(Item).where(Item.name.icontains(name_query.strip(), autoescape=True)).order_by(Item.name))
     ).scalars()
     return list(rows)
 
@@ -474,8 +473,7 @@ async def search_history(session: AsyncSession, business: Business, args: dict) 
 async def _match_supplier(session: AsyncSession, name_query: str):
     from app.models import Supplier
 
-    pattern = f"%{name_query.strip()}%"
-    rows = (await session.execute(select(Supplier).where(Supplier.name.ilike(pattern), Supplier.is_active.is_(True)).order_by(Supplier.name))).scalars().all()
+    rows = (await session.execute(select(Supplier).where(Supplier.name.icontains(name_query.strip(), autoescape=True), Supplier.is_active.is_(True)).order_by(Supplier.name))).scalars().all()
     return list(rows)
 
 

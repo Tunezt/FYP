@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Item, PoLine, PurchaseOrder, Supplier, Uom
 from app.models.models import in_entry_order, keep_entry_order
+from app.services.ledger import one_at_a_time
 
 MONEY = Decimal("0.01")
 OPEN_STATUSES = ("ordered", "partially_received")
@@ -42,7 +43,8 @@ class PoLineSpec:
     uom_id: uuid.UUID | None = None
 
 
-async def _next_number(session: AsyncSession) -> int:
+async def _next_number(session: AsyncSession, business_id: uuid.UUID) -> int:
+    await one_at_a_time(session, "po", business_id)
     current = (await session.execute(select(func.max(PurchaseOrder.number)))).scalar_one()
     return int(current or 0) + 1
 
@@ -79,7 +81,7 @@ async def create_purchase_order(
     if not supplier.is_active:
         raise PurchaseOrderInvalid("supplier_inactive")
     po = PurchaseOrder(
-        business_id=business_id, supplier_id=supplier_id, status="draft", number=await _next_number(session),
+        business_id=business_id, supplier_id=supplier_id, status="draft", number=await _next_number(session, business_id),
         notes=notes, expected_at=expected_at, created_by=created_by,
     )
     session.add(po)
@@ -149,6 +151,7 @@ async def mark_ordered(session: AsyncSession, po: PurchaseOrder) -> PurchaseOrde
 
 
 async def cancel(session: AsyncSession, po: PurchaseOrder) -> PurchaseOrder:
+    await session.refresh(po, with_for_update=True)   # goods may be coming in right now
     if po.status not in ("draft", "ordered"):
         raise PurchaseOrderInvalid("not_open")
     received = (await session.execute(select(func.coalesce(func.sum(PoLine.received_quantity), 0)).where(PoLine.po_id == po.id))).scalar_one()

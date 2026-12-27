@@ -9,13 +9,14 @@ correction is a reversing entry (`reverse_entry`).
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db import insert_rows
 from app.models import Account, JournalEntry, JournalLine
 from app.services.accounts import DEBIT_NORMAL
 
@@ -39,57 +40,67 @@ class LineSpec:
     memo: str | None = None
 
 
-async def _next_entry_no(session: AsyncSession) -> int:
-    current = (await session.execute(select(func.max(JournalEntry.entry_no)))).scalar_one()
-    return int(current or 0) + 1
+@dataclass
+class EntrySpec:
+    lines: list[LineSpec]
+    memo: str | None = None
+    source_type: str | None = None
+    source_id: uuid.UUID | None = None
+    event_type: str | None = None
+    posted_at: datetime | None = None
+    created_by: uuid.UUID | None = None
+    id: uuid.UUID = field(default_factory=uuid.uuid4)
 
 
-async def post_entry(
-    session: AsyncSession,
-    business_id: uuid.UUID,
-    *,
-    lines: list[LineSpec],
-    memo: str | None = None,
-    source_type: str | None = None,
-    source_id: uuid.UUID | None = None,
-    event_type: str | None = None,
-    posted_at: datetime | None = None,
-    created_by: uuid.UUID | None = None,
-) -> JournalEntry:
-    if not lines:
-        raise LedgerInvalid("empty")
-    resolved: list[tuple[Account, Decimal, Decimal, str | None]] = []
-    total_debit = total_credit = Decimal(0)
-    for spec in lines:
-        debit, credit = Decimal(spec.debit or 0).quantize(MONEY), Decimal(spec.credit or 0).quantize(MONEY)
-        if debit < 0 or credit < 0:
-            raise LedgerInvalid("amount", spec.account_code)
-        if (debit == 0) == (credit == 0):
-            raise LedgerInvalid("side", spec.account_code)  # exactly one side, non-zero
-        account = (
-            await session.execute(select(Account).where(Account.code == spec.account_code, Account.is_active.is_(True)))
-        ).scalar_one_or_none()
-        if account is None:
-            raise LedgerInvalid("account", spec.account_code)
-        resolved.append((account, debit, credit, spec.memo))
-        total_debit += debit
-        total_credit += credit
-    if total_debit != total_credit:
-        raise LedgerInvalid("unbalanced", f"debit {total_debit} credit {total_credit}")
+async def one_at_a_time(session: AsyncSession, what: str, whose: uuid.UUID) -> None:
+    """Hold `what` of this café or person until the transaction ends. Two at once
+    would both read the same highest number, and the second would crash."""
+    await session.execute(text("select pg_advisory_xact_lock(hashtext(:k))"), {"k": f"{what}:{whose}"})
 
-    entry = JournalEntry(
-        business_id=business_id, entry_no=await _next_entry_no(session), memo=memo,
-        source_type=source_type, source_id=source_id, event_type=event_type, created_by=created_by,
-    )
-    if posted_at is not None:
-        entry.posted_at = posted_at
-    session.add(entry)
-    await session.flush()
-    for line_no, (account, debit, credit, line_memo) in enumerate(resolved, start=1):
-        session.add(JournalLine(business_id=business_id, entry_id=entry.id, line_no=line_no, account_id=account.id,
-                                debit=debit, credit=credit, memo=line_memo))
-    await session.flush()
-    return entry
+
+async def post_entries(session: AsyncSession, business_id: uuid.UUID, entries: list[EntrySpec]) -> None:
+    """Several entries in one go, numbered in the order given. Everything is
+    looked up and checked first: from the moment the next number is taken, every
+    sale of this café waits until the caller commits."""
+    if not entries:
+        return
+    codes = {spec.account_code for e in entries for spec in e.lines}
+    accounts = {a.code: a.id for a in (
+        await session.execute(select(Account).where(Account.code.in_(codes), Account.is_active.is_(True)))).scalars()}
+    lines: list[dict] = []
+    for e in entries:
+        if not e.lines:
+            raise LedgerInvalid("empty")
+        total_debit = total_credit = Decimal(0)
+        for line_no, spec in enumerate(e.lines, start=1):
+            debit, credit = Decimal(spec.debit or 0).quantize(MONEY), Decimal(spec.credit or 0).quantize(MONEY)
+            if debit < 0 or credit < 0:
+                raise LedgerInvalid("amount", spec.account_code)
+            if (debit == 0) == (credit == 0):
+                raise LedgerInvalid("side", spec.account_code)  # exactly one side, non-zero
+            if spec.account_code not in accounts:
+                raise LedgerInvalid("account", spec.account_code)
+            lines.append({"business_id": business_id, "entry_id": e.id, "line_no": line_no, "account_id": accounts[spec.account_code],
+                          "debit": debit, "credit": credit, "memo": spec.memo})
+            total_debit += debit
+            total_credit += credit
+        if total_debit != total_credit:
+            raise LedgerInvalid("unbalanced", f"debit {total_debit} credit {total_credit}")
+
+    await one_at_a_time(session, "journal", business_id)
+    last, now = (await session.execute(select(func.coalesce(func.max(JournalEntry.entry_no), 0), func.now()))).one()
+    await insert_rows(session, JournalEntry, [
+        {"id": e.id, "business_id": business_id, "entry_no": no, "posted_at": e.posted_at or now, "memo": e.memo,
+         "source_type": e.source_type, "source_id": e.source_id, "event_type": e.event_type, "created_by": e.created_by}
+        for no, e in enumerate(entries, start=int(last) + 1)])
+    await insert_rows(session, JournalLine, lines)
+
+
+async def post_entry(session: AsyncSession, business_id: uuid.UUID, **entry) -> JournalEntry:
+    """One entry; the fields are those of `EntrySpec`."""
+    spec = EntrySpec(**entry)
+    await post_entries(session, business_id, [spec])
+    return await session.get_one(JournalEntry, spec.id)
 
 
 async def entry_lines(session: AsyncSession, entry_id: uuid.UUID) -> list[JournalLine]:

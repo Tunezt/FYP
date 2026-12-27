@@ -6,9 +6,13 @@ happens to a café's real takings.
 
 One run does five things, in this order, and records all of them:
 
-  1. `pg_dump --format=custom` of the whole database to `<BACKUP_DIR>/daily/`
+  1. `pg_dump --format=custom` of everything this application owns (schema
+     `public`) to `<BACKUP_DIR>/daily/`. A hosted database also holds the
+     host's own schemas and roles, which no other server would take back.
   2. verifies the file: a size floor, and a table of contents that actually
-     contains every table this application depends on
+     contains every table this application depends on. Until then it is called
+     `*.belum-terbukti`, so a try that failed never looks like a backup and
+     never pushes one out
   3. keeps the first successful dump of each calendar month in `<BACKUP_DIR>/monthly/`
   4. prunes to BACKUP_KEEP_DAILY dailies and BACKUP_KEEP_MONTHLY monthlies
   5. appends one JSON line per run — success or failure — to
@@ -40,12 +44,16 @@ project):
     Railway Cron   `0 19 * * *`  (= 02:00 WIB) running `python -m app.jobs.backup`
     Windows        scripts/schedule-backup.ps1 registers the equivalent daily task
 
-Railway's Nixpacks image needs the Postgres 16 client tools on the cron service
-for `pg_dump`/`pg_restore` to exist; set PG_BIN_DIR if they are not on PATH.
+    By hand        scripts/cadangan.py: this job, plus a full restore test
+
+`pg_dump` refuses a server newer than itself, and the hosted database is
+Postgres 17: the client tools must be 17 or newer. scripts/cadangan.py brings
+its own; anywhere else set PG_BIN_DIR if they are not on PATH.
 """
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -60,7 +68,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 
 from app.core.config import get_settings
-from app.core.db import engine, plain_session, tenant_session
+from app.core.db import BUNDLED_SUPABASE_CA, engine, plain_session, tenant_session
 from app.jobs.delivery import deliver_unsent
 from app.models import Alert, Business
 
@@ -73,6 +81,7 @@ DEV_BACKUP_DIR = REPO_ROOT / ".backups"
 DUMP_PREFIX = "warung-pintar-"
 DUMP_SUFFIX = ".dump"
 PARTIAL_SUFFIX = ".partial"
+UNPROVEN_SUFFIX = ".belum-terbukti"
 DAILY = "daily"
 MONTHLY = "monthly"
 RUN_LOG = "backup-log.jsonl"
@@ -118,7 +127,7 @@ def resolve_binary(name: str) -> Path:
         if candidate.is_file():
             return candidate
     raise BackupMisconfigured(
-        f"{name} not found. Install the Postgres 16 client tools or set PG_BIN_DIR."
+        f"{name} not found. Install the Postgres client tools (17 or newer) or set PG_BIN_DIR."
     )
 
 
@@ -160,6 +169,9 @@ def connection_env(url: str) -> dict[str, str]:
         env["PGSSLMODE"] = sslmode[0]
     elif env["PGHOST"] not in LOCAL_HOSTS:
         env["PGSSLMODE"] = "require"
+    if env["PGHOST"].endswith((".supabase.com", ".supabase.co")):
+        # With a root certificate named, `require` also verifies the server against it.
+        env.setdefault("PGSSLROOTCERT", str(BUNDLED_SUPABASE_CA))
     return env
 
 
@@ -209,17 +221,20 @@ def destination() -> Path:
 
 # ── the run ──────────────────────────────────────────────────────────────────
 
-def dump(dest: Path, now: datetime) -> Path:
-    """One custom-format dump of the whole database. Written under a `.partial`
-    name and renamed only once pg_dump has exited cleanly, so a killed run can
-    never leave something that looks like a finished backup."""
+def dump(dest: Path, now: datetime, snapshot: str | None = None) -> Path:
+    """One custom-format dump of the application's schema. Written under a `.partial`
+    name while pg_dump runs, and finished as `.belum-terbukti`: only `accept`
+    makes it a backup. One such file stays at most. `snapshot` dumps
+    the exact moment another connection exported, so the two can be compared."""
     daily = dest / DAILY
     daily.mkdir(parents=True, exist_ok=True)
-    target = daily / f"{DUMP_PREFIX}{now.strftime('%Y%m%dT%H%M%SZ')}{DUMP_SUFFIX}"
+    target = daily / f"{DUMP_PREFIX}{now.strftime('%Y%m%dT%H%M%SZ')}{UNPROVEN_SUFFIX}"
     partial = target.with_suffix(PARTIAL_SUFFIX)
     partial.unlink(missing_ok=True)
 
-    command = [str(resolve_binary("pg_dump")), "--format=custom", "--file", str(partial)]
+    command = [str(resolve_binary("pg_dump")), "--format=custom", "--schema=public", "--file", str(partial)]
+    if snapshot:
+        command.append(f"--snapshot={snapshot}")
     try:
         proc = subprocess.run(
             command,
@@ -236,6 +251,10 @@ def dump(dest: Path, now: datetime) -> Path:
         raise BackupError(f"pg_dump exited {proc.returncode}: {(proc.stderr or '').strip()[:500]}")
 
     partial.replace(target)
+    for left in daily.glob(f"{DUMP_PREFIX}*{UNPROVEN_SUFFIX}"):
+        if left != target:
+            with contextlib.suppress(OSError):   # open in another program: next time
+                left.unlink()
     return target
 
 
@@ -300,7 +319,9 @@ def promote_monthly(dest: Path, dump_path: Path, now: datetime) -> Path | None:
     target = monthly / f"{DUMP_PREFIX}{now.strftime('%Y%m')}{DUMP_SUFFIX}"
     if target.exists():
         return None
-    shutil.copy2(dump_path, target)
+    partial = target.with_suffix(PARTIAL_SUFFIX)   # half a copy must not stand for the month
+    shutil.copy2(dump_path, partial)
+    partial.replace(target)
     return target
 
 
@@ -384,10 +405,26 @@ class BackupResult:
         }
 
 
-def run_backup(now: datetime | None = None) -> BackupResult:
+def accept(result: BackupResult) -> BackupResult:
+    """The dump is good: only now does it get the name of a backup, stand for its
+    month, and may older ones go."""
+    settings, unproven = get_settings(), Path(result.path)
+    dest, path = unproven.parent.parent, unproven.with_suffix(DUMP_SUFFIX)
+    unproven.replace(path)
+    result.path = str(path)
+    monthly = promote_monthly(dest, path, result.started_at)
+    result.monthly = str(monthly) if monthly else None
+    result.pruned = prune(dest, settings.backup_keep_daily, settings.backup_keep_monthly, result.started_at)
+    return result
+
+
+def run_backup(now: datetime | None = None, snapshot: str | None = None) -> BackupResult:
     """Takes the dump and records the run. Filesystem and subprocess only — no
     database session, so it still reports when the app's own connection is the
-    broken thing. Never raises: the failure *is* the output."""
+    broken thing. Never raises: the failure *is* the output.
+
+    With a `snapshot` the caller is going to compare the dump with that moment:
+    it stays unproven, in name and in the log, until the caller accepts it."""
     started = now or datetime.now(timezone.utc)
     settings = get_settings()
     dest: Path | None = None
@@ -395,10 +432,8 @@ def run_backup(now: datetime | None = None) -> BackupResult:
     try:
         dest = destination()
         previous = last_success(dest)
-        path = dump(dest, started)
+        path = dump(dest, started, snapshot)
         size, tables = verify(path, settings.backup_min_bytes)
-        monthly = promote_monthly(dest, path, started)
-        pruned = prune(dest, settings.backup_keep_daily, settings.backup_keep_monthly, started)
         result = BackupResult(
             ok=True,
             started_at=started,
@@ -406,10 +441,10 @@ def run_backup(now: datetime | None = None) -> BackupResult:
             path=str(path),
             bytes=size,
             tables=tables,
-            monthly=str(monthly) if monthly else None,
-            pruned=pruned,
             last_success_before=previous,
         )
+        if snapshot is None:
+            accept(result)
     except Exception as exc:  # noqa: BLE001 — a backup job that crashes silently is the bug
         result = BackupResult(
             ok=False,
@@ -421,8 +456,11 @@ def run_backup(now: datetime | None = None) -> BackupResult:
         logger.error("Backup FAILED: %s", result.error)
 
     if dest is not None:
+        record = result.as_record()
+        if result.ok and snapshot is not None:
+            record |= {"ok": False, "error": "not compared with the source yet"}
         try:
-            append_run_log(dest, result.as_record())
+            append_run_log(dest, record)
         except OSError:
             logger.exception("could not write the backup run log to %s", dest)
     return result

@@ -60,7 +60,7 @@ from sqlalchemy import delete, select, text
 
 from app.core.config import DEMO_OWNER_PHONE, ProductionRefusal, get_settings, refuse_in_production
 from app.core.db import plain_session, tenant_session
-from app.core.security import hash_pin
+from app.core.security import hash_pin, verify_pin
 from app.models import (
     Alert, Approval, Business, Customer, Item, ItemVariant, KitchenEvent, Order, OrderLine, Payment,
     PointsMovement, PromoApplication, PurchaseOrder, Receipt, ServiceNumberCounter, Staff,
@@ -349,13 +349,21 @@ async def seed(confirm: bool = False, phone: str = OWNER_PHONE, business_name: s
         existing = await demo_business_to_replace(session, phone, business_name)
         kept = {col: getattr(existing, col) for col in KEPT_ON_RESEED} if existing else {}
     kept_staff: dict = {}   # "owner" or a cashier's name -> the id their till/dashboard session carries
+    kept_pins: dict = {}    # the same key -> their stored PIN: a session ends when that changes
     if kept:
         async with tenant_session(kept["id"]) as session:
-            for sid, sname, role in (await session.execute(select(Staff.id, Staff.name, Staff.role))).all():
+            for sid, sname, role, stored in (
+                await session.execute(select(Staff.id, Staff.name, Staff.role, Staff.pin_hash))
+            ).all():
                 kept_staff["owner" if role == "owner" else sname] = sid
+                kept_pins["owner" if role == "owner" else sname] = stored
 
     def same_id(key: str) -> dict:
         return {"id": kept_staff[key]} if key in kept_staff else {}
+
+    def same_pin(key: str, pin: str) -> str:
+        stored = kept_pins.get(key)
+        return stored if stored and verify_pin(pin, stored) else hash_pin(pin)
 
     async with plain_session() as session:
         if kept:
@@ -399,10 +407,10 @@ async def seed(confirm: bool = False, phone: str = OWNER_PHONE, business_name: s
         budi_name = STAFF_NAMES_EN["budi"] if is_en else "Budi"
         dewi_name = STAFF_NAMES_EN["dewi"] if is_en else "Dewi"
         rudi_name = STAFF_NAMES_EN["rudi"] if is_en else "Rudi"
-        owner = Staff(**same_id("owner"), business_id=business_id, name=owner_name, role="owner", phone=phone, pin_hash=hash_pin("1234"))
-        sari = Staff(**same_id(sari_name), business_id=business_id, name=sari_name, pin_hash=hash_pin("2345"))
-        budi = Staff(**same_id(budi_name), business_id=business_id, name=budi_name, pin_hash=hash_pin("3456"))
-        dewi = Staff(**same_id(dewi_name), business_id=business_id, name=dewi_name, role="manager", pin_hash=hash_pin("4567"))
+        owner = Staff(**same_id("owner"), business_id=business_id, name=owner_name, role="owner", phone=phone, pin_hash=same_pin("owner", "1234"))
+        sari = Staff(**same_id(sari_name), business_id=business_id, name=sari_name, pin_hash=same_pin(sari_name, "2345"))
+        budi = Staff(**same_id(budi_name), business_id=business_id, name=budi_name, pin_hash=same_pin(budi_name, "3456"))
+        dewi = Staff(**same_id(dewi_name), business_id=business_id, name=dewi_name, role="manager", pin_hash=same_pin(dewi_name, "4567"))
         rudi = Staff(**same_id(rudi_name), business_id=business_id, name=rudi_name, pin_hash=hash_pin("5678"), is_active=False)  # left in October
         session.add_all([owner, sari, budi, dewi, rudi])
         await session.flush()

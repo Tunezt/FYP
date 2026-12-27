@@ -19,8 +19,9 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Business, Item, PendingConfirmation, Receipt
-from app.services.catalog import ensure_default_variant, sync_default_from_item
-from app.services.stock import add_stock, open_item_stock, set_absolute_stock
+from app.services.catalog import ensure_default_variant
+from app.services.ledger import one_at_a_time
+from app.services.stock import StockChange, open_item_stock, write_stock
 
 logger = logging.getLogger("receipts")
 
@@ -109,7 +110,7 @@ def _parse_date(raw: str | None) -> datetime | None:
 async def find_item(session: AsyncSession, name: str) -> Item | None:
     """The item a name read off a photo refers to (loose: a contained name matches)."""
     return (
-        await session.execute(select(Item).where(Item.name.ilike(f"%{name}%")).order_by(Item.name).limit(1))
+        await session.execute(select(Item).where(Item.name.icontains(name, autoescape=True)).order_by(Item.name).limit(1))
     ).scalar_one_or_none()
 
 
@@ -151,7 +152,19 @@ async def commit_parse(
 
     await link_receipt(session, receipt)
 
+    # Embed for RAG (Phase 4). Import here so a Gemini outage can't break the
+    # commit itself — embedding failures degrade search, not data. Before the
+    # stock is touched: no till waits for Gemini.
+    try:
+        from app.services.rag import embed_receipt
+
+        await embed_receipt(session, receipt)
+    except Exception:
+        logger.exception("Embedding failed for receipt %s (non-fatal)", receipt.id)
+
+    await one_at_a_time(session, "import", business.id)     # an Excel import at the same time makes the same new items
     stock_effects: list[dict] = []
+    changes: list[tuple[StockChange, dict]] = []
     skipped: list[str] = []
     capitalised = Decimal(0)  # stock taken in at a written price (M6-T6)
     for entry in parsed.get("items", []):
@@ -192,28 +205,23 @@ async def commit_parse(
                 capitalised += qty * known_cost
             stock_effects.append({"item": name, "action": "created", "stock": float(qty), "unit": unit})
         elif doc_type == "stock_ledger":
-            old = match.current_stock
-            await set_absolute_stock(
-                session, match, qty, reason="opname",
-                source_type="receipt", source_id=receipt.id, now=datetime.now(timezone.utc),
-            )
-            stock_effects.append(
-                {"item": match.name, "action": "set", "old": float(old), "stock": float(qty), "unit": match.unit}
-            )
+            stock_effects.append({"item": match.name, "action": "set", "old": 0.0, "stock": 0.0, "unit": match.unit})
+            changes.append((StockChange(match, count=qty), stock_effects[-1]))
         else:
-            # add_stock recomputes the moving-average cost when a price was
-            # written (M4-T5); the default variant mirrors it (M4-T1).
-            await add_stock(
-                session, match, qty, reason="purchase",
-                source_type="receipt", source_id=receipt.id, unit_cost=known_cost,
-                now=datetime.now(timezone.utc),
-            )
             if known_cost is not None:
-                await sync_default_from_item(session, match)
                 capitalised += qty * known_cost
-            stock_effects.append(
-                {"item": match.name, "action": "added", "added": float(qty), "stock": float(match.current_stock), "unit": match.unit}
-            )
+            stock_effects.append({"item": match.name, "action": "added", "added": float(qty), "stock": 0.0, "unit": match.unit})
+            changes.append((StockChange(match, add=qty, unit_cost=known_cost), stock_effects[-1]))
+
+    # From here on the tills wait.
+    await write_stock(
+        session, [change for change, _ in changes], reason="opname" if doc_type == "stock_ledger" else "purchase",
+        source_type="receipt", source_id=receipt.id, now=datetime.now(timezone.utc),
+    )
+    for change, effect in changes:
+        effect["stock"] = float(change.new)
+        if "old" in effect:
+            effect["old"] = float(change.old)
 
     expense_amount = _dec(parsed.get("total_amount"))
     if doc_type == "receipt":
@@ -258,15 +266,6 @@ async def commit_parse(
             "resend the photo and reply YES ALL, or add them from the Inventory page"
             if en else "kirim ulang fotonya lalu balas YA SEMUA, atau Tambah barang di halaman Stok"
         )
-
-    # Embed for RAG (Phase 4). Import here so a Gemini outage can't break the
-    # commit itself — embedding failures degrade search, not data.
-    try:
-        from app.services.rag import embed_receipt
-
-        await embed_receipt(session, receipt)
-    except Exception:
-        logger.exception("Embedding failed for receipt %s (non-fatal)", receipt.id)
 
     return facts
 

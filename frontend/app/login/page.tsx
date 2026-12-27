@@ -9,7 +9,7 @@ import { IconAlert, IconClock, IconEye, IconEyeOff, IconPlugOff } from "@/compon
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { api, ApiError, OWNER_TOKEN_KEY } from "@/lib/api";
+import { ApiError, loginWithOwnerPin, OWNER_TOKEN_KEY } from "@/lib/api";
 import { demoAllowed, disableDemo, enableDemo } from "@/lib/demo";
 import { useSteadyTaps } from "@/components/taps";
 import { translateApiError, useLang } from "@/lib/i18n";
@@ -30,7 +30,26 @@ export default function LoginPage() {
   // What the server said is kept as it said it, and worded when it is shown:
   // the language can change while the refusal is still on screen.
   const [error, setError] = useState<{ kind: "auth" | "wait"; said: string } | { kind: "server" | "network" } | null>(null);
+  // The server names the wait; until it is over a tap would only be refused again.
+  // It belongs to the number that was typed: another number may try at once.
+  const [wait, setWait] = useState<{ ms: number; clock: number; page: number; digits: string } | null>(null);
+  const [past, setPast] = useState(0);
   useSteadyTaps();
+
+  useEffect(() => {
+    if (!wait) return;
+    const id = setInterval(() => {
+      // The tablet's clock can be put back during the wait, and the page's own
+      // stands still while the tablet sleeps: whichever has moved on more is right.
+      const gone = Math.max(Date.now() - wait.clock, performance.now() - wait.page);
+      setPast(gone);
+      if (gone >= wait.ms) {
+        setWait(null);
+        setError((e) => (e?.kind === "wait" ? null : e));
+      }
+    }, 250);
+    return () => clearInterval(id);
+  }, [wait]);
 
   // A refused PIN shakes its head.
   const pinRef = useRef<HTMLDivElement>(null);
@@ -56,7 +75,9 @@ export default function LoginPage() {
     travel(() => router.replace("/overview"));
   }
 
-  const ready = phone.replace(/\D/g, "").length >= 8 && pin.length >= 4;
+  const digits = phone.replace(/\D/g, "");
+  const left = wait && wait.digits === digits ? Math.max(0, Math.ceil((wait.ms - past) / 1000)) : 0;
+  const ready = digits.length >= 8 && pin.length >= 4 && left === 0;
 
   async function loginWithPin() {
     if (busy || !ready) return;
@@ -64,12 +85,7 @@ export default function LoginPage() {
     setError(null);
     setExpired(false);
     try {
-      const res = await api<{ registered: boolean; token: string | null; business?: { language_preference?: string | null } }>(
-        "/auth/login-pin",
-        {
-          body: { phone, pin },
-        }
-      );
+      const res = await loginWithOwnerPin(phone, pin);
       if (res.token) {
         disableDemo();   // till-17: a real login ends the demo, or every save is silently faked
         syncLang(res.business?.language_preference);
@@ -83,6 +99,11 @@ export default function LoginPage() {
         shake(pinRef.current);
         // Too many tries: the number may be right, it only has to wait.
         setError({ kind: e.status === 429 ? "wait" : "auth", said: e.said });
+        const told = e.status === 429 && /tunggu\s+(\d+)\s+(detik|menit)/i.exec(e.said);
+        if (told) {
+          setPast(0);
+          setWait({ ms: Number(told[1]) * (told[2].toLowerCase() === "menit" ? 60_000 : 1000), clock: Date.now(), page: performance.now(), digits });
+        }
       } else {
         setError({ kind: "network" });
       }
@@ -211,6 +232,10 @@ export default function LoginPage() {
               <>
                 <MoonSpinner /> {t("Memeriksa…", "Checking…")}
               </>
+            ) : left > 0 ? (
+              <span className="tabular-nums">
+                {t("Tunggu", "Wait")} {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
+              </span>
             ) : (
               t("Masuk", "Sign in")
             )}

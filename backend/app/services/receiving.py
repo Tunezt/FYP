@@ -5,7 +5,7 @@ For every received line, in the caller's transaction:
     rounded to numeric(12,3)
   * the unit cost is converted the same way (cost per received unit → cost per
     item unit, exact Decimal, rounded to cents)
-  * `add_stock(reason="purchase")` increments `items.current_stock`, writes the
+  * `write_stock(reason="purchase")`, once for all lines, increments `items.current_stock`, writes the
     `purchase` stock movement, and recomputes the moving-average cost (M4-T5)
   * a line received against a PO line advances `po_lines.received_quantity`
     (in the PO line's unit) and the PO status follows: partially_received
@@ -27,8 +27,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import GoodsReceipt, GoodsReceiptLine, Item, PoLine, PurchaseOrder, Supplier, Uom
 from app.models.models import in_entry_order, keep_entry_order
+from app.services.ledger import one_at_a_time
 from app.services.purchasing import lines_of, refresh_status_from_lines
-from app.services.stock import add_stock
+from app.services.stock import StockChange, write_stock
 from app.services.units import ItemHasNoUom, UnitConversionMissing, convert_quantity, to_ledger_precision
 
 MONEY = Decimal("0.01")
@@ -60,7 +61,8 @@ class Received:
     po: PurchaseOrder | None
 
 
-async def _next_number(session: AsyncSession) -> int:
+async def _next_number(session: AsyncSession, business_id: uuid.UUID) -> int:
+    await one_at_a_time(session, "receipt", business_id)
     current = (await session.execute(select(func.max(GoodsReceipt.number)))).scalar_one()
     return int(current or 0) + 1
 
@@ -89,7 +91,8 @@ async def receive_goods(
         raise ReceivingInvalid("empty")
     po: PurchaseOrder | None = None
     if po_id is not None:
-        po = await session.get(PurchaseOrder, po_id)
+        # Held until the end: the same delivery tapped twice arrives once.
+        po = await session.get(PurchaseOrder, po_id, with_for_update=True, populate_existing=True)
         if po is None:
             raise ReceivingInvalid("po")
         if po.status not in ("ordered", "partially_received"):
@@ -100,13 +103,14 @@ async def receive_goods(
         raise ReceivingInvalid("supplier")
 
     receipt = GoodsReceipt(
-        business_id=business_id, supplier_id=supplier_id, po_id=po_id, number=await _next_number(session),
+        business_id=business_id, supplier_id=supplier_id, po_id=po_id, number=await _next_number(session, business_id),
         received_by=received_by, notes=notes, received_at=received_at or datetime.now(timezone.utc),
     )
     session.add(receipt)
     await session.flush()
 
     written: list[GoodsReceiptLine] = []
+    changes: list[StockChange] = []
     subtotal = Decimal(0)
     po_lines_touched: dict[uuid.UUID, PoLine] = {}
     for spec in lines:
@@ -172,12 +176,7 @@ async def receive_goods(
         )
         session.add(gr_line)
         await session.flush()
-        # Stock in, ledger row, moving-average cost — all here (M2-T2, M4-T5).
-        await add_stock(
-            session, item, qty_item_unit, reason="purchase", source_type="goods_receipt", source_id=gr_line.id,
-            unit_cost=cost_item_unit if unit_cost > 0 else None, staff_id=received_by,
-            now=datetime.now(timezone.utc),
-        )
+        changes.append(StockChange(item, add=qty_item_unit, unit_cost=cost_item_unit if unit_cost > 0 else None, source_id=gr_line.id))
         written.append(gr_line)
         subtotal += line_total
 
@@ -186,6 +185,9 @@ async def receive_goods(
         po.status = refresh_status_from_lines(po, await lines_of(session, po.id))
         po.updated_at = datetime.now(timezone.utc)
     await session.flush()
+
+    # Stock in, ledger rows, moving-average cost (M2-T2, M4-T5). From here on the tills wait.
+    await write_stock(session, changes, reason="purchase", source_type="goods_receipt", staff_id=received_by, now=datetime.now(timezone.utc))
 
     # The books (M6-T4): inventory up, supplier payable up — same transaction.
     from app.services.posting import post_event

@@ -169,6 +169,8 @@ async def download_media(media_id: str) -> tuple[bytes, str]:
         meta = await client.get(f"{GRAPH_BASE}/{media_id}", headers=_headers())
         meta.raise_for_status()
         info = meta.json()
+        if int(info.get("file_size") or 0) > _MEDIA_MAX_BYTES:
+            raise RuntimeError(f"media {media_id} is too large")
         blob = await client.get(info["url"], headers=_headers())
         blob.raise_for_status()
         return blob.content, info.get("mime_type", "application/octet-stream")
@@ -221,11 +223,12 @@ def _alert_text(lang: str, kinds: str, business: str, detail: str) -> str:
 # Bounded: media from an unknown sender is never asked for.
 _gateway_media: OrderedDict[str, tuple[bytes, str]] = OrderedDict()
 _MEDIA_MAX = 32
+_MEDIA_MAX_BYTES = 48 * 1024 * 1024   # anybody can send the cafe's number a 15 MB file, many times
 
 
 def stash_media(media_id: str, data: bytes, mime_type: str) -> None:
     _gateway_media[media_id] = (data, mime_type)
-    while len(_gateway_media) > _MEDIA_MAX:
+    while len(_gateway_media) > _MEDIA_MAX or sum(len(kept) for kept, _ in _gateway_media.values()) > _MEDIA_MAX_BYTES:
         _gateway_media.popitem(last=False)
 
 

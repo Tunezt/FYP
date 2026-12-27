@@ -280,6 +280,16 @@ async def confirm_draft(
     session.add(receipt)
     await session.flush()
 
+    # Before the stock is touched: no till waits for Gemini.
+    try:
+        from app.services.rag import embed_receipt
+
+        await embed_receipt(session, receipt)
+    except Exception:  # embedding degrades search, never the commit
+        import logging
+
+        logging.getLogger("invoice_draft").exception("Embedding failed for receipt %s (non-fatal)", receipt.id)
+
     facts: dict = {"saved": True, "document_type": "receipt", "receipt_id": str(receipt.id),
                    "supplier": draft.get("supplier_name") or draft.get("supplier_text"),
                    "skipped": [q["name_read"] for q in draft["questions"]], "stock_effects": []}
@@ -323,13 +333,4 @@ async def confirm_draft(
         facts["expense_recorded"] = True
         facts["total_amount"] = float(total)
     await session.flush()
-
-    try:
-        from app.services.rag import embed_receipt
-
-        await embed_receipt(session, receipt)
-    except Exception:  # embedding degrades search, never the commit
-        import logging
-
-        logging.getLogger("invoice_draft").exception("Embedding failed for receipt %s (non-fatal)", receipt.id)
     return facts
