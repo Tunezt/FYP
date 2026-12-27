@@ -1,7 +1,7 @@
 // The link's life without WhatsApp: a fake socket and a hand-driven clock.
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -301,6 +301,20 @@ test('the saved session survives a half-written file, and is moved aside instead
     assert.equal(JSON.parse(await readFile(join(root, 'auth.old', 'creds.json'), 'utf8')).n, 1)
   } finally {
     await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a save puts a new whole file in the place of the old one, never writes into it', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'poernama-gw-'))
+  const id = async () => (await stat(join(dir, 'creds.json'), { bigint: true })).ino
+  try {
+    await writeCreds(dir, { noiseKey: {}, n: 1 })
+    const first = await id()
+    await writeCreds(dir, { noiseKey: {}, n: 2 })
+    assert.notEqual(await id(), first)
+    assert.deepEqual(await readdir(dir), ['creds.json'])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
   }
 })
 

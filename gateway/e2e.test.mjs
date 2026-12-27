@@ -39,7 +39,7 @@ async function withGateway (port, body) {
   g.start = () => {
     g.child = spawn(process.execPath, ['--import', new URL('fake/preload.mjs', here).href, 'index.mjs'], {
       cwd: here,
-      env: { ...process.env, PORT: String(port), GATEWAY_TOKEN: TOKEN, WA_NUMBER: '628000000001', AUTH_DIR: dir, WA_URL: wa.url, BACKEND_WEBHOOK_URL: 'http://127.0.0.1:9/none', FAKE_ROOT: Buffer.from(ROOT.public).toString('hex') }
+      env: { ...process.env, PORT: String(port), GATEWAY_TOKEN: TOKEN, WA_NUMBER: '628000000001', AUTH_DIR: dir, WA_URL: wa.url, BACKEND_WEBHOOK_URL: 'http://127.0.0.1:9/none', FAKE_ROOT: Buffer.from(ROOT.public).toString('hex'), STOP_WHILE_SAVING: join(root, 'stop') }
     })
     for (const s of [g.child.stdout, g.child.stderr]) s.on('data', d => { g.out += d })
   }
@@ -95,6 +95,23 @@ describe('gateway against a fake WhatsApp', { concurrency: true, timeout: 120_00
     g.wa.silent = false
     await until('connected again', g.connected)
     assert.equal(g.wa.logins, 2)
+  }))
+
+  test('an update that stops it while the session is being saved', () => withGateway(port + 3, async g => {
+    const file = join(g.dir, 'creds.json')
+    await g.stop('SIGKILL')
+    const { lid, ...me } = JSON.parse(await readFile(file, 'utf8')).me
+    const before = JSON.stringify({ ...JSON.parse(await readFile(file, 'utf8')), me })
+    await writeFile(file, before)
+    await writeFile(join(g.root, 'stop'), '')
+    g.start()
+    await new Promise(resolve => g.child.once('exit', resolve))
+    const after = await readFile(file, 'utf8')
+    assert.notEqual(after, before) // it waited for the save, and that is whole
+    assert.ok(JSON.parse(after).noiseKey)
+    g.start()
+    await until('connected again', g.connected)
+    assert.equal(g.wa.codes.length, 0)
   }))
 
   test('replaced, updated, half a session file, logged out on the phone', () => withGateway(port + 2, async g => {
