@@ -500,8 +500,15 @@ class ExpenseRow(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class ExpenseDayTotal(BaseModel):
+    count: int
+    total: Decimal
+
+
 class ExpensesPage(Paginated):
     rows: list[ExpenseRow]
+    amount_total: Decimal = Decimal(0)          # everything the filter matches, not only this page
+    days: dict[str, ExpenseDayTotal] = {}       # whole business days, for the days on this page
 
 
 class PnlMonth(BaseModel):

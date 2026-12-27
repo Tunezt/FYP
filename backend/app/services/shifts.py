@@ -157,10 +157,32 @@ async def post_variance(session: AsyncSession, shift: Shift) -> None:
     )
 
 
-async def list_shifts(session: AsyncSession, *, limit: int = 50) -> list[Shift]:
-    return (
-        await session.execute(select(Shift).order_by(Shift.opened_at.desc(), Shift.id).limit(limit))
-    ).scalars().all()
+# Counted and expected differ. Cash has no sen, so less than one rupiah is exact.
+SHIFT_OFF = (Shift.status == "closed") & (func.abs(Shift.variance) >= 1)
+
+
+async def list_shifts(session: AsyncSession, *, limit: int = 50, offset: int = 0, off_only: bool = False) -> list[Shift]:
+    stmt = select(Shift).order_by(Shift.opened_at.desc(), Shift.id).limit(limit).offset(offset)
+    if off_only:
+        stmt = stmt.where(SHIFT_OFF)
+    return (await session.execute(stmt)).scalars().all()
+
+
+async def shift_totals(session: AsyncSession, *filters) -> dict:
+    """Over every shift there ever was (or every one the filters match), so
+    "all exact" is only said when it is so."""
+    total, closed, off, short, variance = (
+        await session.execute(
+            select(
+                func.count(Shift.id),
+                func.count(Shift.id).filter(Shift.status == "closed"),
+                func.count(Shift.id).filter(SHIFT_OFF),
+                func.count(Shift.id).filter(SHIFT_OFF, Shift.variance < 0),
+                func.coalesce(func.sum(Shift.variance), 0),
+            ).where(*filters)
+        )
+    ).one()
+    return {"total": total, "closed": closed, "off": off, "short": short, "variance": Decimal(variance).quantize(MONEY)}
 
 
 async def shift_view(session: AsyncSession, shift: Shift) -> dict:

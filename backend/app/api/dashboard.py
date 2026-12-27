@@ -55,6 +55,7 @@ from app.schemas.dashboard import (
     PricingSettingsPatch,
     ExpenseCreateIn,
     ExpenseRow,
+    ExpenseDayTotal,
     ExpensesPage,
     NotaConfirmIn,
     NotaConfirmOut,
@@ -1081,7 +1082,9 @@ async def expenses(
     if category:
         filters.append(Expense.category == category)
 
-    total = (await ctx.session.execute(select(func.count(Expense.id)).where(*filters))).scalar_one()
+    total, amount_total = (
+        await ctx.session.execute(select(func.count(Expense.id), func.coalesce(func.sum(Expense.amount), 0)).where(*filters))
+    ).one()
     rows = (
         (
             await ctx.session.execute(
@@ -1095,7 +1098,21 @@ async def expenses(
         .scalars()
         .all()
     )
-    return ExpensesPage(total=int(total), page=page, page_size=page_size, rows=rows)
+    days: dict[str, ExpenseDayTotal] = {}
+    if rows:
+        def day_of(moment) -> date:
+            return business_day(moment, business.timezone, business.day_start_hour)
+
+        shown = {day_of(r.occurred_at) for r in rows}
+        spent = await ctx.session.execute(
+            select(Expense.occurred_at, Expense.amount).where(*filters, *_day_range_filters(Expense.occurred_at, business, min(shown), max(shown)))
+        )
+        days = {k.isoformat(): ExpenseDayTotal(count=0, total=Decimal(0)) for k in sorted(shown, reverse=True)}
+        for moment, amount in spent:
+            if (d := days.get(day_of(moment).isoformat())) is not None:
+                d.count += 1
+                d.total += amount
+    return ExpensesPage(total=int(total), page=page, page_size=page_size, rows=rows, amount_total=amount_total, days=days)
 
 
 # ── Expenses and nota photos from the dashboard (till-1) ─────────────────────
@@ -1574,13 +1591,15 @@ _PROMO_ERRORS = {
 
 
 async def _promo_out(session, promo) -> PromoOut:
-    from app.models import PromoApplication
+    from app.models import Order, PromoApplication
     from app.services.promos import promo_view
 
     n, given = (
         await session.execute(
             select(func.count(PromoApplication.id), func.coalesce(func.sum(PromoApplication.amount), 0))
-            .where(PromoApplication.promo_id == promo.id)
+            .join(Order, Order.id == PromoApplication.order_id)
+            # A bill that was voided or paid back gave nothing away.
+            .where(PromoApplication.promo_id == promo.id, Order.status == "completed")
         )
     ).one()
     return PromoOut(**await promo_view(session, promo), applications=int(n), given_away=Decimal(given))
@@ -1912,12 +1931,36 @@ async def stock_template(ctx: OwnerCtx):
 
 
 @router.get("/shifts")
-async def list_shifts(ctx: OwnerCtx, limit: int = Query(default=30, ge=1, le=200)):
-    """Newest first; open shifts show their live expected cash."""
-    from app.schemas.pos import ShiftOut
+async def list_shifts(
+    ctx: OwnerCtx,
+    limit: int = Query(default=30, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    off: bool = Query(default=False, description="only closed shifts whose count differed"),
+):
+    """Newest first; open shifts show their live expected cash. Each carries the
+    cash that moved in and out of its drawer."""
+    from app.models import CashMovement
+    from app.schemas.pos import CashMovementOut, OwnerShiftOut
+    from app.services.cash import cash_movement_view
     from app.services.shifts import list_shifts as _list, shift_view
 
-    return [ShiftOut(**await shift_view(ctx.session, sh)) for sh in await _list(ctx.session, limit=limit)]
+    shifts = await _list(ctx.session, limit=limit, offset=offset, off_only=off)
+    moved: dict[uuid.UUID, list[CashMovementOut]] = {}
+    rows = await ctx.session.execute(
+        select(CashMovement).where(CashMovement.shift_id.in_([sh.id for sh in shifts]))
+        .order_by(CashMovement.occurred_at.desc(), CashMovement.id)
+    )
+    for m in rows.scalars():
+        moved.setdefault(m.shift_id, []).append(CashMovementOut(**await cash_movement_view(ctx.session, m)))
+    return [OwnerShiftOut(**await shift_view(ctx.session, sh), movements=moved.get(sh.id, [])) for sh in shifts]
+
+
+@router.get("/shifts/summary")
+async def shifts_summary(ctx: OwnerCtx):
+    from app.schemas.pos import ShiftTotalsOut
+    from app.services.shifts import shift_totals
+
+    return ShiftTotalsOut(**await shift_totals(ctx.session))
 
 
 # ── Orders: find one, read it, reverse it (M15-T11) ─────────────────────────

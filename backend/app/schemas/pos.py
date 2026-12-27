@@ -481,6 +481,15 @@ class CashMovementIn(BaseModel):
     supplier_id: uuid.UUID | None = None
 
 
+class ShiftTotalsOut(BaseModel):
+    """Every shift of the café, not only the ones a page shows."""
+    total: int
+    closed: int
+    off: int        # closed with a difference
+    short: int      # of those, less cash than expected
+    variance: Decimal
+
+
 class CashMovementOut(BaseModel):
     id: uuid.UUID
     shift_id: uuid.UUID | None
@@ -496,6 +505,10 @@ class CashMovementOut(BaseModel):
     supplier_name: str | None
     expense_id: uuid.UUID | None
     occurred_at: datetime
+
+
+class OwnerShiftOut(ShiftOut):
+    movements: list[CashMovementOut] = []
 
 
 # ── Kitchen display (M11-T2) ─────────────────────────────────────────────────

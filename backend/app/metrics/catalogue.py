@@ -22,7 +22,7 @@ from sqlalchemy import DateTime, case, desc, func, literal, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.metrics.registry import MetricContext, MetricResult, metric, series_buckets
-from app.metrics.sales_basis import refunds, sales_events, sales_lines
+from app.metrics.sales_basis import order_sales, refunds, sales_events, sales_lines
 from app.models import (
     Customer, Expense, GoodsReceipt, GoodsReceiptLine, Item, ItemVariant, Order, OrderLine, Promo, PromoApplication, Sale, Shift,
     StockMovement, Supplier,
@@ -236,7 +236,7 @@ async def peak_hour(session: AsyncSession, ctx: MetricContext) -> MetricResult:
 
 async def _order_sum(session: AsyncSession, ctx: MetricContext, expr) -> Decimal:
     return _money((await session.execute(
-        select(func.coalesce(func.sum(expr), 0)).where(Order.sold_at >= ctx.since, Order.sold_at < ctx.until, Order.status.not_in(("voided", "open")))
+        select(func.coalesce(func.sum(expr), 0)).where(Order.sold_at >= ctx.since, Order.sold_at < ctx.until, Order.status == "completed")
     )).scalar_one())
 
 
@@ -435,7 +435,9 @@ async def repeat_rate(session: AsyncSession, ctx: MetricContext) -> MetricResult
         unit="list", dimensions=("supplier",))
 async def purchase_history(session: AsyncSession, ctx: MetricContext) -> MetricResult:
     stmt = (
-        select(GoodsReceipt, Supplier.name, func.count(GoodsReceiptLine.id))
+        select(GoodsReceipt, Supplier.name, func.count(GoodsReceiptLine.id),
+               # Over every receipt of the period, not only the ones listed below.
+               func.sum(GoodsReceipt.subtotal).over(), func.count().over())
         .outerjoin(Supplier, Supplier.id == GoodsReceipt.supplier_id)
         .outerjoin(GoodsReceiptLine, GoodsReceiptLine.receipt_id == GoodsReceipt.id)
         .where(GoodsReceipt.received_at >= ctx.since, GoodsReceipt.received_at < ctx.until)
@@ -446,11 +448,11 @@ async def purchase_history(session: AsyncSession, ctx: MetricContext) -> MetricR
     if ctx.supplier_id is not None:
         stmt = stmt.where(GoodsReceipt.supplier_id == ctx.supplier_id)
     rows = (await session.execute(stmt)).all()
-    total = sum((Decimal(g.subtotal) for g, _n, _c in rows), Decimal(0))
-    return MetricResult(name="purchase_history", unit="list", value=_money(total), rows=[
+    total, count = (rows[0][3], rows[0][4]) if rows else (0, 0)
+    return MetricResult(name="purchase_history", unit="list", value=_money(total), totals={"count": int(count)}, rows=[
         {"receipt_id": g.id, "number": g.number, "received_at": g.received_at, "supplier_id": g.supplier_id,
          "supplier": name, "total": float(_money(g.subtotal)), "lines": int(c)}
-        for g, name, c in rows
+        for g, name, c, _total, _count in rows
     ])
 
 
@@ -525,12 +527,14 @@ async def recipe_cost(session: AsyncSession, ctx: MetricContext) -> MetricResult
 @metric("shift_summary", description_id="Shift kasir yang ditutup dalam periode: modal, tunai, seharusnya, dihitung, selisih",
         description_en="Till shifts closed in the period: float, cash taken, expected, counted, variance", unit="list")
 async def shift_summary(session: AsyncSession, ctx: MetricContext) -> MetricResult:
-    from app.services.shifts import shift_view
+    from app.services.shifts import SHIFT_OFF, shift_totals, shift_view
 
+    closed = (Shift.status == "closed", Shift.closed_at >= ctx.since, Shift.closed_at < ctx.until)
+    totals = await shift_totals(session, *closed)
     shifts = (await session.execute(
-        select(Shift).where(Shift.status == "closed", Shift.closed_at >= ctx.since, Shift.closed_at < ctx.until)
-        .order_by(Shift.closed_at.desc()).limit(max(ctx.limit, 20))
+        select(Shift).where(*closed).order_by(SHIFT_OFF.desc(), Shift.closed_at.desc()).limit(max(ctx.limit, 20))
     )).scalars().all()
+    shifts = sorted(shifts, key=lambda sh: sh.closed_at, reverse=True)
     rows = []
     for sh in shifts:
         v = await shift_view(session, sh)
@@ -539,8 +543,8 @@ async def shift_summary(session: AsyncSession, ctx: MetricContext) -> MetricResu
                      "cash_refunds": float(v["cash_refunds"]), "cash_in": float(v["cash_in"]), "cash_out": float(v["cash_out"]),
                      "expected_cash": float(v["expected_cash"] or 0), "counted_cash": float(v["counted_cash"] or 0),
                      "variance": float(v["variance"] or 0), "notes": v["notes"]})
-    total_variance = sum((Decimal(str(r["variance"])) for r in rows), Decimal(0))
-    return MetricResult(name="shift_summary", unit="list", value=_money(total_variance), rows=rows)
+    return MetricResult(name="shift_summary", unit="list", value=_money(totals["variance"]), rows=rows,
+                        totals={"count": totals["closed"], "off": totals["off"]})
 
 
 @metric("customer_summary", description_id="Ringkasan pelanggan: kunjungan, belanja, kunjungan terakhir, saldo poin (satu pelanggan, atau pelanggan teratas dalam periode)",
@@ -578,24 +582,25 @@ async def promo_performance(session: AsyncSession, ctx: MetricContext) -> Metric
     rows = (await session.execute(
         select(Promo.id, Promo.name, Promo.kind, Promo.is_active,
                func.count(PromoApplication.id), func.coalesce(func.sum(PromoApplication.amount), 0),
-               func.count(func.distinct(PromoApplication.order_id)))
+               func.count(func.distinct(PromoApplication.order_id)), func.sum(func.sum(PromoApplication.amount)).over())
         .join(PromoApplication, PromoApplication.promo_id == Promo.id)
         .join(Order, Order.id == PromoApplication.order_id)
-        .where(Order.status.not_in(("voided", "open")), Order.sold_at >= ctx.since, Order.sold_at < ctx.until)
+        # Like the Promo page: a bill voided or paid back gave nothing away.
+        .where(Order.status == "completed", Order.sold_at >= ctx.since, Order.sold_at < ctx.until)
         .group_by(Promo.id).order_by(desc(func.coalesce(func.sum(PromoApplication.amount), 0)))
         .limit(max(ctx.limit, 20))
     )).all()
     out = []
-    for pid, name, kind, active, n, given, n_orders in rows:
+    for pid, name, kind, active, n, given, n_orders, _total in rows:
         order_revenue = (await session.execute(
-            select(func.coalesce(func.sum(Order.total), 0)).where(
+            select(func.coalesce(func.sum(order_sales()), 0)).where(
                 Order.id.in_(select(PromoApplication.order_id).where(PromoApplication.promo_id == pid)),
-                Order.status.not_in(("voided", "open")), Order.sold_at >= ctx.since, Order.sold_at < ctx.until,
+                Order.status == "completed", Order.sold_at >= ctx.since, Order.sold_at < ctx.until,
             )
         )).scalar_one()
         out.append({"promo_id": pid, "name": name, "kind": kind, "is_active": active, "applications": int(n),
                     "orders": int(n_orders), "given_away": float(_money(given)), "order_revenue": float(_money(order_revenue))})
-    total = sum((Decimal(str(r["given_away"])) for r in out), Decimal(0))
+    total = rows[0][7] if rows else 0
     return MetricResult(name="promo_performance", unit="list", value=_money(total), rows=out)
 
 

@@ -20,8 +20,9 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.ai.periods import business_day, day_bounds
+from app.ai.reply_format import build_reply_spec
 from app.ai.reply_format.sales import format_sales_summary
-from app.ai.tools import get_profit, get_sales_summary
+from app.ai.tools import get_profit, get_promo_performance, get_purchase_history, get_sales_summary, get_shift_summary
 from app.core.security import create_token, hash_pin
 from app.jobs.summary import build_summary
 from app.main import app
@@ -494,3 +495,102 @@ async def test_every_place_shows_the_same_number(session_factory, cafe, inclusiv
         assert D(closed["variance"]) == D(-5000)
         listed = (await cafe.owner("GET", "/api/shifts"))[0]
         assert (D(listed["expected_cash"]), D(listed["variance"])) == (expected, D(-5000))
+
+
+# ── Keuangan counts everything, not only what it loaded (owner's list, item 7) ──
+
+
+async def _old_shifts(session_factory, cafe, n):
+    """n closed shifts, one a day going back; the very first was Rp 5.000 short."""
+    async with session_factory() as s:
+        await _set_tenant(s, cafe.bid)
+        await s.execute(text("""
+            insert into shifts (business_id, staff_id, status, opening_float, opened_at, closed_at, closed_by, expected_cash, counted_cash, variance)
+            select :bid, st.id, 'closed', 100000, now() - (g || ' days')::interval - interval '8 hours', now() - (g || ' days')::interval,
+                   st.id, 100000, case when g = :n then 95000 else 100000 end, case when g = :n then -5000 else 0 end
+            from generate_series(1, :n) g, (select id from staff where business_id = :bid and role = 'staff' order by name limit 1) st
+        """), {"bid": str(cafe.bid), "n": n})
+        await s.commit()
+
+
+async def test_a_short_shift_is_never_out_of_sight(cafe, session_factory):
+    await _old_shifts(session_factory, cafe, 230)
+    totals = await cafe.owner("GET", "/api/shifts/summary")
+    assert (totals["total"], totals["closed"], totals["off"], totals["short"]) == (230, 230, 1, 1)
+    assert D(totals["variance"]) == -5000
+    off = await cafe.owner("GET", "/api/shifts?off=true")
+    assert [D(x["variance"]) for x in off] == [D(-5000)]
+
+    seen = []
+    for offset in range(0, 240, 60):
+        seen += [x["id"] for x in await cafe.owner("GET", f"/api/shifts?limit=60&offset={offset}")]
+    assert len(seen) == len(set(seen)) == 230
+    assert off[0]["id"] == seen[-1]
+
+
+async def test_a_shift_carries_its_own_cash_moves(cafe):
+    """The page used to match them from the newest 500 of the whole café."""
+    await cafe.till("POST", "/pos/shift/open", {"opening_float": 100000})
+    await cafe.till("POST", "/pos/cash", {"kind": "petty_cash", "amount": 7000, "reason": "es batu"})
+    [shift] = await cafe.owner("GET", "/api/shifts")
+    assert [(m["kind"], D(m["amount"]), m["reason"]) for m in shift["movements"]] == [("petty_cash", D(7000), "es batu")]
+
+
+async def test_the_expense_list_totals_whole_days_and_the_whole_filter(cafe):
+    for i in range(5):
+        await cafe.owner("POST", "/api/expenses", {"amount": 1000 * (i + 1), "category": "lainnya", "description": f"no {i}"})
+    page = await cafe.owner("GET", "/api/expenses?page=2&page_size=2")
+    assert len(page["rows"]) == 2 and page["total"] == 5
+    assert D(page["amount_total"]) == 15000
+    [(_, day)] = page["days"].items()
+    assert day["count"] == 5 and D(day["total"]) == 15000
+
+
+# ── WhatsApp totals cover the whole period, not only the rows it lists ───────
+
+
+async def _ask(session_factory, cafe, tool, args):
+    async with session_factory() as s:
+        await _set_tenant(s, cafe.bid)
+        return await tool(s, await s.get(Business, cafe.bid), args)
+
+
+async def test_whatsapp_never_calls_a_short_period_exact(session_factory, cafe):
+    await _old_shifts(session_factory, cafe, 26)
+    facts = await _ask(session_factory, cafe, get_shift_summary, {"period": "last_30_days"})
+    assert (facts["total_variance"], facts["shift_count"], facts["off_count"]) == (-5000.0, 26, 1)
+    assert [x["variance"] for x in facts["shifts"] if x["variance"]] == [-5000.0]      # listed, however old
+    reply = build_reply_spec("get_shift_summary", facts, "kas kurang ga", "id").render("")
+    assert "5.000" in reply and "1 dari 26 shift" in reply and "25 shift lainnya pas" in reply
+
+
+async def test_whatsapp_adds_up_every_purchase_of_the_period(session_factory, cafe):
+    async with session_factory() as s:
+        await _set_tenant(s, cafe.bid)
+        await s.execute(text("""
+            insert into goods_receipts (business_id, number, received_at, subtotal)
+            select :bid, g, now() - (g || ' hours')::interval, 1000 from generate_series(1, 25) g
+        """), {"bid": str(cafe.bid)})
+        await s.commit()
+    facts = await _ask(session_factory, cafe, get_purchase_history, {"period": "last_7_days"})
+    assert (facts["total_received"], facts["receipt_count"], len(facts["receipts"])) == (25000.0, 25, 20)
+    reply = build_reply_spec("get_purchase_history", facts, "belanja minggu ini", "id").render("")
+    assert "25.000" in reply and "25 penerimaan" in reply and "+10 penerimaan lain" in reply
+
+
+async def test_a_promo_costs_the_same_on_its_page_and_in_whatsapp(session_factory, cafe):
+    """A bill that was voided or paid back gave nothing away, and the sales of a
+    promo are sales like everywhere else: without tax."""
+    kopi = await cafe.item("Kopi", 8000, 20000)
+    await _open_till(cafe, tax_rate="0.10", tax_inclusive=False)
+    await cafe.owner("POST", "/api/promos", {"name": "Kopi 10%", "kind": "percent_off", "value": "0.10", "item_id": kopi})
+    _kept, void, back = [await cafe.sell([(kopi, 1, {})]) for _ in range(3)]
+    await cafe.till("POST", f"/pos/orders/{void['id']}/void", {"manager_pin": "1234"})
+    await cafe.till("POST", f"/pos/orders/{back['id']}/refund", {"manager_pin": "1234", "restock": True})
+
+    [page] = await cafe.owner("GET", "/api/promos")
+    facts = await _ask(session_factory, cafe, get_promo_performance, {"period": "today"})
+    [told] = facts["promos"]
+    assert (page["applications"], D(page["given_away"])) == (told["applications"], D(str(told["given_away"]))) == (1, D("2000"))
+    assert facts["total_cost"] == 2000.0
+    assert D(str(told["order_revenue"])) == await _sales_today(session_factory, cafe) == D("18000.00")

@@ -513,7 +513,7 @@ async def get_purchase_history(session: AsyncSession, business: Business, args: 
     return {
         "found": True, "period": period, "period_label": result.period_label,
         "supplier": matches[0].name if name_query else None,
-        "total_received": _num(result.value),
+        "total_received": _num(result.value), "receipt_count": result.totals["count"],
         "receipts": [
             {"number": r["number"], "received_at": r["received_at"].isoformat(), "supplier": r["supplier"],
              "total": r["total"], "lines": r["lines"]}
@@ -613,6 +613,7 @@ async def get_shift_summary(session: AsyncSession, business: Business, args: dic
     result = await compute(session, business, "shift_summary", period=period, limit=20)
     return {
         "period": period, "period_label": result.period_label, "total_variance": _num(result.value),
+        "shift_count": result.totals["count"], "off_count": result.totals["off"],
         "shifts": [
             {"staff": r["staff"], "closed_at": r["closed_at"].isoformat() if r["closed_at"] else None,
              "opening_float": r["opening_float"], "cash_sales": r["cash_sales"], "cash_in": r["cash_in"], "cash_out": r["cash_out"],

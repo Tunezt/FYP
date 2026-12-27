@@ -75,6 +75,7 @@ class MetricResult:
     unit: str
     value: Decimal | int | None = None
     rows: list[dict[str, Any]] = field(default_factory=list)
+    totals: dict[str, int] = field(default_factory=dict)   # over the whole period, when `rows` holds only the first ones
     since: datetime | None = None
     until: datetime | None = None
     period: str | None = None
