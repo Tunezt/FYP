@@ -58,6 +58,9 @@ async def test_the_owner_chooses_the_zone_and_every_page_learns_it(client, cafe)
 
 async def test_changing_the_zone_keeps_the_open_shift_the_bills_and_the_money(client, cafe):
     c, pos = cafe, _auth(cafe["pos"])
+    # Half a day away from the start of the café's day, so that the same day goes on in both zones whenever this runs.
+    far = (datetime.now(UTC) + timedelta(hours=7 + 12)).hour
+    assert (await client.patch("/api/business", headers=_owner(c), json={"day_start_hour": far})).status_code == 200
     await client.post("/pos/shift/open", headers=pos, json={"opening_float": "200000"})
     bill = await _bill(client, c, _line(c, item="roti"))
     await client.post("/pos/orders", headers=pos, json={"lines": [_line(c, item="roti", qty=2)], "payments": _cash(30000)})
