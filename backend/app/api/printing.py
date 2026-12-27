@@ -34,7 +34,7 @@ from sqlalchemy import select
 
 from app.core.db import SessionLocal, set_tenant
 from app.core.deps import OwnerCtx, PosCtx
-from app.core.once import OnceRoute
+from app.core.once import OnceRoute, sets
 from app.core.security import create_token, decode_token
 from app.models import Business, Order, PrintJob
 from app.services import printing
@@ -348,18 +348,21 @@ async def _act(ctx, job_id: uuid.UUID, fn, **kwargs) -> PrintJobOut:
 
 
 @pos_router.post("/{job_id}/retry", response_model=PrintJobOut)
+@sets
 async def pos_retry(job_id: uuid.UUID, ctx: PosCtx):
     """A failed job goes back in the queue. Uncertain ones do not: see reprint."""
     return await _act(ctx, job_id, printing.retry, staff_id=ctx.staff_id)
 
 
 @pos_router.post("/{job_id}/release", response_model=PrintJobOut)
+@sets
 async def pos_let_through(job_id: uuid.UUID, ctx: PosCtx):
     """A held (old) job may print after all; it will say TERLAMBAT on paper."""
     return await _act(ctx, job_id, printing.let_through, staff_id=ctx.staff_id)
 
 
 @pos_router.post("/{job_id}/withdraw", response_model=PrintJobOut)
+@sets
 async def pos_withdraw(job_id: uuid.UUID, ctx: PosCtx):
     """A held or failed job is not needed any more. Recorded as this person's call."""
     return await _act(ctx, job_id, printing.withdraw, staff_id=ctx.staff_id)
@@ -371,12 +374,14 @@ async def pos_reprint(job_id: uuid.UUID, ctx: PosCtx):
 
 
 @pos_router.post("/{job_id}/confirm", response_model=PrintJobOut)
+@sets
 async def pos_confirm(job_id: uuid.UUID, ctx: PosCtx):
     """A person has the paper in hand."""
     return await _act(ctx, job_id, printing.confirm_printed, staff_id=ctx.staff_id)
 
 
 @pos_router.post("/{job_id}/browser", response_model=PrintJobDocumentOut)
+@sets
 async def pos_browser_claim(job_id: uuid.UUID, ctx: PosCtx):
     """Manual fallback: this tablet takes the job to print through the browser's
     own print dialog. The job becomes *sending*, never *printed*: a closed print
@@ -397,6 +402,7 @@ async def pos_browser_claim(job_id: uuid.UUID, ctx: PosCtx):
 
 
 @pos_router.post("/{job_id}/browser-result", response_model=PrintJobOut)
+@sets
 async def pos_browser_result(job_id: uuid.UUID, payload: BrowserResultIn, ctx: PosCtx):
     """What the person said after the print dialog: the paper is there (a
     person's confirmation, recorded as theirs), or it is not (failed)."""

@@ -7,7 +7,7 @@ globalThis.sessionStorage = {
   getItem: (k) => box.get(k) ?? null,
   setItem: (k, v) => void box.set(k, v),
 };
-const { takeRef } = await import("./once.ts");
+const { drop, goneMarks, sameAs, takeRef } = await import("./once.ts");
 
 beforeEach(() => box.clear());
 
@@ -49,4 +49,61 @@ test("nothing that was typed is written down, and a day later it is forgotten", 
   assert.ok(!box.get("wp_once").includes("9876"));
   assert.ok(!box.get("wp_once").includes('"sent":"1'));
   assert.notEqual(takeRef("POST", "/auth/staff/1/pin", "x", Date.now() + 25 * 3600 * 1000).ref, a.ref);
+});
+
+// ── When a mark ends (siap-putus-5) ─────────────────────────────────────────
+
+const place = (path, sheet = false) => {
+  globalThis.location = { pathname: path };
+  globalThis.document = { querySelector: () => (sheet ? {} : null) };
+};
+
+test("its form closed: the next equal save is a save of its own, and the page has to ask about the first", () => {
+  place("/kasir", true);
+  const a = takeRef("POST", "/pos/cash", "es batu 20000");
+  a.over(false);
+  assert.deepEqual(goneMarks(), [], "the sheet is still open");
+  place("/kasir", false);
+  assert.deepEqual(goneMarks().map((m) => m.ref), [a.ref]);
+  place("/kasir", true); // opened again for the next one
+  const b = takeRef("POST", "/pos/cash", "es batu 20000");
+  assert.notEqual(b.ref, a.ref);
+  b.over(true);
+  assert.deepEqual(goneMarks().map((m) => m.ref), [a.ref], "still not told");
+  drop(a.ref);
+  assert.deepEqual(goneMarks(), []);
+});
+
+test("another page, or a reload: the same", async () => {
+  place("/money");
+  const a = takeRef("POST", "/api/expenses", "51000");
+  a.over(false);
+  place("/sales");
+  assert.equal(goneMarks("POST /api/expenses")[0].ref, a.ref);
+  place("/money");
+  box.clear();
+  const b = takeRef("POST", "/api/expenses", "51000");
+  b.over(false);
+  const reloaded = await import("./once.ts?reloaded");
+  assert.deepEqual(reloaded.goneMarks().map((m) => m.ref), [b.ref]);
+  assert.equal(reloaded.sameAs(reloaded.goneMarks()[0], "51000"), null, "nobody knows what it was");
+});
+
+test("a save on its way is not asked about", () => {
+  place("/kasir", true);
+  const a = takeRef("POST", "/pos/cash", "x");
+  place("/kasir", false);
+  assert.deepEqual(goneMarks(), []);
+  a.over(false);
+  assert.equal(goneMarks().length, 1);
+});
+
+test("two different saves lost at the same moment keep their own references", () => {
+  place("/settings", true);
+  const a = takeRef("POST", "/auth/staff", "Rina");
+  const b = takeRef("POST", "/auth/staff", "Budi");
+  a.over(false);
+  b.over(false);
+  assert.equal(takeRef("POST", "/auth/staff", "Rina").ref, a.ref);
+  assert.equal(takeRef("POST", "/auth/staff", "Budi").ref, b.ref);
 });

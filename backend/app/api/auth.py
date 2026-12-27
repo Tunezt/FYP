@@ -19,7 +19,7 @@ from app.core.db import plain_session, tenant_session
 from app.core.db_errors import raise_if_db_unreachable
 from app.schemas.menu import MenuLinkOut
 from app.core.deps import OwnerCtx
-from app.core.once import OnceRoute, not_remembered
+from app.core.once import OnceRoute, not_remembered, sets
 from app.services import pin_guard
 from app.core.security import (
     create_menu_token,
@@ -343,6 +343,7 @@ async def update_staff_role(staff_id: str, payload: StaffUpdateIn, ctx: OwnerCtx
 
 
 @router.post("/staff/{staff_id}/deactivate", response_model=StaffOut)
+@sets
 async def deactivate_staff(staff_id: str, ctx: OwnerCtx):
     staff = await ctx.session.get(Staff, staff_id)
     if staff is None:
@@ -354,6 +355,7 @@ async def deactivate_staff(staff_id: str, ctx: OwnerCtx):
 
 
 @router.post("/staff/{staff_id}/activate", response_model=StaffOut)
+@sets
 async def activate_staff(staff_id: str, ctx: OwnerCtx):
     """Undo a deactivation: the same person, name, role and PIN as before."""
     staff = await ctx.session.get(Staff, staff_id)
@@ -364,6 +366,7 @@ async def activate_staff(staff_id: str, ctx: OwnerCtx):
 
 
 @router.post("/staff/{staff_id}/pin", response_model=StaffOut)
+@sets
 async def reset_staff_pin(staff_id: str, payload: StaffPinResetIn, ctx: OwnerCtx):
     """A PIN forgotten mid-service (M15-T8). The owner sets a new one from the
     dashboard and the cashier is back on the till on the next screen — no

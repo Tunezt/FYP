@@ -98,8 +98,16 @@ const EXACT_API_ERRORS: Record<string, string> = {
   "Ada gangguan di server. Tunggu sebentar, lalu coba lagi.": "Something went wrong on the server. Wait a moment, then try again.",
   "Angkanya terlalu besar untuk disimpan. Periksa lagi, lalu simpan.": "That number is too big to save. Check it, then save again.",
   "Ada isian yang tidak bisa disimpan. Periksa angka dan tulisannya, lalu simpan lagi.": "Something typed here cannot be saved. Check the numbers and the text, then save again.",
-  "Yang tadi ternyata sudah tersimpan. Yang barusan kamu ubah belum. Cek dulu daftarnya, lalu simpan lagi kalau memang berbeda.":
-    "The earlier one was saved after all. What you just changed was not. Check the list first, then save again if it really is different.",
+  "Yang tadi ternyata sudah tersimpan. Isian yang sekarang belum. Kalau ini memang catatan baru, tekan sekali lagi.":
+    "The earlier one was saved after all. What is typed now was not. If this is a new entry, tap once more.",
+  "Yang tadi ternyata sudah tersimpan atas nama orang lain. Kalau ini memang catatanmu sendiri, tekan sekali lagi.":
+    "The earlier one was saved after all, under somebody else's name. If this is your own entry, tap once more.",
+  "Kiriman ini terlambat sampai, jadi tidak dicatat. Tekan sekali lagi kalau masih perlu.":
+    "This arrived too late, so it was not recorded. Tap once more if it is still needed.",
+  "Penjualan ini tadi sudah tercatat, lalu dibatalkan. Jadi belum lunas. Kalau tetap beli, catat sebagai penjualan baru.":
+    "This sale was recorded earlier and then voided, so it is not paid. If they still want it, record it as a new sale.",
+  "Penjualan ini tadi sudah tercatat, lalu uangnya dikembalikan. Jadi belum lunas. Kalau tetap beli, catat sebagai penjualan baru.":
+    "This sale was recorded earlier and then refunded, so it is not paid. If they still want it, record it as a new sale.",
   "Akun kasir ini sudah dinonaktifkan — masuk dengan nama lain, atau minta pemilik mengaktifkannya lagi":
     "This cashier account was switched off — sign in with another name, or ask the owner to switch it on again.",
   // Auth & PINs
@@ -650,8 +658,9 @@ const PATTERN_API_ERRORS: [RegExp, (...m: string[]) => string][] = [
   ],
   [
     /^Sudah diubah di layar lain: (.+)\. Tekan Simpan sekali lagi/i,
+    // The numbers as this screen writes them: "Rp17.000" is "Rp 17,000", "10,5%" is "10.5%".
     (_all, fields) =>
-      `Already changed on another screen: ${_translateValidationFields(fields).replace(/ sekarang kosong/g, " is now empty").replace(/ sekarang /g, " is now ")}. Tap Save once more if you still want to use what you typed.`,
+      `Already changed on another screen: ${_rpEn(_translateValidationFields(fields).replace(/ sekarang kosong/g, " is now empty").replace(/ sekarang /g, " is now ").replace(/(\d),(?=\d)/g, "$1."))}. Tap Save once more if you still want to use what you typed.`,
   ],
   [
     /^Fitur ini khusus/i,

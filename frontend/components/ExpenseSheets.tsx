@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { sayFailure } from "@/lib/api";
+import { already, sayFailure } from "@/lib/api";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { formatRupiah } from "@/lib/format";
 import { translateApiError, useLang, type Lang } from "@/lib/i18n";
@@ -151,14 +151,15 @@ export function AddExpenseSheet({
     setBusy(true);
     setError(null);
     try {
-      await mutate("/api/expenses", {
+      const saved = await mutate("/api/expenses", {
         amount: value,
         category,
         occurred_on: day || null,
         description: note.trim() || null,
         ...(photo ? { image_base64: photo.base64, mime_type: photo.mime } : {}),
       });
-      onSaved(t(`Pengeluaran ${formatRupiah(value, lang)} dicatat`, `Expense of ${formatRupiah(value, lang)} recorded`));
+      // Stored by an earlier press: SavedEarlier says that, with the time.
+      onSaved(already(saved) ? "" : t(`Pengeluaran ${formatRupiah(value, lang)} dicatat`, `Expense of ${formatRupiah(value, lang)} recorded`));
       onClose();
     } catch (e) {
       setError(errorText(e));
@@ -413,7 +414,7 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
             )
           : null,
       ].filter(Boolean);
-      onSaved(t(`Nota tersimpan${parts.length ? ": " + parts.join(", ") : ""}.`, `Receipt saved${parts.length ? ": " + parts.join(", ") : ""}.`));
+      onSaved(already(out) ? "" : t(`Nota tersimpan${parts.length ? ": " + parts.join(", ") : ""}.`, `Receipt saved${parts.length ? ": " + parts.join(", ") : ""}.`));
       setPhase("idle");
       setScan(null);
     } catch (e) {

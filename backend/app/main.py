@@ -2,6 +2,7 @@ import asyncio
 import logging
 import sys
 import time
+from contextlib import asynccontextmanager
 
 if sys.platform == "win32":
     # asyncpg + SSL on Windows defaults to ProactorEventLoop, which hangs or
@@ -22,7 +23,17 @@ from app.core import otp_fallback  # noqa: E402
 
 otp_fallback.announce(settings)
 
-app = FastAPI(title="Warung Pintar API", version="0.1.0")
+from app.core.once import forget_old_forever  # noqa: E402
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    clearing = asyncio.create_task(forget_old_forever())
+    yield
+    clearing.cancel()
+
+
+app = FastAPI(title="Warung Pintar API", version="0.1.0", lifespan=lifespan)
 
 from app.core.db_errors import PlainFailures  # noqa: E402
 
@@ -43,8 +54,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
     # bill-1: a 409 for a busy table names the open bill so the till can open it
-    # core/once.py: says that a repeated save is recognised here
-    expose_headers=["X-Open-Bill-Id", "X-Once"],
+    # core/once.py: says that a repeated save is recognised here, and when it was stored
+    expose_headers=["X-Open-Bill-Id", "X-Once", "X-Once-At", "X-Once-Adds"],
 )
 
 

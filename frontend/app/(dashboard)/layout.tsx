@@ -11,6 +11,7 @@ import { useLang } from "@/lib/i18n";
 import { askFirst, hasUnsaved } from "@/lib/unsaved";
 import type { AlertRow, Business, StaffMember } from "@/lib/types";
 import { IconBell, IconBox, IconChart, IconChevronLeft, IconChevronRight, IconGear, IconHome, IconLogout, IconMore, IconSpark, IconUsers, IconWallet } from "@/components/icons";
+import { SavedEarlier } from "@/components/SavedEarlier";
 import { SettingsSubnav } from "@/components/SettingsSubnav";
 import { useSteadyTaps } from "@/components/taps";
 import { ThemeToggle } from "@/components/ThemeToggle";
@@ -358,6 +359,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         {children}
       </main>
       <UnsavedGate />
+      <SavedEarlier area="owner" />
 
       <div className="landscape landscape-front" data-top={inSettings} aria-hidden />
 

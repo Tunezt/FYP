@@ -33,7 +33,7 @@ class AuthContext:
     scope: str
     staff_id: uuid.UUID | None
     session: AsyncSession
-    once: tuple[str, str, str] | None = None   # core/once.py: this save's own reference
+    once: tuple[str, str] | None = None   # core/once.py: this save's own reference
 
 
 def _extract_claims(request: Request, required_scope: str) -> dict:

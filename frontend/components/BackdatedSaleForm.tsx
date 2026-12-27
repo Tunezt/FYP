@@ -15,6 +15,7 @@
 import { useMemo, useState } from "react";
 import { Select } from "@/components/Select";
 import { DateRangePicker } from "@/components/DateRangePicker";
+import { already } from "@/lib/api";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { FormHint, missingText } from "@/components/FormHint";
 import { DecimalInput, DecimalNote } from "@/components/DecimalInput";
@@ -121,7 +122,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
           .filter((l) => l.itemId && Number(l.quantity) > 0)
           .map((l) => ({ item_id: l.itemId, quantity: String(Number(l.quantity)) })),
       });
-      setDone(`#${row.number} · ${formatRupiah(row.total, lang)} ${t("tercatat", "recorded")}`);
+      setDone(already(row) ? null : `#${row.number} · ${formatRupiah(row.total, lang)} ${t("tercatat", "recorded")}`);
       setOpen(false);
       reset();
       onRecorded?.();

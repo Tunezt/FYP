@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { api, ApiError, getOwnerToken, OWNER_TOKEN_KEY, sayFailure } from "@/lib/api";
+import { api, ApiError, getOwnerToken, LOOK_AGAIN, OWNER_TOKEN_KEY, sayFailure } from "@/lib/api";
 import { demoData, isDemo } from "@/lib/demo";
 import { getActiveLang } from "@/lib/i18n";
 import { hasUnsaved } from "@/lib/unsaved";
@@ -74,6 +74,10 @@ export function useOwnerData<T>(path: string | null) {
   }, [path, router]);
 
   useEffect(load, [load]);
+  useEffect(() => {
+    window.addEventListener(LOOK_AGAIN, load);
+    return () => window.removeEventListener(LOOK_AGAIN, load);
+  }, [load]);
 
   return { data, error, loading, reload: load };
 }

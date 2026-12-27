@@ -13,14 +13,14 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import aliased
 
 from app.ai.periods import business_day, day_bounds
 from app.core.deps import OwnerCtx
-from app.core.once import OnceRoute
+from app.core.once import REF_PATTERN, OnceRoute, SaveEndOut, end_ref, reads, sets
 from app.core.stale import locked, refuse_if_changed
 from app.models import (
     Account, Alert, Approval, Business, Expense, GoodsReceipt, Item, ItemVariant, Modifier, ModifierGroup, PoLine, PostingRule,
@@ -292,6 +292,13 @@ async def inventory(ctx: OwnerCtx):
             )
         )
     return out
+
+
+@router.post("/once/{ref}/end", response_model=SaveEndOut)
+async def end_save(ctx: OwnerCtx, ref: str = Path(pattern=REF_PATTERN)):
+    """The page never heard back about a save: was it stored, and when? After
+    this the reference is over (core/once.py)."""
+    return await end_ref(ctx, ref)
 
 
 @router.post("/items", response_model=InventoryItem, status_code=201)
@@ -677,6 +684,7 @@ async def delete_po_line(po_id: uuid.UUID, line_id: uuid.UUID, ctx: OwnerCtx):
 
 
 @router.post("/purchase-orders/{po_id}/order", response_model=PurchaseOrderOut)
+@sets
 async def order_po(po_id: uuid.UUID, ctx: OwnerCtx):
     from app.services.purchasing import PurchaseOrderInvalid, mark_ordered
 
@@ -689,6 +697,7 @@ async def order_po(po_id: uuid.UUID, ctx: OwnerCtx):
 
 
 @router.post("/purchase-orders/{po_id}/cancel", response_model=PurchaseOrderOut)
+@sets
 async def cancel_po(po_id: uuid.UUID, ctx: OwnerCtx):
     from app.services.purchasing import PurchaseOrderInvalid, cancel
 
@@ -934,6 +943,7 @@ async def get_recipe(variant_id: uuid.UUID, ctx: OwnerCtx):
 
 
 @router.post("/variants/{variant_id}/recipe", response_model=RecipeLineOut, status_code=201)
+@sets
 async def put_recipe_line(variant_id: uuid.UUID, payload: RecipeLineIn, ctx: OwnerCtx):
     """Upsert one component of the variant's recipe (M4-T4)."""
     from app.services.catalog import RecipeInvalid, set_recipe_line
@@ -1197,6 +1207,7 @@ async def create_expense(payload: ExpenseCreateIn, ctx: OwnerCtx):
 
 
 @router.post("/receipts/scan", response_model=NotaScanOut)
+@reads
 async def scan_nota(payload: NotaScanIn, ctx: OwnerCtx):
     """Photo → stored privately → read → matched to the catalogue. Writes
     nothing to stock or the books: the result is a draft for the owner to check."""
@@ -1330,6 +1341,7 @@ async def alerts(
 
 
 @router.post("/alerts/{alert_id}/ack", response_model=AlertRow)
+@sets
 async def acknowledge_alert(alert_id: uuid.UUID, ctx: OwnerCtx):
     alert = await ctx.session.get(Alert, alert_id)
     if alert is None:
@@ -1433,6 +1445,7 @@ _OWNER_NUMBER_ERRORS = {
 
 
 @router.post("/business/owner-numbers", response_model=BusinessOut)
+@sets
 async def add_business_owner_number(payload: OwnerNumberIn, ctx: OwnerCtx):
     from app.services.owner_numbers import OwnerNumberInvalid, add_owner_number
 
@@ -1781,6 +1794,7 @@ async def update_pricing_settings(payload: PricingSettingsPatch, ctx: OwnerCtx):
 
 
 @router.post("/business/complete-onboarding", response_model=BusinessOut)
+@sets
 async def complete_onboarding(ctx: OwnerCtx):
     business = await _business(ctx)
     if business.onboarding_completed_at is None:
@@ -2023,6 +2037,7 @@ async def owner_receipt(order_id: uuid.UUID, ctx: OwnerCtx):
 
 
 @router.post("/orders/{order_id}/void", response_model=ReversalOut)
+@sets
 async def owner_void_order(order_id: uuid.UUID, payload: ReversalIn, ctx: OwnerCtx):
     """Manager-PIN gated, exactly like the till (M15-T11).
 
@@ -2040,6 +2055,7 @@ async def owner_void_order(order_id: uuid.UUID, payload: ReversalIn, ctx: OwnerC
 
 
 @router.post("/orders/{order_id}/refund", response_model=ReversalOut)
+@sets
 async def owner_refund_order(order_id: uuid.UUID, payload: RefundIn, ctx: OwnerCtx):
     """Like void, but `restock=false` keeps stock down when the goods are not
     coming back (eaten, spoiled, thrown away)."""
