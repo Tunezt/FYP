@@ -89,12 +89,13 @@ export function PrinterTokens() {
   async function printTest(printer: PrinterToken["printer"]) {
     setTesting(printer);
     setError(null);
+    const before = latestTest(devices.data, printer)?.test_at ?? null;
     try {
       // The answer already has this press on it, waiting; the result of an earlier one is gone.
       const list = await mutate<PrintDevice[]>(`/api/printers/${printer}/test`, {});
       if (!isDemo()) devices.put(list);
     } catch (e) {
-      setError({ at: printer, text: errorText(e, t("Tes cetak belum bisa dijalankan. Coba lagi.", "Could not start test print. Try again.")) });
+      setError({ at: printer, before, text: errorText(e, t("Tes cetak belum bisa dijalankan. Coba lagi.", "Could not start test print. Try again.")) });
       devices.reload();
     } finally {
       setTesting(null);
@@ -112,10 +113,12 @@ export function PrinterTokens() {
   }
   const [tokens, setTokens] = useState<Partial<Record<PrinterToken["printer"], PrinterToken>>>({});
   const [busy, setBusy] = useState<string | null>(null);
-  // `at` is the printer or the product whose button was pressed.
-  const [error, setError] = useState<{ at: string; text: string } | null>(null);
+  // `at` is the printer or the product whose button was pressed, `before` the
+  // test the list had then: a newer one means that this press did arrive.
+  const [error, setError] = useState<{ at: string; text: string; before?: string | null } | null>(null);
   const errorText = useSaveErrorText();
-  const errorOf = (at: string) => (error?.at === at ? error.text : null);
+  const errorOf = (at: string) =>
+    error?.at === at && (error.before === undefined || error.before === (latestTest(devices.data, at as PrinterToken["printer"])?.test_at ?? null)) ? error.text : null;
 
   async function issue(printer: PrinterToken["printer"]) {
     setError(null);
