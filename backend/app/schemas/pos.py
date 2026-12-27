@@ -77,7 +77,7 @@ class ItemOut(BaseModel):
 
 class SaleIn(BaseModel):
     item_id: uuid.UUID
-    quantity: Decimal = Field(gt=0, le=Decimal("999999"))
+    quantity: Decimal = Field(ge=Decimal("0.001"), le=Decimal("999999"))
     # Not used: the price is the café's own. It came from the till once, and any
     # till could then sell at any price without the PIN a discount asks for.
     unit_price: Decimal | None = Field(default=None, ge=0)
@@ -106,7 +106,7 @@ class OrderLineIn(BaseModel):
     item_id: uuid.UUID
     variant_id: uuid.UUID | None = None  # None → the item's default variant
     modifier_ids: list[uuid.UUID] = Field(default_factory=list, max_length=20)
-    quantity: Decimal = Field(gt=0, le=Decimal("999999"))
+    quantity: Decimal = Field(ge=Decimal("0.001"), le=Decimal("999999"))
     unit_price: Decimal | None = Field(default=None, ge=0)   # not used, see SaleIn
     notes: str | None = Field(default=None, max_length=200)
     line_discount: Decimal = Field(default=Decimal(0), ge=0, le=Decimal("999999999"))  # rupiah off (M7-T4b)

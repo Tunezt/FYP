@@ -28,6 +28,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import CashMovement, Payment, Shift, Staff
+from app.services.ledger import one_at_a_time
 from app.services.posting import post_event
 
 MONEY = Decimal("0.01")
@@ -60,8 +61,15 @@ async def current_shift(session: AsyncSession, staff_id: uuid.UUID | None) -> Sh
 
 
 async def open_shift_id(session: AsyncSession, staff_id: uuid.UUID | None) -> uuid.UUID | None:
-    shift = await current_shift(session, staff_id)
-    return shift.id if shift else None
+    """The drawer this money goes into. It cannot be closed until the caller is
+    done, so the count always includes this sale; sales do not wait for each other."""
+    if staff_id is None:
+        return None
+    return (
+        await session.execute(
+            select(Shift.id).where(Shift.staff_id == staff_id, Shift.status == "open").with_for_update(read=True)
+        )
+    ).scalar_one_or_none()
 
 
 async def open_shift(
@@ -71,6 +79,7 @@ async def open_shift(
     opening_float = Decimal(opening_float).quantize(MONEY)
     if opening_float < 0:
         raise ShiftInvalid("float")
+    await one_at_a_time(session, "shift", staff_id)
     if await current_shift(session, staff_id) is not None:
         raise ShiftInvalid("already_open")
     shift = Shift(business_id=business_id, staff_id=staff_id, status="open", opening_float=opening_float)
@@ -119,6 +128,8 @@ async def close_shift(
     session: AsyncSession, shift: Shift, *, counted_cash: Decimal, closed_by: uuid.UUID | None,
     closed_at: datetime | None = None, notes: str | None = None,
 ) -> Shift:
+    # Waits for sales still being written; whoever closed it first has closed it.
+    await session.refresh(shift, with_for_update=True)
     if shift.status != "open":
         raise ShiftInvalid("closed")
     counted_cash = Decimal(counted_cash).quantize(MONEY)

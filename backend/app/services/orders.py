@@ -68,6 +68,19 @@ async def _active_recipe(session: AsyncSession, variant_id: uuid.UUID) -> list[R
     ).scalars().all()
 
 
+async def hold_stock(session: AsyncSession, item_ids: list[uuid.UUID]) -> None:
+    """Take these items, and what their recipes use, always in the same order.
+    Two tills selling the same two dishes the other way round would otherwise
+    each wait for the other, and the database throws one sale away."""
+    used = (
+        select(RecipeLine.component_item_id).join(ItemVariant, ItemVariant.id == RecipeLine.variant_id)
+        .where(ItemVariant.item_id.in_(item_ids), RecipeLine.is_active.is_(True))
+    )
+    await session.execute(
+        select(Item.id).where(Item.id.in_(item_ids) | Item.id.in_(used)).order_by(Item.id).with_for_update(key_share=True)
+    )
+
+
 class ModifierSelectionInvalid(Exception):
     """`code`: unknown (inactive or not this item's), required (a required
     group has nothing chosen), single (two choices in a single-select group),
@@ -324,6 +337,7 @@ async def create_order(
     # promo engine has seen them — any bonus lines a promo adds (M8-T3), which
     # take stock and cost exactly like a paid line.
     queue: list[OrderLineSpec] = list(lines)
+    await hold_stock(session, [l.item_id for l in lines])
     promo_result = None
     while queue:
         spec = queue.pop(0)
@@ -752,7 +766,8 @@ async def _reverse(
     restock: bool,
     note: str | None,
 ) -> Reversal:
-    order = await session.get(Order, order_id)
+    # Held until the end: the same sale is never given back twice.
+    order = await session.get(Order, order_id, with_for_update=True, populate_existing=True)
     if order is None or order.business_id != business_id:
         raise OrderNotFound()
     if order.status != "completed":
@@ -764,6 +779,9 @@ async def _reverse(
         )
     ).scalars().all()
     payments = (await session.execute(select(Payment).where(Payment.order_id == order_id))).scalars().all()
+
+    if restock:
+        await hold_stock(session, [l.item_id for l in originals])
 
     now = datetime.now(timezone.utc)
     reason = "sale_void" if kind == "void" else "refund"

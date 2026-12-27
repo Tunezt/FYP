@@ -62,13 +62,19 @@ app.add_middleware(
 )
 
 
-from fastapi.exceptions import RequestValidationError  # noqa: E402
+from decimal import InvalidOperation  # noqa: E402
 
+from fastapi.exceptions import RequestValidationError  # noqa: E402
+from sqlalchemy.exc import DBAPIError  # noqa: E402
+
+from app.core.db_errors import database_refused, number_too_big  # noqa: E402
 from app.core.validation import validation_handler  # noqa: E402
 
 # till-2: a schema refusal names the fields in Indonesian instead of handing the
 # screen a list of English pydantic errors.
 app.add_exception_handler(RequestValidationError, validation_handler)
+app.add_exception_handler(InvalidOperation, number_too_big)
+app.add_exception_handler(DBAPIError, database_refused)
 
 
 @app.middleware("http")

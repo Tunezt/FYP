@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Account, JournalEntry, JournalLine
@@ -39,7 +39,14 @@ class LineSpec:
     memo: str | None = None
 
 
-async def _next_entry_no(session: AsyncSession) -> int:
+async def one_at_a_time(session: AsyncSession, what: str, whose: uuid.UUID) -> None:
+    """Hold `what` of this café or person until the transaction ends. Two at once
+    would both read the same highest number, and the second would crash."""
+    await session.execute(text("select pg_advisory_xact_lock(hashtext(:k))"), {"k": f"{what}:{whose}"})
+
+
+async def _next_entry_no(session: AsyncSession, business_id: uuid.UUID) -> int:
+    await one_at_a_time(session, "journal", business_id)
     current = (await session.execute(select(func.max(JournalEntry.entry_no)))).scalar_one()
     return int(current or 0) + 1
 
@@ -78,7 +85,7 @@ async def post_entry(
         raise LedgerInvalid("unbalanced", f"debit {total_debit} credit {total_credit}")
 
     entry = JournalEntry(
-        business_id=business_id, entry_no=await _next_entry_no(session), memo=memo,
+        business_id=business_id, entry_no=await _next_entry_no(session, business_id), memo=memo,
         source_type=source_type, source_id=source_id, event_type=event_type, created_by=created_by,
     )
     if posted_at is not None:

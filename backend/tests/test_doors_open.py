@@ -106,6 +106,27 @@ async def test_an_item_cannot_be_measured_in_another_cafes_unit(client, two):
     assert (await client.patch(f"/api/items/{a.kopi}", headers=a.owner, json={"uom_id": str(a.uom)})).status_code == 200
 
 
+async def test_a_guest_orders_whole_portions(client, two):
+    """0.0001 of a coffee was an order of Rp 2 with a line of nothing."""
+    a, _ = two
+    menu = (await client.post("/auth/menu-link", headers=a.owner)).json()["menu_token"]
+    for path in ("orders", "quote"):
+        for q in (0.0001, 0.5):
+            r = await client.post(f"/menu/{menu}/{path}", json={"lines": [{"item_id": str(a.kopi), "quantity": q}]})
+            assert r.status_code == 422, (path, q, r.text)
+    till = {"lines": [{"item_id": str(a.kopi), "quantity": 0.0001}], "order_type": "takeaway"}
+    assert (await client.post("/pos/quote", headers=a.till, json=till)).status_code == 422
+
+
+async def test_a_sign_that_cannot_be_kept_is_named_not_a_crash(client, two):
+    a, _ = two
+    menu = (await client.post("/auth/menu-link", headers=a.owner)).json()["menu_token"]
+    line = {"item_id": str(a.kopi), "quantity": 1}
+    for body in ({"lines": [line], "guest_name": "Bu\x00Sri"}, {"lines": [line], "note": "pedas\x00"}):
+        r = await client.post(f"/menu/{menu}/orders", json=body)
+        assert r.status_code == 422 and "tanda" in r.json()["detail"], r.text
+
+
 # ── the price is the café's, not the tablet's ────────────────────────────────
 
 
@@ -340,6 +361,7 @@ def test_the_live_server_does_not_start_with_a_known_secret():
     good = {"environment": "production", "jwt_secret": "k" * 48, "frontend_origin": "https://kafe.example",
             "database_url": "postgresql+asyncpg://app_role:pw@db.example.org:5432/postgres"}
     assert unsafe(Settings(_env_file=None, **good)) == []
+    assert unsafe(Settings(_env_file=None, **{**good, "jwt_secret": "q7Xw2LmZ9tRb4KcV"})) == []   # short but random: the installed printers hang on it
     for bad in ({"jwt_secret": "dev-secret-do-not-use-in-production"}, {"jwt_secret": "CHANGE_ME_LONG_RANDOM_STRING"},
                 {"jwt_secret": "pendek"}, {"frontend_origin": "*"}):
         settings = Settings(_env_file=None, **{**good, **bad})

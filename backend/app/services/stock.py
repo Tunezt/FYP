@@ -27,6 +27,7 @@ import uuid
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Item, StockMovement
@@ -79,6 +80,13 @@ async def record_movement(
     return movement
 
 
+async def stock_now(session: AsyncSession, item: Item) -> Decimal:
+    """What is on hand at this moment, held until the transaction ends. `item` was
+    read earlier: writing over it would wipe out a sale made in between."""
+    now = await session.execute(select(Item.current_stock).where(Item.id == item.id).with_for_update(key_share=True))
+    return Decimal(now.scalar_one())
+
+
 async def set_absolute_stock(
     session: AsyncSession,
     item: Item,
@@ -95,7 +103,7 @@ async def set_absolute_stock(
     difference. Used by every 'set the stock to X' path (opname, correction).
     The variance is also posted to the books at the item's average cost
     (StockCounted, M6-T4) in the same transaction."""
-    old = Decimal(item.current_stock)
+    old = await stock_now(session, item)
     new_qty = Decimal(new_qty)
     item.current_stock = new_qty
     if now is not None:
@@ -145,7 +153,7 @@ async def add_stock(
     therefore "today's cost"; every sale snapshots it onto its line, and
     historical margin never reads it again."""
     qty = Decimal(qty)
-    on_hand = Decimal(item.current_stock)
+    on_hand = await stock_now(session, item)
     repriced = reason == "purchase" and unit_cost is not None and qty > 0
     if repriced:
         item.cost_price = moving_average(on_hand, Decimal(item.cost_price), qty, Decimal(unit_cost))

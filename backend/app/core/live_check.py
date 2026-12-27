@@ -25,8 +25,10 @@ def unsafe(settings: Settings) -> list[str]:
     if settings.environment != "production":
         found.append("ENVIRONMENT is not 'production' although the database is on another machine")
     secret = settings.jwt_secret
-    if is_placeholder(secret) or secret in KNOWN_SECRETS or len(secret) < 32:
-        found.append("JWT_SECRET is an example value or shorter than 32 characters")
+    # Not stricter than it must be: a new secret ends the printer keys, the till links
+    # and the QR stickers in a café nobody can visit.
+    if is_placeholder(secret) or secret in KNOWN_SECRETS or len(secret) < 16:
+        found.append("JWT_SECRET is an example value or shorter than 16 characters")
     if "*" in settings.frontend_origin:
         found.append("FRONTEND_ORIGIN allows every website")
     return found

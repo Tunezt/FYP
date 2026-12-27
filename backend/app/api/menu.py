@@ -323,6 +323,8 @@ _CLOSED_FOR_GUEST = {
 
 
 def _specs(lines) -> list[OrderLineSpec]:
+    if any(l.quantity % 1 for l in lines):   # a guest orders portions; the till may sell by weight
+        raise HTTPException(status_code=422, detail="Jumlahnya belum pas, pesan per porsi utuh ya")
     return [
         OrderLineSpec(item_id=l.item_id, variant_id=l.variant_id, modifier_ids=list(l.modifier_ids), quantity=l.quantity, notes=l.notes)
         for l in lines
@@ -341,8 +343,7 @@ async def quote(menu_token: str, payload: MenuQuoteIn):
         try:
             cart_lines, bill = await price_cart(
                 session, business_id=business_id, order_type=payload.order_type,
-                lines=[OrderLineSpec(item_id=l.item_id, variant_id=l.variant_id, modifier_ids=list(l.modifier_ids),
-                                     quantity=l.quantity, notes=l.notes) for l in payload.lines],
+                lines=_specs(payload.lines),
             )
         except ItemNotFound:
             raise HTTPException(status_code=404, detail="Menu tidak ditemukan — coba muat ulang halaman")

@@ -26,6 +26,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import GoodsReceipt, GoodsReceiptLine, Item, PoLine, PurchaseOrder, Supplier, Uom
+from app.services.ledger import one_at_a_time
 from app.services.purchasing import lines_of, refresh_status_from_lines
 from app.services.stock import add_stock
 from app.services.units import ItemHasNoUom, UnitConversionMissing, convert_quantity, to_ledger_precision
@@ -59,7 +60,8 @@ class Received:
     po: PurchaseOrder | None
 
 
-async def _next_number(session: AsyncSession) -> int:
+async def _next_number(session: AsyncSession, business_id: uuid.UUID) -> int:
+    await one_at_a_time(session, "receipt", business_id)
     current = (await session.execute(select(func.max(GoodsReceipt.number)))).scalar_one()
     return int(current or 0) + 1
 
@@ -88,7 +90,8 @@ async def receive_goods(
         raise ReceivingInvalid("empty")
     po: PurchaseOrder | None = None
     if po_id is not None:
-        po = await session.get(PurchaseOrder, po_id)
+        # Held until the end: the same delivery tapped twice arrives once.
+        po = await session.get(PurchaseOrder, po_id, with_for_update=True, populate_existing=True)
         if po is None:
             raise ReceivingInvalid("po")
         if po.status not in ("ordered", "partially_received"):
@@ -98,7 +101,7 @@ async def receive_goods(
         raise ReceivingInvalid("supplier")
 
     receipt = GoodsReceipt(
-        business_id=business_id, supplier_id=supplier_id, po_id=po_id, number=await _next_number(session),
+        business_id=business_id, supplier_id=supplier_id, po_id=po_id, number=await _next_number(session, business_id),
         received_by=received_by, notes=notes, received_at=received_at or datetime.now(timezone.utc),
     )
     session.add(receipt)

@@ -1,0 +1,229 @@
+"""Two people doing the same thing in the same instant (siap-aman). One does it
+and has not finished yet, the other starts: that is the order in which every
+test here failed before its fix.
+
+Needs the local Postgres (roadmap §2). No skip marker: unreachable DB fails.
+"""
+import asyncio
+import os
+import uuid
+from decimal import Decimal as D
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from app.core.security import create_token, hash_pin
+from app.main import app
+from app.models import Business, Item, Order, PurchaseOrder, Shift, Staff, Supplier
+from app.services.cash import record_cash_movement
+from app.services.catalog import ensure_default_variant
+from app.services.orders import OrderLineSpec, OrderNotReversible, PaymentSpec, _reverse, create_order
+from app.services.purchasing import PoLineSpec, create_purchase_order, lines_of, mark_ordered
+from app.services.receiving import GrLineSpec, ReceivingInvalid, receive_goods
+from app.services.shifts import ShiftInvalid, close_shift, current_shift, open_shift
+from app.services.stock import add_stock, open_item_stock, set_absolute_stock
+
+from tests.conftest import seed_books
+
+DB_URL = os.getenv("INTEGRATION_DATABASE_URL")
+
+
+@pytest.fixture
+async def factory():
+    if not DB_URL:
+        pytest.fail("INTEGRATION_DATABASE_URL unset — local Postgres is not configured (roadmap §2)")
+    engine = create_async_engine(DB_URL, connect_args={"statement_cache_size": 0})
+    yield async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    await engine.dispose()
+
+
+async def _tenant(s, bid):
+    await s.execute(text("select set_config('app.current_business_id', :b, true)"), {"b": str(bid)})
+
+
+@pytest.fixture
+async def shop(factory):
+    async with factory() as s:
+        biz = Business(name="Kafe Barengan", owner_phone=f"62845{uuid.uuid4().int % 10**8:08d}")
+        s.add(biz)
+        await s.commit()
+        bid = biz.id
+    async with factory() as s:
+        await _tenant(s, bid)
+        await seed_books(s, bid)
+        owner = Staff(business_id=bid, name="Bu Ratna", role="owner", pin_hash=hash_pin("1234"))
+        sari = Staff(business_id=bid, name="Sari", role="staff", pin_hash=hash_pin("2345"))
+        kopi, teh = (Item(business_id=bid, name=n, unit="cup", current_stock=D(50), cost_price=D(8000), sell_price=D(20000))
+                     for n in ("Kopi", "Teh"))
+        supplier = Supplier(business_id=bid, name="Toko Maju")
+        s.add_all([owner, sari, kopi, teh, supplier])
+        await s.flush()
+        for item in (kopi, teh):
+            await open_item_stock(s, item, unit_cost=item.cost_price)
+            await ensure_default_variant(s, item)
+        await s.commit()
+        c = SimpleNamespace(bid=bid, owner=owner.id, sari=sari.id, kopi=kopi.id, teh=teh.id, supplier=supplier.id)
+
+    class Till:
+        """A session of this café: `async with c.till() as s`."""
+        def __init__(self):
+            self.s = factory()
+
+        async def __aenter__(self):
+            await _tenant(self.s, bid)
+            return self.s
+
+        async def __aexit__(self, *_):
+            await self.s.close()
+
+    c.till = Till
+    yield c
+    async with factory() as s:
+        await s.delete(await s.get(Business, bid))
+        await s.commit()
+
+
+async def _sell(s, c, *items):
+    return await create_order(
+        s, business_id=c.bid, staff_id=c.sari, lines=[OrderLineSpec(item_id=i, quantity=D(1)) for i in items],
+        payments=[PaymentSpec(method="cash", amount=D(20000) * len(items))],
+    )
+
+
+async def _after(first, waiting):
+    """Let `waiting` start and get as far as it can, then let the first finish."""
+    task = asyncio.ensure_future(waiting)
+    await asyncio.sleep(0.4)
+    await first.commit()
+    return await task
+
+
+async def _stock(c, item):
+    async with c.till() as s:
+        return tuple((await s.execute(text(
+            "select current_stock, (select sum(qty_delta) from stock_movements where item_id = i.id) from items i where id = :i"
+        ), {"i": item})).one())
+
+
+async def test_a_sale_and_money_into_the_drawer_both_reach_the_books(shop):
+    c = shop
+    async with c.till() as a, c.till() as b:
+        await _sell(a, c, c.kopi)
+        await _after(a, record_cash_movement(b, c.bid, kind="cash_in", amount=D(50000), reason="receh", staff_id=c.sari))
+        await b.commit()
+    async with c.till() as s:
+        numbers = (await s.execute(text("select entry_no from journal_entries order by 1"))).scalars().all()
+    assert numbers == list(range(1, len(numbers) + 1)) and len(numbers) >= 2
+
+
+async def test_the_same_two_dishes_in_opposite_order_both_sell(shop):
+    c = shop
+
+    async def one(*items):
+        async with c.till() as s:
+            await _sell(s, c, *items)
+            await s.commit()
+
+    for _ in range(3):
+        await asyncio.gather(*[one(*pair) for pair in ((c.kopi, c.teh), (c.teh, c.kopi)) * 4])
+    assert await _stock(c, c.kopi) == await _stock(c, c.teh) == (D("26.000"), D("26.000"))
+
+
+async def test_a_drawer_opens_once_and_closes_once(shop):
+    c = shop
+    async with c.till() as a, c.till() as b:
+        await open_shift(a, c.bid, staff_id=c.sari, opening_float=D(100000))
+        with pytest.raises(ShiftInvalid) as e:
+            await _after(a, open_shift(b, c.bid, staff_id=c.sari, opening_float=D(100000)))
+        assert e.value.code == "already_open"
+    async with c.till() as a, c.till() as b:
+        shift, same = await current_shift(a, c.sari), await current_shift(b, c.sari)
+        await close_shift(a, shift, counted_cash=D(90000), closed_by=c.sari)
+        with pytest.raises(ShiftInvalid) as e:
+            await _after(a, close_shift(b, same, counted_cash=D(90000), closed_by=c.sari))
+        assert e.value.code == "closed"
+    async with c.till() as s:
+        assert (await s.execute(text("select count(*) from journal_entries where source_type = 'shift'"))).scalar_one() == 1
+
+
+async def test_a_sale_during_the_count_is_in_the_drawer_or_after_it(shop):
+    c = shop
+    async with c.till() as s:
+        shift_id = (await open_shift(s, c.bid, staff_id=c.sari, opening_float=D(100000))).id
+        await s.commit()
+    # The sale was first: the count waits for it and expects its money.
+    async with c.till() as a, c.till() as b:
+        shift = await current_shift(b, c.sari)
+        await _sell(a, c, c.kopi)
+        closed = await _after(a, close_shift(b, shift, counted_cash=D(120000), closed_by=c.sari))
+        assert (closed.expected_cash, closed.variance) == (D(120000), D(0))
+        # The count was first: the next sale belongs to no closed drawer.
+        async with c.till() as d:
+            late = await _after(b, _sell(d, c, c.teh))
+            await d.commit()
+            assert late.order.shift_id is None
+    async with c.till() as s:
+        assert (await s.get(Shift, shift_id)).expected_cash == D(120000)
+
+
+async def test_a_sale_is_refunded_once(shop):
+    c = shop
+    async with c.till() as s:
+        order_id = (await _sell(s, c, c.kopi)).order.id
+        await s.commit()
+    async with c.till() as a, c.till() as b:
+        manager_a, manager_b = await a.get(Staff, c.owner), await b.get(Staff, c.owner)
+        assert (await b.get(Order, order_id)).status == "completed"
+        refund = dict(business_id=c.bid, order_id=order_id, staff_id=c.sari, kind="refund", restock=True, note=None)
+        await _reverse(a, manager=manager_a, **refund)
+        with pytest.raises(OrderNotReversible):
+            await _after(a, _reverse(b, manager=manager_b, **refund))
+    assert await _stock(c, c.kopi) == (D("50.000"), D("50.000"))
+
+
+@pytest.mark.parametrize("change, left", [("in", D("54.000")), ("count", D("30.000"))])
+async def test_goods_in_or_a_count_does_not_wipe_out_a_sale(shop, change, left):
+    c = shop
+    async with c.till() as a, c.till() as b:
+        kopi = await b.get(Item, c.kopi)   # read before the sale, written after it
+        await _sell(a, c, c.kopi)
+        await _after(a, add_stock(b, kopi, D(5), unit_cost=D(8000)) if change == "in"
+                     else set_absolute_stock(b, kopi, D(30), reason="opname"))
+        await b.commit()
+    assert await _stock(c, c.kopi) == (left, left)
+
+
+async def test_an_order_from_a_supplier_arrives_once_and_has_its_own_number(shop):
+    c = shop
+    line = [PoLineSpec(item_id=c.kopi, quantity=D(10), unit_cost=D(8000))]
+    async with c.till() as a, c.till() as b:
+        po = await create_purchase_order(a, c.bid, supplier_id=c.supplier, lines=line)
+        other = await _after(a, create_purchase_order(b, c.bid, supplier_id=c.supplier, lines=line))
+        await b.commit()
+        assert {po.number, other.number} == {1, 2}
+    async with c.till() as s:
+        ordered = await mark_ordered(s, await s.get(PurchaseOrder, po.id))
+        line_id = (await lines_of(s, ordered.id))[0].id
+        await s.commit()
+    goods = dict(po_id=po.id, lines=[GrLineSpec(item_id=c.kopi, quantity=D(10), unit_cost=D(8000), po_line_id=line_id)])
+    async with c.till() as a, c.till() as b:
+        assert (await b.get(PurchaseOrder, po.id)).status == "ordered"
+        await receive_goods(a, c.bid, **goods)
+        with pytest.raises(ReceivingInvalid) as e:
+            await _after(a, receive_goods(b, c.bid, **goods))
+        assert e.value.code == "po_closed"
+    assert await _stock(c, c.kopi) == (D("60.000"), D("60.000"))
+
+
+@pytest.mark.parametrize("path, body", [
+    ("/pos/shift/open", {"opening_float": 1e40}), ("/pos/shift/open", {"opening_float": 1e14}),
+    ("/pos/cash", {"kind": "cash_in", "amount": 1e14, "reason": "x"}),
+])
+async def test_a_number_that_does_not_fit_is_named_not_a_crash(shop, path, body):
+    till = {"Authorization": "Bearer " + create_token(business_id=str(shop.bid), scope="pos", staff_id=str(shop.sari))}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+        r = await c.post(path, headers=till, json=body)
+    assert r.status_code == 422 and "terlalu besar" in r.json()["detail"], r.text
