@@ -147,6 +147,11 @@ export const isTableBill = (o: { order_type: string; table_label: string | null 
   o.order_type === "dine_in" && !!(o.table_label ?? "").trim();
 
 /** What the counter must still do for an unpaid order. */
+/** "Meja 7", "meja  7" and "7" are one table: the server's own rule (table_key in bills.py). */
+const tableKey = (label: string | null) =>
+  (label ?? "").trim().toLowerCase().replace(/\s+/g, " ").replace(/^(?:meja|table)\s*[:.#-]?\s*/, "").trim();
+export const sameTable = (a: string | null, b: string | null) => tableKey(a) === tableKey(b);
+
 export const needsSending = (o: ActiveOrder) => o.payment === "unpaid" && isTableBill(o) && o.unsent_count > 0;
 
 export const PRINT_KIND_LABEL: Record<string, string> = {

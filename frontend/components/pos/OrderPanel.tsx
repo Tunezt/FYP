@@ -227,6 +227,8 @@ export function OrderPanel({
   const bill = orderType === "dine_in";
   const sendFirst = onSend !== null && lines.length > 0;
   const sendMissing = sendFirst && !tableLabel.trim() ? t("Isi nomor meja dulu", "Enter table number first") : null;
+  // What the kitchen has on paper cannot lose its table: refused as Kirim refuses it.
+  const holdMissing = !sendFirst && context.kind === "open" && context.dirty && bill && sentLines.length > 0 && !tableLabel.trim() ? t("Isi nomor meja dulu", "Enter table number first") : null;
   const noType = orderType === "";
   const ojol = orderType === "pickup";
   const payMissing = empty
@@ -238,8 +240,8 @@ export function OrderPanel({
         : null;
 
   useEffect(() => {
-    if (empty || (!payMissing && !sendMissing)) setAttempted(false);
-  }, [empty, payMissing, sendMissing]);
+    if (empty || (!payMissing && !sendMissing && !holdMissing)) setAttempted(false);
+  }, [empty, payMissing, sendMissing, holdMissing]);
 
   useEffect(() => {
     setAttempted(false);
@@ -273,8 +275,9 @@ export function OrderPanel({
 
   function handleHoldClick() {
     if (busy || !onHold) return;
-    if (noType) {
+    if (noType || holdMissing) {
       setAttempted(true);
+      if (holdMissing) tableRef.current?.focus();
       return;
     }
     onHold();
@@ -622,7 +625,7 @@ export function OrderPanel({
                   type="button"
                   onClick={handleHoldClick}
                   disabled={busy}
-                  aria-disabled={noType || undefined}
+                  aria-disabled={noType || !!holdMissing || undefined}
                   className="till-btn till-btn-lg shrink-0 !text-[16px]"
                 >
                   {context.kind === "open" ? t("Simpan", "Save") : t("Simpan dulu", "Hold")}
@@ -648,7 +651,7 @@ export function OrderPanel({
         {/* What is missing sits under the button it blocks; a plain remark spans the panel. */}
         {sendFirst
           ? !sendMissing && <Hint missing={null}>{t("Dibayar saat meja selesai.", "Pay when the table finishes.")}</Hint>
-          : !payMissing && <Hint missing={null}>{bill && sentLines.length > 0 ? t("Ketuk menu di kiri untuk menambah", "Tap the menu on the left to add more") : null}</Hint>}
+          : holdMissing ? <Hint missing={holdMissing} blocked={attempted} /> : !payMissing && <Hint missing={null}>{bill && sentLines.length > 0 ? t("Ketuk menu di kiri untuk menambah", "Tap the menu on the left to add more") : null}</Hint>}
       </footer>
     </section>
   );

@@ -5,7 +5,7 @@ import { api, ApiError, POS_TOKEN_KEY } from "@/lib/api";
 import { Select } from "@/components/Select";
 import { missingText } from "@/components/FormHint";
 import { BigFigure, Figure, Hint, IconMinus, MoneyField, orderTitle, Sheet, SheetBody, StepHeader, Stepper, tableName, Tick, TillBrand } from "@/components/pos/parts";
-import { Arriving } from "@/components/taps";
+import { Arriving, SETTLE_MS } from "@/components/taps";
 import { PosPhoto } from "@/components/pos/PosPhoto";
 import { PosProductPicker } from "@/components/pos/PosProductPicker";
 import { IconAlert, IconArrowDown, IconArrowUp, IconCheck, IconChevronDown, IconClose, IconLock, IconPlus, IconPrinter, IconSearch, IconWallet } from "@/components/icons";
@@ -32,6 +32,7 @@ import {
   orderLabel,
   paymentLabel,
   printKindLabel,
+  sameTable,
   serviceLabel,
   taxLineLabel,
   type ActiveLine,
@@ -45,7 +46,7 @@ import { ReceiptChoiceSheet } from "@/components/pos/ReceiptChoice";
 import { changeBreakdown, IDR_NOTES, quickCashOptions } from "@/components/pos/posMoney";
 import { itemNoteKind, quickNotesFor, toggleQuickNote } from "@/components/pos/posNotes";
 import { useQuote } from "@/components/pos/useQuote";
-import { changesText, listItems, mergeOrder, takeOut } from "@/components/pos/orderSync";
+import { changesText, fieldsText, listItems, mergeOrder, takeOut } from "@/components/pos/orderSync";
 import { readDraft, writeDraft, type TillDraft, type Unsure } from "@/components/pos/tillDraft";
 import {
   BrowserPrintSheet,
@@ -283,6 +284,10 @@ export function SellScreen({
   // A bill whose items are all sent can still get another table or name.
   const hasWork = (cart.length > 0 || sentLines.length > 0) && (ctx.kind !== "open" || dirty);
   const tableBill = orderType === "dine_in";
+  // Bar and kitchen have this bill on paper: its table changes only when somebody
+  // says so (Simpan, Kirim, or the question), never by itself on the way elsewhere.
+  const sentTable = ctx.kind === "open" && tableBill && sentLines.length > 0 ? ctx.seen.table_label ?? "" : null;
+  const tableUnsaved = sentTable !== null && !sameTable(tableLabel, sentTable);
   // What is on the panel at this moment, for code that waited for an answer.
   const live = useRef({ ctx, cart, orderType, guestName, tableLabel, externalRef });
   live.current = { ctx, cart, orderType, guestName, tableLabel, externalRef };
@@ -453,10 +458,30 @@ export function SellScreen({
   const toSend = openOrders.filter(needsSending).length;
 
   // ── Holding, resuming, switching customers ───────────────────────────────
-  /** Save what is on the panel to the server. Returns false (and says why)
-   *  when it could not, so nobody's order is silently thrown away. */
-  async function holdCurrent(quiet = false): Promise<boolean> {
-    if (!hasWork) return true;
+  const needTable = t("Isi nomor meja dulu — slip dan nota memakai nomor meja.", "Enter a table number first — tickets and table bills require one.");
+  const [moving, setMoving] = useState<{ was: string; to: string; label: string; answer: (a: "move" | "stay" | null) => void } | null>(null);
+  /** The typed table of a sent bill was never saved: move there, or stay? Null is back to the bill. */
+  const askMove = () =>
+    new Promise<"move" | "stay" | null>((done) =>
+      setMoving({
+        was: sentTable ?? "",
+        to: tableLabel.trim(),
+        label: ctx.kind === "open" ? orderLabel(ctx.seen, lang) : "",
+        answer: (a) => {
+          setMoving(null);
+          done(a);
+        },
+      })
+    );
+  /** Save what is on the panel to the server, at `table`. Returns false (and says
+   *  why) when it could not, so nobody's order is silently thrown away. */
+  async function holdCurrent(quiet = false, table = tableLabel): Promise<boolean> {
+    if (!hasWork || (ctx.kind === "open" && fingerprint(cart, orderType, guestName, table) === ctx.baseline)) return true;
+    if (sentTable !== null && !table.trim()) {
+      setPanelError(needTable);
+      setView("new");
+      return false;
+    }
     if (!orderType) {
       setPanelError(t("Pilih jenis pesanan dulu — pesanan ini belum bisa disimpan.", "Choose an order type first — this order cannot be held yet."));
       setView("new");
@@ -477,13 +502,19 @@ export function SellScreen({
         `${orderLabel(o, lang)} disimpan${o.guest_name ? ` · ${o.guest_name}` : ""} — ada di Pesanan aktif`,
         `${orderLabel(o, lang)} held${o.guest_name ? ` · ${o.guest_name}` : ""} — moved to Active orders`
       );
+    // A new table is said by its name, so a typing mistake is seen at once.
+    const sayMoved = (o: ActiveOrder) => {
+      const at = o.table_label?.trim();
+      if (ctx.kind !== "open" || !at || sameTable(at, ctx.seen.table_label)) return;
+      showToast(t(`${orderLabel(o, lang)} pindah ke ${tableName(at, lang)}`, `${orderLabel(o, lang)} moved to ${tableName(at, lang)}`));
+    };
     try {
       let saved: ActiveOrder;
       if (ctx.kind === "open") {
         saved = await api<ActiveOrder>(`/pos/open-orders/${ctx.id}`, {
           token,
           method: "PUT",
-          body: { rev: ctx.rev, lines: cartBody(cart), order_type: orderType, guest_name: guestName, table_label: tableLabel, external_ref: orderType === "pickup" ? externalRef : "" },
+          body: { rev: ctx.rev, lines: cartBody(cart), order_type: orderType, guest_name: guestName, table_label: table, external_ref: orderType === "pickup" ? externalRef : "" },
         });
       } else {
         saved = await api<ActiveOrder>("/pos/drafts", {
@@ -503,6 +534,7 @@ export function SellScreen({
       if (keepRest(saved, typed, again)) return false;
       showToast(heldText(saved));
       resetOrder();
+      sayMoved(saved);
       return true;
     } catch (e: unknown) {
       answered(e);
@@ -512,6 +544,7 @@ export function SellScreen({
         const now = live.current.ctx;
         if (now.kind === "open") showToast(heldText(now.seen));
         resetOrder();
+        if (now.kind === "open") sayMoved(now.seen);
         void loadActive();
         return true;
       }
@@ -693,7 +726,7 @@ export function SellScreen({
   /** The open order on the panel may have changed on the server. Fetch it, take
    *  over what is different, keep what really was not sent, and say so. Nothing
    *  is sent or charged from here. */
-  async function catchUp(why: "send" | "hold" | "pay" | "void" | "auto", from: Ctx = live.current.ctx): Promise<"no" | "offline" | "changed" | "saved"> {
+  async function catchUp(why: "send" | "hold" | "pay" | "void" | "auto" | "follow", from: Ctx = live.current.ctx): Promise<"no" | "offline" | "changed" | "saved"> {
     if (from.kind !== "open") return "no";
     let now: ActiveOrder;
     let receipt: Receipt | null = null;
@@ -706,7 +739,12 @@ export function SellScreen({
     }
     const at = live.current;
     if (at.ctx.kind !== "open" || at.ctx.id !== from.id) return "changed";
+    // Somebody took the till in hand meanwhile, or this till saved: the next list brings it back.
+    if (why === "follow" && (!calm.current() || at.ctx.rev !== from.rev)) return "changed";
     const { title, seen } = at.ctx;
+    const own = unsure.current !== null;
+    const due = dueNow.current;
+    if (why === "follow" && payingNow.current && due !== null) setWasDue((was) => was ?? due);
     setUnsure(null);
     setPanelError(null);
     setPayError(null);
@@ -754,8 +792,14 @@ export function SellScreen({
     const next = showOrder(now, lines, { type, guest, table, code: pick(at.externalRef, seen.external_ref, now.external_ref) });
     const clean = fingerprint(lines, type, guest, table) === next.baseline;
     if (why === "hold" && clean && changes.length === 0) return "saved";
-    const tail =
-      why === "pay" || (why === "auto" && payingNow.current)
+    const fields = fieldsText({ title, seen, now, mine: { table: at.tableLabel, guest: at.guestName }, own, lang });
+    const total = now.total !== seen.total ? now.total : null;
+    if (why === "follow" && changes.length === 0 && !fields && !total) return "changed"; // nothing to tell
+    const tail = why === "follow"
+      ? payingNow.current && total
+        ? t("Totalnya ikut berubah, cek dulu sebelum menerima uang.", "The total changed too, check it before taking the money.")
+        : null
+      : why === "pay" || (why === "auto" && payingNow.current)
         ? t("Total dihitung ulang. Cek, lalu tekan Terima lagi.", "Total recalculated. Check it, then tap Charge again.")
         : why === "void"
           ? changes.some((c) => c.kind === "voided")
@@ -766,7 +810,7 @@ export function SellScreen({
             : why === "hold"
               ? t("Cek, lalu tekan Simpan lagi.", "Check it, then tap Save again.")
               : null;
-    tell([changesText(next.title, changes, lang), tail].filter(Boolean).join(" "));
+    tell([changesText(next.title, changes, lang, fields, total), tail].filter(Boolean).join(" "));
     if (lines.length === 0 && !sent) setPaying(false);
     pricing.recheck();
     return "changed";
@@ -801,7 +845,16 @@ export function SellScreen({
         return false;
       }
     }
-    if (hasWork && !(await holdCurrent(true))) return false;
+    let table = tableLabel;
+    if (tableUnsaved) {
+      const say = await askMove();
+      if (!say) {
+        setView("new");
+        return false;
+      }
+      if (say === "stay") setTableLabel((table = sentTable ?? ""));
+    }
+    if (hasWork && !(await holdCurrent(true, table))) return false;
     loadIntoPanel(o);
     return true;
   }
@@ -813,7 +866,7 @@ export function SellScreen({
   async function sendCurrent(): Promise<void> {
     if (busy) return;
     if (!tableLabel.trim()) {
-      setPanelError(t("Isi nomor meja dulu — slip dan nota memakai nomor meja.", "Enter a table number first — tickets and table bills require one."));
+      setPanelError(needTable);
       return;
     }
     if (payUnsure()) return;
@@ -1005,6 +1058,9 @@ export function SellScreen({
   const [payError, setPayError] = useState<string | null>(null);
   // A refused manager PIN is said at the PIN field, not above the pay button.
   const [pinError, setPinError] = useState<string | null>(null);
+  // The amount this sheet showed when the bill changed on another device. Until
+  // the new one is seen, a tap meant for the old amount does not charge it.
+  const [wasDue, setWasDue] = useState<number | null>(null);
   // Record which payment fields actually blocked Charge. Switching methods
   // must neither clear an outstanding PIN nor flag a newly opened split.
   const [blockedPay, setBlockedPay] = useState<{
@@ -1071,6 +1127,12 @@ export function SellScreen({
       : 0;
   const pointsAmount = pointsUsable >= (loyalty?.min_redeem_points ?? 0) ? pointsUsable * pointValue : 0;
   const moneyDue = cartTotal - pointsAmount;
+  const dueNow = useRef<number | null>(null);
+  dueNow.current = totalKnown ? moneyDue : null;
+  const dueMoved = wasDue !== null && wasDue !== moneyDue && totalKnown;
+  useEffect(() => {
+    if (wasDue !== null && pricing.fresh && wasDue === moneyDue) setWasDue(null);
+  }, [wasDue, pricing.fresh, moneyDue]);
   const cashAmount = payMode === "cash" ? moneyDue : payMode === "qris" || payMode === "app" ? 0 : Number(cashPart || 0);
   const qrisAmount = payMode === "app" ? 0 : moneyDue - cashAmount;
   const appAmount = payMode === "app" ? moneyDue : 0;
@@ -1114,9 +1176,16 @@ export function SellScreen({
 
   /** `opened` is an order that was just opened from the list: it is not on the
    *  panel yet when this runs, so it speaks for itself. */
-  function openPay(opened?: ActiveOrder) {
+  function openPay(opened?: ActiveOrder, asked = false) {
     const type = opened ? heldType(opened.order_type) : orderType;
     if (!type || (opened ? opened.lines.length === 0 : cart.length === 0 && sentLines.length === 0)) return;
+    if (!opened && !asked && tableUnsaved) {
+      // Paying saves the bill first, and that would print the move.
+      return void askMove().then((say) => {
+        if (say === "stay") setTableLabel(sentTable ?? "");
+        if (say) openPay(undefined, true);
+      });
+    }
     if (!opened && ctx.kind === "new" && (unsure.current === "send" || unsure.current === "hold")) return void payAfterSave();
     if (opened ? opened.lines.some((l) => !l.sent_batch && !(l.item_id && itemById.has(l.item_id))) : cart.some((l) => !itemById.has(l.item.id))) {
       setPanelError(t("Ada item yang sudah tidak ada di menu — hapus dulu.", "Some items are no longer on the menu — remove them first."));
@@ -1125,6 +1194,7 @@ export function SellScreen({
     setPayError(null);
     setPinError(null);
     setBlockedPay(null);
+    setWasDue(null);
     setManagerPin("");
     // An ojol order is normally paid inside the app; anything else never is.
     if (type === "pickup") setPayMode("app");
@@ -1166,6 +1236,7 @@ export function SellScreen({
     }
   }
 
+  const seenDue = useRef(0);
   async function confirmPay() {
     if ((cart.length === 0 && sentLines.length === 0) || busy) return;
     if (!pricing.fresh) {
@@ -1173,6 +1244,17 @@ export function SellScreen({
       pricing.recheck();
       return;
     }
+    if (dueMoved) {
+      seenDue.current = Date.now();
+      setWasDue(null);
+      return tell(
+        t(
+          `Totalnya berubah: tadi ${formatRupiah(wasDue)}, sekarang ${formatRupiah(moneyDue)}. Kalau sudah cocok, tekan Terima sekali lagi.`,
+          `The total changed: it was ${formatRupiah(wasDue)}, now ${formatRupiah(moneyDue)}. If that is right, tap Charge once more.`
+        )
+      );
+    }
+    if (Date.now() - seenDue.current < SETTLE_MS) return; // the second half of that same tap
     if (payMissing) {
       setBlockedPay({
         pin: pinInvalid,
@@ -1392,7 +1474,8 @@ export function SellScreen({
             `${orderLabel(o, lang)} updated to current prices · ${formatRupiah(updated.total)}`
           )
         );
-        if (ctx.kind === "open" && ctx.id === o.id) loadIntoPanel(updated);
+        // With something unsaved on it, the list brings the new prices to the panel.
+        if (ctx.kind === "open" && ctx.id === o.id && !dirty) loadIntoPanel(updated);
         await loadActive();
       } catch (e: unknown) {
         if (e instanceof ApiError && e.status === 409) lookAgain();
@@ -1738,6 +1821,33 @@ export function SellScreen({
   const cutOff = doubt === "pay" && !busy;
   const panelNote = cutOff ? (panelError && [payCut, notCleared, notClosed].includes(panelError) ? null : payCut) : syncNote;
 
+  // Another device worked on the bill that is open here: the list shows a version
+  // this till does not have. Taken over once the hands are still and no sheet
+  // about this bill is open, so nothing moves under a finger.
+  const lastTouch = useRef(0);
+  useEffect(() => {
+    const touched = () => {
+      lastTouch.current = Date.now();
+    };
+    const on = ["pointerdown", "keydown", "input"] as const;
+    on.forEach((e) => window.addEventListener(e, touched, true));
+    return () => on.forEach((e) => window.removeEventListener(e, touched, true));
+  }, []);
+  const calm = useRef<() => boolean>(() => true);
+  calm.current = () =>
+    !busy && !unsure.current && !(picker || noteFor || lineDiscountFor || voiding || discarding || conflict || moving) && Date.now() - lastTouch.current > 1500;
+  useEffect(() => {
+    if (!active || ctx.kind !== "open" || active.some((o) => o.id === ctx.id && o.payment === "unpaid" && o.rev === ctx.rev)) return;
+    let wait: number;
+    const look = () => {
+      if (calm.current()) void catchUp("follow");
+      else wait = window.setTimeout(look, 300);
+    };
+    look();
+    return () => window.clearTimeout(wait);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, ctx]);
+
   // ── Panel props, shared by the side panel and the drawer ────────────────
   const panelCtx: PanelContext = ctx.kind === "new" ? { kind: "new" } : { kind: "open", id: ctx.id, title: ctx.title, order: ctx.order, source: ctx.source, dirty };
   const panelLines = cart.map((l) => ({
@@ -1771,6 +1881,8 @@ export function SellScreen({
         setDiscarding(false);
       } else if (conflict) {
         setConflict(null);
+      } else if (moving) {
+        moving.answer(null);
       } else if (voiding && !busy) {
         setVoiding(null);
       } else if (noteFor) {
@@ -1793,7 +1905,7 @@ export function SellScreen({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [askKept, busy, browserJob, cashSheet, conflict, discarding, drawer, lineDiscountFor, noteFor, paying, picker, previewJob, printSheet, receiptAsk, shiftResult, shiftSheet, voiding]);
+  }, [askKept, busy, browserJob, cashSheet, conflict, discarding, drawer, lineDiscountFor, moving, noteFor, paying, picker, previewJob, printSheet, receiptAsk, shiftResult, shiftSheet, voiding]);
 
   /** One product on the till's menu, in a section or in search results. */
   const productRow = (item: PosItem) => {
@@ -2915,6 +3027,7 @@ export function SellScreen({
                           {t("Hemat", "Saved")} {formatRupiah(totalSavings)}
                         </span>
                       )}
+                      {dueMoved && <span className="block text-[14px] font-semibold tabular-nums text-[color:var(--warn)]">{t(`tadi ${formatRupiah(wasDue)}`, `was ${formatRupiah(wasDue)}`)}</span>}
                     </span>
                     {totalKnown ? (
                       <span className={`text-[30px] font-bold leading-[1.2] tabular-nums tracking-[-0.03em] min-[1200px]:text-[32px] ${quoting ? "opacity-60" : ""}`}>{formatRupiah(moneyDue)}</span>
@@ -3444,6 +3557,36 @@ export function SellScreen({
               </button>
               <button type="button" onClick={() => setConflict(null)} className="till-btn till-btn-lg w-full">
                 {t("Ganti nomor meja", "Change table number")}
+              </button>
+            </div>
+          }
+        >
+          <SheetBody>{null}</SheetBody>
+        </Sheet>
+      )}
+
+      {moving && (
+        <Sheet
+          z={60}
+          title={moving.to ? t(`Pindah ke ${tableName(moving.to, lang)}?`, `Move to ${tableName(moving.to, lang)}?`) : t("Nomor mejanya kosong", "The table number is empty")}
+          sub={
+            (moving.was
+              ? t(`${moving.label} masih di ${tableName(moving.was, lang)}.`, `${moving.label} is still at ${tableName(moving.was, lang)}.`)
+              : t(`${moving.label} masih tanpa meja.`, `${moving.label} has no table yet.`)) + (moving.to ? t(" Meja baru belum disimpan.", " The new table is not saved yet.") : "")
+          }
+          onClose={() => moving.answer(null)}
+          footer={
+            <div className="space-y-3 pb-7">
+              {moving.to && (
+                <button type="button" onClick={() => moving.answer("move")} className="till-btn till-btn-lg w-full" data-tone="primary">
+                  {t(`Ya, pindah ke ${tableName(moving.to, lang)}`, `Yes, move to ${tableName(moving.to, lang)}`)}
+                </button>
+              )}
+              <button type="button" onClick={() => moving.answer("stay")} className="till-btn till-btn-lg w-full" data-tone={moving.to ? undefined : "primary"}>
+                {moving.was ? t(`Tetap di ${tableName(moving.was, lang)}`, `Stay at ${tableName(moving.was, lang)}`) : t("Tetap tanpa meja", "Leave it without a table")}
+              </button>
+              <button type="button" onClick={() => moving.answer(null)} className="till-btn till-btn-lg w-full">
+                {moving.to ? t("Ganti nomor meja", "Change table number") : t("Isi nomor meja", "Enter table number")}
               </button>
             </div>
           }
