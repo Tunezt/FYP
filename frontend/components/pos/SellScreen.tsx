@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, ApiError, POS_TOKEN_KEY, sayFailure } from "@/lib/api";
+import { already, api, ApiError, LOOK_AGAIN, POS_TOKEN_KEY, sayFailure, whenAt } from "@/lib/api";
 import { Select } from "@/components/Select";
 import { missingText } from "@/components/FormHint";
 import { BigFigure, Figure, Hint, IconMinus, MoneyField, orderTitle, Sheet, SheetBody, StepHeader, Stepper, tableName, Tick, TillBrand } from "@/components/pos/parts";
@@ -9,6 +9,7 @@ import { Arriving } from "@/components/taps";
 import { PosPhoto } from "@/components/pos/PosPhoto";
 import { PosProductPicker } from "@/components/pos/PosProductPicker";
 import { IconAlert, IconArrowDown, IconArrowUp, IconCheck, IconChevronDown, IconClose, IconLock, IconPlus, IconPrinter, IconSearch, IconWallet } from "@/components/icons";
+import { SavedEarlier } from "@/components/SavedEarlier";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { formatQty, formatRupiah, initials } from "@/lib/format";
 import { useTryAgain } from "@/lib/hooks";
@@ -80,7 +81,7 @@ type OrderResult = {
   total: string;
   points_earned: number;
   lines: { item_id: string; variant_id: string | null; item_name: string; quantity: string; modifiers: { name: string }[] }[];
-  payments: { method: string; amount: string; tendered?: string | null }[];
+  payments: { method: string; amount: string; reference?: string | null; tendered?: string | null }[];
   parent_number: string | null;
   order_no: string;
   batch_no: number;
@@ -412,17 +413,28 @@ export function SellScreen({
   // a save (the held order would vanish until the next poll). Only the answer
   // to the latest request is shown.
   const activeSeq = useRef(0);
+  // On a line that swallows everything no request fails for half a minute, so
+  // the first one without an answer counts, not the last.
+  const askedSince = useRef<number | null>(null);
+  const [lineDead, setLineDead] = useState(false);
+  const [lastGood, setLastGood] = useState<string | null>(null);
   const loadActive = useCallback(async () => {
     const seq = ++activeSeq.current;
     setActiveLoading(true);
+    if (askedSince.current === null) askedSince.current = Date.now();
+    else if (Date.now() - askedSince.current > 12_000) setLineDead(true);
     try {
       const rows = await api<ActiveOrder[]>("/pos/active-orders", { token });
+      askedSince.current = null;
+      setLineDead(false);
+      setLastGood(new Date().toISOString());
       if (seq !== activeSeq.current) return rows;
       setActive(rows);
       setActiveError(null);
       return rows;
     } catch (e: unknown) {
       // Keep the last good list on screen, and say it may be old.
+      setLineDead(true);
       if (seq === activeSeq.current) setActiveError(sayFailure(e, t("Tidak bisa terhubung ke server", "Could not connect to the server")));
       return null;
     } finally {
@@ -476,8 +488,10 @@ export function SellScreen({
     const again = begin("hold");
     setBusy(true);
     setPanelError(null);
-    const heldText = (o: ActiveOrder) =>
-      t(
+    const heldText = (o: ActiveOrder, at: string | null = null) =>
+      at
+        ? t(`${orderLabel(o, lang)} sudah tersimpan pukul ${whenAt(at)} dari ketukan pertama — ada di Pesanan aktif`, `${orderLabel(o, lang)} was held by the first tap at ${whenAt(at)} — in Active orders`)
+        : t(
         `${orderLabel(o, lang)} disimpan${o.guest_name ? ` · ${o.guest_name}` : ""} — ada di Pesanan aktif`,
         `${orderLabel(o, lang)} held${o.guest_name ? ` · ${o.guest_name}` : ""} — moved to Active orders`
       );
@@ -503,9 +517,10 @@ export function SellScreen({
         });
       }
       setUnsure(null);
+      if (await movedOn(saved, typed)) return false;
       void loadActive();
       if (keepRest(saved, typed, again)) return false;
-      showToast(heldText(saved));
+      showToast(heldText(saved, already(saved)));
       resetOrder();
       return true;
     } catch (e: unknown) {
@@ -640,7 +655,8 @@ export function SellScreen({
     const get = <T,>(path: string) => Promise.race([api<T>(path, { token }), giveUp]);
     const paidText = (name: string, total: string) =>
       t(`${name} sudah lunas ${formatRupiah(total)}. Kalau tidak jadi, batalkan dari Riwayat.`, `${name} is already paid, ${formatRupiah(total)}. If it should not be, void it from Transactions.`);
-    const goneText = (name: string) => t(`${name} sudah dibatalkan.`, `${name} was cancelled.`);
+    const goneText = (name: string, back = false) =>
+      back ? t(`${name} sudah dibayar, lalu uangnya dikembalikan.`, `${name} was paid and then refunded.`) : t(`${name} sudah dibatalkan.`, `${name} was cancelled.`);
     const openText = (name: string) =>
       t(`${name} sudah masuk tadi, ada di Pesanan aktif. Kalau tidak jadi, batalkan dari situ.`, `${name} did go through and is in Active orders. If it should not be, cancel it there.`);
     try {
@@ -654,7 +670,7 @@ export function SellScreen({
       const o = await get<Submission | null>(`/pos/orders/by-ref/${d.unsure === "pay" ? d.payRef : d.holdRef}`);
       if (!o) return null;
       if (o.status === "completed") return paidText(orderLabel(o, lang), o.total);
-      return o.status === "open" ? openText(orderTitle(o, lang)) : goneText(orderLabel(o, lang));
+      return o.status === "open" ? openText(orderTitle(o, lang)) : goneText(orderLabel(o, lang), o.status === "refunded");
     } catch {
       return "unknown";
     }
@@ -695,6 +711,52 @@ export function SellScreen({
     return true;
   }
 
+  /** The way it stands in the books, which may not be what is pressed now: "QRIS Rp 20.000". */
+  const bookedAs = (r: Receipt) => r.payments?.map((p) => `${paymentLabel(p, lang)} ${formatRupiah(p.amount)}`).join(" + ") || formatRupiah(r.total);
+
+  /** What the receipt sold of the lines on the panel: those sent before are not on it. */
+  const onReceipt = (receipt: Receipt, seen: ActiveOrder | null = ctx.kind === "open" ? ctx.seen : null) => [
+    ...soldOn(receipt),
+    ...(seen?.lines ?? []).filter((l) => l.sent_batch).map((l) => ({ key: printedKey(l.name, l.size, l.modifiers, l.notes), qty: -Number(l.quantity) })),
+  ];
+
+  /** The first tap did arrive, and the order has moved on since: paid or
+   *  cancelled on another screen. Never said to be waiting or sent; what was not
+   *  on it stays, and the next tap is a new order. */
+  async function movedOn(saved: ActiveOrder, typed: CartLine[]): Promise<boolean> {
+    const at = already(saved);
+    if (!at) return false;
+    const now = ctx.kind === "open" ? await api<ActiveOrder>(`/pos/open-orders/${saved.id}`, { token }).catch(() => saved) : saved;
+    if (now.payment === "unpaid") return false;
+    const name = orderTitle(saved, lang);
+    const paid = now.payment === "paid";
+    // What was sold, by the receipt. Without it nobody knows what is left: the
+    // order stays on the panel and the next tap asks again.
+    const rest = paid ? [...takeOut(typed, printed, onReceipt(await api<Receipt>(`/pos/orders/${saved.id}/receipt`, { token })), newRef), ...typedSince(typed)] : live.current.cart;
+    const { orderType: type, guestName: guest, tableLabel: table, externalRef: code } = live.current;
+    resetOrder();
+    if (rest.length) {
+      setCart(rest.map((l) => ({ ...l, uid: newRef() })));
+      setOrderType(type);
+      setGuestName(guest);
+      setTableLabel(table);
+      setExternalRef(code);
+    }
+    setPaying(false);
+    lookAgain();
+    tell(
+      paid
+        ? t(`${name} sudah masuk pukul ${whenAt(at)} dari ketukan pertama, dan sudah dibayar.`, `${name} went in with the first tap at ${whenAt(at)} and is already paid.`) +
+            (rest.length ? ` ${t(`Belum ikut: ${named(rest)}, sekarang jadi pesanan baru.`, `Not included: ${named(rest)}, now a new order.`)}` : "")
+        : t(
+            `${name} sudah masuk pukul ${whenAt(at)} dari ketukan pertama, lalu dibatalkan. Kalau tetap jadi, tekan sekali lagi: dicatat sebagai pesanan baru.`,
+            `${name} went in with the first tap at ${whenAt(at)} and was then cancelled. If it is still wanted, tap once more: it is recorded as a new order.`
+          ),
+      true
+    );
+    return true;
+  }
+
   /** The open order on the panel may have changed on the server. Fetch it, take
    *  over what is different, keep what really was not sent, and say so. Nothing
    *  is sent or charged from here. */
@@ -723,19 +785,11 @@ export function SellScreen({
       // Closed: whatever was not on it lives on as an order of its own.
       const known = new Set(seen.lines.map((l) => l.uid));
       const rest = receipt
-        ? takeOut(
-            at.cart,
-            printed,
-            [
-              ...soldOn(receipt),
-              ...seen.lines.filter((l) => l.sent_batch).map((l) => ({ key: printedKey(l.name, l.size, l.modifiers, l.notes), qty: -Number(l.quantity) })),
-            ],
-            newRef
-          )
+        ? takeOut(at.cart, printed, onReceipt(receipt, seen), newRef)
         : at.cart.filter((l) => !known.has(l.uid));
       const what =
         now.payment === "paid"
-          ? t(`${title} sudah dibayar${receipt ? ` ${formatRupiah(receipt.total)}` : ""}.`, `${title} is already paid${receipt ? `, ${formatRupiah(receipt.total)}` : ""}.`)
+          ? t(`${title} sudah dibayar${receipt ? ` ${bookedAs(receipt)}` : ""}.`, `${title} is already paid${receipt ? `, ${bookedAs(receipt)}` : ""}.`)
           : t(`${title} sudah dibatalkan.`, `${title} was cancelled.`);
       setPaying(false);
       resetOrder();
@@ -846,15 +900,22 @@ export function SellScreen({
               },
             });
       setUnsure(null);
+      if (await movedOn(saved, typed)) return;
       void loadActive();
       void printQueue.load();
       if (keepRest(saved, typed, again)) return;
+      const at = already(saved);
       const n = typed.reduce((s, l) => s + l.qty, 0);
       showToast(
-        t(
-          `${orderTitle(saved, lang)} · ${n} item dikirim ke dapur/bar — nota dicetak`,
-          `${orderTitle(saved, lang)} · ${n} ${n === 1 ? "item" : "items"} sent to bar/kitchen — table bill printed`
-        )
+        at
+          ? t(
+              `${orderTitle(saved, lang)} sudah terkirim pukul ${whenAt(at)} dari ketukan pertama, tidak dikirim dua kali`,
+              `${orderTitle(saved, lang)} was sent by the first tap at ${whenAt(at)}, not sent twice`
+            )
+          : t(
+              `${orderTitle(saved, lang)} · ${n} item dikirim ke dapur/bar — nota dicetak`,
+              `${orderTitle(saved, lang)} · ${n} ${n === 1 ? "item" : "items"} sent to bar/kitchen — table bill printed`
+            )
       );
       resetOrder();
       setDrawer(false);
@@ -1164,6 +1225,7 @@ export function SellScreen({
           external_ref: orderType === "pickup" ? externalRef.trim() || null : null,
         },
       });
+      if (await movedOn(saved, typed)) return;
       void loadActive();
       if (!keepRest(saved, typed, true)) loadIntoPanel(saved);
       openPay(saved);
@@ -1206,10 +1268,12 @@ export function SellScreen({
           }
           arrived(
             !receipt
-              ? t(`${name} sudah dibatalkan.`, `${name} was cancelled.`)
+              ? o.status === "refunded"
+                ? t(`${name} sudah dibayar, lalu uangnya dikembalikan.`, `${name} was paid and then refunded.`)
+                : t(`${name} sudah dibatalkan.`, `${name} was cancelled.`)
               : t(
-                  `${name} sudah lunas ${formatRupiah(o.total)} dari ketukan pertama. ${rest.length ? `Belum dibayar: ${named(rest)}.` : "Struknya ada di Riwayat."}`,
-                  `${name} was paid by the first tap, ${formatRupiah(o.total)}. ${rest.length ? `Not paid yet: ${named(rest)}.` : "Its receipt is in Transactions."}`
+                  `${name} sudah lunas ${bookedAs(receipt)} dari ketukan pertama. ${rest.length ? `Belum dibayar: ${named(rest)}.` : "Struknya ada di Riwayat."}`,
+                  `${name} was paid by the first tap, ${bookedAs(receipt)}. ${rest.length ? `Not paid yet: ${named(rest)}.` : "Its receipt is in Transactions."}`
                 )
           );
           return;
@@ -1322,7 +1386,29 @@ export function SellScreen({
           },
         });
       }
-      const change = res.payments.reduce((n, p) => n + (p.tendered && Number(p.tendered) > Number(p.amount) ? Number(p.tendered) - Number(p.amount) : 0), 0);
+      // An earlier tap that did arrive is what the books hold, whatever is
+      // pressed now. Paid another way than booked: the cashier has to know.
+      const at = already(res);
+      const how = (p: { method: string; amount: string | number; reference?: string | null }) => `${paymentLabel(p, lang)} ${formatRupiah(p.amount)}`;
+      const ways = (list: { method: string; reference?: string | null }[]) => list.map((p) => `${p.method}:${p.reference ?? ""}`).sort().join();
+      const otherWay = at !== null && ways(res.payments) !== ways(payments);
+      const booked = res.payments.map(how).join(" + ");
+      const first = `${t("Pesanan", "Order")} ${res.order_no}${res.batch_no ? ` · ${t("Tambahan", "Add-on")} ${res.batch_no}` : ""}`;
+      const tellPaid = (rest: string) =>
+        tell(
+          (otherWay
+            ? t(
+                `${first} sudah lunas dari ketukan pertama pukul ${whenAt(at!)}, dan dicatat ${booked}, bukan ${payments.map(how).join(" + ")}. Kalau catatannya salah: buka Riwayat, batalkan pesanan ini, lalu catat lagi.`,
+                `${first} was paid by the first tap at ${whenAt(at!)} and is booked as ${booked}, not ${payments.map(how).join(" + ")}. If that is wrong: open Transactions, void this order, then record it again.`
+              )
+            : t(`${first} sudah lunas ${formatRupiah(res.total)} dari ketukan pertama${at ? ` pukul ${whenAt(at)}` : ""}.`, `${first} was paid by the first tap${at ? ` at ${whenAt(at)}` : ""}, ${formatRupiah(res.total)}.`)) + rest,
+          true
+        );
+      // The change for the money in the cashier's hand now, not at the first tap.
+      const change =
+        at !== null && !otherWay
+          ? payMode === "cash" ? Math.max(0, tenderedValue - cashAmount) : 0
+          : res.payments.reduce((n, p) => n + (p.tendered && Number(p.tendered) > Number(p.amount) ? Number(p.tendered) - Number(p.amount) : 0), 0);
       // An earlier tap that did arrive answers for the order as it was then.
       // Whatever was added after it is not paid yet, and stays.
       const unpaid =
@@ -1337,7 +1423,9 @@ export function SellScreen({
               newRef
             )
           : [];
-      if (config?.receipt_mode === "ask") {
+      if (otherWay) {
+        // First the money, then the paper: the receipt would say the wrong thing.
+      } else if (config?.receipt_mode === "ask") {
         setReceiptAsk({
           id: res.id,
           title: isEn
@@ -1374,13 +1462,8 @@ export function SellScreen({
         setGuestName(guestName);
         setTableLabel(tableLabel);
         setExternalRef(externalRef);
-        tell(
-          t(
-            `Pesanan ${res.order_no} sudah lunas ${formatRupiah(res.total)} dari ketukan pertama. Belum dibayar: ${named(unpaid)}.`,
-            `Order ${res.order_no} was paid by the first tap, ${formatRupiah(res.total)}. Not paid yet: ${named(unpaid)}.`
-          )
-        );
       }
+      if (at !== null || unpaid.length) tellPaid(unpaid.length ? ` ${t(`Belum dibayar: ${named(unpaid)}.`, `Not paid yet: ${named(unpaid)}.`)}` : "");
       loadItems();
       loadShift();
       void loadActive();
@@ -1390,6 +1473,14 @@ export function SellScreen({
       answered(e);
       const moved = await refused(e, "pay");
       if (moved === "changed" || moved === "saved") return;
+      if (e instanceof ApiError && e.once === "undone") {
+        // Paid by the first tap and undone since. The next tap is a new sale.
+        payRef.current = newRef();
+        firstPaid.current = null;
+        saveDraft();
+        lookAgain();
+        return setPayError(`${e.detail} ${t("Tekan Terima lagi untuk itu. Kalau tidak jadi, kosongkan pesanannya.", "Tap Charge again for that. If not, clear the order.")}`);
+      }
       const refusedPin = needsPin && e instanceof ApiError && /\bPIN\b/.test(e.detail);
       if (refusedPin) setPinError(e.detail);
       else setPayError(
@@ -1774,7 +1865,7 @@ export function SellScreen({
     setBusy(true);
     setCashError(null);
     try {
-      await api("/pos/cash", {
+      const saved = await api("/pos/cash", {
         token,
         body: {
           kind: cashKind,
@@ -1795,7 +1886,8 @@ export function SellScreen({
             : cashKind === "supplier_payment"
               ? t("Bayar supplier", "Supplier payment")
               : t("Kas keluar", "Petty cash");
-      showToast(`${kindWord} ${formatRupiah(amount)} ${t("dicatat", "recorded")}`);
+      // Stored by an earlier press: SavedEarlier says that, with the time.
+      if (!already(saved)) showToast(`${kindWord} ${formatRupiah(amount)} ${t("dicatat", "recorded")}`);
       loadShift();
     } catch (e: unknown) {
       setCashError(sayFailure(e, t("Gagal menyimpan — coba lagi.", "Could not save — try again.")));
@@ -1803,6 +1895,15 @@ export function SellScreen({
       setBusy(false);
     }
   }
+
+  // Something this till showed as unfinished turned out to be stored.
+  const again = useRef(lookAgain);
+  again.current = lookAgain;
+  useEffect(() => {
+    const look = () => again.current();
+    window.addEventListener(LOOK_AGAIN, look);
+    return () => window.removeEventListener(LOOK_AGAIN, look);
+  }, []);
 
   // While a payment is uncertain the panel says so; nothing dismisses it. The
   // red messages that say the same take its place, not stand beside it.
@@ -2101,6 +2202,17 @@ export function SellScreen({
           </button>
         </div>
       </header>
+
+      {/* The same words as the kitchen screen. The orders' own tab says it itself. */}
+      {lineDead && view !== "active" && (
+        <p className="till-notice till-pad flex-none !rounded-none !py-2.5" data-tone="warn" data-line-dead role="status">
+          <b className="font-bold">{t("Terputus", "Offline")}</b>
+          {lastGood
+            ? t(` · data di layar ini dari pukul ${whenAt(lastGood)}`, ` · what is on this screen is from ${whenAt(lastGood)}`)
+            : t(" · data belum bisa dimuat", " · nothing could be loaded yet")}
+        </p>
+      )}
+      <SavedEarlier area="till" />
 
       {/* A bridge that has stopped cannot say so itself, so this comes from the
           server's own view of when it last heard from the tablet. */}
