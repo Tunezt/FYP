@@ -25,15 +25,26 @@ _GROUPED = {mark: re.compile(rf"\d{{1,3}}(?:{re.escape(mark)}\d{{3}})+") for mar
 
 class UnclearNumber(ValueError):
     """The text has no single meaning as a number. `both` holds the two readings
-    when there are exactly two."""
+    when there are exactly two, `too_big` is a number no column can hold."""
 
-    def __init__(self, text: str, both: tuple[str, str] | None = None):
-        self.text, self.both = text, both
+    def __init__(self, text: str, both: tuple[str, str] | None = None, *, too_big: bool = False):
+        self.text, self.both, self.too_big = text, both, too_big
         super().__init__(text)
 
 
+# Where numeric(12,2) and numeric(12,3) end, rounding included.
+_NO_ROOM = {"price": Decimal("9999999999.995"), "quantity": Decimal("999999999.9995")}
+
+
 def read_number(value, kind: Kind) -> Decimal | None:
-    """The number in a cell, or None when the cell is blank."""
+    """The number in a cell, or None when the cell is blank. What comes out can be stored."""
+    number = _read(value, kind)
+    if number is not None and abs(number) >= _NO_ROOM[kind]:
+        raise UnclearNumber(str(value).strip(), too_big=True)
+    return number
+
+
+def _read(value, kind: Kind) -> Decimal | None:
     if value is None or (isinstance(value, str) and not value.strip()):
         return None
     if isinstance(value, numbers.Number) and not isinstance(value, bool):
@@ -79,37 +90,52 @@ def unclear_text(exc: UnclearNumber, lang: str = "id") -> str:
         a, b = exc.both
         return f"'{exc.text}' can be {a} or {b.replace(',', '.')}, write it without a thousands mark" if lang == "en" else \
             f"'{exc.text}' bisa {a} atau {b}, tulis tanpa titik ribuan"
+    if exc.too_big:
+        return f"'{exc.text}' is too large" if lang == "en" else f"'{exc.text}' terlalu besar"
     return f"'{exc.text}' is not a clear number" if lang == "en" else f"'{exc.text}' angkanya kurang jelas"
 
 
-_SMALL_UNITS = {"g", "gr", "gram", "grams", "ml", "cc", "mg", "mililiter", "milliliter"}
-_PIECES = {"pcs", "pc", "piece", "pieces", "buah", "biji", "butir", "lembar", "sheet", "sheets", "cup", "cups", "sachet"}
+_SMALL_UNITS = {"g", "gr", "grm", "gram", "grams", "ml", "mili", "cc", "mg", "mililiter", "milliliter"}
+# Things nobody counts in halves. Half a gelas, porsi or ekor is normal, so those are not here.
+_PIECES = {"pcs", "pc", "piece", "pieces", "buah", "bh", "biji", "butir", "btr", "lembar", "lbr", "sheet", "sheets", "cup", "cups",
+           "sachet", "saset", "potong", "ptg", "tusuk", "slice"}
 
 
-def lost_thousands(cell, unit: str) -> bool:
+def _plain(unit: str) -> str:
+    return unit.strip().lower().rstrip(".")
+
+
+def lost_thousands(cell, unit: str, *, factor: bool = False) -> bool:
     """A count Excel itself changed: a typed "1.500" (or "1,500" in an Indonesian
     Excel) reaches us as the number 1.5, and "2.000" as 2. Text is never doubted,
     it still shows what was typed. Only where the small reading makes no sense:
-    a stock of at most 50 g or ml, or a part of a piece. Half a kilo, 1,5 liter or
-    2,5 boxes are real, and 2 pcs cannot be told from 2.000, so those pass."""
+    a stock under 10 g or ml (45 g is a jar of pepper), or a part of a g, ml or
+    piece. Half a kilo, 1,5 liter or 2,5 boxes are real, and 2 pcs cannot be told
+    from 2.000, so those pass. As the `factor` of a big container up to 50 g or ml
+    makes no sense, and a part (62,5 g in a pack) does."""
     if isinstance(cell, bool) or not isinstance(cell, numbers.Number) or pd.isna(cell):
         return False
     value = Decimal(str(cell))
     if not 1 <= value < 1000 or value * 1000 % 1:   # "0.500" and "1234.5" are not thousands
         return False
-    unit = unit.strip().lower()
-    return value <= 50 if unit in _SMALL_UNITS else unit in _PIECES and value % 1 != 0
+    unit, part = _plain(unit), value % 1 != 0
+    if unit in _SMALL_UNITS:
+        return value <= 50 if factor else part or value < 10
+    return unit in _PIECES and part
 
 
-def suspiciously_low(value: Decimal | None, field: str, unit: str = "") -> bool:
+def suspiciously_low(value: Decimal | None, field: str, unit: str = "", *, surely: bool = False) -> bool:
     """A price that lost its thousands before it reached us: an English Excel
     turns a typed "12.500" into the number 12.5. It is told, not changed: the
-    file does hold 12.5, and a gram of sugar may really cost Rp 17."""
+    file does hold 12.5, and a gram of sugar may really cost Rp 17. `surely`: ten
+    times lower still. A straw at Rp 60 may be real, an egg at Rp 2 is not."""
     if value is None or value <= 0:
         return False
+    unit = _plain(unit)
     if field != "cost_price":
-        return value < 500
-    unit = unit.strip().lower()
-    if unit in _SMALL_UNITS:
+        limit = 500
+    elif unit in _SMALL_UNITS:
         return False
-    return value < (1000 if unit in {"kg", "kilo", "kilogram", "l", "lt", "ltr", "liter", "litre"} else 100)
+    else:
+        limit = 1000 if unit in {"kg", "kilo", "kilogram", "l", "lt", "ltr", "liter", "litre"} else 100
+    return value < (limit / 10 if surely else limit)

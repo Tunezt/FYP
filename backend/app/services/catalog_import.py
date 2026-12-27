@@ -33,7 +33,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Business, Item, ItemVariant, Modifier, ModifierGroup, Uom
 from app.services import catalog, units
 from app.services.number_text import Kind, UnclearNumber, lost_thousands, read_number, suspiciously_low, unclear_text
-from app.services.stock_import import HEADER_SYNONYMS, StockTemplateError, _map_headers, apply_stock_template, lost_count_text, low_price_text
+from app.services.stock_import import (
+    HEADER_SYNONYMS, Remark, StockTemplateError, _map_headers, apply_stock_template, in_order, lost_count_text, low_price_text, too_much,
+)
 
 SHEETS = {
     "items": {"barang", "stok", "items", "item", "stock", "produk"},
@@ -144,6 +146,10 @@ def _unclear(v, kind: Kind, lang: str) -> str | None:
     except UnclearNumber as exc:
         return unclear_text(exc, lang)
     return None
+
+
+def _place(rank: int, kind: str, row: int) -> tuple:
+    return rank, list(SHEETS).index(kind), row
 
 
 def _sheet_kind(name: str) -> str | None:
@@ -265,7 +271,8 @@ def validate_catalog_workbook(wb: Workbook, existing: Existing, *, lang: str = "
 
     def low(kind: str, row: int, field_name: str, name: str, value: Decimal | None, unit: str = "") -> None:
         if suspiciously_low(value, field_name, unit):
-            wb.warnings.append(f"{at(kind, row)}: {low_price_text(field_name, name, value, lang)}")
+            wb.warnings.append(Remark(f"{at(kind, row)}: {low_price_text(field_name, name, value, lang)}", _place(1, kind, row),
+                                      suspiciously_low(value, field_name, unit, surely=True)))
 
     sheet_items: dict[str, dict] = {}
     for r in wb.items:
@@ -279,6 +286,8 @@ def validate_catalog_workbook(wb: Workbook, existing: Existing, *, lang: str = "
             err("items", r["row"], f"stock quantity for '{r['name']}' {why}" if en else f"jumlah stok '{r['name']}' {why}")
         elif r["quantity"] is None or r["quantity"] < 0:
             err("items", r["row"], f"stock quantity for '{r['name']}' must be zero or more" if en else f"jumlah stok '{r['name']}' harus angka nol atau lebih")
+        elif big := too_much(existing.items.get(key), r["quantity"]):
+            err("items", r["row"], f"stock quantity for '{r['name']}' {unclear_text(big, lang)}" if en else f"jumlah stok '{r['name']}' {unclear_text(big, lang)}")
         item_fields = (
             (("cost_price", "cost price"), ("sell_price", "sell price"), ("reorder_threshold", "min stock"))
             if en else
@@ -370,9 +379,12 @@ def validate_catalog_workbook(wb: Workbook, existing: Existing, *, lang: str = "
             err("conversions", r["row"], f"conversion factor {f or '?'}→{t or '?'} {why}" if en else f"faktor konversi {f or '?'}→{t or '?'} {why}")
         elif factor is None or factor <= 0:
             err("conversions", r["row"], f"conversion factor {f or '?'}→{t or '?'} must be greater than zero" if en else f"faktor konversi {f or '?'}→{t or '?'} harus lebih dari nol")
-        elif units._UNIT_ALIASES.get(f.lower(), f.lower()) in BIG_UNITS and lost_thousands(r["factor"], t):
+        elif factor > 2_000_000:  # the way back, 1/factor, is kept in six decimals
+            why = unclear_text(UnclearNumber(_norm(r["factor"]), too_big=True), lang)
+            err("conversions", r["row"], f"conversion factor {f or '?'}→{t or '?'} {why}" if en else f"faktor konversi {f or '?'}→{t or '?'} {why}")
+        elif units._UNIT_ALIASES.get(f.lower(), f.lower()) in BIG_UNITS and lost_thousands(r["factor"], t, factor=True):
             what = f"conversion factor {f}→{t}" if en else f"faktor konversi {f}→{t}"
-            wb.warnings.append(f"{at('conversions', r['row'])}: {lost_count_text(what, r['factor'], '', lang)}")
+            wb.warnings.append(Remark(f"{at('conversions', r['row'])}: {lost_count_text(what, r['factor'], '', lang)}", _place(0, "conversions", r["row"])))
 
     default_recipe_variant = "Regular" if en else catalog.DEFAULT_VARIANT_NAME
     seen_recipe: set[tuple[str, str, str]] = set()
@@ -426,17 +438,18 @@ async def apply_catalog_workbook(session: AsyncSession, business: Business, wb: 
             if exc.code != "duplicate":
                 raise
             is_en = getattr(business, "language_preference", "id") == "en"
-            wb.warnings.append(
+            wb.warnings.append(Remark(
                 f"Conversion {f.code}→{t.code} already exists, skipped"
-                if is_en else f"Konversi {f.code}→{t.code} sudah ada, dilewati"
-            )
+                if is_en else f"Konversi {f.code}→{t.code} sudah ada, dilewati",
+                _place(2, "conversions", r["row"]),
+            ))
 
     # 2. Items (the existing stock-template semantics: absolute counts, upsert by name).
     if wb.items:
         rows = [
             {"name": r["name"], "quantity": r["quantity"], "unit": r["unit"], "cost_price": r["cost_price"],
              "sell_price": r["sell_price"], "reorder_threshold": r["reorder_threshold"],
-             "at": r["at"], "counts": {f: r["raw"][f] for f, kind in ITEM_NUMBERS.items() if kind == "quantity"}}
+             "row": r["row"], "at": r["at"], "counts": {f: r["raw"][f] for f, kind in ITEM_NUMBERS.items() if kind == "quantity"}}
             for r in wb.items
         ]
         result = await apply_stock_template(session, business, rows)
@@ -515,7 +528,8 @@ async def apply_catalog_workbook(session: AsyncSession, business: Business, wb: 
         counts["recipe_lines"] += 1
 
     await session.flush()
-    return {"saved": True, **counts, "rows": wb.row_count(), "warnings": wb.warnings}
+    lang = "en" if getattr(business, "language_preference", "id") == "en" else "id"
+    return {"saved": True, **counts, "rows": wb.row_count(), "warnings": in_order(wb.warnings, lang)}
 
 
 async def _item_by_name(session: AsyncSession, name: str) -> Item | None:

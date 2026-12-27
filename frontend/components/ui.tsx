@@ -591,6 +591,12 @@ export function MoneyInput({
   const { isEn, t } = useLang();
   const noteId = useId();
   const [refused, setRefused] = useState<string | null>(null);
+  const [before, setBefore] = useState(value);
+  if (value !== before) {
+    // Any new amount answers the refused paste: typed, a quick button, or the X.
+    setBefore(value);
+    setRefused(null);
+  }
   const sep = isEn ? "," : ".";
   const ref = useRef<HTMLInputElement>(null);
   const caret = useRef<number | null>(null);

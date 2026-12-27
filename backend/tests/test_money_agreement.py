@@ -8,6 +8,7 @@ regression check for every total the owner reads.
 
 Needs the local Postgres (roadmap §2). No skip marker: unreachable DB fails.
 """
+import asyncio
 import os
 import re
 import uuid
@@ -51,6 +52,16 @@ async def engine():
 @pytest.fixture
 def session_factory(engine):
     return async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+
+@pytest.fixture(autouse=True)
+async def one_day_from_start_to_end():
+    """A day is made here and then read back as "today". In the last half minute of
+    the café's day the test waits for the next one, or the two would differ."""
+    now = datetime.now(ZoneInfo("Asia/Jakarta"))
+    left = (now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1) - now).total_seconds()
+    if left < 30:
+        await asyncio.sleep(left + 0.1)
 
 
 async def _set_tenant(session, business_id):
@@ -279,7 +290,9 @@ async def test_a_day_that_gives_back_more_than_it_sells(session_factory, cafe):
         assert "-Rp 80.000" in reply.fallback_lead and "refund Rp 100.000" in reply.subline
         # The nightly message.
         message = await build_summary(s, biz)
-        assert "-Rp 80.000 dari 1 transaksi" in message and "refund Rp 100.000" in message and "Rata-rata" not in message
+        about_today = message.split("─")[0]        # on a Monday last week follows, rightly with an average
+        assert about_today.startswith("*Ringkasan hari ini") and "Rata-rata" not in about_today
+        assert "-Rp 80.000 dari 1 transaksi" in about_today and "refund Rp 100.000" in about_today
         # The journal, by the day it was written for.
         day = business_day(datetime.now(timezone.utc), biz.timezone, biz.day_start_hour)
         since = day_bounds(day, biz.timezone, biz.day_start_hour)[0]

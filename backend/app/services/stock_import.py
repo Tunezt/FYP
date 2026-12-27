@@ -55,6 +55,39 @@ FIELD_LABELS = {
 }
 
 
+class Remark(str):
+    """One thing the import says back. `place` is where it stands in the list: a row
+    left out or a doubted count (0), a doubted price (1) or mere news (2), then its
+    sheet and row. A plain text is about more than a row and stands before them.
+    `eaten`: that cell can only hold this because Excel ate its thousands."""
+
+    def __new__(cls, text: str, place: tuple = (), eaten: bool = False):
+        self = super().__new__(cls, text)
+        self.place, self.eaten = place, eaten
+        return self
+
+
+EXCEL_EATS = {
+    "id": "Excel ini mengubah 2.000 jadi 2. Cek juga jumlah yang bulat.",
+    "en": "This Excel turns 2,000 into 2. Check the whole-number counts too.",
+}
+
+
+def in_order(warnings: list[str], lang: str = "id") -> list[str]:
+    """Counts before prices, because a wrong count stops the till, and each in the
+    order of the file. "2.000" pcs arrives as 2 and looks right, so when another
+    cell proves what this Excel does, that is said first."""
+    told = sorted(warnings, key=lambda w: getattr(w, "place", ()))
+    return [EXCEL_EATS[lang], *told] if any(getattr(w, "eaten", False) for w in told) else told
+
+
+def too_much(item: Item | None, quantity: Decimal | None) -> UnclearNumber | None:
+    """A count that fits its own column, while its worth at the item's cost does not fit the books."""
+    if item is None or quantity is None or abs(quantity - item.current_stock) * (item.cost_price or 0) < Decimal("9999999999.995"):
+        return None
+    return UnclearNumber(f"{quantity.normalize():f}", too_big=True)
+
+
 def low_price_text(field: str, name: str, value: Decimal, lang: str = "id") -> str:
     label = FIELD_LABELS[lang][field]
     n = f"{value.normalize():f}"
@@ -94,20 +127,21 @@ def parse_stock_template(data: bytes, *, lang: str = "id") -> tuple[list[dict], 
             continue
         read: dict[str, Decimal | None] = {}
         problem = None
+        at = f"{'row' if lang == 'en' else 'baris'} {idx + 2}"
         for field, kind in FIELD_KINDS.items():
             try:
                 read[field] = read_number(record[mapping[field]], kind) if field in mapping else None
             except UnclearNumber as exc:
                 skipped = "skipped" if lang == "en" else "barang ini dilewati"
-                problem = f"{'row' if lang == 'en' else 'baris'} {idx + 2}: {FIELD_LABELS[lang][field]} '{name}' {unclear_text(exc, lang)}, {skipped}"
+                problem = f"{at}: {FIELD_LABELS[lang][field]} '{name}' {unclear_text(exc, lang)}, {skipped}"
                 break
         if problem:
-            warnings.append(problem)
+            warnings.append(Remark(problem, (0, 0, idx + 2)))
             continue
         qty = read["quantity"]
         if qty is not None and qty < 0:
-            warnings.append(f"row {idx + 2}: negative quantity for '{name}' skipped" if lang == "en" else
-                            f"baris {idx + 2}: jumlah negatif untuk '{name}' dilewati")
+            warnings.append(Remark(f"{at}: negative quantity for '{name}' skipped" if lang == "en" else
+                                   f"{at}: jumlah negatif untuk '{name}' dilewati", (0, 0, idx + 2)))
             continue
         rows.append(
             {
@@ -121,13 +155,15 @@ def parse_stock_template(data: bytes, *, lang: str = "id") -> tuple[list[dict], 
                 "cost_price": read["cost_price"] or Decimal(0),
                 "sell_price": read["sell_price"] or Decimal(0),
                 "reorder_threshold": read["reorder_threshold"] or Decimal(0),
-                "at": f"{'row' if lang == 'en' else 'baris'} {idx + 2}",
+                "row": idx + 2,
+                "at": at,
                 "counts": {f: record[mapping[f]] for f in ("quantity", "reorder_threshold") if f in mapping},
             }
         )
         for field in ("cost_price", "sell_price"):
             if suspiciously_low(read[field], field, rows[-1]["unit"]):
-                warnings.append(f"{'row' if lang == 'en' else 'baris'} {idx + 2}: {low_price_text(field, name, read[field], lang)}")
+                warnings.append(Remark(f"{at}: {low_price_text(field, name, read[field], lang)}", (1, 0, idx + 2),
+                                       suspiciously_low(read[field], field, rows[-1]["unit"], surely=True)))
     if not rows and not warnings:
         raise StockTemplateError("no_rows: no usable item rows found")
     return rows, warnings
@@ -147,11 +183,15 @@ async def apply_stock_template(
                 select(Item).where(Item.name.ilike(row["name"])).limit(1)
             )
         ).scalar_one_or_none()
+        if why := too_much(existing, row["quantity"]):
+            skipped = "skipped" if lang == "en" else "barang ini dilewati"
+            warnings.append(Remark(f"{row['at']}: {FIELD_LABELS[lang]['quantity']} '{row['name']}' {unclear_text(why, lang)}, {skipped}", (0, 0, row["row"])))
+            continue
         unit = existing.unit if existing is not None else row["unit"]
         for field, cell in row.get("counts", {}).items():
             if lost_thousands(cell, unit):
                 what = f"{FIELD_LABELS[lang][field]} {'of ' if lang == 'en' else ''}'{row['name']}'"
-                warnings.append(f"{row['at']}: {lost_count_text(what, cell, unit, lang)}")
+                warnings.append(Remark(f"{row['at']}: {lost_count_text(what, cell, unit, lang)}", (0, 0, row["row"]), cell % 1 != 0))
         # An Excel template is a stock count: opname rows in the same
         # transaction (M2-T2). Cost is the template's cost price when given.
         known_cost = row["cost_price"] if row["cost_price"] > 0 else None

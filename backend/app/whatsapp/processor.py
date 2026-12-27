@@ -642,6 +642,7 @@ async def _handle_document(business: Business, message: dict) -> tuple[str, str 
     from app.services.stock_import import (
         StockTemplateError,
         apply_stock_template,
+        in_order,
         parse_stock_template,
     )
     from app.whatsapp.client import download_media
@@ -688,7 +689,7 @@ async def _handle_document(business: Business, message: dict) -> tuple[str, str 
         return "document", head + _import_warnings(warnings, lang)
     async with tenant_session(business.id) as session:
         facts = await apply_stock_template(session, business, rows)
-    warnings = facts["warnings"] = warnings + facts.get("warnings", [])
+    warnings = facts["warnings"] = in_order(warnings + facts.get("warnings", []), lang)
     if any(_WARN_ROW_RE.match(w) for w in warnings):
         # A row that was left out or looks wrong is named word for word, not at the AI's choice.
         return "document", stock_import_reply(facts, warnings, lang=lang)
@@ -733,10 +734,12 @@ def stock_import_reply(facts: dict, warnings: list, lang: str = "id") -> str:
 
 def _import_warnings(warnings: list, lang: str) -> str:
     """The rows to look at again. A name is cut, never the reason."""
+    from app.services.stock_import import EXCEL_EATS
+
     if not warnings:
         return ""
     en, shown = lang == "en", 10
-    n = len({str(w).split(": ")[0] for w in warnings})   # two doubts about one row are one row
+    n = len({str(w).split(": ")[0] for w in warnings if w != EXCEL_EATS[lang]})   # two doubts about one row are one row
     more = len(warnings) - shown
     head = (f"⚠️ {n} {'row needs' if n == 1 else 'rows need'} attention:" if en else f"⚠️ Ada {n} baris yang perlu dicek:")
     details = []
