@@ -10,12 +10,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import httpx
+from sqlalchemy import select
 
 from app.core.config import get_settings, is_placeholder
+from app.core.db import plain_session
+from app.models import Business
 from app.whatsapp.client import normalize_phone, to_international_phone
 
 logger = logging.getLogger("whatsapp.watch")
@@ -54,8 +59,57 @@ def _set_up() -> bool:
     return not is_placeholder(s.whatsapp_access_token)
 
 
+_ID = re.compile(r"\b[0-9a-f]{8}-?(?:[0-9a-f]{4}-?){3}[0-9a-f]{12}\b")
+
+
 def _named() -> set[str]:
-    return {x.strip() for x in get_settings().whatsapp_link_business_ids.split(",") if x.strip()}
+    """What the setting names: business ids, phones as they are stored, and whatever else stands
+    there as it is. Commas, `;`, lines or spaces between them, quotes and capitals all do."""
+    text = re.sub(r"[\"'`\u2018-\u201d]", " ", get_settings().whatsapp_link_business_ids.lower())
+    out = {str(uuid.UUID(x)) for x in _ID.findall(text)}
+    for part in re.split(r"[,;\n]", _ID.sub(",", text)):
+        phone = ""
+        for word in part.split():
+            digits = normalize_phone(word)
+            if re.search(r"[^\d+().-]", word) or not digits:
+                out.add(part.strip())                          # no phone: kept, so that it can be named
+                phone = ""
+                break
+            if len(phone) >= 9 and re.match(r"\+|0|6[02]", word):
+                out.add(to_international_phone(phone))         # "628111000111 628222000222" are two
+                phone = ""
+            phone += digits
+        if phone:
+            out.add(to_international_phone(phone))
+    return out
+
+
+async def _cafes() -> list[tuple[str, str]]:
+    async with plain_session() as session:
+        rows = await session.execute(select(Business.id, Business.owner_phone))
+        return [(str(i), phone or "") for i, phone in rows]
+
+
+async def unknown_names() -> set[str]:
+    """What the setting names that is no cafe here: a typo, a cafe of another server."""
+    known = {x for cafe in await _cafes() for x in cafe}
+    return _named() - known
+
+
+async def wrong_setting() -> str | None:
+    """The setting, when something is filled in and none of it is a cafe: then nobody can link."""
+    named = _named() if _on_gateway() and _set_up() else set()
+    return LINK_SETTING if named and named == await unknown_names() else None
+
+
+async def check_setting() -> None:
+    """Said once at the start. A database that is not there yet is no reason to say anything, or to stop."""
+    try:
+        if unknown := await unknown_names():
+            logger.warning("%s names %d that is no cafe on this server (ending in %s). Use the business id or the owner's login phone.",
+                           LINK_SETTING, len(unknown), ", ".join(sorted(x[-4:] for x in unknown)))
+    except Exception as exc:
+        logger.warning("could not check %s: %s", LINK_SETTING, exc or type(exc).__name__)
 
 
 def missing_setting() -> str | None:
@@ -65,9 +119,7 @@ def missing_setting() -> str | None:
 
 def may_link(business_id, owner_phone: str) -> bool:
     """One gateway serves every cafe, so being the owner of some cafe is not enough."""
-    return any(
-        x == str(business_id) or to_international_phone(normalize_phone(x)) == owner_phone for x in _named()
-    )
+    return bool({str(business_id), owner_phone} & _named())
 
 
 async def _gateway(method: str, path: str, *, timeout: float, body: dict | None = None) -> httpx.Response:
@@ -201,6 +253,7 @@ class Watcher:
 
 
 async def watch() -> None:
+    await check_setting()
     watcher = Watcher()
     while True:
         await asyncio.sleep(LOOK_EVERY)

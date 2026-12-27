@@ -82,3 +82,53 @@ async def test_a_working_link_is_never_dropped_by_force(web, gateway, cafe, monk
     gateway.dead, gateway.state = False, "reconnecting"
     r = await web.post("/api/whatsapp/pair", headers=_owner(cafe), json={"force": True})
     assert r.status_code == 200 and r.json()["pairing_code"] == "ABCD-1234"
+
+
+@pytest.mark.parametrize("written", ["{ID}", "{bare}", "'{id}'", '"{id}"', "628111000111; {id}", "628111000111 {id}", "628111000111\n+{phone}", "+62 {spaced}", "{local};628111000111", "628111000111 {phone}", '"{phone}"'])
+async def test_the_setting_may_be_written_in_many_ways(web, gateway, cafe, monkeypatch, written):  # noqa: F811
+    phone = cafe.owner_phone
+    _name(monkeypatch, written.format(
+        ID=str(cafe.id).upper(), bare=cafe.id.hex, id=cafe.id, phone=phone, spaced=f"{phone[2:5]}-{phone[5:9]}-{phone[9:]}", local=f"0{phone[2:5]} {phone[5:9]} {phone[9:]}"))
+    seen = (await web.get("/api/whatsapp/status", headers=_owner(cafe))).json()
+    assert seen["can_link"] is True and seen["link_setting_wrong"] is None
+
+
+@pytest.mark.parametrize("value", ["628111000111", "3f1c7a52-0000-4000-8000-000000000001", "Kopi Poernama", "# e.g. 6281234567890"])
+async def test_a_setting_that_fits_no_cafe_is_named(web, gateway, cafe, monkeypatch, caplog, value):  # noqa: F811
+    _name(monkeypatch, value)
+    seen = (await web.get("/api/whatsapp/status", headers=_owner(cafe))).json()
+    assert seen["can_link"] is False and seen["link_setting_wrong"] == "WHATSAPP_LINK_BUSINESS_IDS"
+    r = await web.post("/api/whatsapp/pair", headers=_owner(cafe), json={})
+    assert r.status_code == 403 and "WHATSAPP_LINK_BUSINESS_IDS" in r.json()["detail"]
+    with caplog.at_level(logging.WARNING):
+        await watch.check_setting()
+    assert "WHATSAPP_LINK_BUSINESS_IDS" in caplog.text and "6281110001" not in caplog.text       # a phone number stays out of the log
+
+
+async def test_one_wrong_entry_beside_a_right_one_is_only_logged(web, gateway, cafe, monkeypatch, caplog):  # noqa: F811
+    _name(monkeypatch, f"{cafe.id}, 628111000111")
+    assert (await web.get("/api/whatsapp/status", headers=_owner(cafe))).json()["link_setting_wrong"] is None
+    with caplog.at_level(logging.WARNING):
+        await watch.check_setting()
+    assert "0111" in caplog.text
+
+
+async def test_no_start_fails_because_of_it(gateway, monkeypatch, caplog):  # noqa: F811
+    async def gone():
+        raise ConnectionError("no database yet")
+
+    _name(monkeypatch, "628111000111")
+    monkeypatch.setattr(watch, "_cafes", gone)
+    with caplog.at_level(logging.WARNING):
+        await watch.check_setting()
+    task = watch.start()
+    task.cancel()
+
+
+def test_the_example_env_has_no_remark_where_a_value_belongs():
+    from pathlib import Path
+
+    from dotenv import dotenv_values
+
+    values = dotenv_values(Path(__file__).resolve().parent.parent / ".env.example")
+    assert not [k for k, v in values.items() if v and "#" in v]

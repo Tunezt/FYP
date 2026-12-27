@@ -15,6 +15,7 @@ type WhatsApp = {
   pairing_code_at: string | null;
   can_link?: boolean; // absent on an older server, which refuses nobody
   link_setting?: string | null; // the server setting without which nobody can link
+  link_setting_wrong?: string | null; // the same setting, but what it holds is no cafe there; absent on an older server
 };
 
 const QUIET_MS = 15 * 60_000; // an update or a short drop is over by then
@@ -156,6 +157,14 @@ export function WhatsAppLink() {
               {t(
                 `Belum bisa disambungkan dari halaman ini: isi setelan ${w.link_setting} di server (Railway).`,
                 `It cannot be linked from this page yet: fill in the setting ${w.link_setting} on the server (Railway).`
+              )}
+            </p>
+          )}
+          {w.link_setting_wrong && (
+            <p className="ink-soft mt-0.5 max-w-[62ch] text-[13px]">
+              {t(
+                `Belum bisa disambungkan dari halaman ini: isi setelan ${w.link_setting_wrong} di server (Railway) tidak cocok dengan kafe mana pun. Isi dengan nomor HP pemilik yang dipakai masuk.`,
+                `It cannot be linked from this page yet: the setting ${w.link_setting_wrong} on the server (Railway) matches no cafe. Fill in the owner's login phone number.`
               )}
             </p>
           )}
