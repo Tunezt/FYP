@@ -617,7 +617,7 @@ export function OrderPanel({
             </>
           ) : (
             <>
-              {onHold && lines.length > 0 && !bill && (
+              {onHold && (bill ? context.kind === "open" && context.dirty && sentLines.length > 0 : lines.length > 0) && (
                 <button
                   type="button"
                   onClick={handleHoldClick}

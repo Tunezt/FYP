@@ -280,7 +280,8 @@ export function SellScreen({
   const stockCap = (item: Item) =>
     item.made_to_order ? 999 : Number(item.current_stock) - sentLines.filter((l) => l.item_id === item.id).reduce((n, l) => n + Number(l.quantity), 0);
   const dirty = ctx.kind === "open" && fingerprint(cart, orderType, guestName, tableLabel) !== ctx.baseline;
-  const hasWork = cart.length > 0 && (ctx.kind !== "open" || dirty);
+  // A bill whose items are all sent can still get another table or name.
+  const hasWork = (cart.length > 0 || sentLines.length > 0) && (ctx.kind !== "open" || dirty);
   const tableBill = orderType === "dine_in";
   // What is on the panel at this moment, for code that waited for an answer.
   const live = useRef({ ctx, cart, orderType, guestName, tableLabel, externalRef });
@@ -455,8 +456,7 @@ export function SellScreen({
   /** Save what is on the panel to the server. Returns false (and says why)
    *  when it could not, so nobody's order is silently thrown away. */
   async function holdCurrent(quiet = false): Promise<boolean> {
-    if (cart.length === 0) return true;
-    if (ctx.kind === "open" && !dirty) return true;
+    if (!hasWork) return true;
     if (!orderType) {
       setPanelError(t("Pilih jenis pesanan dulu — pesanan ini belum bisa disimpan.", "Choose an order type first — this order cannot be held yet."));
       setView("new");
