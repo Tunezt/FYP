@@ -24,7 +24,8 @@ from app.schemas.menu import (
     BonusOut, GuestAddIn, MenuItemOut, MenuOut, MenuQuoteIn, MenuQuoteLineOut, MenuQuoteOut, TicketIn, TicketLineOut, TicketOut,
 )
 from app.schemas.pos import PosModifierGroupOut, PosModifierOut, PosVariantOut
-from app.services.billing import item_promos, tax_terms
+from app.services.billing import free_lines, item_promos, tax_terms
+from app.services.free_items import SoldOutSince
 from app.services.orders import ChoiceMissing, ItemNotFound, ModifierSelectionInvalid, OrderLineSpec, VariantNotFound
 from app.services.pricing import PricingConfig, PricingInvalid
 from app.services.service_numbers import service_label
@@ -92,11 +93,12 @@ def _line_rounds(cart: dict) -> list[int]:
     return [r if r > 0 else 1 for r in rounds]
 
 
-def bonus_out(cart: dict) -> list[BonusOut]:
+def bonus_out(cart: dict, which: str = "bonus") -> list[BonusOut]:
+    """The free items on a cart, or (`which="bonus_out"`) the ones that are sold out."""
     return [
         BonusOut(item_id=uuid.UUID(b["item_id"]), name=b["item_name"], size=b.get("variant_name"), quantity=b["quantity"],
                  unit_price=b["unit_price"], promo_name=b["promo_name"])
-        for b in cart.get("bonus", [])
+        for b in cart.get(which, [])
     ]
 
 
@@ -113,7 +115,7 @@ def ticket_out(order: Order, model=TicketOut, kitchen_state: str | None = None, 
     # An unpaid order is taxed by today's settings; a paid one keeps what it was charged.
     tax_inclusive, tax_rate = (config.tax_inclusive, config.tax_rate) if order.status == "open" else tax_terms(order, config)
     return model(
-        bonus=bonus_out(cart), discount_total=order.discount_total or 0, promo_total=order.promo_total or 0,
+        bonus=bonus_out(cart), bonus_out=bonus_out(cart, "bonus_out"), discount_total=order.discount_total or 0, promo_total=order.promo_total or 0,
         voucher_total=order.voucher_total or 0,
         access_key=key,
         # svc-5: the cashier changed it; sends and guests adding more do not count
@@ -192,7 +194,7 @@ async def menu(menu_token: str):
                     available=i.id in made_to_order or i.current_stock > 0,
                     made_to_order=i.id in made_to_order,
                     menu_category=i.menu_category,
-                    promos=promos.names(i.id), promo_price=promos.price(i.id, i.sell_price),
+                    promos=promos.names(i.id), free_out=promos.free_out(i.id), promo_price=promos.price(i.id, i.sell_price),
                     variants=[PosVariantOut.model_validate(v) for v in by_item.get(i.id, [])],
                     modifier_groups=[
                         PosModifierGroupOut(
@@ -224,7 +226,10 @@ async def place(menu_token: str, payload: TicketIn):
                 order_type=payload.order_type, table_label=payload.table_label,
                 guest_name=payload.guest_name, guest_phone=payload.guest_phone, note=payload.note,
                 client_ref=payload.client_ref, expected_total=payload.expected_total,
+                expected_free=_shown(payload.expected_free),
             )
+        except SoldOutSince as exc:
+            raise HTTPException(status_code=409, detail=_sold_out_since(exc))
         except PricingInvalid:
             raise HTTPException(status_code=422, detail=_CANNOT_PRICE)
         except QuoteMoved:
@@ -309,7 +314,10 @@ async def add_more(menu_token: str, order_id: uuid.UUID, payload: GuestAddIn):
             ticket, _key = await add_guest_lines(
                 session, business_id=business_id, order=ticket, lines=_specs(payload.lines), key=payload.key,
                 note=payload.note, client_ref=payload.client_ref, expected_total=payload.expected_total,
+                expected_free=_shown(payload.expected_free),
             )
+        except SoldOutSince as exc:
+            raise HTTPException(status_code=409, detail=_sold_out_since(exc))
         except PricingInvalid:
             raise HTTPException(status_code=422, detail=_CANNOT_PRICE)
         except TicketNotFound:
@@ -345,6 +353,20 @@ _CLOSED_FOR_GUEST = {
 _CANNOT_PRICE = "Harga pesanan ini tidak bisa dihitung — tolong pesan langsung ke kasir ya"
 
 
+def _shown(free) -> dict[uuid.UUID, Decimal] | None:
+    if free is None:
+        return None
+    out: dict[uuid.UUID, Decimal] = {}
+    for b in free:
+        out[b.item_id] = out.get(b.item_id, Decimal(0)) + b.quantity
+    return out
+
+
+def _sold_out_since(exc: SoldOutSince) -> str:
+    """The total stays the same: a free item never counted in it."""
+    return f"{' dan '.join(exc.names)} gratis baru saja habis — total pesananmu tetap sama. Periksa lagi, lalu kirim kalau mau lanjut"
+
+
 def _specs(lines) -> list[OrderLineSpec]:
     return [
         OrderLineSpec(item_id=l.item_id, variant_id=l.variant_id, modifier_ids=list(l.modifier_ids), quantity=l.quantity, notes=l.notes)
@@ -356,7 +378,6 @@ def _specs(lines) -> list[OrderLineSpec]:
 async def quote(menu_token: str, payload: MenuQuoteIn):
     """Price a guest's cart without placing it (svc-5): the total they confirm
     is the one the order will carry. Writes nothing."""
-    from app.services.billing import free_items
     from app.services.tickets import price_cart
 
     business_id = _menu_business_id(menu_token)
@@ -385,7 +406,8 @@ async def quote(menu_token: str, payload: MenuQuoteIn):
         return MenuQuoteOut(
             lines=[MenuQuoteLineOut(item_id=uuid.UUID(l["item_id"]), unit_price=l["unit_price"], line_total=l["line_total"],
                                     promo_discount=l["promo_discount"]) for l in cart_lines],
-            bonus=bonus_out({"bonus": await free_items(session, bill)}), promo_total=figures.promo_total,
+            bonus=bonus_out({"bonus": await free_lines(session, bill, bill.free.given)}),
+            bonus_out=bonus_out({"bonus": await free_lines(session, bill, bill.free.out)}), promo_total=figures.promo_total,
             promos=list(dict.fromkeys(a.promo_name for a in bill.promo.applications)),
             subtotal=figures.subtotal, service_charge=figures.service_charge, tax_total=figures.tax_total,
             tax_inclusive=config.tax_inclusive, rounding=figures.rounding, total=figures.total,

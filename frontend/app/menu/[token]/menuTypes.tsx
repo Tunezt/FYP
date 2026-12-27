@@ -20,6 +20,8 @@ export type MenuItem = {
   modifier_groups: ModifierGroup[];
   /** Promos open on it right now, by name. Not sent by an older server. */
   promos?: string[];
+  /** Free items its promos cannot give right now, by name: sold out. */
+  free_out?: string[];
   /** What one costs with them, when that is simply less than `sell_price`. */
   promo_price?: string | null;
 };
@@ -54,6 +56,8 @@ export type Quote = {
   /** The lines asked for, in the same order. */
   lines?: { unit_price: string }[];
   bonus?: Bonus[];
+  /** Free items a promo would add, but they are sold out. */
+  bonus_out?: Bonus[];
   promos?: string[];
   promo_total?: string;
   subtotal: string;
@@ -90,6 +94,7 @@ export type Ticket = {
   placed_at: string;
   lines: TicketLine[];
   bonus?: Bonus[];
+  bonus_out?: Bonus[];
   discount_total?: string;
   promo_total?: string;
   voucher_total?: string;
@@ -142,6 +147,10 @@ export const lineSelection = (l: CartLine): Selection => {
 /** "8" is read as "Meja 8"; a table that already has a name keeps it. */
 export const tableName = (label: string, en: boolean) =>
   /^\d+$/.test(label) ? `${en ? "Table" : "Meja"} ${label}` : label;
+
+/** "Teh gratis sedang habis": said wherever the free item would have been promised. */
+export const freeOutText = (names: string[], en: boolean) =>
+  en ? `Free ${names.join(" and ")} ${names.length > 1 ? "are" : "is"} sold out right now` : `${names.join(" dan ")} gratis sedang habis`;
 
 /** The tax, service and rounding rows carry their sign the way the receipt does. */
 export const signedRupiah = (amount: number | string) => {

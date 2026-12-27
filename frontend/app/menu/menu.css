@@ -380,6 +380,11 @@
   font-weight: 640;
 }
 
+.gm-card-text > small[data-out] {
+  color: var(--warn);
+  font-weight: 640;
+}
+
 .gm-card[data-wide="true"] .gm-card-text {
   top: 21px;
   right: auto;

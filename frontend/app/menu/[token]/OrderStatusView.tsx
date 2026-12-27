@@ -621,6 +621,14 @@ export function OrderStatusView({
               </ul>
             )}
 
+            {(ticket.bonus_out ?? []).length > 0 && !cancelled && (
+              <p role="status" className="gm-notice mb-3.5" data-tone="warn">
+                {isEn
+                  ? `Free ${ticket.bonus_out!.map((b) => b.name).join(" and ")} sold out, so not on this order.`
+                  : `${ticket.bonus_out!.map((b) => b.name).join(" dan ")} gratis habis, jadi tidak ikut di pesanan ini.`}
+              </p>
+            )}
+
             {ticket.note && (
               <p className="mb-3.5 flex items-start gap-2 rounded-xl bg-[#f5f6f8] px-3.5 py-2.5 text-[14px] font-medium leading-[19px]">
                 <IconNote className="mt-0.5 h-4 w-4 shrink-0 text-[#555860]" />

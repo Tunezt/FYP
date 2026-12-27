@@ -202,6 +202,12 @@ class QuoteLineOut(BaseModel):
     promo_name: str | None = None
 
 
+class FreeItemOut(BaseModel):
+    name: str
+    quantity: Decimal
+    promo_name: str
+
+
 class QuotePromoOut(BaseModel):
     promo_id: uuid.UUID
     name: str
@@ -228,6 +234,7 @@ class QuoteOut(BaseModel):
     tax_label: str = "Pajak"          # till-5a: "PBJT 10% (termasuk)" on the panel
     tax_rate: Decimal = Decimal(0)
     priced_at: datetime | None = None   # sent back with the payment, so a promo that ends meanwhile still counts
+    bonus_out: list[FreeItemOut] = []        # free items a promo would add, but they are sold out
 
 
 class OrderLineOut(BaseModel):
@@ -275,6 +282,7 @@ class OrderOut(BaseModel):
     parent_number: str | None = None
     order_no: str = ""                         # prt-1
     batch_no: int = 0
+    bonus_out: list[FreeItemOut] = []          # free items that turned out to be sold out when this was paid
 
 
 class ReceiptLineOut(BaseModel):

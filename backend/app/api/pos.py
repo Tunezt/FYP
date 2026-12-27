@@ -22,6 +22,7 @@ from app.core.db import tenant_session
 from app.ai.periods import period_range
 from app.services import pin_guard
 from app.services.billing import price_moment, tax_terms
+from app.services.free_items import take_turn
 from app.core.deps import PosCtx
 from app.schemas.pos import CashMovementIn, CashMovementOut, PosConfigOut, PosSupplierOut, ShiftCloseIn, ShiftOpenIn, ShiftOut
 from app.schemas.pos import ReceiptChoiceIn, ReceiptChoiceOut
@@ -45,6 +46,7 @@ from app.schemas.pos import (
     QuoteIn,
     QuoteLineOut,
     QuoteOut,
+    FreeItemOut,
     QuotePromoOut,
     PaymentOut,
     LineModifierOut,
@@ -432,6 +434,13 @@ def pricing_error(exc: PricingInvalid) -> HTTPException:
     return HTTPException(status_code=422, detail=_PRICING_ERRORS.get(exc.code, "Perhitungan harga tidak valid"))
 
 
+async def _free_out(session, bill) -> list[FreeItemOut]:
+    """The free items a promo owes this bill and the shelf does not have."""
+    from app.services.billing import free_lines
+
+    return [FreeItemOut(name=b["item_name"], quantity=b["quantity"], promo_name=b["promo_name"]) for b in await free_lines(session, bill, bill.free.out)]
+
+
 @router.post("/quote", response_model=QuoteOut)
 async def pos_quote(payload: QuoteIn, ctx: PosCtx):
     """Price the cart without selling it (M7-T4b): the kiosk shows the customer
@@ -471,12 +480,13 @@ async def pos_quote(payload: QuoteIn, ctx: PosCtx):
         known = stored.get(l.uid)
         promos = known.get("promos") if known is not None and known["item_id"] == str(l.item_id) else None
         lines.append(CartLine(item_id=l.item_id, unit_price=(base + extras).quantize(Decimal("0.01")), quantity=l.quantity,
-                              line_discount=l.line_discount, promos=frozenset(promos) if promos is not None else None))
+                              line_discount=l.line_discount, promos=frozenset(promos) if promos is not None else None,
+                              variant_id=variant.id if variant is not None else None))
 
     async def run(voucher_code):
         try:
             return await price_bill(ctx.session, ctx.business_id, lines, at=datetime.now(timezone.utc), order_type=payload.order_type,
-                                    bill_discount=payload.bill_discount, voucher_code=voucher_code, held=cart.get("promo_rules"))
+                                    bill_discount=payload.bill_discount, voucher_code=voucher_code, cart=cart, order_id=payload.order_id)
         except PricingInvalid as exc:
             raise pricing_error(exc)
 
@@ -499,6 +509,7 @@ async def pos_quote(payload: QuoteIn, ctx: PosCtx):
         tax_total=figures.tax_total, tax_inclusive=figures.tax_inclusive, rounding=figures.rounding, total=figures.total,
         discount_requires_pin=config.discount_requires_pin,
         tax_label=config.tax_label, tax_rate=config.tax_rate, priced_at=bill.at,
+        bonus_out=await _free_out(ctx.session, bill),
         lines=[
             QuoteLineOut(item_id=iid, unit_price=pl.unit_price, quantity=pl.quantity, gross=pl.gross,
                          line_discount=pl.line_discount, line_total=pl.line_total, promo_discount=pl.promo_discount,
@@ -513,6 +524,7 @@ async def pos_create_order(payload: OrderIn, ctx: PosCtx):
     """A multi-line order with one or more payments (M3-T3). All-or-nothing:
     an out-of-stock line or payments that do not add up leave nothing behind."""
     start = time.perf_counter()
+    await take_turn(ctx.session, ctx.business_id, sale=True)
     specs = [
         OrderLineSpec(item_id=l.item_id, variant_id=l.variant_id, modifier_ids=list(l.modifier_ids),
                       quantity=l.quantity, unit_price=l.unit_price, notes=l.notes,
@@ -643,6 +655,8 @@ async def _order_out(session, created) -> OrderOut:
         parent_order_id=order.parent_order_id,
         parent_number=order_number(order.parent_order_id) if order.parent_order_id else None,
         order_no=service_label(order), batch_no=order.batch_no or 0,
+        bonus_out=[FreeItemOut(name=b["item_name"], quantity=b["quantity"], promo_name=b["promo_name"])
+                   for b in (order.cart or {}).get("bonus_out", [])],
         lines=[
             OrderLineOut(
                 id=cl.line.id, item_id=cl.line.item_id, variant_id=cl.line.variant_id, item_name=cl.item_name,
@@ -683,6 +697,7 @@ async def pos_settle_ticket(order_id: uuid.UUID, payload: TicketSettleIn, ctx: P
 
     start = time.perf_counter()
     await require_open_shift(ctx)
+    await take_turn(ctx.session, ctx.business_id, sale=True)
     try:
         # The lock on the reference comes before the row is read, so a second
         # copy of the same tap waits for the first and then replays it (svc-2).
@@ -960,6 +975,7 @@ async def _active_views(session, orders, tickets_by_id=None):
         out.append(ActiveOrderOut(
             subtotal=o.subtotal, discount_total=o.discount_total, promo_total=o.promo_total,
             bonus=bonus_out(cart) if o.status == "open" else [],
+            bonus_out=bonus_out(cart, "bonus_out") if o.status == "open" else [],
             nota_total=next((b["total"] for b in reversed(cart.get("batches", [])) if b.get("total")), None),
             sent_batches=len(cart.get("batches", [])),
             unsent_count=sum(1 for l in cart.get("lines", []) if not l.get("sent_batch")) if o.status == "open" else 0,
@@ -1022,6 +1038,9 @@ async def pos_hold_draft(payload: DraftIn, ctx: PosCtx):
     from app.services import bills
     from app.services.tickets import hold_draft
 
+    if payload.send:
+        await take_turn(ctx.session, ctx.business_id)
+
     async def run():
         order = await hold_draft(
             ctx.session, business_id=ctx.business_id, staff_id=ctx.staff_id, lines=_cart_specs(payload.lines),
@@ -1048,6 +1067,8 @@ async def pos_update_open_order(order_id: uuid.UUID, payload: OpenOrderUpdateIn,
     from app.services.orders import TicketNotOpen
     from app.services.tickets import OrderChanged, TicketNotFound, get_open_order, update_open_order
 
+    if payload.send:
+        await take_turn(ctx.session, ctx.business_id)
     try:
         order = await get_open_order(ctx.session, order_id)
     except TicketNotFound:
@@ -1108,6 +1129,7 @@ async def pos_send_open_order(order_id: uuid.UUID, payload: SendIn, ctx: PosCtx)
     from app.services import bills
     from app.services.tickets import TicketNotFound, get_open_order
 
+    await take_turn(ctx.session, ctx.business_id)
     try:
         order = await get_open_order(ctx.session, order_id)
     except TicketNotFound:

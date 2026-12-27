@@ -246,16 +246,32 @@ async def test_payment_is_for_the_promo_price_and_bonus_stock_is_guarded(session
         kopi = await s.get(Item, c["kopi"])
         kopi.current_stock = D(1)                    # one left: the paid cup takes it, the bonus cannot
         await s.commit()
+    # Two paid cups with one left: refused, nothing sold, nothing taken. Only a free cup is ever left out.
     async with session_factory() as s:
         await _set_tenant(s, c["bid"])
         from app.services.sales import InsufficientStock
         with pytest.raises(InsufficientStock):
-            await _sell(s, c, 1, 20000, at)
+            await _sell(s, c, 2, 40000, at)
         await s.rollback()
     async with session_factory() as s:
         await _set_tenant(s, c["bid"])
         assert (await s.get(Item, c["kopi"])).current_stock == D("1.000")   # nothing sold, nothing taken
         assert (await s.execute(select(func.count(Order.id)))).scalar_one() == 0
+    # One paid cup: sold at 20.000 without the free one, and the sale says which one was missing.
+    async with session_factory() as s:
+        await _set_tenant(s, c["bid"])
+        oid = (await _sell(s, c, 1, 20000, at)).order.id
+        await s.commit()
+    async with session_factory() as s:
+        await _set_tenant(s, c["bid"])
+        o = await s.get(Order, oid)
+        assert (o.subtotal, o.promo_total, o.total) == (D("20000.00"), D("0.00"), D("20000.00"))
+        lines = (await s.execute(select(OrderLine).where(OrderLine.order_id == oid))).scalars().all()
+        assert [(l.item_id, l.quantity, l.notes) for l in lines] == [(c["kopi"], D("1.000"), None)]
+        assert [(b["item_name"], D(b["quantity"]), b["promo_name"]) for b in o.cart["bonus_out"]] == [("Kopi", D(1), "BOGO Kopi sore")]
+        assert (await s.execute(select(PromoApplication).where(PromoApplication.order_id == oid))).scalars().all() == []
+        assert (await s.get(Item, c["kopi"])).current_stock == D("0.000")
+        assert (await s.execute(select(func.count(Order.id)))).scalar_one() == 1
 
 
 async def test_refund_reverses_the_promo_and_percent_promo_with_tax(session_factory, shop):

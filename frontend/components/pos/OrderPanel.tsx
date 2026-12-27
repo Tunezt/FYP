@@ -4,8 +4,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { IconClose, IconLock } from "@/components/icons";
 import { formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
-import { serviceHint, serviceLabel, taxLineLabel } from "@/lib/pos";
-import { Figure, Hint, Stepper, tableWord } from "@/components/pos/parts";
+import { serviceHint, serviceLabel, taxLineLabel, type FreeOut } from "@/lib/pos";
+import { Figure, FreeOutNote, Hint, Stepper, tableWord } from "@/components/pos/parts";
 import type { QuoteState } from "@/components/pos/useQuote";
 
 export type PanelLine = {
@@ -43,6 +43,7 @@ export type PanelQuote = {
   discount_total: string;
   promo_total: string;
   promos: { name: string }[];
+  bonus_out?: FreeOut[];
   voucher_total: string;
   voucher_code: string | null;
   service_charge: string;
@@ -605,6 +606,7 @@ export function OrderPanel({
             {totalText}
           </span>
         </div>
+        {!empty && <FreeOutNote rows={quote?.bonus_out} className="mt-2" />}
         {note && (
           <div role="status" className={`till-notice mt-2 ${onNoteRead ? "flex items-start gap-1 !pr-1" : ""}`} data-tone="warn">
             <span className="min-w-0 flex-1">{note}</span>

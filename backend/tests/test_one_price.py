@@ -794,17 +794,6 @@ async def test_a_reprinted_slip_still_names_the_free_item(client, session_factor
     assert len(copies) == 2 and _slip_items(copies[0]) == _slip_items(copies[1]) == [("1", "Kopi", None), FREE]
 
 
-async def test_a_send_that_cannot_give_the_free_item_is_refused_before_it_prints(client, session_factory, shop):
-    c, pos = shop, _auth(shop["pos"])
-    await _promo(session_factory, c, name="Teh 1+1", kind="bonus_item", item="teh")
-    async def one_left(s):
-        await s.execute(update(Item).where(Item.id == c["teh"]).values(current_stock=D(1)))
-    await _db(session_factory, c, one_left)
-    refused = await client.post("/pos/drafts", headers=pos, json={"lines": [_till(c, L("teh"))], "order_type": "dine_in", "table_label": "7", "send": True})
-    assert refused.status_code == 409 and "Teh" in refused.json()["detail"]
-
-
-
 NASI_50 = dict(name="Nasi 10% min 50rb", kind="percent_off", value=D("0.10"), item="nasi", conditions=[{"kind": "min_spend", "amount": 50000}])
 TEH_50 = dict(name="Nasi dapat teh min 50rb", kind="bonus_item", item="nasi", bonus="teh", conditions=[{"kind": "min_spend", "amount": 50000}])
 KOPI = L("kopi", size="standar", mods=("panas",))
@@ -815,6 +804,9 @@ async def _cancel(client, c, bill, name, qty=None):
     uid = next(l["uid"] for l in bill["lines"] if l["name"] == name and l["sent_batch"])
     return await _ok(await client.post(f"/pos/open-orders/{bill['id']}/lines/{uid}/cancel", headers=_auth(c["pos"]), json={
         "rev": bill["rev"], "quantity": qty, "reason": "tidak jadi"}))
+
+
+# ── 9. A free item that went out stays free ─────────────────────────────────
 
 
 async def _stock(session_factory, c, item):
@@ -833,6 +825,28 @@ async def _ledger(session_factory, c, item):
         return D((await s.execute(select(func.coalesce(func.sum(StockMovement.qty_delta), 0)).where(
             StockMovement.item_id == c[item], StockMovement.reason == "sale"))).scalar_one())
     return await _db(session_factory, c, run)
+
+
+async def test_a_discount_after_the_free_item_was_made_does_not_take_it_back(client, session_factory, shop):
+    """2 nasi 70.000, each with a free teh from 50.000. The teh are made; then 25.000 comes off the bill: 45.000 left,
+    under the minimum. Subtotal 100.000 − 25.000 − 30.000 (2 teh) = 45.000 · PB1 4.500 = 49.500."""
+    c, pos = shop, _auth(shop["pos"])
+    await _promo(session_factory, c, **TEH_50)
+    bill = await _open(client, c, L("nasi", 2))
+    await _take_all(client, session_factory, c)
+    quote = await _quote(client, c, _as_loaded(bill), bill=bill, bill_discount="25000")
+    assert [(l["promo_name"], D(l["quantity"])) for l in quote["lines"] if l["is_bonus"]] == [("Nasi dapat teh min 50rb", 2)]
+    sold = await _ok(await _settle(client, c, bill, quote, bill_discount="25000", manager_pin="1234"))
+    assert (D(sold["subtotal"]), D(sold["discount_total"]), D(sold["promo_total"]), D(sold["total"])) == (100000, 25000, 30000, 49500)
+    paper = (await _docs(session_factory, c, bill["id"], "receipt"))[0]
+    assert ("2", "Teh") in [(b["qty"], b["name"]) for b in paper["blocks"] if b["t"] == "item_priced"]
+    assert await _stock(session_factory, c, "teh") == 498
+    assert await _docs(session_factory, c, bill["id"], "bar_cancel") == []
+    await _ok(await client.post(f"/pos/orders/{bill['id']}/refund", headers=pos, json={"manager_pin": "1234"}))
+    assert await _stock(session_factory, c, "teh") == 500
+
+
+# ── 10. The free item is sold out ───────────────────────────────────────────
 
 
 NASI_TEH = dict(name="Beli nasi gratis teh", kind="bonus_item", item="nasi", bonus="teh")
@@ -856,6 +870,234 @@ async def _guest_order(client, c, *lines, quote, table="7", **extra):
 
 async def _card(client, c, name):
     return next(i for i in (await _ok(await client.get(f"/menu/{c['menu']}")))["items"] if i["name"] == name)
+
+
+async def test_a_sold_out_free_item_is_not_promised_and_never_in_the_way(client, session_factory, shop):
+    """Nasi 35.000 · PB1 3.500 = 38.500, with or without the free teh. Menu, cart, status, till and receipt say the teh is out."""
+    c, pos = shop, _auth(shop["pos"])
+    await _promo(session_factory, c, **NASI_TEH)
+    await _set_stock(session_factory, c, "teh", 0)
+    card = await _card(client, c, "Nasi")
+    assert card["promos"] == [] and card["free_out"] == ["Teh"]
+    quote = await _guest_quote(client, c, L("nasi"))
+    assert quote["bonus"] == [] and quote["promos"] == [] and _names(quote["bonus_out"]) == [("Teh", 1)] and D(quote["total"]) == 38500
+    placed = await _ok(await _guest_order(client, c, L("nasi"), quote=quote), 201)
+    assert D(placed["total"]) == 38500 and _names(placed["bonus_out"]) == [("Teh", 1)]
+    bill = await _ok(await client.post(f"/pos/open-orders/{placed['id']}/send", headers=pos, json={"rev": 0}))
+    assert _names(bill["bonus_out"]) == [("Teh", 1)] and bill["bonus"] == [] and D(bill["subtotal"]) == 35000
+    assert await _docs(session_factory, c, bill["id"], "bar_ticket") == []
+    items, rows, total, added = add_up((await _docs(session_factory, c, bill["id"], "nota"))[0])
+    assert (items, total, added) == (35000, 38500, 38500) and "Promo" not in rows
+    till = await _quote(client, c, _as_loaded(bill), bill=bill)
+    assert _names(till["bonus_out"]) == [("Teh", 1)] and D(till["total"]) == 38500
+    sold = await _ok(await _settle(client, c, bill, till))
+    assert (D(sold["total"]), D(sold["promo_total"]), [l["item_name"] for l in sold["lines"]]) == (38500, 0, ["Nasi"])
+    # The same at the counter and for a guest who takes it away.
+    till = await _quote(client, c, [_till(c, L("nasi"))])
+    assert _names(till["bonus_out"]) == [("Teh", 1)]
+    sold = await _ok(await client.post("/pos/orders", headers=pos, json={
+        "lines": [_till(c, L("nasi"))], "payments": [{"method": "cash", "amount": till["total"]}], "priced_at": till["priced_at"]}), 201)
+    assert D(sold["total"]) == 38500
+    away = await _ok(await client.post(f"/menu/{c['menu']}/orders", json={"lines": [_body(c, L("nasi"))], "order_type": "takeaway"}), 201)
+    assert D((await _ok(await client.post(f"/pos/tickets/{away['id']}/settle", headers=pos, json={
+        "payments": [{"method": "cash", "amount": "38500"}]})))["total"]) == 38500
+    assert await _stock(session_factory, c, "teh") == 0
+
+
+async def test_a_free_item_that_was_made_stays_free_when_it_sells_out(client, session_factory, shop):
+    """One teh left and it goes to the table for free. The books then say 0: the bill is still paid, and the teh is on it.
+    What the books no longer hold is not taken a second time."""
+    c = shop
+    await _promo(session_factory, c, **NASI_TEH)
+    await _set_stock(session_factory, c, "teh", 1)
+    first = await _open(client, c, L("nasi"), table="1")
+    assert _names(first["bonus"]) == [("Teh", 1)] and first["bonus_out"] == []
+    quote = await _quote(client, c, _as_loaded(first), bill=first)
+    assert [l["promo_name"] for l in quote["lines"] if l["is_bonus"]] == ["Beli nasi gratis teh"] and quote["bonus_out"] == []
+    # Someone counts the shelf (or sells it at the counter): nothing left.
+    before = await _ledger(session_factory, c, "teh")
+    await _set_stock(session_factory, c, "teh", 0)
+    quote = await _quote(client, c, _as_loaded(first), bill=first)
+    assert quote["bonus_out"] == []
+    sold = await _ok(await _settle(client, c, first, quote))
+    assert (D(sold["total"]), D(sold["promo_total"]), sorted(l["item_name"] for l in sold["lines"])) == (38500, 15000, ["Nasi", "Teh"])
+    assert await _stock(session_factory, c, "teh") == 0 and await _ledger(session_factory, c, "teh") == before
+
+
+async def test_it_sells_out_between_the_cart_and_the_order(client, session_factory, shop):
+    """The phone showed a free teh. Before the order goes it is out: nothing is ordered, the guest reads why, and the
+    second tap orders at the very total of the first."""
+    c = shop
+    await _promo(session_factory, c, **NASI_TEH)
+    shown = await _guest_quote(client, c, L("nasi"))
+    assert _names(shown["bonus"]) == [("Teh", 1)]
+    await _set_stock(session_factory, c, "teh", 0)
+    refused = await _guest_order(client, c, L("nasi"), quote=shown)
+    assert refused.status_code == 409 and "Teh gratis" in refused.json()["detail"] and "habis" in refused.json()["detail"]
+    assert await _db(session_factory, c, lambda s: _count_orders(s)) == 0
+    again = await _guest_quote(client, c, L("nasi"))
+    assert D(again["total"]) == D(shown["total"]) == 38500 and again["bonus"] == []
+    placed = await _ok(await _guest_order(client, c, L("nasi"), quote=again), 201)
+    assert D(placed["total"]) == 38500
+    # Another round from the same phone is told the same way.
+    await _set_stock(session_factory, c, "teh", 5)
+    shown = await _guest_quote(client, c, L("nasi"))
+    await _set_stock(session_factory, c, "teh", 0)
+    more = {"key": placed["access_key"], "lines": [_body(c, L("nasi"))], "expected_total": shown["total"],
+            "expected_free": [{"item_id": b["item_id"], "quantity": b["quantity"]} for b in shown["bonus"]]}
+    refused = await client.post(f"/menu/{c['menu']}/orders/{placed['id']}/lines", json=more)
+    assert refused.status_code == 409 and "Teh gratis" in refused.json()["detail"]
+    grown = await _ok(await client.post(f"/menu/{c['menu']}/orders/{placed['id']}/lines", json={**more, "expected_free": []}))
+    assert D(grown["total"]) == 77000
+
+
+async def test_the_last_one_of_buy_one_get_one_can_be_bought(client, session_factory, shop):
+    """One teh left: 15.000 · PB1 1.500 = 16.500, and no free one. At the table, from the phone and at the counter."""
+    c, pos = shop, _auth(shop["pos"])
+    await _promo(session_factory, c, **TEH_11)
+    for road in ("table", "phone", "counter"):
+        await _set_stock(session_factory, c, "teh", 1)
+        assert (await _card(client, c, "Teh"))["free_out"] == ["Teh"]
+        if road == "counter":
+            till = await _quote(client, c, [_till(c, L("teh"))])
+            sold = await _ok(await client.post("/pos/orders", headers=pos, json={
+                "lines": [_till(c, L("teh"))], "payments": [{"method": "cash", "amount": till["total"]}], "priced_at": till["priced_at"]}), 201)
+        else:
+            if road == "phone":
+                shown = await _guest_quote(client, c, L("teh"))
+                assert shown["bonus"] == [] and _names(shown["bonus_out"]) == [("Teh", 1)]
+                placed = await _ok(await _guest_order(client, c, L("teh"), quote=shown, table="8"), 201)
+                bill = await _ok(await client.post(f"/pos/open-orders/{placed['id']}/send", headers=pos, json={"rev": 0}))
+            else:
+                bill = await _open(client, c, L("teh"))
+            till = await _quote(client, c, _as_loaded(bill), bill=bill)
+            sold = await _ok(await _settle(client, c, bill, till))
+        assert _names(till["bonus_out"]) == [("Teh", 1)]
+        assert (D(sold["total"]), len(sold["lines"])) == (16500, 1), road
+        assert await _stock(session_factory, c, "teh") == 0
+
+
+async def test_back_in_stock_the_promise_returns_and_the_old_table_keeps_its_note(client, session_factory, shop):
+    c = shop
+    await _promo(session_factory, c, **NASI_TEH)
+    await _set_stock(session_factory, c, "teh", 0)
+    old = await _open(client, c, L("nasi"), table="1")
+    assert _names(old["bonus_out"]) == [("Teh", 1)]
+    await _set_stock(session_factory, c, "teh", 20)
+    card = await _card(client, c, "Nasi")
+    assert card["promos"] == ["Beli nasi gratis teh"] and card["free_out"] == []
+    assert _names((await _guest_quote(client, c, L("nasi")))["bonus"]) == [("Teh", 1)]
+    # The table that was served without it: staff settled that by hand, so the app does not add it later.
+    old = await _add(client, c, old, KOPI)
+    assert _names(old["bonus_out"]) == [("Teh", 1)] and old["bonus"] == []
+    assert _slip_items((await _docs(session_factory, c, old["id"], "bar_ticket"))[0]) == [("1", "Kopi", None)]
+    quote = await _quote(client, c, _as_loaded(old), bill=old)
+    assert _names(quote["bonus_out"]) == [("Teh", 1)]
+    sold = await _ok(await _settle(client, c, old, quote))
+    assert D(sold["total"]) == 60500 and len(sold["lines"]) == 2                   # 55.000 · PB1 5.500
+    new = await _open(client, c, L("nasi"), table="1")
+    assert _names(new["bonus"]) == [("Teh", 1)] and new["bonus_out"] == []
+
+
+async def test_two_tables_and_one_last_free_item(client, session_factory, shop):
+    """Both phones were promised it. The cashier sends both at once: one table gets it, the other is told, both can pay."""
+    c = shop
+    await _promo(session_factory, c, **NASI_TEH)
+    await _set_stock(session_factory, c, "teh", 1)
+    placed = []
+    for table in ("1", "2"):
+        quote = await _guest_quote(client, c, L("nasi"))
+        assert _names(quote["bonus"]) == [("Teh", 1)]
+        placed.append(await _ok(await _guest_order(client, c, L("nasi"), quote=quote, table=table), 201))
+    sent = [await _ok(r) for r in await asyncio.gather(*(
+        client.post(f"/pos/open-orders/{p['id']}/send", headers=_auth(c[t]), json={"rev": 0}) for p, t in zip(placed, ("pos", "pos2"))))]
+    assert sorted(len(b["bonus"]) for b in sent) == [0, 1] and sorted(len(b["bonus_out"]) for b in sent) == [0, 1]
+    slips = [d for b in sent for d in await _docs(session_factory, c, b["id"], "bar_ticket")]
+    assert len(slips) == 1
+    told = next(p for p, b in zip(placed, sent) if b["bonus_out"])
+    phone = await _ok(await client.get(f"/menu/{c['menu']}/orders/{told['id']}?key={told['access_key']}"))
+    assert phone["bonus"] == [] and _names(phone["bonus_out"]) == [("Teh", 1)] and D(phone["total"]) == 38500
+    for b in sent:
+        quote = await _quote(client, c, _as_loaded(b), bill=b)
+        assert D((await _ok(await _settle(client, c, b, quote)))["total"]) == 38500
+    assert await _stock(session_factory, c, "teh") == 0
+
+
+async def test_two_tills_sell_the_last_free_item_at_the_counter(client, session_factory, shop):
+    c = shop
+    await _promo(session_factory, c, **NASI_TEH)
+    await _set_stock(session_factory, c, "teh", 1)
+    quote = await _quote(client, c, [_till(c, L("nasi"))])
+    body = {"lines": [_till(c, L("nasi"))], "payments": [{"method": "cash", "amount": quote["total"]}], "priced_at": quote["priced_at"]}
+    sold = [await _ok(r, 201) for r in await asyncio.gather(*(client.post("/pos/orders", headers=_auth(c[t]), json=body) for t in ("pos", "pos2")))]
+    assert sorted(len(s["lines"]) for s in sold) == [1, 2] and {D(s["total"]) for s in sold} == {D(38500)}
+    assert sorted(len(s["bonus_out"]) for s in sold) == [0, 1]
+    assert await _stock(session_factory, c, "teh") == 0
+    # The sale keeps it, and its receipt does not claim it.
+    for s in sold:
+        kept = (await _db(session_factory, c, lambda x, i=uuid.UUID(s["id"]): x.get(Order, i))).cart
+        assert [b["item_name"] for b in (kept or {}).get("bonus_out", [])] == [b["name"] for b in s["bonus_out"]]
+        paper = (await _docs(session_factory, c, s["id"], "receipt"))[0]
+        assert ("Teh" in [b["name"] for b in paper["blocks"] if b["t"] == "item_priced"]) == (s["bonus_out"] == [])
+
+
+async def test_two_tills_sell_the_last_one_of_buy_one_get_one(client, session_factory, shop):
+    """One teh left, two tills charge for it at the same moment: one sells it (15.000 · PB1 1.500 = 16.500), the other is
+    refused because the paid one is not there. The books end at 0, never below."""
+    c = shop
+    await _promo(session_factory, c, **TEH_11)
+    await _set_stock(session_factory, c, "teh", 1)
+    quote = await _quote(client, c, [_till(c, L("teh"))])
+    assert D(quote["total"]) == 16500
+    body = {"lines": [_till(c, L("teh"))], "payments": [{"method": "cash", "amount": quote["total"]}], "priced_at": quote["priced_at"]}
+    rs = await asyncio.gather(*(client.post("/pos/orders", headers=_auth(c[t]), json=body) for t in ("pos", "pos2")))
+    assert sorted(r.status_code for r in rs) == [201, 409]
+    sold = next(r.json() for r in rs if r.status_code == 201)
+    assert [l["item_name"] for l in sold["lines"]] == ["Teh"] and [b["name"] for b in sold["bonus_out"]] == ["Teh"]
+    assert await _stock(session_factory, c, "teh") == 0
+
+
+async def test_a_free_drink_made_to_order_without_its_beans(client, session_factory, shop):
+    """Kopi is made from Kacang here. No beans: nothing free, and the nasi is sold. The beans run out after it was served:
+    the bill is paid and the beans that are not there are not taken."""
+    c = shop
+    from app.models import ItemVariant
+    from app.services.catalog import set_recipe_line
+
+    async def recipe(s):
+        await set_recipe_line(s, await s.get(ItemVariant, c["standar"]), await s.get(Item, c["kacang"]), quantity=D("0.02"))
+    await _db(session_factory, c, recipe)
+    await _promo(session_factory, c, name="Nasi gratis kopi", kind="bonus_item", item="nasi", bonus="kopi")
+    await _set_stock(session_factory, c, "kacang", "0.03")
+    first = await _open(client, c, L("nasi"), table="1")
+    assert _names(first["bonus"]) == [("Kopi", 1)]
+    await _set_stock(session_factory, c, "kacang", "0.01")
+    second = await _open(client, c, L("nasi"), table="2")
+    assert second["bonus"] == [] and _names(second["bonus_out"]) == [("Kopi", 1)]
+    for bill in (first, second):
+        quote = await _quote(client, c, _as_loaded(bill), bill=bill)
+        assert D((await _ok(await _settle(client, c, bill, quote)))["total"]) == 38500
+    assert await _stock(session_factory, c, "kacang") == 0
+
+
+async def test_part_of_the_free_items_is_left(client, session_factory, shop):
+    """3 nasi earn 3 teh, 2 are left: 2 go out, 1 is said to be out. One nasi cancelled: the missing one is no longer owed,
+    the two that were made stay. Cancel another: the bar hears about one teh."""
+    c = shop
+    await _promo(session_factory, c, **NASI_TEH)
+    await _set_stock(session_factory, c, "teh", 2)
+    bill = await _open(client, c, L("nasi", 3))
+    assert _names(bill["bonus"]) == [("Teh", 2)] and _names(bill["bonus_out"]) == [("Teh", 1)]
+    await _take_all(client, session_factory, c)
+    bill = await _cancel(client, c, bill, "Nasi", "1")
+    assert _names(bill["bonus"]) == [("Teh", 2)] and bill["bonus_out"] == []
+    assert await _docs(session_factory, c, bill["id"], "bar_cancel") == []
+    bill = await _cancel(client, c, bill, "Nasi", "1")
+    assert _names(bill["bonus"]) == [("Teh", 1)]
+    assert _slip_items((await _docs(session_factory, c, bill["id"], "bar_cancel"))[0]) == [("1", "Teh", "promo: Beli nasi gratis teh")]
+    quote = await _quote(client, c, _as_loaded(bill), bill=bill)
+    assert D((await _ok(await _settle(client, c, bill, quote)))["total"]) == 38500
+    assert await _stock(session_factory, c, "teh") == 1
 
 
 async def _price(session_factory, c, item, price, *, shot=None):

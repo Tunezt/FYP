@@ -34,6 +34,7 @@ export function MenuItemSheet({
   maxQty = 99,
   onSubmit,
   promo = null,
+  freeOut = null,
   promoPrice = null,
   promoOff,
   onRemove,
@@ -48,6 +49,8 @@ export function MenuItemSheet({
   maxQty?: number;
   /** The promo open on this dish, by name, and what it takes off a choice. */
   promo?: string | null;
+  /** The free item a promo on it cannot give right now, said in words. */
+  freeOut?: string | null;
   /** What the menu card asks for the cheapest one with its promo. */
   promoPrice?: number | null;
   promoOff?: (sel: Selection) => Promise<number>;
@@ -251,6 +254,7 @@ export function MenuItemSheet({
           </p>
         </div>
         {promo && <p className="mt-1.5 text-[15px] font-[620] leading-[20px] text-[color:var(--good)]">Promo · {promo}</p>}
+        {freeOut && <p className="mt-1.5 text-[15px] font-[620] leading-[20px] text-[color:var(--warn)]">{freeOut}</p>}
 
         {sized && (
           <ChoiceGroup

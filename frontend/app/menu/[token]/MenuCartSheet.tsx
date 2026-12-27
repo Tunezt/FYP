@@ -11,7 +11,7 @@ import { useLang } from "@/lib/i18n";
 import { taxLineLabel } from "@/lib/pos";
 import { GuestSheet } from "./GuestSheet";
 import { IconMinus, IconTrash } from "./menuIcons";
-import { linePrice, signedRupiah, tableName, type CartLine, type OrderType, type Quote } from "./menuTypes";
+import { freeOutText, linePrice, signedRupiah, tableName, type CartLine, type OrderType, type Quote } from "./menuTypes";
 import { TablePad } from "./TablePad";
 
 export function MenuCartSheet({
@@ -149,7 +149,7 @@ export function MenuCartSheet({
       </div>
 
       {submitError ? (
-        <p role="alert" className="gm-notice mt-2.5" data-tone="bad">
+        <p role="alert" className="gm-notice mt-2.5" data-tone={/gratis baru saja habis|just sold out/i.test(submitError) ? "warn" : "bad"}>
           {submitError}
         </p>
       ) : quoteError ? (
@@ -307,6 +307,11 @@ export function MenuCartSheet({
                 </li>
               ))}
             </ul>
+            {(priced?.bonus_out ?? []).length > 0 && (
+              <p role="status" className="gm-notice mx-5 mt-2" data-tone="warn">
+                {freeOutText(priced!.bonus_out!.map((b) => b.name), isEn)}. {t("Harga pesananmu tetap sama.", "The price of your order stays the same.")}
+              </p>
+            )}
             {!busy && (
               <div className="mx-5 flex items-center justify-between">
                 <button type="button" onClick={onClose} className="gm-link">

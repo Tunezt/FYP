@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, POS_TOKEN_KEY } from "@/lib/api";
 import { Select } from "@/components/Select";
 import { missingText } from "@/components/FormHint";
-import { BigFigure, Figure, Hint, IconMinus, MoneyField, orderTitle, Sheet, SheetBody, StepHeader, Stepper, tableName, Tick, TillBrand } from "@/components/pos/parts";
+import { BigFigure, Figure, FreeOutNote, Hint, IconMinus, MoneyField, orderTitle, Sheet, SheetBody, StepHeader, Stepper, tableName, Tick, TillBrand } from "@/components/pos/parts";
 import { Arriving } from "@/components/taps";
 import { PosPhoto } from "@/components/pos/PosPhoto";
 import { PosProductPicker } from "@/components/pos/PosProductPicker";
@@ -36,6 +36,7 @@ import {
   taxLineLabel,
   type ActiveLine,
   type ActiveOrder,
+  type FreeOut,
   type PosItem,
 } from "@/lib/pos";
 import { OrderPanel, type PanelContext, type SentPanelLine } from "@/components/pos/OrderPanel";
@@ -83,6 +84,7 @@ type OrderResult = {
   parent_number: string | null;
   order_no: string;
   batch_no: number;
+  bonus_out?: FreeOut[];
 };
 
 type Quote = {
@@ -103,6 +105,7 @@ type Quote = {
   total: string;
   discount_requires_pin: boolean;
   priced_at?: string | null;
+  bonus_out?: FreeOut[];
   /** The lines asked for, in the same order, then the free items a promo adds. */
   lines?: { item_id: string; unit_price: string; quantity: string; gross: string; is_bonus: boolean; promo_name: string | null }[];
 };
@@ -1377,6 +1380,16 @@ export function SellScreen({
           t(
             `Pesanan ${res.order_no} sudah lunas ${formatRupiah(res.total)} dari ketukan pertama. Belum dibayar: ${named(unpaid)}.`,
             `Order ${res.order_no} was paid by the first tap, ${formatRupiah(res.total)}. Not paid yet: ${named(unpaid)}.`
+          )
+        );
+      }
+      const missed = (res.bonus_out ?? []).filter((b) => !(quote?.bonus_out ?? []).some((q) => q.name === b.name));
+      if (missed.length && !unpaid.length) {
+        const names = (and: string) => missed.map((b) => b.name).join(and);
+        tell(
+          t(
+            `Pesanan ${res.order_no}: ${names(" dan ")} gratis baru saja habis, jadi tidak ikut. Tawarkan yang lain.`,
+            `Order ${res.order_no}: the free ${names(" and ")} just sold out, so it is not on it. Offer something else.`
           )
         );
       }
@@ -3007,6 +3020,7 @@ export function SellScreen({
                       <span className="ink-soft text-[24px] font-semibold leading-[36px] min-[1200px]:leading-[38.4px]">{waiting}</span>
                     )}
                   </div>
+                  <FreeOutNote rows={quote?.bonus_out} className="mt-2" />
                   {notaMoved && (
                     <p role="status" className="till-notice mt-2">
                       {t(`Nota di meja ${formatRupiah(nota!)}. Beda karena: ${notaMoved}.`, `The table's bill says ${formatRupiah(nota!)}. Changed by: ${notaMoved}.`)}

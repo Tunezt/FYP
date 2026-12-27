@@ -98,6 +98,9 @@ export type ActiveLine = {
 /** A free item a promo adds. Its list price is in the subtotal, and the promo takes it off again. */
 export type BonusLine = { item_id: string; name: string; size: string | null; quantity: string; unit_price: string; promo_name: string };
 
+/** A free item a promo would add, but it is sold out. */
+export type FreeOut = { name: string; quantity: string; promo_name: string };
+
 export type CancelledLine = { name: string; size: string | null; quantity: string; modifiers: string[]; sent_batch: number; reason: string; at: string };
 
 export type PriceChange = { name: string; was: string | null; now: string | null };
@@ -124,6 +127,7 @@ export type ActiveOrder = {
   discount_total?: string;
   promo_total?: string;
   bonus?: BonusLine[];
+  bonus_out?: FreeOut[];
   nota_total?: string | null;      // what the last bill printed for the table says
   is_estimate: boolean;
   rev: number;

@@ -23,6 +23,7 @@ class MenuItemOut(BaseModel):
     made_to_order: bool = False
     menu_category: str | None = None  # till-10: the section it is listed under
     promos: list[str] = []            # promos open right now on this item, by name
+    free_out: list[str] = []          # free items its promos cannot give right now, by name: sold out, so not promised
     promo_price: Decimal | None = None   # what one costs with them, when that is simply less
     variants: list[PosVariantOut] = []
     modifier_groups: list[PosModifierGroupOut] = []
@@ -68,6 +69,11 @@ class BonusOut(BaseModel):
     promo_name: str
 
 
+class FreeShownIn(BaseModel):
+    item_id: uuid.UUID
+    quantity: Decimal = Field(gt=0, le=Decimal("9999"))
+
+
 class TicketIn(BaseModel):
     lines: list[GuestLineIn] = Field(min_length=1, max_length=30)
     order_type: MenuOrderType = "dine_in"
@@ -81,6 +87,9 @@ class TicketIn(BaseModel):
     # svc-5: the total the guest was shown (from /quote). If the server now
     # prices the same cart differently the order is refused and re-quoted.
     expected_total: Decimal | None = Field(default=None, ge=0)
+    # The free items the phone showed. One that sold out meanwhile is said
+    # before the order goes; an older page does not send this.
+    expected_free: list[FreeShownIn] | None = Field(default=None, max_length=60)
 
 
 class MenuQuoteIn(BaseModel):
@@ -101,6 +110,7 @@ class MenuQuoteOut(BaseModel):
 
     lines: list[MenuQuoteLineOut]
     bonus: list[BonusOut] = []
+    bonus_out: list[BonusOut] = []    # free items a promo would add, but they are sold out
     promos: list[str] = []            # by name, what makes up promo_total
     promo_total: Decimal = Decimal(0)
     subtotal: Decimal
@@ -149,6 +159,7 @@ class TicketOut(BaseModel):
     placed_at: datetime
     lines: list[TicketLineOut]
     bonus: list[BonusOut] = []
+    bonus_out: list[BonusOut] = []    # sold out: not on this order, and nothing was charged for it
     discount_total: Decimal = Decimal(0)
     promo_total: Decimal = Decimal(0)
     voucher_total: Decimal = Decimal(0)
@@ -187,6 +198,7 @@ class GuestAddIn(BaseModel):
     note: str | None = Field(default=None, max_length=200)
     client_ref: str | None = Field(default=None, min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     expected_total: Decimal | None = Field(default=None, ge=0)
+    expected_free: list[FreeShownIn] | None = Field(default=None, max_length=60)
 
 
 class PosTicketOut(TicketOut):
@@ -305,6 +317,7 @@ class ActiveOrderOut(BaseModel):
     discount_total: Decimal = Decimal(0)
     promo_total: Decimal = Decimal(0)
     bonus: list[BonusOut] = []            # free items a promo adds
+    bonus_out: list[BonusOut] = []        # the ones that are sold out: staff may offer something else
     nota_total: Decimal | None = None     # what the last bill printed for the table says
     is_estimate: bool
     rev: int = 0

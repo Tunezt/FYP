@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { IconAlert, IconCheck, IconClock, IconClose } from "@/components/icons";
-import { Figure, Hint, orderTitle, Sheet, SheetBody } from "@/components/pos/parts";
+import { Figure, FreeOutNote, Hint, orderTitle, Sheet, SheetBody } from "@/components/pos/parts";
 import { Arriving } from "@/components/taps";
 import { PosPhoto } from "@/components/pos/PosPhoto";
 import { formatRupiah } from "@/lib/format";
@@ -440,6 +440,7 @@ function OrderDetail({
           </div>
         )}
 
+        <FreeOutNote rows={o.payment === "unpaid" ? o.bonus_out : undefined} className="mb-3" />
         {table && unsent.length > 0 && <p className="pt-1 text-[15px] font-semibold">{t("Belum dikirim ke dapur/bar", "Waiting to send")}</p>}
         <ul>
           {unsent.map((l, i) => (

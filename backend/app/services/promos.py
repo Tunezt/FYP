@@ -153,6 +153,7 @@ class CartLine:
     line_discount: Decimal = Decimal(0)   # the cashier's, already gated
     # Keys of the rules that were open when this line was ordered; None: judge by `at_utc`.
     promos: frozenset[str] | None = None
+    variant_id: uuid.UUID | None = None   # which size: what it takes from stock (services/free_items.py)
 
 
 @dataclass(frozen=True)

@@ -15,6 +15,8 @@ this module adds is the idea of *sending*:
     way people say them ("Meja 7", "meja7" and "7" are one table).
   * A free item a promo gives goes out with the send that earns it
     (`cart.free`), and is cancelled on paper when what earned it is cancelled.
+    One that is sold out at that moment is noted (`cart.free_out`) and never
+    holds the send up (services/free_items.py).
   * Paying a bill that was sent sends whatever is still unsent first, then the
     ordinary sale runs (create_order): stock, costs, payments and the journal
     are written at payment, exactly as for every other order.
@@ -27,6 +29,7 @@ from __future__ import annotations
 import re
 import secrets
 import uuid
+from dataclasses import replace
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -181,27 +184,18 @@ def free_of(order: Order) -> list[dict]:
     return list((order.cart or {}).get("free", []))
 
 
-async def _earned(session: AsyncSession, order: Order, lines: list[dict]) -> dict[tuple[str, str], dict]:
-    """The free items these sent lines earn together, by promo and item. Lines
-    from before promos were kept on the bill are judged at payment, as they were."""
-    from app.services.billing import cart_line, free_items, price_bill
-
-    counted = [cart_line(l) for l in lines if l.get("promos") is not None]
-    if not counted:
-        return {}
-    bill = await price_bill(session, order.business_id, counted, at=datetime.now(timezone.utc), order_type=order.order_type,
-                            held=(order.cart or {}).get("promo_rules"))
-    return {(f["promo"], f["item_id"]): f for f in await free_items(session, bill)}
-
-
-async def _new_free(session: AsyncSession, order: Order, going: list[dict]) -> list[dict]:
-    """The free items this send earns on top of what already went out."""
-    out = []
-    for key, f in (await _earned(session, order, sent_lines(order) + going)).items():
-        more = Decimal(f["quantity"]) - sum((Decimal(o["quantity"]) for o in free_of(order) if (o["promo"], o["item_id"]) == key), Decimal(0))
-        if more > 0:
-            out.append({**f, "uid": new_uid(), **_free_quantity(f, more)})
-    return out
+def _still_earned(free: list[dict], left: dict) -> tuple[list[dict], list[tuple[dict, Decimal]]]:
+    """Split free items into what `left` still covers, the earliest given first, and what goes. Uses `left` up."""
+    kept, gone = [], []
+    for f in free:
+        key, have = (uuid.UUID(f["promo_id"]), uuid.UUID(f["item_id"])), Decimal(f["quantity"])
+        stays = min(have, left.get(key, Decimal(0)))
+        left[key] = left.get(key, Decimal(0)) - stays
+        if stays > 0:
+            kept.append({**f, **_free_quantity(f, stays)})
+        if stays < have:
+            gone.append((f, have - stays))
+    return kept, gone
 
 
 def _free_quantity(f: dict, quantity: Decimal) -> dict:
@@ -257,13 +251,13 @@ async def send(session: AsyncSession, *, order: Order, expected_rev: int | None,
     going = unsent_lines(order)
     if not going:
         raise NotSendable("nothing")
-    free = await _new_free(session, order, going)
-    await _check_stock(session, order, going + free)
-    return await _stamp_batch(session, order, going, free, staff_id=staff_id, nota=nota, now=now)
+    await _check_stock(session, order, going)
+    return await _stamp_batch(session, order, going, staff_id=staff_id, nota=nota, now=now)
 
 
-async def _stamp_batch(session: AsyncSession, order: Order, going: list[dict], free: list[dict], *, staff_id, nota: bool,
-                       now: datetime | None) -> Order:
+async def _stamp_batch(session: AsyncSession, order: Order, going: list[dict], *, staff_id, nota: bool, now: datetime | None,
+                       bill_discount: Decimal = Decimal(0)) -> Order:
+    from app.services.billing import apply_to_order, bill_fields, cart_line, free_lines, line_money, price_bill
     from app.services.printing import enqueue_for_send
 
     moment = now or datetime.now(timezone.utc)
@@ -271,22 +265,32 @@ async def _stamp_batch(session: AsyncSession, order: Order, going: list[dict], f
     batches = list(cart.get("batches", []))
     n = len(batches) + 1
     going_uids = {l["uid"] for l in going}
-    lines = [
-        {**l, "sent_batch": n, "sent_at": moment.isoformat()} if l.get("uid") in going_uids else l
-        for l in cart.get("lines", [])
-    ]
+    # What the bill comes to now that it goes out, with the free items that are really there.
+    bill = await price_bill(session, order.business_id, [cart_line(l) for l in lines_of(order)], at=moment, order_type=order.order_type,
+                            bill_discount=bill_discount, cart=cart, order_id=order.id)
+    apply_to_order(order, bill)
+    lines = []
+    for i, l in enumerate(lines_of(order)):
+        l = {**l, **line_money(bill, i)}
+        if l.get("uid") in going_uids:
+            l = {**l, "sent_batch": n, "sent_at": moment.isoformat()}
+        lines.append(l)
+    free = [{**f, "uid": new_uid(), "sent_batch": n} for f in await free_lines(session, bill, bill.free.new)]
     batches.append({"n": n, "at": moment.isoformat(), "staff_id": str(staff_id) if staff_id else None,
                     "uids": sorted(going_uids), "nota": nota,
-                    **({"total": str(order.total)} if nota else {})})   # what the paper on the table says
-    free = [{**f, "sent_batch": n} for f in free]
-    order.cart = {**cart, "lines": lines, "free": free_of(order) + free, "batches": batches, "rev": int(cart.get("rev", 0)) + 1}
+                    # what the paper on the table says
+                    **({"total": str(order.total)} if nota else {})})
+    fields = await bill_fields(session, bill)
+    order.cart = {**cart, "lines": lines, **fields, "free": free_of(order) + free, "free_out": fields["bonus_out"],
+                  "batches": batches, "rev": int(cart.get("rev", 0)) + 1}
     await session.flush()
     await enqueue_for_send(session, order, n=n, lines=[l for l in lines if l.get("uid") in going_uids] + free,
                            staff_id=staff_id, nota=nota)
     return order
 
 
-async def send_remainder_before_payment(session: AsyncSession, order: Order, *, staff_id: uuid.UUID | None) -> Order:
+async def send_remainder_before_payment(session: AsyncSession, order: Order, *, staff_id: uuid.UUID | None,
+                                        bill_discount: Decimal = Decimal(0)) -> Order:
     """Paying a bill that was already sent: anything added since goes out as a
     last batch of slips. No nota, the receipt is about to print."""
     if not has_batches(order):
@@ -294,7 +298,7 @@ async def send_remainder_before_payment(session: AsyncSession, order: Order, *, 
     going = unsent_lines(order)
     if not going:
         return order
-    return await _stamp_batch(session, order, going, await _new_free(session, order, going), staff_id=staff_id, nota=False, now=None)
+    return await _stamp_batch(session, order, going, staff_id=staff_id, nota=False, now=None, bill_discount=bill_discount)
 
 
 async def cancel_sent_line(session: AsyncSession, *, business_id: uuid.UUID, order: Order, uid: str,
@@ -303,7 +307,7 @@ async def cancel_sent_line(session: AsyncSession, *, business_id: uuid.UUID, ord
     """Take a sent item (or some of its quantity) off the bill. The reason is
     required and kept; the station is told, or its unprinted slip withdrawn."""
     from app.services.printing import cancel_cart_lines
-    from app.services.billing import apply_to_order, bill_fields
+    from app.services.billing import apply_to_order, bill_fields, cart_line, price_bill
     from app.services.promos import whole
     from app.services.tickets import OrderChanged, cart_rev, is_open_order, price_cart
 
@@ -334,8 +338,15 @@ async def cancel_sent_line(session: AsyncSession, *, business_id: uuid.UUID, ord
                 kept.append({**l, "quantity": str(have - take), "line_discount": str(share)})
         else:
             kept.append(l)
+    # A free item that is no longer earned goes with it, the last one given first; so does the note on one that
+    # was sold out. What is not sent yet counts towards a minimum, and has given nothing away.
+    still = await price_bill(session, business_id, [cart_line(l) if l.get("sent_batch") else replace(cart_line(l), promos=frozenset()) for l in kept],
+                             at=moment, order_type=order.order_type, cart=cart, order_id=order.id)
+    left = dict(still.free.earned)
+    free, no_longer = _still_earned(free_of(order), left)
+    cart = {**cart, "free": free, "free_out": _still_earned(cart.get("free_out", []), left)[0]}
     priced, bill = await price_cart(session, business_id=business_id, lines=[spec_of(l) for l in kept],
-                                    order_type=order.order_type, check_stock=False, held=cart.get("promo_rules"))
+                                    order_type=order.order_type, check_stock=False, cart=cart, order_id=order.id)
     kept = carry_meta(priced, kept)
     voids = list(cart.get("voids", []))
     voids.append({
@@ -345,19 +356,8 @@ async def cancel_sent_line(session: AsyncSession, *, business_id: uuid.UUID, ord
         "unit_price": target.get("unit_price"), "reason": reason[:200], "at": moment.isoformat(),
         "staff_id": str(staff_id) if staff_id else None,
     })
-    # A free item that is no longer earned goes with it, the last one given first.
-    earned = await _earned(session, order, [l for l in kept if l.get("sent_batch")])
-    free, no_longer = [], []
-    for f in free_of(order):
-        key, have = (f["promo"], f["item_id"]), Decimal(f["quantity"])
-        left = Decimal(earned[key]["quantity"]) if key in earned else Decimal(0)
-        stays = min(have, max(left - sum((Decimal(o["quantity"]) for o in free if (o["promo"], o["item_id"]) == key), Decimal(0)), Decimal(0)))
-        if stays > 0:
-            free.append({**f, **_free_quantity(f, stays)})
-        if stays < have:
-            no_longer.append((f, have - stays))
     order.cart = {
-        **cart, "lines": kept, **await bill_fields(session, bill), "voids": voids, "free": free, "rev": int(cart.get("rev", 0)) + 1,
+        **cart, "lines": kept, **await bill_fields(session, bill), "voids": voids, "rev": int(cart.get("rev", 0)) + 1,
         "free_cancelled": list(cart.get("free_cancelled", [])) + [{**f, **_free_quantity(f, n), "with": uid, "at": moment.isoformat()} for f, n in no_longer],
     }
     apply_to_order(order, bill)

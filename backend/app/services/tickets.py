@@ -58,6 +58,7 @@ from app.services.orders import (
     create_order,
     require_explicit_choices,
 )
+from app.services import free_items
 from app.services.billing import Bill, apply_to_order, bill_fields, cart_line, line_money, price_bill
 from app.services.promos import CartLine
 from app.services.service_numbers import number_order
@@ -154,13 +155,15 @@ async def price_cart(
     lines: list[OrderLineSpec],
     order_type: str,
     check_stock: bool = True,
-    held: dict | None = None,
+    cart: dict | None = None,
+    order_id: uuid.UUID | None = None,
     at: datetime | None = None,
 ) -> tuple[list[dict], Bill]:
     """Validate a cart against the catalogue and price it: (cart lines, bill).
 
-    `held` is the cart's `promo_rules`. A new line gets the promos open at `at`;
-    one that already has its promos keeps them.
+    `cart` is what the open bill (`order_id`) holds: the promo terms and the
+    free items that went out. A new line gets the promos open at `at`; one that
+    already has its promos keeps them.
 
     Every choice must be the customer's own (svc-1). Stock is only *checked*
     (an item that is out is refused so nobody waits for nothing); it is taken
@@ -191,7 +194,8 @@ async def price_cart(
         discount = Decimal(spec.line_discount or 0)
         if spec.promos is not None:      # a line the bill already holds: a lower price or quantity takes its discount along
             discount = min(discount, (unit_price * quantity).quantize(TWO_PLACES))
-        inputs.append(CartLine(item_id=item.id, unit_price=unit_price, quantity=quantity, line_discount=discount, promos=spec.promos))
+        inputs.append(CartLine(item_id=item.id, unit_price=unit_price, quantity=quantity, line_discount=discount, promos=spec.promos,
+                               variant_id=variant.id if variant is not None else None))
         sizes = (await session.execute(
             select(func.count(ItemVariant.id)).where(ItemVariant.item_id == item.id, ItemVariant.is_active.is_(True))
         )).scalar_one()
@@ -207,7 +211,7 @@ async def price_cart(
             "notes": (spec.notes or "").strip() or None,
             "prep_station": item.prep_station, "uid": secrets.token_hex(6),
         })
-    bill = await price_bill(session, business_id, inputs, at=at or datetime.now(timezone.utc), order_type=order_type, held=held)
+    bill = await price_bill(session, business_id, inputs, at=at or datetime.now(timezone.utc), order_type=order_type, cart=cart, order_id=order_id)
     # `line_total` is before anything comes off: the discount and the promo stand next to it.
     return [{**l, "line_total": str(bill.priced.lines[i].gross), **line_money(bill, i)} for i, l in enumerate(cart_lines)], bill
 
@@ -225,6 +229,7 @@ async def place_ticket(
     placed_at: datetime | None = None,
     client_ref: str | None = None,
     external_ref: str | None = None,
+    expected_free: dict[uuid.UUID, Decimal] | None = None,
 ) -> Order:
     """A guest's order: validate, estimate, write the open row."""
     if order_type not in MENU_ORDER_TYPES:
@@ -239,6 +244,7 @@ async def place_ticket(
     if waiting >= MAX_OPEN_TICKETS:
         raise QueueFull()
     cart_lines, bill = await price_cart(session, business_id=business_id, lines=lines, order_type=order_type)
+    await free_items.as_shown(session, bill.free, expected_free)
     cart_lines = [{**l, "round": 1} for l in cart_lines]
     access_key = secrets.token_urlsafe(18)
     mine = guest_ref(access_key)
@@ -333,6 +339,7 @@ async def add_guest_lines(
     note: str | None = None,
     client_ref: str | None = None,
     expected_total: Decimal | None = None,
+    expected_free: dict[uuid.UUID, Decimal] | None = None,
     now: datetime | None = None,
 ) -> tuple[Order, str]:
     """A guest adds to an open bill (bill-2): joining the table's bill with a
@@ -350,6 +357,7 @@ async def add_guest_lines(
     if len(existing) + len(lines) > MAX_BILL_LINES:
         raise QueueFull()
     new_lines, own = await price_cart(session, business_id=business_id, lines=lines, order_type=order.order_type)
+    await free_items.as_shown(session, own.free, expected_free)
     if expected_total is not None and Decimal(own.total) != Decimal(expected_total).quantize(Decimal("0.01")):
         raise QuoteMoved()
     moment = now or datetime.now(timezone.utc)
@@ -366,7 +374,7 @@ async def add_guest_lines(
     ]
     held = {**(cart.get("promo_rules") or {}), **(await bill_fields(session, own))["promo_rules"]}
     priced, bill = await price_cart(session, business_id=business_id, lines=[spec_of(l) for l in existing + new_lines],
-                                    order_type=order.order_type, check_stock=False, held=held)
+                                    order_type=order.order_type, check_stock=False, cart={**cart, "promo_rules": held}, order_id=order.id)
     guests = list(cart.get("guests", []))
     if joined:
         guests.append({"key": key, "guest_name": name, "at": moment.isoformat()})
@@ -395,6 +403,7 @@ async def place_or_join(
     note: str | None = None,
     client_ref: str | None = None,
     expected_total: Decimal | None = None,
+    expected_free: dict[uuid.UUID, Decimal] | None = None,
 ) -> tuple[Order, str | None]:
     """The QR menu's order (bill-2). A dine-in guest at a table that already
     has an open bill joins it; otherwise this is a new ticket, which becomes the
@@ -418,11 +427,11 @@ async def place_or_join(
         if bill is not None:
             return await add_guest_lines(
                 session, business_id=business_id, order=bill, lines=lines, key=None, guest_name=guest_name,
-                note=note, client_ref=client_ref, expected_total=expected_total,
+                note=note, client_ref=client_ref, expected_total=expected_total, expected_free=expected_free,
             )
     ticket = await place_ticket(
         session, business_id=business_id, lines=lines, order_type=kind, table_label=table_label,
-        guest_name=guest_name, guest_phone=guest_phone, note=note, client_ref=client_ref,
+        guest_name=guest_name, guest_phone=guest_phone, note=note, client_ref=client_ref, expected_free=expected_free,
     )
     if expected_total is not None and Decimal(ticket.total) != Decimal(expected_total).quantize(Decimal("0.01")):
         raise QuoteMoved()
@@ -534,7 +543,6 @@ async def update_open_order(
         raise SentLineLocked("")
     by_uid = {l["uid"]: l for l in locked}
     known = {l.get("uid"): l for l in (order.cart or {}).get("lines", [])}
-    held = (order.cart or {}).get("promo_rules")
     uids = list(line_uids or [])
     uids += [None] * (len(lines) - len(uids))
     fresh_specs: list[OrderLineSpec] = []
@@ -568,11 +576,12 @@ async def update_open_order(
         # What was sent is not re-checked against stock (it is on the table);
         # what is new is checked on its own.
         if fresh_specs:
-            await price_cart(session, business_id=business_id, lines=fresh_specs, order_type=kind, held=held, at=price_at)
+            await price_cart(session, business_id=business_id, lines=fresh_specs, order_type=kind, cart=order.cart, order_id=order.id, at=price_at)
         cart_lines, bill = await price_cart(session, business_id=business_id, lines=[spec_of(l) for l in locked] + fresh_specs,
-                                            order_type=kind, check_stock=False, held=held, at=price_at)
+                                            order_type=kind, check_stock=False, cart=order.cart, order_id=order.id, at=price_at)
     else:
-        cart_lines, bill = await price_cart(session, business_id=business_id, lines=fresh_specs, order_type=kind, held=held, at=price_at)
+        cart_lines, bill = await price_cart(session, business_id=business_id, lines=fresh_specs, order_type=kind, cart=order.cart,
+                                            order_id=order.id, at=price_at)
     cart_lines = carry_meta(cart_lines, locked + fresh_metas)
     new_table = table_label.strip() if table_label is not None else order.table_label
     if kind == "dine_in" and (kind != order.order_type or table_key(new_table) != table_key(order.table_label)):
@@ -751,7 +760,7 @@ async def settle_ticket(
         from app.services.orders import resolve_parent
 
         await resolve_parent(session, business_id, ticket.parent_order_id)
-    ticket = await send_remainder_before_payment(session, ticket, staff_id=staff_id)
+    ticket = await send_remainder_before_payment(session, ticket, staff_id=staff_id, bill_discount=bill_discount)
     if client_ref:
         # `client_ref` on the row already names the submission that *created*
         # it (the guest's phone); the payment's own reference lives in the cart.
@@ -762,7 +771,7 @@ async def settle_ticket(
 
         async def comes_to(lines: list[CartLine]) -> Decimal:
             bill = await price_bill(session, business_id, lines, at=datetime.now(timezone.utc), order_type=ticket.order_type,
-                                    bill_discount=bill_discount, voucher_code=voucher_code, held=ticket.cart.get("promo_rules"))
+                                    bill_discount=bill_discount, voucher_code=voucher_code, cart=ticket.cart, order_id=ticket.id)
             return bill.total
 
         lines = [cart_line(l) for l in ticket.cart["lines"]]

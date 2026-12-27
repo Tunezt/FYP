@@ -17,6 +17,7 @@ import { OrderStatusView } from "./OrderStatusView";
 import {
   MenuBrand,
   TroublePage,
+  freeOutText,
   lineKey,
   linePrice,
   lineSelection,
@@ -403,11 +404,13 @@ export default function MenuPage() {
     // that same order instead of a second one.
     if (!submitRef.current) submitRef.current = newRef();
     keepCart();
+    // The free items on this screen: one that sold out meanwhile is said before the order goes.
+    const shownFree = (quote.bonus ?? []).map((b) => ({ item_id: b.item_id, quantity: b.quantity }));
     try {
       const tk =
         adding && placed?.key
           ? await api<Ticket>(`/menu/${token}/orders/${placed.id}/lines`, {
-              body: { key: placed.key, lines: body, note: note.trim() || null, client_ref: submitRef.current, expected_total: quote.total },
+              body: { key: placed.key, lines: body, note: note.trim() || null, client_ref: submitRef.current, expected_total: quote.total, expected_free: shownFree },
             })
           : await api<Ticket>(`/menu/${token}/orders`, {
               body: {
@@ -418,6 +421,7 @@ export default function MenuPage() {
                 note: note.trim() || null,
                 client_ref: submitRef.current,
                 expected_total: quote.total,
+                expected_free: shownFree,
               },
             });
       const saved = adding && placed ? placed : { id: tk.id, key: tk.access_key };
@@ -632,6 +636,7 @@ export default function MenuPage() {
     const price = sized ? Math.min(...item.variants.map((v) => Number(v.sell_price))) : Number(item.sell_price);
     const only = quick && item.available && lines.length === 1 ? lines[0] : null;
     const promo = item.promos?.length ? item.promos.join(", ") : null;
+    const freeOut = item.available && item.free_out?.length ? freeOutText(item.free_out, isEn) : null;
     // The server's promo price is for `sell_price`; another size is priced on the dish page.
     const promoPrice = item.promo_price != null && price === Number(item.sell_price) ? Number(item.promo_price) : null;
     const from = sized ? `${t("dari", "from")} ` : "";
@@ -642,6 +647,7 @@ export default function MenuPage() {
       inBag: lines.reduce((n, l) => n + l.qty, 0),
       summary: item.available ? bagSummary(lines) : null,
       promo,
+      freeOut,
       priceText: `${from}${formatRupiah(promoPrice ?? price)}`,
       /** Without its Rp: it stands right behind the price that counts. */
       was: promoPrice === null ? null : formatRupiah(price).replace(/^Rp\s*/, ""),
@@ -664,7 +670,7 @@ export default function MenuPage() {
         used = w.length;
       } else used += (used ? 1 : 0) + w.length;
     }
-    const textFoot = 10 + Math.min(rows, 2) * 20.5 + 22 + (f.choose || f.summary ? 18 : 0) + (f.promo ? 18 : 0) + 5;
+    const textFoot = 10 + Math.min(rows, 2) * 20.5 + 22 + (f.choose || f.summary ? 18 : 0) + (f.promo ? 18 : 0) + (f.freeOut ? 36 : 0) + 5;
     const small: DishStage = { ...DISH_STAGES.card, tall: Math.min(58.5, ((200 - textFoot) / 214) * 100) };
     return (
       <li key={item.id} className={wide ? "col-span-2" : ""}>
@@ -678,6 +684,7 @@ export default function MenuPage() {
               item.name,
               f.priceText,
               f.promo && `Promo ${f.promo}`,
+              f.freeOut,
               item.available ? (f.summary ?? f.choose) : t("Habis", "Sold out"),
             ]
               .filter(Boolean)
@@ -699,6 +706,11 @@ export default function MenuPage() {
               {f.promo && (
                 <small data-promo>
                   <span className="truncate">{f.promo}</span>
+                </small>
+              )}
+              {f.freeOut && (
+                <small data-out>
+                  <span className="line-clamp-2">{f.freeOut}</span>
                 </small>
               )}
               {f.summary ? (
@@ -971,6 +983,7 @@ export default function MenuPage() {
                           {f.promo && <span className="font-[620] text-[color:var(--good)]"> · {f.promo}</span>}
                           {f.summary ? ` · ${f.summary}` : ""}
                         </span>
+                        {f.freeOut && <span className="mt-0.5 block text-[14px] font-[620] leading-[18px] text-[color:var(--warn)]">{f.freeOut}</span>}
                       </span>
                       {!item.available ? (
                         <span className="text-[14px] font-bold text-[#555860]">{t("Habis", "Sold out")}</span>
@@ -1042,6 +1055,7 @@ export default function MenuPage() {
           sessionKey={`${lastPicker.current.seq}:${lastPicker.current.item.id}:${lastPicker.current.editUid ?? "new"}`}
           product={lastPicker.current.item}
           promo={lastPicker.current.item.promos?.join(", ") || null}
+          freeOut={lastPicker.current.item.free_out?.length ? freeOutText(lastPicker.current.item.free_out, isEn) : null}
           promoPrice={lastPicker.current.item.promo_price != null ? Number(lastPicker.current.item.promo_price) : null}
           promoOff={(sel) => promoOff(lastPicker.current!.item, sel)}
           initial={lastPicker.current.initial}
