@@ -42,7 +42,7 @@ import re
 import unicodedata
 import uuid
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -140,8 +140,23 @@ async def _local(session: AsyncSession, business_id: uuid.UUID, at: datetime) ->
     return at.astimezone(ZoneInfo(business.timezone if business else "Asia/Jakarta"))
 
 
+def _whole(amount) -> Decimal:
+    """Rupiah as paper writes it: half goes up, as in the calculation."""
+    return Decimal(amount or 0).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+
+
+def _whole_rows(amounts) -> list[Decimal]:
+    """Item rows in whole rupiah that make the Subtotal printed under them: two times
+    2.187,50 is 2.188 and 2.187. Amounts without cents stay as they are."""
+    out, running = [], Decimal(0)
+    for amount in amounts:
+        out.append(_whole(running + Decimal(amount)) - _whole(running))
+        running += Decimal(amount)
+    return out
+
+
 def _rp(amount, lang: str = "id") -> str:
-    d = Decimal(amount)
+    d = _whole(amount)
     sign = "-" if d < 0 else ""
     formatted = f"{sign}Rp {abs(d):,.0f}"
     return formatted if lang == "en" else formatted.replace(",", ".")
@@ -242,6 +257,7 @@ async def render_receipt(session: AsyncSession, order: Order) -> dict:
     items; Subtotal, the tax by its own name ("PB1 10%"), the TOTAL set apart
     between double rules; the payment and change; the café's own closing line;
     thanks; the WhatsApp QR when live; the internal reference small at the foot."""
+    from app.services.billing import tax_terms
     from app.services.business_profile import tax_line_label
     from app.services.orders import load_receipt, order_number
     from app.services.pricing import pricing_config
@@ -251,6 +267,7 @@ async def render_receipt(session: AsyncSession, order: Order) -> dict:
     lang = _lang_of(business)
     en = lang == "en"
     config = await pricing_config(session, order.business_id)
+    tax_inclusive, tax_rate = tax_terms(order, config)
     when = await _local(session, order.business_id, order.sold_at)
     service_labels = SERVICE_LABEL_EN if en else SERVICE_LABEL
     blocks: list[dict] = brand_blocks(business)
@@ -268,21 +285,22 @@ async def render_receipt(session: AsyncSession, order: Order) -> dict:
 
     sized = {l.line_id: l for l in await _lines_of(session, order)}
     count = Decimal(0)
-    for entry in data["lines"]:
+    sold = [entry for entry in data["lines"] if Decimal(entry["line"].quantity) > 0]
+    # Before its discount: what comes off is said once, under the Subtotal these lines add up to.
+    amounts = _whole_rows(Decimal(e["line"].unit_price) * Decimal(e["line"].quantity) for e in sold)
+    for entry, amount in zip(sold, amounts):
         line = entry["line"]
-        if Decimal(line.quantity) <= 0:
-            continue
         count += Decimal(line.quantity)
         k = sized.get(line.id)
         blocks.append({
             "t": "item_priced", "qty": _qty(line.quantity), "name": entry["item_name"], "size": k.size if k else None,
             "unit_price": _num(line.unit_price, lang=lang),
             "modifiers": [m.name + (f" +{_rp(m.price_delta, lang=lang)}" if Decimal(m.price_delta) else "") for m in entry["modifiers"]],
-            "notes": line.notes, "amount": _num(line.line_total, lang=lang),
+            "notes": line.notes, "amount": _num(amount, lang=lang),
         })
     blocks.append({"t": "rule"})
     blocks.append({"t": "kv", "left": "Items" if en else "Total item", "right": _qty(count)})
-    blocks += charge_blocks(order, tax_line_label(config.tax_label, config.tax_rate, config.tax_inclusive, lang=lang), lang=lang)
+    blocks += charge_blocks(order, tax_line_label(config.tax_label, tax_rate, tax_inclusive, lang=lang), lang=lang)
     blocks += [
         {"t": "rule", "style": "double"},
         {"t": "total", "left": "TOTAL", "right": _rp(order.total, lang=lang)},
@@ -314,16 +332,25 @@ def charge_blocks(order: Order, tax_label: str, *, lang: str = "id") -> list[dic
     """Subtotal, what came off, what was added, the tax by its name — each only
     when it is not zero; Subtotal only when it differs from the total."""
     en = lang == "en"
+    without_tax = Decimal(order.subtotal) - (order.discount_total or 0) - (order.promo_total or 0) - (order.voucher_total or 0) \
+        + (order.service_charge or 0) + (order.delivery_fee or 0) + (order.rounding or 0)
+    inclusive = without_tax == Decimal(order.total)      # the tax is in the prices, so its row is not added
+    # A café that rounds its totals keeps cents in the tax. Paper has none, so its
+    # Pembulatan is what is left between the rows as printed and the total.
+    rounding = _whole(order.total) - (
+        _whole(order.subtotal) - _whole(order.discount_total) - _whole(order.promo_total) - _whole(order.voucher_total)
+        + _whole(order.service_charge) + _whole(order.delivery_fee) + (0 if inclusive else _whole(order.tax_total))
+    ) if Decimal(order.rounding or 0) else Decimal(0)
     rows = (
         (("Subtotal", order.subtotal, ""), ("Discount", order.discount_total, "-"), ("Promo", order.promo_total, "-"),
          ("Voucher", order.voucher_total, "-"), ("Service", order.service_charge, ""),
          ("Delivery fee", order.delivery_fee, ""), (tax_label, order.tax_total, ""),
-         ("Rounding", order.rounding, ""))
+         ("Rounding", rounding, ""))
         if en else
         (("Subtotal", order.subtotal, ""), ("Diskon", order.discount_total, "-"), ("Promo", order.promo_total, "-"),
          ("Voucher", order.voucher_total, "-"), ("Service", order.service_charge, ""),
          ("Ongkos kirim", order.delivery_fee, ""), (tax_label, order.tax_total, ""),
-         ("Pembulatan", order.rounding, ""))
+         ("Pembulatan", rounding, ""))
     )
     out: list[dict] = []
     for label, value, sign in rows:
@@ -334,7 +361,7 @@ def charge_blocks(order: Order, tax_label: str, *, lang: str = "id") -> list[dic
 
 def _num(amount, lang: str = "id") -> str:
     """Money without 'Rp', for item lines: '15.000' (id) or '15,000' (en)."""
-    formatted = f"{Decimal(amount):,.0f}"
+    formatted = f"{_whole(amount):,.0f}"
     return formatted if lang == "en" else formatted.replace(",", ".")
 
 
@@ -494,7 +521,8 @@ async def on_order_reversed(session: AsyncSession, order: Order, *, staff_id: uu
     if (order.cart or {}).get("batches"):
         # An open bill has one slip per send and station: cancel item by item.
         return await cancel_cart_lines(
-            session, order, [(l, Decimal(l["quantity"])) for l in order.cart.get("lines", []) if l.get("sent_batch")], [],
+            session, order,
+            [(l, Decimal(l["quantity"])) for l in order.cart.get("lines", []) + order.cart.get("free", []) if l.get("sent_batch")], [],
             key="reversed", staff_id=staff_id,
         )
     notices: list[PrintJob] = []
@@ -1011,26 +1039,30 @@ async def render_nota(session: AsyncSession, order: Order, lines: list[dict], *,
     blocks.append({"t": "kv", "left": "Bill" if en else "Nota", "right": ticket_ref(order, "nota", batch)})
     blocks.append({"t": "rule"})
     count = Decimal(0)
-    for l in lines:
+    for l, amount in zip(lines, _whole_rows(l["line_total"] for l in lines)):
         names = list(l.get("modifier_names", []))
         prices = list(l.get("modifier_prices", []) or ["0"] * len(names))
         count += Decimal(l["quantity"])
         block = {
             "t": "item_priced", "qty": _qty(l["quantity"]), "name": l["item_name"], "size": l.get("variant_name"),
             "modifiers": [n + (f" +{_rp(p, lang=lang)}" if Decimal(p) else "") for n, p in zip(names, prices)],
-            "notes": l.get("notes"), "amount": _num(l["line_total"], lang=lang),
+            "notes": l.get("notes"), "amount": _num(amount, lang=lang),
         }
         if l.get("unit_price") is not None:
             block["unit_price"] = _num(l["unit_price"], lang=lang)
         else:   # an older cart line without its unit price keeps the one-line form, with Rp
-            block["amount"] = _rp(l["line_total"], lang=lang)
+            block["amount"] = _rp(amount, lang=lang)
         blocks.append(block)
     blocks.append({"t": "rule"})
     blocks.append({"t": "kv", "left": "Items" if en else "Total item", "right": _qty(count)})
-    this_send = _rp(sum((Decimal(l["line_total"]) for l in lines), Decimal(0)), lang=lang)
+    sends = sum((Decimal(l["line_total"]) for l in lines), Decimal(0))
+    this_send = _rp(sends, lang=lang)
     charges = charge_blocks(order, tax_line_label(config.tax_label, config.tax_rate, config.tax_inclusive, lang=lang), lang=lang)
     # "Pesanan ini" says what this send adds; on a first send it would only
     # repeat a Subtotal line of the same amount, so it is left out then.
+    # An add-on says what stood on the bill before it: the paper explains its whole Subtotal.
+    if batch and Decimal(order.subtotal) != sends:
+        blocks.append({"t": "kv", "left": "Earlier rounds" if en else "Pesanan sebelumnya", "right": _rp(_whole(order.subtotal) - _whole(sends), lang=lang)})
     if batch or not any(b["left"] == "Subtotal" and b["right"] == this_send for b in charges):
         blocks.append({"t": "kv", "left": "This round" if en else "Pesanan ini", "right": this_send})
     blocks += charges

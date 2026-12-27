@@ -7,6 +7,7 @@ import { FormHint } from "@/components/FormHint";
 import { Arriving } from "@/components/taps";
 import { initials } from "@/lib/format";
 import { useLang, type Lang } from "@/lib/i18n";
+import type { FreeOut } from "@/lib/pos";
 
 // The pieces every till screen is built from. Their look lives in
 // app/pos/pos.css under the same `till-*` names.
@@ -62,6 +63,18 @@ export const IconQr = ({ className = "h-5 w-5" }: { className?: string }) => (
     <path d="M14 14h2v2h-2zM18 14h2M14 18h2M18 18h2v2h-2z" />
   </svg>
 );
+
+/** A promo owes this order a free item that is sold out: staff decide what to do about it. */
+export function FreeOutNote({ rows, className = "" }: { rows: FreeOut[] | undefined; className?: string }) {
+  const { t } = useLang();
+  if (!rows?.length) return null;
+  const names = (and: string) => rows.map((r) => `${Number(r.quantity) > 1 ? `${Number(r.quantity)} ` : ""}${r.name}`).join(and);
+  return (
+    <p role="status" className={`till-notice ${className}`} data-tone="warn">
+      {t(`${names(" dan ")} gratis habis. Tawarkan yang lain atau beri diskon.`, `Free ${names(" and ")} sold out. Offer something else or give a discount.`)}
+    </p>
+  );
+}
 
 /** The line under a primary button: what is still missing, red once a tap was
  *  blocked by it. */

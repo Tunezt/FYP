@@ -93,7 +93,18 @@ export type ActiveLine = {
   sent_batch: number | null;       // bill-1: which send it went out in; null = not sent yet
   from_guest: boolean;             // bill-2: a guest added it from the QR menu
   guest_name: string | null;
+  line_discount?: string;          // the cashier's, off this line; `line_total` is before it
+  discount_approved?: boolean;     // a manager's PIN came with it when it was sent
 };
+
+/** A free item a promo adds. Its list price is in the subtotal, and the promo takes it off again. */
+export type BonusLine = { item_id: string; name: string; size: string | null; quantity: string; unit_price: string; promo_name: string };
+
+/** A free item a promo would add, but it is sold out. */
+export type FreeOut = { name: string; quantity: string; promo_name: string };
+
+/** A promo the bill is too small for. */
+export type PromoShort = { name: string; min_spend: string };
 
 export type CancelledLine = { name: string; size: string | null; quantity: string; modifiers: string[]; sent_batch: number; reason: string; at: string };
 
@@ -116,6 +127,15 @@ export type ActiveOrder = {
   paid_at: string | null;
   prep_since: string | null;
   total: string;
+  // Not sent by a server from before these existed.
+  subtotal?: string;
+  discount_total?: string;
+  promo_total?: string;
+  bonus?: BonusLine[];
+  bonus_out?: FreeOut[];
+  promos_short?: PromoShort[];
+  nota_total?: string | null;      // what the last bill printed for the table says
+  nota_promos?: string[];          // the promos that were on it, by name
   is_estimate: boolean;
   rev: number;
   staff_name: string | null;

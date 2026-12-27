@@ -228,6 +228,11 @@ async def test_a_free_item_added_at_payment_is_a_ticket_too(client, session_fact
         await create_promo(s, c["bid"], name="Beli kopi gratis roti", kind="bonus_item", item_id=c["americano"], bonus_item_id=c["roti"])
         await s.commit()
     bill = await _bill(client, c, _line(c, variant="standar", mods=["panas"]))
+    async with session_factory() as s:       # sent by the version before, whose bills do not name their free items
+        await _set_tenant(s, c["bid"])
+        order = await s.get(Order, uuid.UUID(bill["id"]))
+        order.cart = {k: v for k, v in order.cart.items() if k not in ("free", "free_out")}
+        await s.commit()
     await _hand_over(client, c, (await _board(client, c))["tickets"][0])
     await _settle(client, c, bill, 18000)
     [free] = (await _board(client, c))["tickets"]
@@ -246,20 +251,8 @@ async def test_a_free_item_that_went_out_with_its_round_is_told_once_there(clien
         await _set_tenant(s, c["bid"])
         await create_promo(s, c["bid"], name="Beli kopi gratis roti", kind="bonus_item", item_id=c["americano"], bonus_item_id=c["roti"])
         await s.commit()
-    gift = {"promo": "p1", "item_id": str(c["roti"]), "item_name": "Roti", "variant_name": None, "modifier_names": [],
-            "quantity": "1", "notes": "promo: Beli kopi gratis roti", "sent_batch": 1}
-
-    async def put(bill, **cart):
-        async with session_factory() as s:
-            await _set_tenant(s, c["bid"])
-            order = await s.get(Order, uuid.UUID(bill["id"]))
-            order.cart = {**order.cart, **cart}
-            await s.commit()
-            return order.cart
-
     coffee = _line(c, variant="standar", mods=["panas"])
     bill = await _bill(client, c, coffee, _line(c, item="roti", qty=2), table="Meja 1")
-    await put(bill, free=[gift])
     [ticket] = (await _board(client, c))["tickets"]
     assert [q for n, q in _what(ticket) if n == "Roti"] == [2, 1]
     line = next(l for l in ticket["lines"] if l["notes"])
@@ -270,8 +263,6 @@ async def test_a_free_item_that_went_out_with_its_round_is_told_once_there(clien
 
     other = await _bill(client, c, coffee, _line(c, item="roti", qty=2), table="Meja 2")
     other = await _cancel_item(client, c, other, "Americano", "batal")
-    at = (await put(other))["voids"][0]["at"]
-    await put(other, free=[], free_cancelled=[{**gift, "at": at}])
     [notice] = (await _board(client, c))["cancellations"]
     assert [n for n, _ in _what(notice)] == ["Americano", "Roti"]
 

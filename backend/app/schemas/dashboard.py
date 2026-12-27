@@ -888,6 +888,18 @@ class BackdatedLineIn(BaseModel):
     quantity: Decimal = Field(gt=0, le=Decimal("9999"))
 
 
+class BackdatedQuoteIn(BaseModel):
+    sold_at: datetime
+    lines: list[BackdatedLineIn] = Field(min_length=1, max_length=50)
+
+
+class BackdatedQuoteOut(BaseModel):
+    subtotal: Decimal
+    promo_total: Decimal
+    tax_total: Decimal
+    total: Decimal
+
+
 class BackdatedSaleIn(BaseModel):
     """A sale that happened on paper, entered afterwards at the time it actually
     happened. Everything else is an ordinary sale: it prices, moves stock, posts

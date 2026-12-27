@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, POS_TOKEN_KEY } from "@/lib/api";
 import { Select } from "@/components/Select";
 import { missingText } from "@/components/FormHint";
-import { BigFigure, Figure, Hint, IconMinus, MoneyField, orderTitle, Sheet, SheetBody, StepHeader, Stepper, tableName, Tick, TillBrand } from "@/components/pos/parts";
+import { BigFigure, Figure, FreeOutNote, Hint, IconMinus, MoneyField, orderTitle, Sheet, SheetBody, StepHeader, Stepper, tableName, Tick, TillBrand } from "@/components/pos/parts";
 import { Arriving, SETTLE_MS } from "@/components/taps";
 import { PosPhoto } from "@/components/pos/PosPhoto";
 import { PosProductPicker } from "@/components/pos/PosProductPicker";
@@ -38,7 +38,9 @@ import {
   taxLineLabel,
   type ActiveLine,
   type ActiveOrder,
+  type FreeOut,
   type PosItem,
+  type PromoShort,
 } from "@/lib/pos";
 import { OrderPanel, type PanelContext, type SentPanelLine } from "@/components/pos/OrderPanel";
 import { ActiveOrders, type ActiveActions } from "@/components/pos/ActiveOrders";
@@ -85,6 +87,7 @@ type OrderResult = {
   parent_number: string | null;
   order_no: string;
   batch_no: number;
+  bonus_out?: FreeOut[];
 };
 
 type Quote = {
@@ -104,6 +107,11 @@ type Quote = {
   rounding: string;
   total: string;
   discount_requires_pin: boolean;
+  priced_at?: string | null;
+  bonus_out?: FreeOut[];
+  promos_short?: PromoShort[];
+  /** The lines asked for, in the same order, then the free items a promo adds. */
+  lines?: { item_id: string; unit_price: string; quantity: string; gross: string; is_bonus: boolean; promo_name: string | null }[];
 };
 
 // till-9: "app" — an ojol order the customer already paid in GoFood/Grab/Shopee.
@@ -162,13 +170,25 @@ const lineBody = (l: CartLine) => ({
 });
 /** For an order that stays open. The server keeps the uid of each line and
  *  takes the same one only once, so a repeated send cannot make a dish twice. */
-const cartBody = (cart: CartLine[]) => cart.map((l) => ({ ...lineBody(l), uid: l.uid }));
+const cartBody = (cart: CartLine[]) => cart.map((l) => ({ ...lineBody(l), uid: l.uid, line_discount: l.discount }));
 const sentBody = (lines: ActiveLine[]) =>
   lines
     .filter((l) => l.item_id)
-    .map((l) => ({ item_id: l.item_id, variant_id: l.variant_id, modifier_ids: l.modifier_ids, quantity: Number(l.quantity), notes: l.notes }));
+    .map((l) => ({
+      item_id: l.item_id,
+      variant_id: l.variant_id,
+      modifier_ids: l.modifier_ids,
+      quantity: Number(l.quantity),
+      notes: l.notes,
+      uid: l.uid,
+      line_discount: Number(l.line_discount ?? 0),
+    }));
+/** A line and what the cashier took off it: a changed discount is a change too. */
+const discountedKey = (l: CartLine) => `${lineKey(l)}−${l.discount}`;
 const fingerprint = (cart: CartLine[], orderType: string, guest: string, table: string) =>
-  JSON.stringify([cart.map(lineKey).map((k, i) => `${k}×${cart[i].qty}`).sort(), orderType, guest.trim(), table.trim()]);
+  JSON.stringify([cart.map((l) => `${discountedKey(l)}×${l.qty}`).sort(), orderType, guest.trim(), table.trim()]);
+/** A discount never outgrows its line when that gets smaller or cheaper. */
+const withinPrice = (l: CartLine): CartLine => ({ ...l, discount: Math.min(l.discount, linePrice(l) * l.qty) });
 
 const cartSig = (cart: CartLine[]) => JSON.stringify(cart.map((l) => `${lineKey(l)}×${l.qty}`).sort());
 
@@ -348,7 +368,7 @@ export function SellScreen({
       const existing = base.find((l) => lineKey(l) === key);
       if (existing) return base.map((l) => (l === existing ? { ...l, qty: Math.min(room, l.qty + draft.qty) } : l));
       const at = replaceUid ? c.findIndex((l) => l.uid === replaceUid) : -1;
-      const next = { ...draft, qty: Math.min(room, draft.qty) };
+      const next = withinPrice({ ...draft, qty: Math.min(room, draft.qty) });
       if (next.qty <= 0) return unsure.current ? c : base; // never emptied without asking the server
       return at >= 0 ? [...base.slice(0, at), next, ...base.slice(at)] : [...base, next];
     });
@@ -371,7 +391,7 @@ export function SellScreen({
         .map((l) => {
           if (l.uid !== uid) return l;
           const others = c.filter((o) => o.item.id === l.item.id && o.uid !== uid).reduce((s, o) => s + o.qty, 0);
-          return { ...l, qty: Math.min(Math.max(0, stockCap(l.item) - others), l.qty + delta) };
+          return withinPrice({ ...l, qty: Math.min(Math.max(0, stockCap(l.item) - others), l.qty + delta) });
         })
         .filter((l) => l.qty > 0)
     );
@@ -386,10 +406,12 @@ export function SellScreen({
     cart.length === 0 && sentLines.length === 0
       ? null
       : {
-          lines: [...sentBody(sentLines), ...cart.map((l) => ({ ...lineBody(l), line_discount: l.discount }))],
+          lines: [...sentBody(sentLines), ...cartBody(cart)],
           bill_discount: Number(billDiscount || 0),
           voucher_code: voucherCode.trim() || null,
           order_type: orderType || undefined,
+          // An open bill keeps the promos its items were ordered with.
+          order_id: ctx.kind === "open" ? ctx.id : null,
         },
     ctx.kind === "open" ? ctx.id : "new",
     token,
@@ -400,6 +422,45 @@ export function SellScreen({
   // Without the server's total there is no total: menu prices added up leave out
   // the tax, and somebody would be told the wrong amount.
   const totalKnown = quote !== null;
+  // The moment this total was worked out: a promo that ends while the customer
+  // is getting the money out still counts, one that starts then does not.
+  const pricedAt = pricing.fresh?.priced_at ?? null;
+  const bonusLines = (quote?.lines ?? [])
+    .filter((l) => l.is_bonus)
+    .map((l, i) => ({ key: `b${i}`, qty: Number(l.quantity), title: itemById.get(l.item_id)?.name ?? l.promo_name ?? "Promo", promo: l.promo_name ?? "", total: Number(l.gross) }));
+
+  // The owner changed a price while this order was being typed: the server
+  // charges the new one, so the menu and the lines here follow, and it is said.
+  const movedKey = useRef("");
+  useEffect(() => {
+    const at = sentBody(sentLines).length;
+    const priced = pricing.fresh?.lines?.filter((l) => !l.is_bonus);
+    if (!priced || priced.length !== at + cart.length) return;
+    const moved = cart.flatMap((l, i) => (Number(priced[at + i].unit_price) === linePrice(l) ? [] : [{ l, now: Number(priced[at + i].unit_price) }]));
+    const key = moved.map((m) => `${m.l.uid}:${m.now}`).join();
+    if (!key || key === movedKey.current) return;
+    movedKey.current = key;
+    loadItems();
+    const list = moved.map((m) => `${lineName(m.l)} ${formatRupiah(linePrice(m.l))} → ${formatRupiah(m.now)}`).join(", ");
+    tell(t(`Harga berubah: ${list}.`, `Price changed: ${list}.`));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pricing.fresh]);
+  useEffect(() => {
+    setCart((c) => {
+      const next = c.map((l) => {
+        const item = itemById.get(l.item.id);
+        if (!item || item === l.item) return l;
+        const mods = item.modifier_groups.flatMap((g) => g.modifiers);
+        return {
+          ...l,
+          item,
+          variant: l.variant && (item.variants.find((v) => v.id === l.variant!.id) ?? l.variant),
+          modifiers: l.modifiers.map((m) => mods.find((x) => x.id === m.id) ?? m),
+        };
+      });
+      return next.some((l, i) => l !== c[i]) ? next : c;
+    });
+  }, [itemById]);
   const cartTotal = Number(quote?.total ?? 0);
   const waiting = t("Menghitung…", "Calculating…");
   const quoteError =
@@ -515,13 +576,14 @@ export function SellScreen({
         saved = await api<ActiveOrder>(`/pos/open-orders/${ctx.id}`, {
           token,
           method: "PUT",
-          body: { rev: ctx.rev, lines: cartBody(cart), order_type: orderType, guest_name: guestName, table_label: table, external_ref: orderType === "pickup" ? externalRef : "" },
+          body: { rev: ctx.rev, lines: cartBody(cart), priced_at: pricedAt, order_type: orderType, guest_name: guestName, table_label: table, external_ref: orderType === "pickup" ? externalRef : "" },
         });
       } else {
         saved = await api<ActiveOrder>("/pos/drafts", {
           token,
           body: {
             lines: cartBody(cart),
+            priced_at: pricedAt,
             order_type: orderType,
             guest_name: guestName.trim() || null,
             table_label: orderType === "dine_in" ? tableLabel.trim() || null : null,
@@ -563,7 +625,7 @@ export function SellScreen({
   }
 
   /** A line from the server as the panel edits it. Null when it is off the menu. */
-  function toCart(l: Pick<ActiveLine, "uid" | "item_id" | "variant_id" | "modifier_ids" | "quantity" | "notes" | "from_guest" | "guest_name">): CartLine | null {
+  function toCart(l: Pick<ActiveLine, "uid" | "item_id" | "variant_id" | "modifier_ids" | "quantity" | "notes" | "from_guest" | "guest_name" | "line_discount">): CartLine | null {
     const item = l.item_id ? itemById.get(l.item_id) : undefined;
     if (!item) return null;
     return {
@@ -572,7 +634,7 @@ export function SellScreen({
       variant: l.variant_id ? item.variants.find((v) => v.id === l.variant_id) ?? null : selectedVariant(item, freshSelection(item)),
       modifiers: item.modifier_groups.flatMap((g) => g.modifiers).filter((m) => l.modifier_ids.includes(m.id)),
       qty: Number(l.quantity),
-      discount: 0,
+      discount: Number(l.line_discount ?? 0),
       notes: l.notes ?? "",
       guest: l.from_guest ? `QR${l.guest_name ? ` · ${l.guest_name}` : ""}` : null,
     };
@@ -615,7 +677,7 @@ export function SellScreen({
   function loadIntoPanel(o: ActiveOrder, keep: CartLine[] = []) {
     const unsent = o.lines.filter((l) => !l.sent_batch);
     const lines = unsent.map(toCart).filter((l): l is CartLine => l !== null);
-    showOrder(o, [...lines, ...keep.map((l) => ({ ...l, uid: newRef(), discount: 0 }))], {
+    showOrder(o, [...lines, ...keep.map((l) => ({ ...l, uid: newRef() }))], {
       type: heldType(o.order_type),
       guest: o.guest_name ?? "",
       table: o.table_label ?? "",
@@ -702,7 +764,7 @@ export function SellScreen({
     live.current.cart.flatMap((l) => {
       const old = typed.find((x) => x.uid === l.uid);
       if (!old) return [l];
-      return lineKey(old) === lineKey(l) && l.qty > old.qty ? [{ ...l, qty: l.qty - old.qty }] : [];
+      return lineKey(old) === lineKey(l) && l.qty > old.qty ? [{ ...l, qty: l.qty - old.qty, discount: 0 }] : [];
     });
 
   /** After a save: is something on the panel that did not go along? Items typed
@@ -784,7 +846,7 @@ export function SellScreen({
       return "changed";
     }
 
-    const { cart: lines, changes } = mergeOrder({ cart: at.cart, seen, now, toLine: toCart, keyOf: lineKey, nameOf: lineName, newUid: newRef });
+    const { cart: lines, changes } = mergeOrder({ cart: at.cart, seen, now, toLine: toCart, keyOf: discountedKey, nameOf: lineName, newUid: newRef });
     const pick = (mine: string, old: string | null, fresh: string | null) => (mine.trim() !== (old ?? "").trim() ? mine : fresh ?? "");
     const sent = now.lines.some((l) => l.sent_batch);
     const type = sent ? now.order_type : pick(at.orderType, heldType(seen.order_type), heldType(now.order_type));
@@ -862,9 +924,36 @@ export function SellScreen({
 
   // ── Sending a table's order to the Bar/Dapur (bill-3) ────────────────────
   const [conflict, setConflict] = useState<{ billId: string; message: string } | null>(null);
+  // A discount that goes out on slips and the table's bill needs a manager's yes
+  // there and then (`order`: sent from Pesanan aktif; null: from the panel).
+  const [pinAsk, setPinAsk] = useState<{ order: ActiveOrder | null; pin: string; tried: boolean; error: string | null } | null>(null);
+  function askPin(e: unknown, order: ActiveOrder | null, pin: string | undefined): boolean {
+    if (!(e instanceof ApiError) || e.status !== 403 || !/\bPIN\b/.test(e.detail)) return false;
+    setPinAsk({ order, pin: "", tried: false, error: pin ? e.detail : null });
+    return true;
+  }
+  /** What the yes is for: the discounts that are about to go out, by name and amount. */
+  function pinFor(order: ActiveOrder | null): string {
+    const off = (
+      order
+        ? (order.lines ?? []).filter((l) => !l.sent_batch).map((l) => ({ name: l.size ? `${l.name} · ${l.size}` : l.name, amount: Number(l.line_discount ?? 0) }))
+        : cart.map((l) => ({ name: lineName(l), amount: l.discount }))
+    ).filter((l) => l.amount > 0);
+    const more = off.length > 3 ? t(`, +${off.length - 2} lagi`, `, +${off.length - 2} more`) : "";
+    const named = off.slice(0, more ? 2 : 3).map((l) => `${l.name} ${formatRupiah(l.amount)}`).join(", ");
+    return `${t("Diskon", "Discount")} ${named}${more}${off.length > 1 ? ` · Total\u00a0${formatRupiah(off.reduce((s, l) => s + l.amount, 0))}` : ""}`;
+  }
+  function submitPin() {
+    if (!pinAsk || busy || busyId) return;
+    if (pinAsk.pin.length < 4) {
+      document.getElementById("send-pin")?.focus();
+      return setPinAsk({ ...pinAsk, tried: true });
+    }
+    void (pinAsk.order ? actions.send(pinAsk.order, pinAsk.pin) : sendCurrent(pinAsk.pin));
+  }
   /** "Kirim ke dapur/bar": save what is new on the table's bill and send it, in
    *  one request. Slips and the table's nota print; payment waits. */
-  async function sendCurrent(): Promise<void> {
+  async function sendCurrent(pin?: string): Promise<void> {
     if (busy) return;
     if (!tableLabel.trim()) {
       setPanelError(needTable);
@@ -881,20 +970,23 @@ export function SellScreen({
           ? await api<ActiveOrder>(`/pos/open-orders/${ctx.id}`, {
               token,
               method: "PUT",
-              body: { rev: ctx.rev, lines: cartBody(cart), order_type: "dine_in", guest_name: guestName, table_label: tableLabel, send: true },
+              body: { rev: ctx.rev, lines: cartBody(cart), priced_at: pricedAt, order_type: "dine_in", guest_name: guestName, table_label: tableLabel, send: true, ...(pin ? { manager_pin: pin } : {}) },
             })
           : await api<ActiveOrder>("/pos/drafts", {
               token,
               body: {
                 lines: cartBody(cart),
+                priced_at: pricedAt,
                 order_type: "dine_in",
                 guest_name: guestName.trim() || null,
                 table_label: tableLabel.trim(),
                 client_ref: holdRef.current,
                 send: true,
+                ...(pin ? { manager_pin: pin } : {}),
               },
             });
       setUnsure(null);
+      setPinAsk(null);
       void loadActive();
       void printQueue.load();
       if (keepRest(saved, typed, again)) return;
@@ -909,6 +1001,8 @@ export function SellScreen({
       setDrawer(false);
     } catch (e: unknown) {
       answered(e);
+      if (askPin(e, null, pin)) return;
+      setPinAsk(null);
       const moved = await refused(e, "send");
       if (moved === "changed" || moved === "saved") return;
       if (e instanceof ApiError && e.openBillId) setConflict({ billId: e.openBillId, message: e.detail });
@@ -945,6 +1039,9 @@ export function SellScreen({
   }
 
   // ── Taking a sent item off a bill (bill-1: a reason, no PIN) ─────────────
+  /** Why a promo is not on the bill any more, in words. */
+  const promosGone = (short: PromoShort[]) =>
+    short.map((p) => t(`promo ${p.name} butuh belanja ${formatRupiah(p.min_spend)}`, `promo ${p.name} needs ${formatRupiah(p.min_spend)} spent`)).join(", ");
   const [voiding, setVoiding] = useState<{ uid: string; title: string; max: number; qty: number; reason: string; error: string | null } | null>(null);
   const voidReasonRef = useRef<HTMLInputElement>(null);
   async function submitVoid() {
@@ -970,11 +1067,13 @@ export function SellScreen({
         token,
         body: { rev: ctx.rev, quantity: voiding.qty, reason: voiding.reason.trim() },
       });
+      const had = new Set((ctx.seen.promos_short ?? []).map((p) => p.name));
+      const lost = promosGone((updated.promos_short ?? []).filter((p) => !had.has(p.name)));
       showToast(
         t(
           `${voiding.qty}× ${voiding.title} dibatalkan — slip BATAL ke dapur/bar`,
           `${voiding.qty}× ${voiding.title} voided — VOID slip sent to bar/kitchen`
-        )
+        ) + (lost ? `. ${lost[0].toUpperCase()}${lost.slice(1)}` : "")
       );
       setVoiding(null);
       loadIntoPanel(updated);
@@ -1119,7 +1218,7 @@ export function SellScreen({
   }
 
   const count = cart.reduce((n, l) => n + l.qty, 0);
-  const anyDiscount = Number(billDiscount || 0) > 0 || cart.some((l) => l.discount > 0);
+  const anyDiscount = Number(billDiscount || 0) > 0 || cart.some((l) => l.discount > 0) || sentLines.some((l) => Number(l.line_discount ?? 0) > 0 && !l.discount_approved);
   const needsPin = anyDiscount && (pricing.last?.discount_requires_pin ?? true);
   const pointValue = Number(loyalty?.point_value ?? 0);
   const pointsUsable =
@@ -1303,7 +1402,7 @@ export function SellScreen({
           const saved = await api<ActiveOrder>(`/pos/open-orders/${ctx.id}`, {
             token,
             method: "PUT",
-            body: { rev, lines: cartBody(cart), order_type: orderType, guest_name: guestName, table_label: tableLabel, external_ref: orderType === "pickup" ? externalRef : "" },
+            body: { rev, lines: cartBody(cart), priced_at: pricedAt, order_type: orderType, guest_name: guestName, table_label: tableLabel, external_ref: orderType === "pickup" ? externalRef : "" },
           });
           rev = saved.rev;
           setCtx({ ...ctx, rev, baseline: fingerprint(cart, orderType, guestName, tableLabel), seen: saved });
@@ -1313,6 +1412,7 @@ export function SellScreen({
           token,
           body: {
             payments,
+            priced_at: pricedAt,
             rev,
             client_ref: payRef.current,
             bill_discount: Number(billDiscount || 0),
@@ -1330,6 +1430,7 @@ export function SellScreen({
           body: {
             lines: cart.map((l) => ({ ...lineBody(l), line_discount: l.discount })),
             payments,
+            priced_at: pricedAt,
             order_type: orderType,
             table_label: orderType === "dine_in" ? tableLabel.trim() || null : null,
             delivery_address: orderType === "delivery" ? deliveryAddress.trim() || null : null,
@@ -1400,6 +1501,16 @@ export function SellScreen({
           t(
             `Pesanan ${res.order_no} sudah lunas ${formatRupiah(res.total)} dari ketukan pertama. Belum dibayar: ${named(unpaid)}.`,
             `Order ${res.order_no} was paid by the first tap, ${formatRupiah(res.total)}. Not paid yet: ${named(unpaid)}.`
+          )
+        );
+      }
+      const missed = (res.bonus_out ?? []).filter((b) => !(quote?.bonus_out ?? []).some((q) => q.name === b.name));
+      if (missed.length && !unpaid.length) {
+        const names = (and: string) => missed.map((b) => b.name).join(and);
+        tell(
+          t(
+            `Pesanan ${res.order_no}: ${names(" dan ")} gratis baru saja habis, jadi tidak ikut. Tawarkan yang lain.`,
+            `Order ${res.order_no}: the free ${names(" and ")} just sold out, so it is not on it. Offer something else.`
           )
         );
       }
@@ -1486,7 +1597,7 @@ export function SellScreen({
         setBusyId(null);
       }
     },
-    send: async (o) => {
+    send: async (o, pin) => {
       if (ctx.kind === "open" && ctx.id === o.id && dirty) {
         // The panel holds newer edits of this bill: send from there.
         setView("new");
@@ -1494,7 +1605,8 @@ export function SellScreen({
       }
       setBusyId(o.id);
       try {
-        const sent = await api<ActiveOrder>(`/pos/open-orders/${o.id}/send`, { token, body: { rev: o.rev } });
+        const sent = await api<ActiveOrder>(`/pos/open-orders/${o.id}/send`, { token, body: { rev: o.rev, ...(pin ? { manager_pin: pin } : {}) } });
+        setPinAsk(null);
         showToast(
           t(
             `${orderTitle(sent, lang)} · dikirim ke dapur/bar — nota dicetak`,
@@ -1504,6 +1616,8 @@ export function SellScreen({
         if (ctx.kind === "open" && ctx.id === o.id) loadIntoPanel(sent);
         void printQueue.load();
       } catch (e: unknown) {
+        if (askPin(e, o, pin)) return;
+        setPinAsk(null);
         if (e instanceof ApiError && e.status === 409) lookAgain();
         showToast(e instanceof ApiError ? e.detail : t("Belum terkirim — coba lagi.", "Not sent — try again."), true);
       } finally {
@@ -1870,7 +1984,8 @@ export function SellScreen({
     modifiers: l.modifiers,
     notes: l.notes ?? "",
     qty: Number(l.quantity),
-    lineTotal: Number(l.line_total ?? 0),
+    lineTotal: Number(l.line_total ?? 0) - Number(l.line_discount ?? 0),
+    discount: Number(l.line_discount ?? 0),
     batch: l.sent_batch ?? 1,
   }));
   useEffect(() => {
@@ -1885,6 +2000,8 @@ export function SellScreen({
         setConflict(null);
       } else if (moving) {
         moving.answer(null);
+      } else if (pinAsk && !busy) {
+        setPinAsk(null);
       } else if (voiding && !busy) {
         setVoiding(null);
       } else if (noteFor) {
@@ -1907,7 +2024,7 @@ export function SellScreen({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [askKept, busy, browserJob, cashSheet, conflict, discarding, drawer, lineDiscountFor, moving, noteFor, paying, picker, previewJob, printSheet, receiptAsk, shiftResult, shiftSheet, voiding]);
+  }, [askKept, busy, browserJob, cashSheet, conflict, discarding, drawer, lineDiscountFor, moving, noteFor, paying, picker, pinAsk, previewJob, printSheet, receiptAsk, shiftResult, shiftSheet, voiding]);
 
   /** One product on the till's menu, in a section or in search results. */
   const productRow = (item: PosItem) => {
@@ -1999,6 +2116,7 @@ export function SellScreen({
       context={panelCtx}
       lines={panelLines}
       sentLines={panelSent}
+      bonusLines={bonusLines}
       quote={quote}
       pricing={pricing.state}
       orderType={orderType}
@@ -2021,7 +2139,8 @@ export function SellScreen({
         setNoteDraft(l?.notes ?? "");
       }}
       onDiscount={
-        ctx.kind === "open"
+        // A server from before `nota_total` cannot keep a discount on an open order.
+        ctx.kind === "open" && ctx.seen.nota_total === undefined
           ? null
           : (uid) => {
               const l = cart.find((x) => x.uid === uid);
@@ -2541,7 +2660,7 @@ export function SellScreen({
                 </dl>
               )}
               {(pricing.last?.discount_requires_pin ?? true) && (
-                <p className="ink-soft mt-4 text-[15px] font-medium">{t("Saat bayar perlu PIN pemilik atau manajer.", "Payment will need an owner or manager PIN.")}</p>
+                <p className="ink-soft mt-4 text-[15px] font-medium">{t("Saat dikirim atau dibayar perlu PIN pemilik atau manajer.", "Sending or paying will need an owner or manager PIN.")}</p>
               )}
             </SheetBody>
           </Sheet>
@@ -2619,9 +2738,22 @@ export function SellScreen({
           Number(quote?.discount_total ?? 0) + Number(quote?.promo_total ?? 0) + Number(quote?.voucher_total ?? 0) + pointsAmount;
         const showPinError = Boolean(blockedPay?.pin && pinInvalid);
         const billLines = [
-          ...panelSent.map((l) => ({ key: `s${l.uid}`, qty: l.qty, title: l.title, each: l.lineTotal / (l.qty || 1), detail: l.modifiers.join(", "), notes: l.notes, discount: 0, total: l.lineTotal })),
+          ...panelSent.map((l) => ({ key: `s${l.uid}`, qty: l.qty, title: l.title, each: (l.lineTotal + l.discount) / (l.qty || 1), detail: l.modifiers.join(", "), notes: l.notes, discount: l.discount, total: l.lineTotal })),
           ...panelLines.map((l) => ({ key: l.uid, qty: l.qty, title: l.title, each: l.unitPrice, detail: l.modifiers.join(", "), notes: l.notes, discount: l.discount, total: l.unitPrice * l.qty - l.discount })),
         ];
+        // The guest holds the bill that was printed for the table. When the till
+        // asks something else, it says why.
+        const nota = ctx.kind === "open" && ctx.seen.nota_total != null ? Number(ctx.seen.nota_total) : null;
+        const notaMoved =
+          quote && nota !== null && nota !== Number(quote.total)
+            ? [
+                cart.length > 0 && t("item belum dikirim", "unsent items"),
+                ctx.kind === "open" && ctx.seen.cancelled_lines.length > 0 && t("item dibatalkan", "voided items"),
+                Number(billDiscount || 0) > 0 && t("diskon struk", "bill discount"),
+                Number(quote.voucher_total) > 0 && "voucher",
+                promosGone((quote.promos_short ?? []).filter((p) => ctx.kind === "open" && ctx.seen.nota_promos?.includes(p.name))),
+              ].filter(Boolean).join(", ") || t("harga atau pajak diperbarui", "updated prices or tax")
+            : null;
         const label = "mb-2 block text-[15px] font-semibold";
         return (
           <Arriving role="dialog" aria-modal="true" aria-label={t("Pembayaran", "Payment")} className="till till-full till-fade z-[55]">
@@ -2977,6 +3109,16 @@ export function SellScreen({
                       <span className="shrink-0 tabular-nums">{formatRupiah(l.total)}</span>
                     </li>
                   ))}
+                  {bonusLines.map((l) => (
+                    <li key={l.key} className="flex gap-3 border-b border-[color:var(--border)] py-3.5 text-[17px] font-semibold leading-snug">
+                      <span className="w-7 shrink-0 tabular-nums">{l.qty}×</span>
+                      <div className="min-w-0 flex-1">
+                        <p>{l.title}</p>
+                        <p className="mt-0.5 text-[14px] font-medium text-[color:var(--good)]">{t("Gratis", "Free")} · {l.promo}</p>
+                      </div>
+                      <span className="shrink-0 tabular-nums">{formatRupiah(l.total)}</span>
+                    </li>
+                  ))}
                 </ul>
                 <div className="till-pad flex-none pb-2.5 max-lg:sticky max-lg:bottom-0 max-lg:bg-[color:var(--till-front)]">
                   {needsPin && (
@@ -3037,6 +3179,12 @@ export function SellScreen({
                       <span className="ink-soft text-[24px] font-semibold leading-[36px] min-[1200px]:leading-[38.4px]">{waiting}</span>
                     )}
                   </div>
+                  <FreeOutNote rows={quote?.bonus_out} className="mt-2" />
+                  {notaMoved && (
+                    <p role="status" className="till-notice mt-2">
+                      {t(`Nota di meja ${formatRupiah(nota!)}. Beda karena: ${notaMoved}.`, `The table's bill says ${formatRupiah(nota!)}. Changed by: ${notaMoved}.`)}
+                    </p>
+                  )}
                   {(cutOff ? !payError : syncNote) && (
                     <p role="status" className="till-notice mt-2" data-tone="warn">
                       {cutOff
@@ -3540,6 +3688,53 @@ export function SellScreen({
             ) : kept.seen ? (
               <ItemList title={t("Isinya", "Items")} rows={kept.seen.lines.map((l, i) => ({ uid: l.uid ?? `s${i}`, qty: Number(l.quantity), title: l.size ? `${l.name} · ${l.size}` : l.name, notes: l.notes ?? "" }))} />
             ) : null}
+          </SheetBody>
+        </Sheet>
+      )}
+
+      {pinAsk && (
+        <Sheet
+          z={60}
+          title={t("PIN untuk diskon", "PIN for the discount")}
+          sub={t("Minta pemilik atau manajer mengisi PIN, lalu dikirim.", "Ask the owner or manager for their PIN, then it is sent.")}
+          onClose={() => !busy && !busyId && setPinAsk(null)}
+          footer={
+            <>
+              <div className="flex gap-3">
+                <button type="button" onClick={() => setPinAsk(null)} disabled={busy || !!busyId} className="till-btn till-btn-lg min-w-[7.5rem]">
+                  {t("Kembali", "Back")}
+                </button>
+                <button type="button" onClick={submitPin} disabled={busy || !!busyId} aria-disabled={pinAsk.pin.length < 4 || undefined} className="till-btn till-btn-lg flex-1" data-tone="primary">
+                  {busy || busyId ? t("Mengirim…", "Sending…") : t("Kirim ke dapur/bar", "Send to bar/kitchen")}
+                </button>
+              </div>
+              <Hint missing={pinAsk.pin.length < 4 ? t("Isi PIN pemilik atau manajer", "Enter the owner or manager PIN") : null} blocked={pinAsk.tried} />
+            </>
+          }
+        >
+          <SheetBody>
+            <p className="mb-4 break-words text-[17px] font-bold leading-snug">{pinFor(pinAsk.order)}</p>
+            <label className="mb-2 block text-[16px] font-semibold" htmlFor="send-pin">
+              {t("PIN pemilik / manajer", "Owner / manager PIN")}
+            </label>
+            <input
+              id="send-pin"
+              autoFocus
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              value={pinAsk.pin}
+              onChange={(e) => setPinAsk({ ...pinAsk, pin: e.target.value.replace(/[^0-9]/g, "").slice(0, 6), error: null })}
+              onKeyDown={(e) => e.key === "Enter" && submitPin()}
+              className="till-field !min-h-[3.625rem] !text-[20px] !font-bold tracking-[0.3em]"
+              aria-required="true"
+              aria-invalid={(pinAsk.tried && pinAsk.pin.length < 4) || !!pinAsk.error || undefined}
+            />
+            {pinAsk.error && (
+              <p role="alert" className="till-notice mt-3" data-tone="bad">
+                {pinAsk.error}
+              </p>
+            )}
           </SheetBody>
         </Sheet>
       )}

@@ -111,6 +111,7 @@ class OrderLineIn(BaseModel):
     unit_price: Decimal | None = Field(default=None, ge=0)
     notes: str | None = Field(default=None, max_length=200)
     line_discount: Decimal = Field(default=Decimal(0), ge=0, le=Decimal("999999999"))  # rupiah off (M7-T4b)
+    uid: str | None = Field(default=None, max_length=40)   # the line on an open bill this is (with `QuoteIn.order_id`)
 
 
 class LineModifierOut(BaseModel):
@@ -134,7 +135,8 @@ class PaymentIn(BaseModel):
 
 class OrderIn(BaseModel):
     lines: list[OrderLineIn] = Field(min_length=1, max_length=50)
-    payments: list[PaymentIn] = Field(min_length=1, max_length=10)
+    payments: list[PaymentIn] = Field(max_length=10)   # none only when the bill comes to nothing
+    priced_at: datetime | None = None   # `QuoteOut.priced_at` of the total the customer was shown
     order_type: PosOrderType = "takeaway"
     bill_discount: Decimal = Field(default=Decimal(0), ge=0, le=Decimal("999999999"))  # M7-T4b
     manager_pin: str | None = Field(default=None, min_length=4, max_length=6)  # required for a discount when the settings say so
@@ -186,6 +188,7 @@ class QuoteIn(BaseModel):
     bill_discount: Decimal = Field(default=Decimal(0), ge=0, le=Decimal("999999999"))
     voucher_code: str | None = Field(default=None, max_length=40)  # M8-T4
     order_type: PosOrderType = "takeaway"  # M11-T3: the type routes service charge and delivery fee
+    order_id: uuid.UUID | None = None   # the open bill being quoted: its lines keep the promos they were ordered with
 
 
 class QuoteLineOut(BaseModel):
@@ -198,6 +201,17 @@ class QuoteLineOut(BaseModel):
     promo_discount: Decimal = Decimal(0)
     is_bonus: bool = False          # added by a promo, not rung up by the cashier (M8-T3)
     promo_name: str | None = None
+
+
+class FreeItemOut(BaseModel):
+    name: str
+    quantity: Decimal
+    promo_name: str
+
+
+class PromoShort(BaseModel):
+    name: str
+    min_spend: Decimal
 
 
 class QuotePromoOut(BaseModel):
@@ -225,6 +239,9 @@ class QuoteOut(BaseModel):
     lines: list[QuoteLineOut]
     tax_label: str = "Pajak"          # till-5a: "PBJT 10% (termasuk)" on the panel
     tax_rate: Decimal = Decimal(0)
+    priced_at: datetime | None = None   # sent back with the payment, so a promo that ends meanwhile still counts
+    bonus_out: list[FreeItemOut] = []        # free items a promo would add, but they are sold out
+    promos_short: list[PromoShort] = []      # promos on these items that the bill is too small for
 
 
 class OrderLineOut(BaseModel):
@@ -272,6 +289,7 @@ class OrderOut(BaseModel):
     parent_number: str | None = None
     order_no: str = ""                         # prt-1
     batch_no: int = 0
+    bonus_out: list[FreeItemOut] = []          # free items that turned out to be sold out when this was paid
 
 
 class ReceiptLineOut(BaseModel):

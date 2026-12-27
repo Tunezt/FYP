@@ -22,6 +22,9 @@ class MenuItemOut(BaseModel):
     available: bool
     made_to_order: bool = False
     menu_category: str | None = None  # till-10: the section it is listed under
+    promos: list[str] = []            # promos open right now on this item, by name
+    free_out: list[str] = []          # free items its promos cannot give right now, by name: sold out, so not promised
+    promo_price: Decimal | None = None   # what one costs with them, when that is simply less
     variants: list[PosVariantOut] = []
     modifier_groups: list[PosModifierGroupOut] = []
 
@@ -43,8 +46,44 @@ class TicketLineIn(BaseModel):
     uid: str | None = Field(default=None, min_length=6, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
 
 
+class GuestLineIn(TicketLineIn):
+    """A guest orders whole portions; half a dish or a weighed one is the cashier's."""
+
+    quantity: Decimal = Field(ge=1, le=Decimal("99"), multiple_of=1)
+
+
+class DraftLineIn(TicketLineIn):
+    """A line as the till sends it. Only the till can discount one; not said
+    (an older page) leaves what the bill already holds."""
+
+    line_discount: Decimal | None = Field(default=None, ge=0, le=Decimal("999999999"))
+
+
+class BonusOut(BaseModel):
+    """A free item a promo adds to the order."""
+
+    item_id: uuid.UUID
+    name: str
+    size: str | None = None
+    quantity: Decimal
+    unit_price: Decimal            # its list price; the promo takes all of it off
+    promo_name: str
+
+
+class PromoShortOut(BaseModel):
+    """A promo the bill is too small for: it needs `min_spend` on the whole bill."""
+
+    name: str
+    min_spend: Decimal
+
+
+class FreeShownIn(BaseModel):
+    item_id: uuid.UUID
+    quantity: Decimal = Field(gt=0, le=Decimal("9999"))
+
+
 class TicketIn(BaseModel):
-    lines: list[TicketLineIn] = Field(min_length=1, max_length=30)
+    lines: list[GuestLineIn] = Field(min_length=1, max_length=30)
     order_type: MenuOrderType = "dine_in"
     table_label: str | None = Field(default=None, max_length=20)
     guest_name: str | None = Field(default=None, max_length=60)
@@ -55,25 +94,44 @@ class TicketIn(BaseModel):
     client_ref: str | None = Field(default=None, min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     # svc-5: the total the guest was shown (from /quote). If the server now
     # prices the same cart differently the order is refused and re-quoted.
-    expected_total: Decimal | None = Field(default=None, ge=0)
+    # Joining a bill, it is what the bill rises by: below zero when the round earns a promo.
+    expected_total: Decimal | None = Field(default=None, ge=-999999999, le=999999999)
+    # This page asked for the price together with the bill it joins. An older
+    # page asked for its new items alone, and is refused in the words it knows.
+    whole_bill: bool = False
+    # The free items the phone showed. One that sold out meanwhile is said
+    # before the order goes; an older page does not send this.
+    expected_free: list[FreeShownIn] | None = Field(default=None, max_length=60)
 
 
 class MenuQuoteIn(BaseModel):
-    lines: list[TicketLineIn] = Field(min_length=1, max_length=30)
+    """Which bill the items join: this phone's own (`order_id` with its `key`), or the one of its table."""
+
+    lines: list[GuestLineIn] = Field(min_length=1, max_length=30)
     order_type: MenuOrderType = "dine_in"
+    table_label: str | None = Field(default=None, max_length=20)
+    order_id: uuid.UUID | None = None
+    key: str | None = Field(default=None, max_length=64)
 
 
 class MenuQuoteLineOut(BaseModel):
     item_id: uuid.UUID
     unit_price: Decimal
-    line_total: Decimal
+    line_total: Decimal                      # before the promo
+    promo_discount: Decimal = Decimal(0)     # what a promo takes off this line
 
 
 class MenuQuoteOut(BaseModel):
     """The estimate a guest confirms before sending (svc-5): the same pricing
-    the cashier will run, tax and service included."""
+    the cashier will run, tax and service included. On a bill that is already open
+    (`joins`) every figure is what these items add to it."""
 
     lines: list[MenuQuoteLineOut]
+    joins: bool = False
+    bonus: list[BonusOut] = []
+    bonus_out: list[BonusOut] = []    # free items a promo would add, but they are sold out
+    promos: list[str] = []            # by name, what makes up promo_total
+    promo_total: Decimal = Decimal(0)
     subtotal: Decimal
     service_charge: Decimal
     tax_total: Decimal
@@ -102,6 +160,8 @@ class TicketLineOut(BaseModel):
     sent: bool = False
     round: int = 1
     sent_batch: int | None = None
+    line_discount: Decimal = Decimal(0)      # `line_total` is before these two
+    promo_discount: Decimal = Decimal(0)
 
 
 class TicketOut(BaseModel):
@@ -117,6 +177,11 @@ class TicketOut(BaseModel):
     note: str | None = None
     placed_at: datetime
     lines: list[TicketLineOut]
+    bonus: list[BonusOut] = []
+    bonus_out: list[BonusOut] = []    # sold out: not on this order, and nothing was charged for it
+    discount_total: Decimal = Decimal(0)
+    promo_total: Decimal = Decimal(0)
+    voucher_total: Decimal = Decimal(0)
     subtotal: Decimal
     service_charge: Decimal
     tax_total: Decimal
@@ -148,10 +213,12 @@ class GuestAddIn(BaseModel):
     the one this phone was given when it placed or joined."""
 
     key: str = Field(min_length=8, max_length=64)
-    lines: list[TicketLineIn] = Field(min_length=1, max_length=30)
+    lines: list[GuestLineIn] = Field(min_length=1, max_length=30)
     note: str | None = Field(default=None, max_length=200)
     client_ref: str | None = Field(default=None, min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
-    expected_total: Decimal | None = Field(default=None, ge=0)
+    expected_total: Decimal | None = Field(default=None, ge=-999999999, le=999999999)   # what the bill rises by, see TicketIn
+    whole_bill: bool = False
+    expected_free: list[FreeShownIn] | None = Field(default=None, max_length=60)
 
 
 class PosTicketOut(TicketOut):
@@ -161,7 +228,8 @@ class PosTicketOut(TicketOut):
 class TicketSettleIn(BaseModel):
     """What the till adds when it takes payment — the same knobs as a sale."""
 
-    payments: list[PaymentIn] = Field(min_length=1, max_length=10)
+    payments: list[PaymentIn] = Field(max_length=10)   # none only when the bill comes to nothing
+    priced_at: datetime | None = None   # `QuoteOut.priced_at`; an older page does not send it (tickets.settle_ticket)
     bill_discount: Decimal = Field(default=Decimal(0), ge=0, le=Decimal("999999999"))
     manager_pin: str | None = Field(default=None, min_length=4, max_length=6)
     customer_id: uuid.UUID | None = None
@@ -187,7 +255,8 @@ DraftOrderType = Literal["dine_in", "takeaway", "pickup"]
 class DraftIn(BaseModel):
     """A cashier parks an unpaid order. Prices are never sent: the server prices it."""
 
-    lines: list[TicketLineIn] = Field(min_length=1, max_length=50)
+    lines: list[DraftLineIn] = Field(min_length=1, max_length=50)
+    priced_at: datetime | None = None
     order_type: DraftOrderType = "takeaway"
     table_label: str | None = Field(default=None, max_length=20)
     guest_name: str | None = Field(default=None, max_length=60)
@@ -196,6 +265,7 @@ class DraftIn(BaseModel):
     parent_order_id: uuid.UUID | None = None   # svc-3: held addition to a paid order
     external_ref: str | None = Field(default=None, max_length=40)   # prt-1: a driver's or platform's reference, typed by hand
     send: bool = False   # bill-1: open the table's bill and send it to be made, in one step
+    manager_pin: str | None = Field(default=None, min_length=4, max_length=6)   # when a discount goes out with it
 
 
 class OpenOrderUpdateIn(BaseModel):
@@ -204,13 +274,15 @@ class OpenOrderUpdateIn(BaseModel):
     and may be repeated unchanged); it may then be empty."""
 
     rev: int = Field(ge=0)
-    lines: list[TicketLineIn] = Field(max_length=50)
+    lines: list[DraftLineIn] = Field(max_length=50)
+    priced_at: datetime | None = None
     order_type: DraftOrderType | None = None
     table_label: str | None = Field(default=None, max_length=20)
     guest_name: str | None = Field(default=None, max_length=60)
     note: str | None = Field(default=None, max_length=200)
     external_ref: str | None = Field(default=None, max_length=40)
     send: bool = False   # bill-1: save, then send the unsent lines to be made
+    manager_pin: str | None = Field(default=None, min_length=4, max_length=6)   # when a discount goes out with it
 
 
 class ActiveLineOut(BaseModel):
@@ -228,6 +300,9 @@ class ActiveLineOut(BaseModel):
     sent_batch: int | None = None     # bill-1: which send it went out in; None = not sent yet
     from_guest: bool = False          # bill-2: a guest added it from the QR menu
     guest_name: str | None = None
+    line_discount: Decimal = Decimal(0)   # the cashier's, off this line; `line_total` is before it
+    promo_discount: Decimal = Decimal(0)
+    discount_approved: bool = False       # a manager said yes when it was sent; payment does not ask again
 
 
 class CancelledLineOut(BaseModel):
@@ -261,6 +336,14 @@ class ActiveOrderOut(BaseModel):
     paid_at: datetime | None = None
     prep_since: datetime | None = None
     total: Decimal
+    subtotal: Decimal = Decimal(0)
+    discount_total: Decimal = Decimal(0)
+    promo_total: Decimal = Decimal(0)
+    bonus: list[BonusOut] = []            # free items a promo adds
+    bonus_out: list[BonusOut] = []        # the ones that are sold out: staff may offer something else
+    promos_short: list[PromoShortOut] = []   # promos on its items that this bill is too small for
+    nota_total: Decimal | None = None     # what the last bill printed for the table says
+    nota_promos: list[str] = []           # the promos that were on it, by name
     is_estimate: bool
     rev: int = 0
     staff_name: str | None = None
@@ -310,6 +393,7 @@ class SendIn(BaseModel):
     """Send an open bill's unsent lines to be made (bill-1)."""
 
     rev: int = Field(ge=0)
+    manager_pin: str | None = Field(default=None, min_length=4, max_length=6)   # when a discount goes out with it
 
 
 class LineCancelIn(BaseModel):

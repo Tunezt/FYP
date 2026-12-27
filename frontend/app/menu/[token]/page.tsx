@@ -18,6 +18,7 @@ import { OrderStatusView } from "./OrderStatusView";
 import {
   MenuBrand,
   TroublePage,
+  freeOutText,
   lineKey,
   linePrice,
   lineSelection,
@@ -164,6 +165,17 @@ export default function MenuPage() {
       if (manual) setRetryingLoad(false);
     }
   }, [token, syncLang, NAME_KEY]);
+  // A phone lies on the table for hours: prices and promos are looked at again
+  // when the guest picks it up, and now and then while it is being read.
+  useEffect(() => {
+    const look = () => document.visibilityState === "visible" && void loadMenu();
+    document.addEventListener("visibilitychange", look);
+    const h = window.setInterval(look, 5 * 60_000);
+    return () => {
+      document.removeEventListener("visibilitychange", look);
+      window.clearInterval(h);
+    };
+  }, [loadMenu]);
   useEffect(() => {
     void loadMenu();
     setKnownName(recall<string>(NAME_KEY));
@@ -259,9 +271,35 @@ export default function MenuPage() {
     setCart((prev) => prev.map((l) => (l.uid === uid ? { ...l, qty: Math.min(99, l.qty + delta) } : l)).filter((l) => l.qty > 0));
   }
 
+  /** The bag with the dishes as this menu has them. Says which prices moved. */
+  const refreshCart = useCallback((lines: CartLine[], m: Menu) => {
+    const { kept, dropped } = rebuild(
+      lines.map((l) => ({ item_id: l.item.id, variant_id: l.variant?.id ?? null, modifier_ids: l.modifiers.map((x) => x.id), qty: l.qty, notes: l.notes })),
+      m
+    );
+    const moved = kept.flatMap((l) => {
+      const old = lines.find((x) => lineKey(x) === lineKey(l));
+      return old && linePrice(old) !== linePrice(l) ? [`${displayName(l.item, l.variant)} ${formatRupiah(linePrice(old))} → ${formatRupiah(linePrice(l))}`] : [];
+    });
+    return { kept, dropped, moved };
+  }, [rebuild]);
+  const movedKey = useRef("");
+
   const body = useMemo(
     () => cart.map((l) => ({ item_id: l.item.id, variant_id: l.variant?.id ?? null, modifier_ids: l.modifiers.map((m) => m.id), quantity: l.qty, notes: l.notes || null })),
     [cart]
+  );
+
+  // The bill these dishes go on: this phone's own, or the one of its table. The
+  // price is asked together with it, so what is shown is what that bill rises by.
+  const where = useMemo(
+    () =>
+      adding && placed?.key
+        ? { order_id: placed.id, key: placed.key }
+        : !adding && orderType === "dine_in" && table.trim()
+          ? { table_label: table.trim() }
+          : {},
+    [adding, placed, orderType, table]
   );
 
   // The real total, from the server, before sending.
@@ -285,12 +323,24 @@ export default function MenuPage() {
         later(QUOTE_RETRY_MS, ask);
       };
       later(QUOTE_GIVE_UP_MS, () => !answered && again());
-      api<Quote>(`/menu/${token}/quote`, { body: { lines: body, order_type: adding ? "dine_in" : orderType } })
+      api<Quote>(`/menu/${token}/quote`, { body: { lines: body, order_type: adding ? "dine_in" : orderType, ...where } })
         .then((q) => {
           if (cancelled || answered) return;
           answered = true;
           setQuote(q);
           setQuoteError(null);
+          // The owner changed a price while this page was open: the rows follow
+          // the total, and the guest is told.
+          const now = cart.map((l, i) => Number(q.lines?.[i]?.unit_price ?? linePrice(l)));
+          const key = JSON.stringify(now);
+          if (now.every((p, i) => p === linePrice(cart[i])) || movedKey.current === key) return;
+          movedKey.current = key;
+          void loadMenu().then((m) => {
+            if (cancelled || !m) return;
+            const { kept, moved } = refreshCart(cart, m);
+            setCart(kept);
+            if (moved.length) setNotice(t(`Harga berubah: ${moved.join(", ")}.`, `Price changed: ${moved.join(", ")}.`));
+          });
         })
         .catch(async (e: unknown) => {
           if (cancelled || answered) return;
@@ -323,7 +373,38 @@ export default function MenuPage() {
       cancelled = true;
       timers.forEach(clearTimeout);
     };
-  }, [checkout, body, orderType, token, loadMenu, rebuild, cart, adding, t, quoteTick]);
+  }, [checkout, body, orderType, token, loadMenu, rebuild, refreshCart, cart, adding, where, t, quoteTick]);
+
+  // What promos take off the bag, for the bar at the foot of the menu. Only the
+  // server knows it, and it is asked only when a dish in the bag has a promo.
+  const [bagOff, setBagOff] = useState(0);
+  const promoInBag = cart.some((l) => l.item.promos?.length);
+  useEffect(() => {
+    if (!promoInBag) return setBagOff(0);
+    if (checkout) return;
+    let off = false;
+    const h = window.setTimeout(() => {
+      api<Quote>(`/menu/${token}/quote`, { body: { lines: body, order_type: adding ? "dine_in" : orderType, ...where } })
+        .then((q) => !off && setBagOff(Number(q.promo_total ?? 0) - (q.bonus ?? []).reduce((n, b) => n + Number(b.unit_price) * Number(b.quantity), 0)))
+        .catch(() => undefined); // the bag itself says so when it cannot be priced
+    }, 200);
+    return () => {
+      off = true;
+      window.clearTimeout(h);
+    };
+  }, [promoInBag, checkout, body, orderType, adding, where, token]);
+  /** What promos take off one choice on the dish page: never more than its own price, the rest is another dish's. */
+  const promoOff = useCallback(
+    (item: MenuItem, sel: Selection) =>
+      api<Quote>(`/menu/${token}/quote`, {
+        body: {
+          lines: [{ item_id: item.id, variant_id: selectedVariant(item, sel)?.id ?? null, modifier_ids: selectedModifiers(item, sel).map((m) => m.id), quantity: sel.qty, notes: null }],
+          order_type: adding ? "dine_in" : orderType,
+          ...where,
+        },
+      }).then((q) => Math.min(Number(q.lines?.[0]?.unit_price ?? Infinity) * sel.qty, Number(q.promo_total ?? 0) - (q.bonus ?? []).reduce((n, b) => n + Number(b.unit_price) * Number(b.quantity), 0))),
+    [token, orderType, adding, where]
+  );
 
   async function send() {
     if (cart.length === 0 || busy || !quote) return;
@@ -338,11 +419,13 @@ export default function MenuPage() {
     // that same order instead of a second one.
     if (!submitRef.current) submitRef.current = newRef();
     keepCart();
+    // The free items on this screen: one that sold out meanwhile is said before the order goes.
+    const shownFree = (quote.bonus ?? []).map((b) => ({ item_id: b.item_id, quantity: b.quantity }));
     try {
       const tk =
         adding && placed?.key
           ? await api<Ticket>(`/menu/${token}/orders/${placed.id}/lines`, {
-              body: { key: placed.key, lines: body, note: note.trim() || null, client_ref: submitRef.current, expected_total: quote.total },
+              body: { key: placed.key, lines: body, note: note.trim() || null, client_ref: submitRef.current, expected_total: quote.total, expected_free: shownFree, whole_bill: true },
             })
           : await api<Ticket>(`/menu/${token}/orders`, {
               body: {
@@ -353,6 +436,8 @@ export default function MenuPage() {
                 note: note.trim() || null,
                 client_ref: submitRef.current,
                 expected_total: quote.total,
+                expected_free: shownFree,
+                whole_bill: true,
               },
             });
       const saved = adding && placed ? placed : { id: tk.id, key: tk.access_key };
@@ -389,15 +474,12 @@ export default function MenuPage() {
           setPlaced(null);
           submitRef.current = null;
         } else if (e.status === 409) {
-          // A price or availability moved: re-quote with the cart intact.
+          // A price, a dish or the bill itself moved: re-quote with the cart intact.
           submitRef.current = null;
           setQuote(null);
           const m = await loadMenu();
           if (m) {
-            const { kept, dropped } = rebuild(
-              cart.map((l) => ({ item_id: l.item.id, variant_id: l.variant?.id ?? null, modifier_ids: l.modifiers.map((x) => x.id), qty: l.qty, notes: l.notes })),
-              m
-            );
+            const { kept, dropped, moved } = refreshCart(cart, m);
             setCart(kept);
             if (dropped.length)
               setNotice(
@@ -406,7 +488,8 @@ export default function MenuPage() {
                   `${dropped.join(", ")} is currently unavailable and was removed from your order.`
                 )
               );
-          }
+            else if (moved.length) setNotice(t(`Harga berubah: ${moved.join(", ")}.`, `Price changed: ${moved.join(", ")}.`));
+          } else setQuoteTick((n) => n + 1);
         }
       } else {
         setSubmitError(
@@ -543,7 +626,7 @@ export default function MenuPage() {
   }
 
   const count = cart.reduce((n, l) => n + l.qty, 0);
-  const estimate = cart.reduce((s, l) => s + linePrice(l) * l.qty, 0);
+  const estimate = Math.max(0, cart.reduce((s, l) => s + linePrice(l) * l.qty, 0) - bagOff);
 
   /** What the bag already holds of one dish, in a few words. */
   function bagSummary(lines: CartLine[]): string | null {
@@ -568,13 +651,22 @@ export default function MenuPage() {
     const quick = isQuickAdd(item);
     const price = sized ? Math.min(...item.variants.map((v) => Number(v.sell_price))) : Number(item.sell_price);
     const only = quick && item.available && lines.length === 1 ? lines[0] : null;
+    const promo = item.promos?.length ? item.promos.join(", ") : null;
+    const freeOut = item.available && item.free_out?.length ? freeOutText(item.free_out, isEn) : null;
+    // The server's promo price is for `sell_price`; another size is priced on the dish page.
+    const promoPrice = item.promo_price != null && price === Number(item.sell_price) ? Number(item.promo_price) : null;
+    const from = sized ? `${t("dari", "from")} ` : "";
     return {
       sized,
       quick,
       only,
       inBag: lines.reduce((n, l) => n + l.qty, 0),
       summary: item.available ? bagSummary(lines) : null,
-      priceText: `${sized ? `${t("dari", "from")} ` : ""}${formatRupiah(price)}`,
+      promo,
+      freeOut,
+      priceText: `${from}${formatRupiah(promoPrice ?? price)}`,
+      /** Without its Rp: it stands right behind the price that counts. */
+      was: promoPrice === null ? null : formatRupiah(price).replace(/^Rp\s*/, ""),
       choose: quick ? null : sized ? t("Pilih ukuran", "Choose size") : t("Pilih varian", "Options"),
       open: () =>
         only ? openPicker(item, only.uid, lineSelection(only)) : openPicker(item, null, freshSelection(item)),
@@ -594,7 +686,7 @@ export default function MenuPage() {
         used = w.length;
       } else used += (used ? 1 : 0) + w.length;
     }
-    const textFoot = 10 + Math.min(rows, 2) * 20.5 + 22 + (f.choose || f.summary ? 18 : 0) + 5;
+    const textFoot = 10 + Math.min(rows, 2) * 20.5 + 22 + (f.choose || f.summary ? 18 : 0) + (f.promo ? 18 : 0) + (f.freeOut ? 36 : 0) + 5;
     const small: DishStage = { ...DISH_STAGES.card, tall: Math.min(58.5, ((200 - textFoot) / 214) * 100) };
     return (
       <li key={item.id} className={wide ? "col-span-2" : ""}>
@@ -607,6 +699,8 @@ export default function MenuPage() {
             aria-label={[
               item.name,
               f.priceText,
+              f.promo && `Promo ${f.promo}`,
+              f.freeOut,
               item.available ? (f.summary ?? f.choose) : t("Habis", "Sold out"),
             ]
               .filter(Boolean)
@@ -621,7 +715,20 @@ export default function MenuPage() {
             />
             <span className="gm-card-text">
               <b>{item.name}</b>
-              <i>{f.priceText}</i>
+              <i>
+                {f.priceText}
+                {f.was && <s>{f.was}</s>}
+              </i>
+              {f.promo && (
+                <small data-promo>
+                  <span className="truncate">{f.promo}</span>
+                </small>
+              )}
+              {f.freeOut && (
+                <small data-out>
+                  <span className="line-clamp-2">{f.freeOut}</span>
+                </small>
+              )}
               {f.summary ? (
                 <small>
                   <IconCheck className="h-3.5 w-3.5 shrink-0" />
@@ -889,8 +996,10 @@ export default function MenuPage() {
                         <b className="block text-[17px] font-[650] leading-[21px] tracking-[-0.01em]">{item.name}</b>
                         <span className="mt-0.5 block truncate text-[15px] font-medium leading-[19px] text-[#555860]">
                           {f.priceText}
+                          {f.promo && <span className="font-[620] text-[color:var(--good)]"> · {f.promo}</span>}
                           {f.summary ? ` · ${f.summary}` : ""}
                         </span>
+                        {f.freeOut && <span className="mt-0.5 block text-[14px] font-[620] leading-[18px] text-[color:var(--warn)]">{f.freeOut}</span>}
                       </span>
                       {!item.available ? (
                         <span className="text-[14px] font-bold text-[#555860]">{t("Habis", "Sold out")}</span>
@@ -961,6 +1070,10 @@ export default function MenuPage() {
           open={picker !== null}
           sessionKey={`${lastPicker.current.seq}:${lastPicker.current.item.id}:${lastPicker.current.editUid ?? "new"}`}
           product={lastPicker.current.item}
+          promo={lastPicker.current.item.promos?.join(", ") || null}
+          freeOut={lastPicker.current.item.free_out?.length ? freeOutText(lastPicker.current.item.free_out, isEn) : null}
+          promoPrice={lastPicker.current.item.promo_price != null ? Number(lastPicker.current.item.promo_price) : null}
+          promoOff={(sel) => promoOff(lastPicker.current!.item, sel)}
           initial={lastPicker.current.initial}
           businessName={menu?.business_name ?? ""}
           editing={lastPicker.current.editUid !== null}

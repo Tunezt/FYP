@@ -103,6 +103,8 @@ const EXACT_API_ERRORS: Record<string, string> = {
   "Diskon perlu PIN manajer — minta pemilik atau manajer memasukkan PIN-nya":
     "Discounts require a manager PIN — ask the owner or manager to enter their PIN.",
   "PIN harus 4 angka": "PIN must be 4 digits.",
+  "Harga pesanan ini tidak bisa dihitung — tolong pesan langsung ke kasir ya":
+    "This order could not be priced — please order at the counter.",
   "Nomor HP tidak terdaftar": "Phone number is not registered.",
   "Nomor HP atau PIN salah": "Incorrect phone number or PIN.",
   "Nomor atau PIN salah — coba lagi": "Incorrect phone number or PIN — try again.",
@@ -473,6 +475,18 @@ const PATTERN_API_ERRORS: [RegExp, (...m: string[]) => string][] = [
   [
     /^Voucher ini berlaku untuk belanja minimal\s+Rp\s*([\d.,]+)/i,
     (_all, amt) => `This voucher requires a minimum spend of Rp\u00A0${amt.replace(/\./g, ",")}.`,
+  ],
+  [
+    /^(.+?) gratis baru saja habis/i,
+    (_all, names) => `The free ${names.replace(/ dan /g, " and ")} just sold out — your total stays the same. Check again, then send if you want to go on.`,
+  ],
+  [
+    /^(.+?) gratis sudah tidak berlaku/i,
+    (_all, names) => `The free ${names.replace(/ dan /g, " and ")} no longer applies to this order — your total stays the same. Check again, then send if you want to go on.`,
+  ],
+  [
+    /^Total pesananmu berubah: sekarang (−?Rp\s*[\d.]+), tadi (−?Rp\s*\d[\d.]*?)\. /i,
+    (_all, now, was) => `Your total changed: it is ${_rpEn(now)} now, it was ${_rpEn(was)}. Check again, then send if you want to go on.`,
   ],
   [
     /^Stok tidak cukup\s*[—-]\s*(.+?)\s+tersisa\s+([\d.,]+)\s*(.*)$/i,

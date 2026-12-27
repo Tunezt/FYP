@@ -18,7 +18,16 @@ export type MenuItem = {
   menu_category?: string | null;
   variants: Variant[];
   modifier_groups: ModifierGroup[];
+  /** Promos open on it right now, by name. Not sent by an older server. */
+  promos?: string[];
+  /** Free items its promos cannot give right now, by name: sold out. */
+  free_out?: string[];
+  /** What one costs with them, when that is simply less than `sell_price`. */
+  promo_price?: string | null;
 };
+
+/** A free item a promo adds. Its list price is in the subtotal, and the promo takes it off again. */
+export type Bonus = { item_id: string; name: string; size: string | null; quantity: string; unit_price: string; promo_name: string };
 
 export type Menu = {
   business_name: string;
@@ -45,6 +54,15 @@ export type SavedLine = {
 };
 
 export type Quote = {
+  /** The lines asked for, in the same order. */
+  lines?: { unit_price: string }[];
+  /** They go on a bill that is already open: every figure is what they add to it, below zero when they earn it a promo. */
+  joins?: boolean;
+  bonus?: Bonus[];
+  /** Free items a promo would add, but they are sold out. */
+  bonus_out?: Bonus[];
+  promos?: string[];
+  promo_total?: string;
   subtotal: string;
   service_charge: string;
   tax_total: string;
@@ -78,6 +96,11 @@ export type Ticket = {
   note: string | null;
   placed_at: string;
   lines: TicketLine[];
+  bonus?: Bonus[];
+  bonus_out?: Bonus[];
+  discount_total?: string;
+  promo_total?: string;
+  voucher_total?: string;
   subtotal: string;
   service_charge: string;
   tax_total: string;
@@ -127,6 +150,10 @@ export const lineSelection = (l: CartLine): Selection => {
 /** "8" is read as "Meja 8"; a table that already has a name keeps it. */
 export const tableName = (label: string, en: boolean) =>
   /^\d+$/.test(label) ? `${en ? "Table" : "Meja"} ${label}` : label;
+
+/** "Teh gratis sedang habis": said wherever the free item would have been promised. */
+export const freeOutText = (names: string[], en: boolean) =>
+  en ? `Free ${names.join(" and ")} ${names.length > 1 ? "are" : "is"} sold out right now` : `${names.join(" dan ")} gratis sedang habis`;
 
 /** The tax, service and rounding rows carry their sign the way the receipt does. */
 export const signedRupiah = (amount: number | string) => {

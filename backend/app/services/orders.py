@@ -21,6 +21,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
+from types import SimpleNamespace
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,32 +32,26 @@ from app.models import (
     StockMovement,
 )
 from app.models.models import in_entry_order
-from app.services.catalog import default_variant
+from app.services.catalog import RecipeUnitMismatch, default_variant, recipe_needs
 from app.services.customers import require_customer
 from app.services.points import (
     PointsInvalid, award_points_for_order, loyalty_config, redeem_points_for_payment, reverse_points_for_order,
 )
-from app.services.pricing import LineInput, price_order, pricing_config
-from app.services.promos import CartLine, apply_promos, load_rules
-from app.services.vouchers import check_voucher, redeem as redeem_voucher, reverse_for_order as reverse_voucher, voucher_by_code
+from app.services.billing import Bill, free_lines, price_bill
+from app.services.free_items import take_from_stock
+from app.services.pricing import pricing_config
+from app.services.promos import CartLine
+from app.services.vouchers import redeem as redeem_voucher, reverse_for_order as reverse_voucher
 from app.services.sales import ATOMIC_DECREMENT, InsufficientStock, ItemNotFound
 from app.services.service_numbers import number_order, service_label
 from app.services.stock import record_movement
-from app.services.units import convert_quantity, to_ledger_precision
+from app.services.units import UnitConversionMissing
 
 TWO_PLACES = Decimal("0.01")
 
 
 class VariantNotFound(Exception):
     pass
-
-
-class RecipeUnitMismatch(Exception):
-    """A recipe line is in a unit but the component item has no unit set."""
-
-    def __init__(self, component_name: str):
-        self.component_name = component_name
-        super().__init__(component_name)
 
 
 async def _active_recipe(session: AsyncSession, variant_id: uuid.UUID) -> list[RecipeLine]:
@@ -79,9 +74,11 @@ class ModifierSelectionInvalid(Exception):
         super().__init__(f"{code}:{group_name}")
 
 
-async def _resolve_modifiers(session: AsyncSession, item: Item, modifier_ids: list[uuid.UUID]) -> list[Modifier]:
+async def _resolve_modifiers(session: AsyncSession, item: Item, modifier_ids: list[uuid.UUID], *, ask: bool = True) -> list[Modifier]:
     """Validate a line's modifier choices against the item's active groups and
-    return the Modifier rows (deduplicated, in the order given)."""
+    return the Modifier rows (deduplicated, in the order given). `ask=False`
+    when there is nobody to ask: a free item a promo adds, or a slip typed in
+    from paper. A required choice may then stay unanswered."""
     groups = (
         await session.execute(
             select(ModifierGroup).where(ModifierGroup.item_id == item.id, ModifierGroup.is_active.is_(True))
@@ -103,13 +100,22 @@ async def _resolve_modifiers(session: AsyncSession, item: Item, modifier_ids: li
         counts[m.group_id] = counts.get(m.group_id, 0) + 1
     for g in groups:
         n = counts.get(g.id, 0)
-        if g.is_required and n < max(1, g.min_select):
+        if ask and g.is_required and n < max(1, g.min_select):
             raise ModifierSelectionInvalid("required", g.name)
         if g.selection == "single" and n > 1:
             raise ModifierSelectionInvalid("single", g.name)
         if g.max_select is not None and n > g.max_select:
             raise ModifierSelectionInvalid("max", g.name)
     return chosen
+
+
+def sent_modifiers(line: dict) -> list[SimpleNamespace]:
+    """The options of an item that went out, by the names and prices the guest saw on the table bill."""
+    ids, names = line.get("modifier_ids", []), line.get("modifier_names", [])
+    return [
+        SimpleNamespace(id=uuid.UUID(i), name=n, price_delta=Decimal(p))
+        for i, n, p in zip(ids, names, line.get("modifier_prices") or ["0"] * len(ids))
+    ]
 
 
 class ChoiceMissing(Exception):
@@ -207,8 +213,15 @@ class OrderLineSpec:
     notes: str | None = None
     variant_id: uuid.UUID | None = None  # None → the item's default variant (M4-T1)
     modifier_ids: list[uuid.UUID] = field(default_factory=list)  # "extra shot, less sugar" (M4-T2)
-    line_discount: Decimal = Decimal(0)  # rupiah off this line (M7-T4b); gated like the bill discount
+    line_discount: Decimal | None = Decimal(0)  # rupiah off this line (M7-T4b); gated like the bill discount. None: the device did not say
+    promos: frozenset[str] | None = None  # the promos this line was ordered with (services/billing.py); None: the ones open now
     promo_id: uuid.UUID | None = None   # set by the engine on a bonus line it added (M8-T3); never from the API
+    sent: dict | None = None            # the open bill's own line, once it went out: its price and choices stand
+    discount_ok: dict | None = None     # the manager's yes to its discount, given when it was sent (services/bills.py)
+
+    @property
+    def unapproved_discount(self) -> Decimal:
+        return max(Decimal(self.line_discount or 0) - Decimal((self.discount_ok or {}).get("amount", 0)), Decimal(0))
 
 
 @dataclass
@@ -232,6 +245,7 @@ class CreatedOrder:
     order: Order
     lines: list[CreatedLine] = field(default_factory=list)
     payments: list[Payment] = field(default_factory=list)
+    bill: Bill | None = None      # what it came to; None when an already-paid order is read back
 
 
 async def create_order(
@@ -255,15 +269,20 @@ async def create_order(
     entry_source: str = "live",
     parent_order_id: uuid.UUID | None = None,
     external_ref: str | None = None,
+    price_at: datetime | None = None,
 ) -> CreatedOrder:
     """`ticket` (M11-T1): an open e-menu row to fulfil. The sale is written on
     that row — its status flips open → completed under an atomic claim, so two
-    tills cannot settle one ticket — and everything else is exactly a sale."""
+    tills cannot settle one ticket — and everything else is exactly a sale.
+
+    `price_at`: when the customer was shown the total (billing.price_moment);
+    promos and vouchers are judged at that moment, everything else at `sold_at`.
+    No payments at all is right only for a bill that comes to nothing."""
     if not lines:
         raise EmptyOrder()
-    if not payments:
-        raise PaymentMismatch(Decimal(0), Decimal(0))
     sold_at = sold_at or datetime.now(timezone.utc)
+    price_at = price_at or sold_at
+    from_paper = entry_source == "manual_backdated"
     if ticket is not None:
         from sqlalchemy import text as _text
 
@@ -304,10 +323,11 @@ async def create_order(
 
     # 0. The discount gate (M7-T4b): when the settings say so, nobody discounts
     #    anything without the manager's PIN — checked before any stock moves.
+    #    A discount the manager approved when it was sent is not asked again.
     config = await pricing_config(session, business_id)
     bill_discount = Decimal(bill_discount or 0)
     discount_approver: Staff | None = None
-    if bill_discount > 0 or any(Decimal(l.line_discount or 0) > 0 for l in lines):
+    if bill_discount > 0 or any(l.unapproved_discount > 0 for l in lines):
         if config.discount_requires_pin:
             if not manager_pin:
                 raise DiscountNeedsManager()
@@ -319,12 +339,12 @@ async def create_order(
     # 1. Price every line and take its stock, atomically, before any row exists.
     #    Price and cost come from the variant (explicit, else the item's default);
     #    stock is the parent item's until recipes arrive (M4-T4).
-    priced: list[tuple] = []  # (spec, item, variant, modifiers, price, cost, line_total, remaining, consumed)
+    priced: list[tuple] = []  # (spec, item, variant, modifiers, price, cost, remaining, takes)
     # The cart is priced in two passes: the cashier's lines, then — once the
     # promo engine has seen them — any bonus lines a promo adds (M8-T3), which
     # take stock and cost exactly like a paid line.
     queue: list[OrderLineSpec] = list(lines)
-    promo_result = None
+    bill: Bill | None = None
     while queue:
         spec = queue.pop(0)
         item = await session.get(Item, spec.item_id)
@@ -332,90 +352,89 @@ async def create_order(
             raise ItemNotFound()
         if spec.variant_id is not None:
             variant = await session.get(ItemVariant, spec.variant_id)
-            if variant is None or variant.item_id != item.id or not variant.is_active:
+            # What went out keeps its size and options, also when they left the menu since.
+            if variant is None or variant.item_id != item.id or not (variant.is_active or spec.sent):
                 raise VariantNotFound()
         else:
             variant = await default_variant(session, item.id)
-        modifiers = await _resolve_modifiers(session, item, spec.modifier_ids)
+        if spec.sent is not None:
+            modifiers = sent_modifiers(spec.sent)
+        else:
+            modifiers = await _resolve_modifiers(session, item, spec.modifier_ids, ask=spec.promo_id is None and not from_paper)
         quantity = Decimal(spec.quantity)
         # Stock: a variant with a recipe is made to order — its components are
         # consumed (converted into each component's unit, guarded per component)
         # and the sold item's own stock is left alone. Otherwise the item itself
-        # is decremented, as before. `consumed` = [(component item, qty in its unit)].
-        consumed: list[tuple[Item, Decimal]] = []
+        # is decremented, as before. `takes` = [(item, qty in its unit, its unit cost)].
+        # A free item never stops a sale: it takes what the books still hold.
+        free = spec.promo_id is not None
+        takes: list[tuple[Item, Decimal, Decimal]] = []
         recipe = await _active_recipe(session, variant.id) if variant is not None else []
+        list_price = Decimal(variant.sell_price) if variant is not None else Decimal(item.sell_price)
+        cost = Decimal(variant.cost_price) if variant is not None else Decimal(item.cost_price)
         if recipe:
-            for rl in recipe:
-                component = await session.get(Item, rl.component_item_id)
-                if component is None:
-                    raise ItemNotFound()
-                needed = Decimal(rl.quantity) * quantity
-                if rl.uom_id is not None and rl.uom_id != component.uom_id:
-                    if component.uom_id is None:
-                        raise RecipeUnitMismatch(component.name)
-                    needed = await convert_quantity(session, needed, rl.uom_id, component.uom_id)
-                needed = to_ledger_precision(needed)
-                if needed <= 0:
-                    continue
-                left = (await session.execute(ATOMIC_DECREMENT, {"qty": needed, "item_id": component.id})).scalar_one_or_none()
-                if left is None:
-                    raise InsufficientStock(component.name, component.current_stock)
+            try:
+                needs = await recipe_needs(session, recipe, quantity)
+            except (RecipeUnitMismatch, UnitConversionMissing):
+                if not free:
+                    raise
+                needs = []
+            for component, needed in needs:
+                if free:
+                    needed, left = await take_from_stock(session, component.id, needed)
+                else:
+                    left = (await session.execute(ATOMIC_DECREMENT, {"qty": needed, "item_id": component.id})).scalar_one_or_none()
+                    if left is None:
+                        raise InsufficientStock(component.name, component.current_stock)
                 component.current_stock = Decimal(left)
-                consumed.append((component, needed))
+                takes.append((component, needed, Decimal(component.cost_price)))
             remaining = Decimal(item.current_stock)
+            if takes or free:
+                # Made to order: cost of goods is what the recipe consumed at the
+                # components' current moving-average costs (M4-T5), per unit sold.
+                cost = (sum((unit_cost * needed for _c, needed, unit_cost in takes), Decimal(0)) / quantity).quantize(TWO_PLACES)
+        elif free:
+            taken, remaining = await take_from_stock(session, item.id, quantity)
+            takes.append((item, taken, cost))
+            cost = (cost * taken / quantity).quantize(TWO_PLACES)
         else:
             result = await session.execute(ATOMIC_DECREMENT, {"qty": quantity, "item_id": item.id})
             remaining = result.scalar_one_or_none()
             if remaining is None:
                 raise InsufficientStock(item.name, item.current_stock)
-        list_price = Decimal(variant.sell_price) if variant is not None else Decimal(item.sell_price)
-        if consumed:
-            # Made to order: cost of goods is what the recipe consumed at the
-            # components' current moving-average costs (M4-T5), per unit sold.
-            cost = (
-                sum((Decimal(comp.cost_price) * needed for comp, needed in consumed), Decimal(0)) / quantity
-            ).quantize(TWO_PLACES)
-        else:
-            cost = Decimal(variant.cost_price) if variant is not None else Decimal(item.cost_price)
+            takes.append((item, quantity, cost))
         base = Decimal(spec.unit_price) if spec.unit_price is not None else list_price
         # The line's unit price is all-in: base (variant) plus every chosen modifier.
         price = (base + sum((Decimal(m.price_delta) for m in modifiers), Decimal(0))).quantize(TWO_PLACES)
-        line_total = (price * quantity).quantize(TWO_PLACES)
-        priced.append((spec, item, variant, modifiers, price, cost, line_total, Decimal(remaining), consumed))
-        if not queue and promo_result is None:
-            promo_result = await _evaluate_promos(session, business_id, priced, sold_at, bill_discount)
+        if spec.sent is not None:
+            price = Decimal(spec.sent["unit_price"])
+        priced.append((spec, item, variant, modifiers, price, cost, Decimal(remaining), takes))
+        if not queue and bill is None:
+            # 2. Price the bill (M7-T4b): discounts, promos, voucher, tax,
+            #    service, rounding — `price_bill`, the one the guest's phone and
+            #    the kiosk quote from. PricingInvalid (a discount bigger than its
+            #    line or the bill) and VoucherInvalid propagate: no row has been
+            #    written yet and the stock decrements roll back with the caller.
+            #    A voucher's use is taken after the order row exists, with the
+            #    atomic guard — a refused use rolls the whole sale back.
+            bill = await price_bill(
+                session, business_id,
+                [CartLine(item_id=p[1].id, unit_price=p[4], quantity=Decimal(p[0].quantity),
+                          line_discount=Decimal(p[0].line_discount or 0), promos=p[0].promos,
+                          variant_id=p[2].id if p[2] is not None else None) for p in priced],
+                at=price_at, order_type=order_type, bill_discount=bill_discount, voucher_code=voucher_code,
+                cart=ticket.cart if ticket is not None else None, order_id=ticket.id if ticket is not None else None,
+                stock_taken=True, paper=from_paper,
+            )
             queue.extend(
                 OrderLineSpec(item_id=b.item_id, quantity=b.quantity, unit_price=b.unit_price, promo_id=b.promo_id,
                               notes=f"promo: {b.promo_name}")
-                for b in promo_result.bonus_lines
+                for b in bill.promo.bonus_lines
             )
 
-    # 2. Price the bill (M7-T4b): discounts, tax, service charge, rounding —
-    #    one pure function, the same one the kiosk quotes from. PricingInvalid
-    #    (a discount bigger than its line or the bill) propagates: nothing has
-    #    been written yet and the stock decrements roll back with the caller.
     n_cart = len(lines)
-    # Promo discount per priced line: the engine's figure for the cashier's lines,
-    # the whole line for a bonus line (it is free).
-    promo_per_line = list(promo_result.line_discounts) + [priced[i][6] for i in range(n_cart, len(priced))]
-    line_inputs = [
-        LineInput(unit_price=p[4], quantity=Decimal(p[0].quantity), line_discount=Decimal(p[0].line_discount or 0),
-                  promo_discount=promo_per_line[i])
-        for i, p in enumerate(priced)
-    ]
-    # A voucher (M8-T4) comes off what is left after discounts and promos. Its
-    # validity is checked here; the use itself is taken after the order row
-    # exists, with the atomic guard — a refused use rolls the whole sale back.
-    voucher_quote = None
-    if voucher_code:
-        before_voucher = price_order(line_inputs, config, bill_discount=bill_discount, promo_bill_discount=promo_result.bill_discount, order_type=order_type)
-        voucher_quote = check_voucher(await voucher_by_code(session, voucher_code), base=before_voucher.net, at=sold_at)
-    bill = price_order(
-        line_inputs, config, bill_discount=bill_discount, promo_bill_discount=promo_result.bill_discount,
-        voucher_discount=voucher_quote.amount if voucher_quote is not None else Decimal(0),
-        order_type=order_type,
-    )
-    subtotal, total = bill.subtotal, bill.total
+    figures = bill.priced
+    subtotal, total = figures.subtotal, figures.total
 
     # Payments must cover the total exactly — a till does not close on a guess.
     paid = sum((Decimal(p.amount) for p in payments), Decimal(0)).quantize(TWO_PLACES)
@@ -430,11 +449,11 @@ async def create_order(
         order.shift_id, order.staff_id, order.order_type = shift_id, staff_id, order_type
         order.status = "completed"
         order.customer_id = customer.id if customer is not None else None
-        order.subtotal, order.discount_total = subtotal, bill.discount_total
-        order.promo_total, order.voucher_total = bill.promo_total, bill.voucher_total
-        order.tax_total, order.service_charge, order.rounding = bill.tax_total, bill.service_charge, bill.rounding
+        order.subtotal, order.discount_total = subtotal, figures.discount_total
+        order.promo_total, order.voucher_total = figures.promo_total, figures.voucher_total
+        order.tax_total, order.service_charge, order.rounding = figures.tax_total, figures.service_charge, figures.rounding
         order.total, order.sold_at = total, sold_at
-        order.delivery_fee = bill.delivery_fee
+        order.delivery_fee = figures.delivery_fee
         order.table_label, order.delivery_address = table_label, delivery_address
         order.guest_name, order.guest_phone = guest_name, guest_phone
         order.entry_source = entry_source
@@ -452,15 +471,15 @@ async def create_order(
             status="completed",
             customer_id=customer.id if customer is not None else None,
             subtotal=subtotal,
-            discount_total=bill.discount_total,
-            promo_total=bill.promo_total,
-            voucher_total=bill.voucher_total,
-            tax_total=bill.tax_total,
-            service_charge=bill.service_charge,
-            rounding=bill.rounding,
+            discount_total=figures.discount_total,
+            promo_total=figures.promo_total,
+            voucher_total=figures.voucher_total,
+            tax_total=figures.tax_total,
+            service_charge=figures.service_charge,
+            rounding=figures.rounding,
             total=total,
             sold_at=sold_at,
-            delivery_fee=bill.delivery_fee,
+            delivery_fee=figures.delivery_fee,
             table_label=table_label,
             delivery_address=delivery_address,
             guest_name=guest_name,
@@ -474,9 +493,26 @@ async def create_order(
         # keeps it for good. A backdated slip is numbered on its own day.
         await number_order(session, order, at=sold_at, parent=parent)
         session.add(order)
+    if bill.free.out:
+        # The sale itself says which free item was sold out, not only the screen of that moment.
+        order.cart = {**(order.cart or {}), "bonus_out": await free_lines(session, bill, bill.free.out)}
     await session.flush()
 
-    if discount_approver is not None and bill.discount_total > 0:
+    # Who said yes to which part of the discount: at the send, or just now.
+    approvals: list[tuple[Staff, uuid.UUID | None, Decimal]] = []
+    earlier: dict[tuple[str, str | None], Decimal] = {}
+    for spec, pl in zip(lines, figures.lines):
+        amount = min(pl.line_discount, Decimal((spec.discount_ok or {}).get("amount", 0)))
+        if amount > 0:
+            key = (spec.discount_ok["by"], spec.discount_ok.get("asked_by"))
+            earlier[key] = earlier.get(key, Decimal(0)) + amount
+    for (by, asked_by), amount in earlier.items():
+        approvals.append((await session.get(Staff, uuid.UUID(by)), uuid.UUID(asked_by) if asked_by else None, amount))
+    if discount_approver is not None:
+        approvals.append((discount_approver, staff_id, figures.discount_total - sum(earlier.values(), Decimal(0))))
+    for approver, asked_by, amount in approvals:
+        if amount <= 0:
+            continue
         biz = await session.get(Business, business_id)
         is_en = biz is not None and getattr(biz, "language_preference", "id") == "en"
         discount_note = (
@@ -484,13 +520,13 @@ async def create_order(
             if is_en else f"diskon manual pada penjualan #{str(order.id)[-8:].upper()}"
         )
         await record_approval(
-            session, business_id, action="discount", approver=discount_approver,
-            requested_by=staff_id, order_id=order.id, amount=bill.discount_total,
+            session, business_id, action="discount", approver=approver,
+            requested_by=asked_by, order_id=order.id, amount=amount,
             note=discount_note, created_at=sold_at,
         )
 
-    created = CreatedOrder(order=order)
-    for (spec, item, variant, modifiers, price, cost, _gross, remaining, consumed), pl in zip(priced, bill.lines):
+    created = CreatedOrder(order=order, bill=bill)
+    for (spec, item, variant, modifiers, price, cost, remaining, takes), pl in zip(priced, figures.lines):
         line = OrderLine(
             business_id=business_id,
             order_id=order.id,
@@ -506,27 +542,14 @@ async def create_order(
         )
         session.add(line)
         await session.flush()
-        if consumed:
-            # Recipe-expanded: one ledger row per component, at the component's cost.
-            for component, needed in consumed:
+        # One ledger row per thing that left the books: the item, or every component of its recipe at its own cost.
+        for taken_item, taken, unit_cost in takes:
+            if taken > 0:
                 await record_movement(
-                    session, business_id=business_id, item_id=component.id, qty_delta=-needed,
+                    session, business_id=business_id, item_id=taken_item.id, qty_delta=-taken,
                     reason="sale", source_type="sale", source_id=line.id,
-                    unit_cost=component.cost_price, staff_id=staff_id, created_at=sold_at,
+                    unit_cost=unit_cost, staff_id=staff_id, created_at=sold_at,
                 )
-        else:
-            await record_movement(
-                session,
-                business_id=business_id,
-                item_id=item.id,
-                qty_delta=-Decimal(spec.quantity),
-                reason="sale",
-                source_type="sale",
-                source_id=line.id,
-                unit_cost=cost,
-                staff_id=staff_id,
-                created_at=sold_at,
-            )
         # Snapshot the chosen modifiers: the receipt and old margins must not
         # change when the catalogue is edited later.
         snapshots = [
@@ -539,9 +562,9 @@ async def create_order(
         session.add_all(snapshots)
         created.lines.append(CreatedLine(line=line, item_name=item.name, remaining_stock=remaining, modifiers=snapshots))
 
-    if voucher_quote is not None:
+    if bill.voucher is not None:
         await redeem_voucher(
-            session, business_id, voucher_quote.voucher, order_id=order.id, amount=voucher_quote.amount, at=sold_at,
+            session, business_id, bill.voucher.voucher, order_id=order.id, amount=bill.voucher.amount, at=price_at,
             customer_id=customer.id if customer is not None else None,
         )
 
@@ -549,7 +572,7 @@ async def create_order(
     # campaign report read these rows.
     from app.models import PromoApplication
 
-    for app_ in promo_result.applications:
+    for app_ in bill.promo.applications:
         line_row = None
         if app_.bonus_index is not None:
             line_row = created.lines[n_cart + app_.bonus_index].line
@@ -594,7 +617,7 @@ async def create_order(
     for p in payments:
         key = f"payment:{p.method}"
         components[key] = components.get(key, Decimal(0)) + Decimal(p.amount)
-    components.update(bill.fiscal_components())   # discount, tax, service charge ex-tax, rounding up/down
+    components.update(figures.fiscal_components())   # discount, tax, service charge ex-tax, rounding up/down
     components["cogs"] = sum(
         ((Decimal(cl.line.unit_cost_at_sale or 0) * Decimal(cl.line.quantity)) for cl in created.lines), Decimal(0)
     ).quantize(TWO_PLACES)
@@ -887,26 +910,6 @@ async def _reverse(
 
 
 FISCAL_COMPONENTS = ("discount", "promo", "voucher", "tax", "service_charge", "delivery_fee", "rounding_up", "rounding_down")
-
-
-async def _evaluate_promos(session: AsyncSession, business_id: uuid.UUID, priced: list[tuple], sold_at: datetime, bill_discount: Decimal):
-    """Run the pure promo engine over the priced cart (M8-T3). List prices for
-    bonus items not in the cart are looked up here so the engine stays pure."""
-    from app.models import Business
-
-    rules = await load_rules(session)
-    cart = [CartLine(item_id=p[1].id, unit_price=p[4], quantity=Decimal(p[0].quantity), line_discount=Decimal(p[0].line_discount or 0)) for p in priced]
-    price_of: dict[uuid.UUID, Decimal] = {}
-    for r in rules:
-        for iid in (r.bonus_item_id, r.item_id):
-            if iid is not None and iid not in price_of:
-                item = await session.get(Item, iid)
-                if item is not None:
-                    variant = await default_variant(session, item.id)
-                    price_of[iid] = Decimal(variant.sell_price) if variant is not None else Decimal(item.sell_price)
-    business = await session.get(Business, business_id)
-    tz = business.timezone if business is not None else "Asia/Jakarta"
-    return apply_promos(cart, rules, at_utc=sold_at, tz=tz, bill_discount=Decimal(bill_discount or 0), price_of=price_of)
 
 
 async def _fiscal_lines_of_sale(session: AsyncSession, order_id: uuid.UUID) -> dict[str, Decimal]:

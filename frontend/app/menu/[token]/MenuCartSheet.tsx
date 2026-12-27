@@ -6,12 +6,12 @@ import { FormHint } from "@/components/FormHint";
 import { IconNote, IconPlus } from "@/components/icons";
 import { Figure, MoonSpinner, SlideIndicator, shake } from "@/components/motion";
 import { displayName, isQuickAdd } from "@/lib/choices";
-import { formatRupiah } from "@/lib/format";
+import { formatQty, formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import { taxLineLabel } from "@/lib/pos";
 import { GuestSheet } from "./GuestSheet";
 import { IconMinus, IconTrash } from "./menuIcons";
-import { linePrice, signedRupiah, tableName, type CartLine, type OrderType, type Quote } from "./menuTypes";
+import { freeOutText, linePrice, signedRupiah, tableName, type CartLine, type OrderType, type Quote } from "./menuTypes";
 import { TablePad } from "./TablePad";
 
 export function MenuCartSheet({
@@ -82,8 +82,9 @@ export function MenuCartSheet({
   const priced = quote ?? (quoteError ? null : lastQuote.current);
   const hasExtras =
     priced !== null &&
-    (Number(priced.service_charge) > 0 ||
-      Number(priced.tax_total) > 0 ||
+    (Number(priced.promo_total ?? 0) !== 0 ||
+      Number(priced.service_charge) !== 0 ||
+      Number(priced.tax_total) !== 0 ||
       Number(priced.rounding) !== 0);
 
   function handlePrimaryClick() {
@@ -101,10 +102,13 @@ export function MenuCartSheet({
     onSubmit();
   }
 
-  const row = (label: string, value: string) => (
+  // On a bill that goes down, its tax goes down too.
+  const money = (amount: string) => (Number(amount) < 0 ? signedRupiah(amount) : formatRupiah(amount));
+  const total = Number(quote?.total ?? 0);
+  const row = (label: string, value: string, saving = false) => (
     <div className="flex justify-between gap-3">
-      <dt className="text-[#555860]">{label}</dt>
-      <dd className="font-[560]">{value}</dd>
+      <dt className="min-w-0 text-[#555860]">{label}</dt>
+      <dd className={`shrink-0 font-[560] ${saving ? "text-[color:var(--good)]" : ""}`}>{value}</dd>
     </div>
   );
 
@@ -121,23 +125,25 @@ export function MenuCartSheet({
           style={{ opacity: quote ? 1 : 0.55 }}
         >
           {row("Subtotal", formatRupiah(priced.subtotal))}
-          {Number(priced.service_charge) > 0 && row("Service", formatRupiah(priced.service_charge))}
-          {Number(priced.tax_total) > 0 &&
+          {Number(priced.promo_total ?? 0) !== 0 &&
+            row(["Promo", priced.promos?.join(", ")].filter(Boolean).join(" · "), signedRupiah(-Number(priced.promo_total)), Number(priced.promo_total) > 0)}
+          {Number(priced.service_charge) !== 0 && row("Service", money(priced.service_charge))}
+          {Number(priced.tax_total) !== 0 &&
             row(
               taxLineLabel(priced.tax_label, priced.tax_rate, priced.tax_inclusive, lang),
-              formatRupiah(priced.tax_total)
+              money(priced.tax_total)
             )}
           {Number(priced.rounding) !== 0 && row(t("Pembulatan", "Rounding"), signedRupiah(priced.rounding))}
         </dl>
       )}
       <div className="flex items-baseline justify-between gap-3">
-        <span className="text-[17px] font-[650]">Total</span>
+        <span className="text-[17px] font-[650]">{total < 0 ? t("Tagihan meja turun", "Table bill goes down") : "Total"}</span>
         <span
           className="gm-sum"
           data-stale={!quote ? "true" : "false"}
         >
           {quote ? (
-            <Figure value={Number(quote.total)} quick />
+            <Figure value={Math.abs(total)} quick />
           ) : (
             // Only the server's total, tax and all, is ever written here.
             <span className="text-[17px] font-medium tracking-normal text-[#555860]">{t("Menghitung…", "Calculating…")}</span>
@@ -146,7 +152,7 @@ export function MenuCartSheet({
       </div>
 
       {submitError ? (
-        <p role="alert" className="gm-notice mt-2.5" data-tone="bad">
+        <p role="alert" className="gm-notice mt-2.5" data-tone={/gratis (baru saja habis|sudah tidak berlaku)|just sold out|no longer applies|^Total pesananmu berubah|^Your total changed/i.test(submitError) ? "warn" : "bad"}>
           {submitError}
         </p>
       ) : quoteError ? (
@@ -286,7 +292,29 @@ export function MenuCartSheet({
                   </li>
                 );
               })}
+              {(priced?.bonus ?? []).map((b, i) => (
+                <li key={`b${i}`} className="gm-line grid grid-cols-[72px_1fr] items-start gap-x-[14px] py-[7px]">
+                  <DishPhoto name={b.name} size={78} className="h-[78px] w-[72px] rounded-[14px]" />
+                  <span className="block min-w-0 pt-px">
+                    <b className="flex justify-between gap-3 text-[16px] font-[650] leading-[20px] tracking-[-0.01em]">
+                      <span className="min-w-0 break-words">
+                        {Number(b.quantity) > 1 ? `${formatQty(b.quantity, lang)}× ` : ""}
+                        {b.size ? `${b.name} · ${b.size}` : b.name}
+                      </span>
+                      <span className="shrink-0">{formatRupiah(Number(b.unit_price) * Number(b.quantity))}</span>
+                    </b>
+                    <span className="mt-[3px] block text-[13.5px] font-[620] leading-[17px] text-[color:var(--good)]">
+                      {t("Gratis", "Free")} · {b.promo_name}
+                    </span>
+                  </span>
+                </li>
+              ))}
             </ul>
+            {(priced?.bonus_out ?? []).length > 0 && (
+              <p role="status" className="gm-notice mx-5 mt-2" data-tone="warn">
+                {freeOutText(priced!.bonus_out!.map((b) => b.name), isEn)}. {t("Harga pesananmu tetap sama.", "The price of your order stays the same.")}
+              </p>
+            )}
             {!busy && (
               <div className="mx-5 flex items-center justify-between">
                 <button type="button" onClick={onClose} className="gm-link">
@@ -358,6 +386,14 @@ export function MenuCartSheet({
                       aria-label={t("Nama", "Name")}
                     />
                   </div>
+                  {priced?.joins && orderType === "dine_in" && table.trim() && (
+                    <p role="status" className="mt-2 rounded-2xl bg-[#f5f6f8] px-4 py-3 text-[14.5px] font-medium text-[#555860]">
+                      {t(
+                        `Ditambahkan ke tagihan ${tableName(table.trim(), false)} yang masih terbuka.`,
+                        `Added to the open bill of ${tableName(table.trim(), true)}.`
+                      )}
+                    </p>
+                  )}
                 </>
               )}
 

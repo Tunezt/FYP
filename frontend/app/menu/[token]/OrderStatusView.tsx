@@ -361,7 +361,8 @@ export function OrderStatusView({
     : 0;
   const hasExtras =
     ticket !== null &&
-    (Number(ticket.service_charge) > 0 ||
+    (Number(ticket.discount_total ?? 0) + Number(ticket.promo_total ?? 0) + Number(ticket.voucher_total ?? 0) > 0 ||
+      Number(ticket.service_charge) > 0 ||
       Number(ticket.tax_total) > 0 ||
       Number(ticket.rounding) !== 0);
   const placeTag = ticket
@@ -382,10 +383,10 @@ export function OrderStatusView({
           ? t("Total meja sementara", "Estimated table bill")
           : t("Total dibayar di kasir", "Total due at counter");
 
-  const row = (label: string, value: string) => (
+  const row = (label: string, value: string, saving = false) => (
     <div className="flex justify-between gap-3">
       <dt className="text-[#555860]">{label}</dt>
-      <dd className="font-[560]">{value}</dd>
+      <dd className={`font-[560] ${saving ? "text-[color:var(--good)]" : ""}`}>{value}</dd>
     </div>
   );
 
@@ -594,6 +595,34 @@ export function OrderStatusView({
               );
             })}
 
+            {(ticket.bonus ?? []).length > 0 && (
+              <ul className="space-y-4 pb-4">
+                {ticket.bonus!.map((b, i) => (
+                  <li key={i} className="flex gap-3">
+                    <DishPhoto name={b.name} size={56} dim={cancelled} className="h-14 w-14 rounded-[15px]" />
+                    <div className="min-w-0 flex-1 self-center text-[13.5px] font-medium leading-[18px]">
+                      <div className="flex justify-between gap-2 text-[16px] font-semibold leading-[20px] tracking-[-0.01em]">
+                        <p className="min-w-0">
+                          <span className="font-bold text-[color:var(--accent)]">{formatQty(b.quantity, lang)}×</span>{" "}
+                          {b.size ? `${b.name} · ${b.size}` : b.name}
+                        </p>
+                        <span className="shrink-0">{formatRupiah(Number(b.unit_price) * Number(b.quantity))}</span>
+                      </div>
+                      <p className="font-[620] text-[color:var(--good)]">{t("Gratis", "Free")} · {b.promo_name}</p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {(ticket.bonus_out ?? []).length > 0 && !cancelled && (
+              <p role="status" className="gm-notice mb-3.5" data-tone="warn">
+                {isEn
+                  ? `Free ${ticket.bonus_out!.map((b) => b.name).join(" and ")} sold out, so not on this order.`
+                  : `${ticket.bonus_out!.map((b) => b.name).join(" dan ")} gratis habis, jadi tidak ikut di pesanan ini.`}
+              </p>
+            )}
+
             {ticket.note && (
               <p className="mb-3.5 flex items-start gap-2 rounded-xl bg-[#f5f6f8] px-3.5 py-2.5 text-[14px] font-medium leading-[19px]">
                 <IconNote className="mt-0.5 h-4 w-4 shrink-0 text-[#555860]" />
@@ -605,6 +634,9 @@ export function OrderStatusView({
               {hasExtras && (
                 <dl className="mb-2 space-y-[3px] text-[15px] font-medium leading-[19px]">
                   {row("Subtotal", formatRupiah(ticket.subtotal))}
+                  {Number(ticket.discount_total ?? 0) > 0 && row(t("Diskon", "Discount"), signedRupiah(-Number(ticket.discount_total)), true)}
+                  {Number(ticket.promo_total ?? 0) > 0 && row("Promo", signedRupiah(-Number(ticket.promo_total)), true)}
+                  {Number(ticket.voucher_total ?? 0) > 0 && row("Voucher", signedRupiah(-Number(ticket.voucher_total)), true)}
                   {Number(ticket.service_charge) > 0 && row("Service", formatRupiah(ticket.service_charge))}
                   {Number(ticket.tax_total) > 0 &&
                     row(

@@ -285,6 +285,35 @@ async def recipe_lines_for(session: AsyncSession, variant_id: uuid.UUID, active_
     return (await session.execute(stmt)).scalars().all()
 
 
+class RecipeUnitMismatch(Exception):
+    """A recipe line is in a unit but the component item has no unit set."""
+
+    def __init__(self, component_name: str):
+        self.component_name = component_name
+        super().__init__(component_name)
+
+
+async def recipe_needs(session: AsyncSession, recipe: list[RecipeLine], quantity: Decimal) -> list[tuple[Item, Decimal]]:
+    """What making `quantity` takes from every component, in the component's own unit."""
+    from app.services.sales import ItemNotFound
+    from app.services.units import convert_quantity, to_ledger_precision
+
+    out = []
+    for rl in recipe:
+        component = await session.get(Item, rl.component_item_id)
+        if component is None:
+            raise ItemNotFound()
+        needed = Decimal(rl.quantity) * Decimal(quantity)
+        if rl.uom_id is not None and rl.uom_id != component.uom_id:
+            if component.uom_id is None:
+                raise RecipeUnitMismatch(component.name)
+            needed = await convert_quantity(session, needed, rl.uom_id, component.uom_id)
+        needed = to_ledger_precision(needed)
+        if needed > 0:
+            out.append((component, needed))
+    return out
+
+
 async def set_recipe_line(
     session: AsyncSession, variant: ItemVariant, component: Item, *, quantity: Decimal, uom_id: uuid.UUID | None = None,
 ) -> RecipeLine:
