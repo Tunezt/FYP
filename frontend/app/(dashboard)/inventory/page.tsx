@@ -1,5 +1,6 @@
 "use client";
 
+import { changesOnly, useSeen } from "@/lib/changes";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useMinWidth, useOwnerData, useOwnerMutation } from "@/lib/hooks";
@@ -102,6 +103,7 @@ export default function InventoryPage() {
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [was, setWas] = useState<Draft>(EMPTY_DRAFT); // as the sheet opened
+  const seen = useSeen();
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -167,6 +169,7 @@ export default function InventoryPage() {
     };
     setDraft(now);
     setWas(now);
+    seen.forget();
     setSubmitted(false);
     setError(null);
     setEditing(item);
@@ -181,30 +184,29 @@ export default function InventoryPage() {
     setBusy(true);
     setError(null);
     try {
-      const body = {
-        name: draft.name.trim(),
-        unit: draft.unit.trim() || "pcs",
-        // An untouched stock is not sent: it may have moved since this opened.
-        ...(!editing || draft.current_stock !== was.current_stock ? { current_stock: Number(draft.current_stock) || 0 } : {}),
-        cost_price: Number(draft.cost_price) || 0,
-        sell_price: Number(draft.sell_price) || 0,
-        reorder_threshold: Number(draft.reorder_threshold) || 0,
-        ...(draft.prep_station ? { prep_station: draft.prep_station } : {}),
+      const bodyOf = (d: Draft) => ({
+        name: d.name.trim(),
+        unit: d.unit.trim() || "pcs",
+        current_stock: Number(d.current_stock) || 0,
+        cost_price: Number(d.cost_price) || 0,
+        sell_price: Number(d.sell_price) || 0,
+        reorder_threshold: Number(d.reorder_threshold) || 0,
+        ...(d.prep_station ? { prep_station: d.prep_station } : {}),
         // "" on an edit takes the product out of its section
-        ...((editing ? draft.menu_category !== was.menu_category : Number(draft.sell_price) > 0)
-          ? { menu_category: menuCategoryKey(draft.menu_category) }
-          : {}),
-      };
+        ...(editing || Number(d.sell_price) > 0 ? { menu_category: menuCategoryKey(d.menu_category) } : {}),
+      });
       if (editing) {
-        await mutate(`/api/items/${editing.id}`, body, "PATCH");
+        // An untouched stock is not sent: it may have moved since this opened.
+        await mutate(`/api/items/${editing.id}`, changesOnly(bodyOf(was), bodyOf(draft), seen.over(editing)), "PATCH");
       } else {
-        await mutate("/api/items", body);
+        await mutate("/api/items", bodyOf(draft));
       }
       setSubmitted(false);
       setAdding(false);
       setEditing(null);
       items.reload();
     } catch (e) {
+      seen.learn(e);
       setError(errorText(e));
     } finally {
       setBusy(false);

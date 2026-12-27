@@ -38,6 +38,7 @@ import {
   type Selection,
 } from "@/lib/choices";
 import { groupByCategory, newRef } from "@/lib/pos";
+import { takeOut } from "@/components/pos/orderSync";
 
 // The QR menu (M11-T1, svc-8, bill-2): the customer's side of the same system.
 // A guest scans the code on the table, chooses, sees the real total, and sends.
@@ -134,7 +135,9 @@ export default function MenuPage() {
     const h = setTimeout(() => setJustAdded(null), 2400);
     return () => clearTimeout(h);
   }, [justAdded]);
+  // Set from the first try until the café answers it: also while the bag changes.
   const submitRef = useRef<string | null>(null);
+  const [changedLate, setChangedLate] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const tabRowRef = useRef<HTMLDivElement>(null);
 
@@ -224,14 +227,13 @@ export default function MenuPage() {
       ref: submitRef.current,
       form: { orderType, table, name, note },
     };
-    store(CART_KEY, cart.length ? saved : null);
+    store(CART_KEY, cart.length || saved.ref ? saved : null);
   }, [cart, orderType, table, name, note, CART_KEY]);
   useEffect(() => {
     if (restored.current) keepCart();
   }, [keepCart]);
 
   function putLine(item: MenuItem, sel: Selection, replaceUid: string | null) {
-    submitRef.current = null; // a changed cart is a new submission
     setCart((prev) => {
       const base = replaceUid ? prev.filter((l) => l.uid !== replaceUid) : prev;
       const draft: CartLine = {
@@ -251,7 +253,6 @@ export default function MenuPage() {
   }
 
   function changeQty(uid: string, delta: number) {
-    submitRef.current = null;
     // A row that goes brings the next one under the finger.
     if (cart.some((l) => l.uid === uid && l.qty + delta <= 0)) settleTaps();
     setCart((prev) => prev.map((l) => (l.uid === uid ? { ...l, qty: Math.min(99, l.qty + delta) } : l)).filter((l) => l.qty > 0));
@@ -292,7 +293,7 @@ export default function MenuPage() {
         })
         .catch(async (e: unknown) => {
           if (cancelled || answered) return;
-          if (!(e instanceof ApiError)) return again();
+          if (!(e instanceof ApiError) || !e.decided) return again();
           answered = true;
           setQuote(null);
           setQuoteError(e.detail);
@@ -323,6 +324,24 @@ export default function MenuPage() {
     };
   }, [checkout, body, orderType, token, loadMenu, rebuild, cart, adding, t, quoteTick]);
 
+  /** A repeated send is answered with what the first one brought: this phone's
+   *  newest round on the order. `rest` is in the bag but not on the order,
+   *  `extra` says that the order holds something the bag no longer does. */
+  function compareSent(tk: Ticket) {
+    const mine = tk.lines.filter((l) => l.mine);
+    const round = Math.max(1, ...mine.map((l) => l.round ?? 1));
+    const key = (item: string, variant: string | null | undefined, mods: string[] | undefined, notes: string | null) =>
+      JSON.stringify([item, variant ?? null, [...(mods ?? [])].sort(), (notes ?? "").trim()]);
+    // A dish with one size goes by its name alone.
+    const oneSize = new Set(cart.filter((l) => l.item.variants.length <= 1).map((l) => l.item.id));
+    const there = mine
+      .filter((l) => (l.round ?? 1) === round)
+      .map((l) => ({ key: key(l.item_id, oneSize.has(l.item_id) ? null : l.variant_id, l.modifier_ids, l.notes), qty: Number(l.quantity) }));
+    const rest = takeOut(cart, (l) => key(l.item.id, oneSize.has(l.item.id) ? null : l.variant?.id, l.modifiers.map((m) => m.id), l.notes), there, () => `m${++lineSeq}`);
+    const pieces = (rows: { qty: number }[]) => rows.reduce((n, l) => n + l.qty, 0);
+    return { rest, extra: pieces(there) > pieces(cart) - pieces(rest) };
+  }
+
   async function send() {
     if (cart.length === 0 || busy || !quote) return;
     if (!adding && orderType === "dine_in" && !table.trim()) {
@@ -333,7 +352,9 @@ export default function MenuPage() {
     setSubmitError(null);
     // One reference per submission, kept across retries and refreshes: if the
     // first try reached the café before the signal dropped, the retry returns
-    // that same order instead of a second one.
+    // that same order instead of a second one. A cart changed in between keeps
+    // it too: what the first try did not bring is then offered as an addition.
+    const again = submitRef.current !== null;
     if (!submitRef.current) submitRef.current = newRef();
     keepCart();
     try {
@@ -354,10 +375,29 @@ export default function MenuPage() {
               },
             });
       const saved = adding && placed ? placed : { id: tk.id, key: tk.access_key };
+      const { rest, extra } = again ? compareSent(tk) : { rest: [], extra: false };
       setAdding(null);
       store(ORDER_KEY, saved);
-      store(CART_KEY, null);
       submitRef.current = null;
+      setChangedLate(extra);
+      if (rest.length) {
+        setCart(rest);
+        setNote("");
+        setCheckout(false);
+        setPlaced(saved);
+        setAdding({ table: tk.table_label, orderNo: tk.order_no ?? null });
+        const names = rest.map((l) => `${l.qty}× ${displayName(l.item, l.variant)}`).join(", ");
+        setNotice(
+          t(
+            `Pesanan yang tadi sudah masuk. Belum ikut: ${names}. Kirim kalau masih mau.`,
+            `Your earlier order went through. Not included yet: ${names}. Send it if you still want it.`
+          )
+        );
+        window.scrollTo(0, 0);
+        return;
+      }
+      setNotice(null);
+      store(CART_KEY, null);
       setCart([]);
       setOrderType("dine_in");
       setTable("");
@@ -502,8 +542,15 @@ export default function MenuPage() {
           brand={brand}
           onAgain={orderAgain}
           onPaid={seenPaid}
+          note={
+            changedLate
+              ? t(
+                  "Pesanan ini sudah masuk sebelum kamu ubah. Kalau ada yang tidak jadi, bilang ke kasir.",
+                  "This order went through before you changed it. If something should come off, tell the cashier."
+                )
+              : null
+          }
           onAdd={(tableLabel, orderNo) => {
-            submitRef.current = null;
             setSubmitError(null);
             setAdding({ table: tableLabel, orderNo: orderNo ?? null });
             window.scrollTo(0, 0);

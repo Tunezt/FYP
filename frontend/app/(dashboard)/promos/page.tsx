@@ -1,5 +1,6 @@
 "use client";
 
+import { changesOnly, useSeen } from "@/lib/changes";
 import { Fragment, useMemo, useRef, useState } from "react";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { Select } from "@/components/Select";
@@ -174,6 +175,7 @@ export default function PromosPage() {
   const [editing, setEditing] = useState<PromoRow | "new" | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [was, setWas] = useState<Draft>(EMPTY); // as the sheet opened
+  const seen = useSeen();
   const [psubmitted, setPsubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -196,6 +198,7 @@ export default function PromosPage() {
     setEditing(p);
     setPsubmitted(false);
     setError(null);
+    seen.forget();
     if (p === "new") {
       setDraft(EMPTY);
       setWas(EMPTY);
@@ -222,7 +225,7 @@ export default function PromosPage() {
     setWas(now);
   }
 
-  function conditionsFromDraft() {
+  function conditionsOf(draft: Draft) {
     const conds: Record<string, unknown>[] = [];
     if (draft.days.length > 0 && draft.days.length < 7) conds.push({ kind: "day_of_week", days_of_week: [...draft.days].sort() });
     if (draft.time_start && draft.time_end) conds.push({ kind: "time_window", time_start: draft.time_start, time_end: draft.time_end });
@@ -244,31 +247,33 @@ export default function PromosPage() {
     }
     setBusy(true);
     setError(null);
-    const value = draft.kind === "percent_off" ? (Number(draft.value) / 100).toFixed(4) : draft.kind === "amount_off" ? Number(draft.value).toFixed(2) : "0";
+    const valueOf = (d: Draft) => (d.kind === "percent_off" ? (Number(d.value) / 100).toFixed(4) : d.kind === "amount_off" ? Number(d.value).toFixed(2) : "0");
     try {
       if (editing === "new") {
         await mutate("/api/promos", {
           name: draft.name.trim(),
           kind: draft.kind,
-          value,
+          value: valueOf(draft),
           item_id: draft.item_id || null,
           bonus_item_id: draft.kind === "bonus_item" && draft.bonus_item_id ? draft.bonus_item_id : null,
           bonus_quantity: draft.kind === "bonus_item" ? Number(draft.bonus_quantity || 1) : 1,
           max_per_order: draft.max_per_order ? Number(draft.max_per_order) : null,
-          conditions: conditionsFromDraft(),
+          conditions: conditionsOf(draft),
         });
       } else if (editing) {
-        await mutate(`/api/promos/${editing.id}`, {
-          name: draft.name.trim(),
-          value,
-          bonus_quantity: draft.kind === "bonus_item" ? Number(draft.bonus_quantity || 1) : undefined,
-          max_per_order: draft.max_per_order ? Number(draft.max_per_order) : undefined,
-          conditions: conditionsFromDraft(),
-        }, "PATCH");
+        const bodyOf = (d: Draft) => ({
+          name: d.name.trim(),
+          value: valueOf(d),
+          ...(d.kind === "bonus_item" ? { bonus_quantity: Number(d.bonus_quantity || 1) } : {}),
+          max_per_order: d.max_per_order ? Number(d.max_per_order) : null,
+          conditions: conditionsOf(d),
+        });
+        await mutate(`/api/promos/${editing.id}`, changesOnly(bodyOf(was), bodyOf(draft), seen.over(editing)), "PATCH");
       }
       setEditing(null);
       promos.reload();
     } catch (e: unknown) {
+      seen.learn(e);
       setError(errorText(e));
     } finally {
       setBusy(false);

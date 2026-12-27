@@ -102,10 +102,11 @@ export const freeTaps = () => watches.forEach((free) => free());
  *  closes, a card changes place, "Turn off" becomes "Turn on"). It watches the
  *  spot that was tapped, and each time something else is there, that spot takes
  *  no taps for half a second, and never sooner than `quick` after the tap
- *  itself. The rest of the page works at once; so does the same button for as
+ *  itself: on a phone the second tap of an impatient thumb comes up to a second
+ *  later, and a sheet that just saved uncovers the menu bar. The rest of the page works at once; so does the same button for as
  *  long as it stays the same (a stepper, "next month"). Scrolling, typing or
  *  tapping elsewhere ends the watch. */
-export function useSteadyTaps(quick = 700) {
+export function useSteadyTaps(quick = 1200) {
   useEffect(() => {
     let frame = 0;
     let release = () => {};

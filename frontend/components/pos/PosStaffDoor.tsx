@@ -70,10 +70,13 @@ function roleLabel(role: string, t: (id: string, en: string) => string): { text:
 export function PosStaffPicker({
   business,
   title,
+  note,
   onPick,
 }: {
   business: PosBusiness;
   title: string;
+  /** Why the till is back at this door, when nobody locked it. */
+  note?: string;
   onPick: (s: StaffLite) => void;
 }) {
   const { t } = useLang();
@@ -88,6 +91,11 @@ export function PosStaffPicker({
         <p className="ink-soft mt-1.5 text-center text-[17px] font-medium">
           {t("Ketuk nama Anda untuk membuka layar kasir", "Tap your name to unlock the till")}
         </p>
+        {note && (
+          <p role="alert" className="till-notice mx-auto mt-5 w-fit max-w-[34rem] text-center" data-tone="bad">
+            {note}
+          </p>
+        )}
 
         <div className="mt-10 flex flex-wrap justify-center gap-5">
           {business.staff.map((s) => {

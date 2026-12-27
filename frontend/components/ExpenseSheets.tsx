@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ApiError } from "@/lib/api";
+import { sayFailure } from "@/lib/api";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { formatRupiah } from "@/lib/format";
 import { translateApiError, useLang, type Lang } from "@/lib/i18n";
@@ -45,7 +45,7 @@ export function expenseCategoryLabel(value: string | null, lang: Lang): string {
 }
 
 const errText = (e: unknown, fallback: string, lang: Lang) =>
-  e instanceof ApiError ? translateApiError(e.detail, lang) : e instanceof Error ? e.message : fallback;
+  translateApiError(sayFailure(e, fallback), lang);
 
 function PhotoPicker({ photo, onPhoto, label }: { photo: Photo | null; onPhoto: (p: Photo | null) => void; label: string }) {
   const { lang, t } = useLang();

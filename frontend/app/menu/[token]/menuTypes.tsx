@@ -55,6 +55,9 @@ export type Quote = {
 };
 
 export type TicketLine = {
+  item_id: string;
+  variant_id?: string | null;
+  modifier_ids?: string[];
   name: string;
   modifiers: string[];
   quantity: string;

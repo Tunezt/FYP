@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
-import { api, ApiError } from "@/lib/api";
+import { api, sayFailure } from "@/lib/api";
 import { formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import { IconChat, IconCheck, IconPrinter } from "@/components/icons";
@@ -66,7 +66,7 @@ export function ReceiptChoiceSheet({
       const image = await QRCode.toDataURL(url, { width: 560, margin: 1, errorCorrectionLevel: "M" });
       setShown({ kind: choice, url, image });
     } catch (e: unknown) {
-      setError(e instanceof ApiError ? e.detail : t("Belum tersimpan — periksa koneksi, lalu coba lagi.", "Not saved — check connection and try again."));
+      setError(sayFailure(e, t("Belum tersimpan — periksa koneksi, lalu coba lagi.", "Not saved — check connection and try again.")));
     } finally {
       setBusy(null);
     }

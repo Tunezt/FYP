@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError } from "@/lib/api";
+import { ApiError, NoAnswer } from "@/lib/api";
 import { useLang } from "@/lib/i18n";
 
 /** What the server says only counts when it wrote it for a person. A bare
@@ -18,6 +18,8 @@ export function useSaveErrorText() {
     (e: unknown, fallback?: string) =>
       e instanceof ApiError && !RAW.test(e.detail)
         ? e.detail
+        : e instanceof NoAnswer
+        ? e.message
         : fallback ?? t("Gagal menyimpan. Coba lagi.", "Could not save. Try again."),
     [t]
   );

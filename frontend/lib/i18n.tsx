@@ -93,6 +93,15 @@ export function useLang() {
 // ── Backend API error translation (keeps backend Indonesian AST contract intact) ──
 
 const EXACT_API_ERRORS: Record<string, string> = {
+  // The server itself, and a save that arrived twice (siap-putus)
+  "Data kafe sedang tidak bisa dibuka. Tunggu sebentar, lalu coba lagi.": "The café's data cannot be opened right now. Wait a moment, then try again.",
+  "Ada gangguan di server. Tunggu sebentar, lalu coba lagi.": "Something went wrong on the server. Wait a moment, then try again.",
+  "Angkanya terlalu besar untuk disimpan. Periksa lagi, lalu simpan.": "That number is too big to save. Check it, then save again.",
+  "Ada isian yang tidak bisa disimpan. Periksa angka dan tulisannya, lalu simpan lagi.": "Something typed here cannot be saved. Check the numbers and the text, then save again.",
+  "Yang tadi ternyata sudah tersimpan. Yang barusan kamu ubah belum. Cek dulu daftarnya, lalu simpan lagi kalau memang berbeda.":
+    "The earlier one was saved after all. What you just changed was not. Check the list first, then save again if it really is different.",
+  "Akun kasir ini sudah dinonaktifkan — masuk dengan nama lain, atau minta pemilik mengaktifkannya lagi":
+    "This cashier account was switched off — sign in with another name, or ask the owner to switch it on again.",
   // Auth & PINs
   "PIN salah": "Incorrect PIN.",
   "PIN salah — coba lagi": "Incorrect PIN — try again.",
@@ -394,6 +403,22 @@ const _PREP_EN: Record<string, string> = {
 };
 
 const _VALIDATION_FIELDS_EN: [RegExp, string][] = [
+  [/\btambahan harga\b/gi, "extra price"],
+  [/\bnama pajak\b/gi, "tax label"],
+  [/\bpajak\b/gi, "tax"],
+  [/\bongkir\b/gi, "delivery fee"],
+  [/\bpembulatan\b/gi, "rounding"],
+  [/\bbelanja per poin\b/gi, "spend per point"],
+  [/\bnilai poin\b/gi, "point value"],
+  [/\bminimal tukar poin\b/gi, "minimum redeem"],
+  [/\bnomor telepon\b/gi, "phone number"],
+  [/\bulang tahun\b/gi, "birthday"],
+  [/\bsyarat promo\b/gi, "promo conditions"],
+  [/\bbatas per pesanan\b/gi, "limit per order"],
+  [/\bjumlah bonus\b/gi, "bonus quantity"],
+  [/\btempat disiapkan\b/gi, "prep station"],
+  [/\bjam mulai hari\b/gi, "day start hour"],
+  [/\balamat\b/gi, "address"],
   [/\buang diterima hanya untuk tunai dan tidak boleh kurang dari jumlahnya\b/gi, "cash tendered is only for cash payments and cannot be less than the amount"],
   [/\bcatatan di bawah struk\b/gi, "receipt footer"],
   [/\balamat pengantaran\b/gi, "delivery address"],
@@ -624,8 +649,9 @@ const PATTERN_API_ERRORS: [RegExp, (...m: string[]) => string][] = [
     (_all, fields) => `Invalid input: ${_translateValidationFields(fields)} — check and try saving again.`,
   ],
   [
-    /^Database tidak dapat dihubungi/i,
-    () => "Could not reach the database. Make sure local PostgreSQL is running and DATABASE_URL in backend/.env is valid.",
+    /^Sudah diubah di layar lain: (.+)\. Tekan Simpan sekali lagi/i,
+    (_all, fields) =>
+      `Already changed on another screen: ${_translateValidationFields(fields).replace(/ sekarang kosong/g, " is now empty").replace(/ sekarang /g, " is now ")}. Tap Save once more if you still want to use what you typed.`,
   ],
   [
     /^Fitur ini khusus/i,

@@ -89,9 +89,12 @@ function DoorFrame({
 
 export function KitchenStaffPicker({
   business,
+  note,
   onPick,
 }: {
   business: PosBusiness;
+  /** Why the board is gone, when nobody locked it. */
+  note?: string;
   onPick: (s: StaffLite) => void;
 }) {
   const { t } = useLang();
@@ -114,6 +117,11 @@ export function KitchenStaffPicker({
         <p className="ink-soft mt-2 text-base">
           {t("Pilih nama, lalu masukkan PIN staf 4 angka.", "Choose your name, then enter your 4-digit staff PIN.")}
         </p>
+        {note && (
+          <p role="alert" className="notice notice-bad mx-auto mt-5 w-fit max-w-[34rem]">
+            {note}
+          </p>
+        )}
 
         <div className={`mx-auto mt-10 grid gap-4 ${staffGridClass(business.staff.length)}`}>
           {business.staff.map((s) => {

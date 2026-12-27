@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, sayFailure } from "@/lib/api";
+import { useTryAgain } from "@/lib/hooks";
 import type { PosBusiness, StaffLite } from "@/components/pos/StaffDoor";
 import { KitchenBootError, KitchenLoading, KitchenPinPad, KitchenStaffPicker } from "./KitchenDoor";
 import { IconAlert, IconChevronRight, IconLock, IconPlugOff } from "@/components/icons";
@@ -10,7 +11,7 @@ import { SlideIndicator } from "@/components/motion";
 import { useSteadyTaps } from "@/components/taps";
 import { BrandMark } from "@/components/ui";
 import { formatQty } from "@/lib/format";
-import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
+import { normalizeLang, useLang } from "@/lib/i18n";
 import { clockTime, orderLabel, type KitchenBoard, type KitchenLine, type KitchenTicket, type PrepState } from "@/lib/pos";
 import { AllDayRail, allDayKey, byOldest } from "./AllDayRail";
 import { CancelBanners } from "./CancelBanners";
@@ -41,6 +42,10 @@ export default function KitchenPage() {
   const pairingToken = params.businessToken;
   const [business, setBusiness] = useState<PosBusiness | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
+  // The server could not be reached when this opened: asked again by itself.
+  const [bootWait, setBootWait] = useState(false);
+  // Why the board is gone, when nobody locked it.
+  const [ended, setEnded] = useState<string | undefined>(undefined);
   const [booting, setBooting] = useState(false);
   const [staff, setStaff] = useState<StaffLite | null>(null);
   const [pin, setPin] = useState("");
@@ -85,27 +90,29 @@ export default function KitchenPage() {
     } catch {
       /* no saved session */
     }
+    boot();
+    return () => {
+      window.clearTimeout(loginNoticeTimer.current);
+      window.clearTimeout(shakeTimer.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pairingToken, syncLang]);
+  function boot() {
     api<PosBusiness>(`/pos/business/${pairingToken}`)
       .then((b) => {
+        setBootError(null);
+        setBootWait(false);
         syncLang(b.language_preference);
         const en = normalizeLang(b.language_preference) === "en";
         document.title = en ? `${b.business_name} Kitchen` : `Dapur ${b.business_name}`;
         setBusiness(b);
       })
-      .catch((e: unknown) =>
-        setBootError(
-          e instanceof ApiError
-            ? e.detail
-            : getActiveLang() === "en"
-              ? "Could not connect to the server."
-              : "Tidak bisa terhubung ke server."
-        )
-      );
-    return () => {
-      window.clearTimeout(loginNoticeTimer.current);
-      window.clearTimeout(shakeTimer.current);
-    };
-  }, [pairingToken, syncLang]);
+      .catch((e: unknown) => {
+        setBootWait(!(e instanceof ApiError && e.decided));
+        setBootError(sayFailure(e, t("Tidak bisa terhubung ke server.", "Could not connect to the server.")));
+      });
+  }
+  useTryAgain(bootWait, boot);
 
   async function login(who: StaffLite, entered: string) {
     if (loginInFlight.current) return;
@@ -165,7 +172,7 @@ export default function KitchenPage() {
   }
 
   if (token) {
-    return <Board token={token} businessName={business?.business_name ?? ""} staffName={staffName} onLock={lock} onExpired={lock} />;
+    return <Board token={token} businessName={business?.business_name ?? ""} staffName={staffName} onLock={lock} onExpired={(why) => { lock(); setEnded(why); }} />;
   }
 
   if (!business) {
@@ -177,7 +184,9 @@ export default function KitchenPage() {
     return (
       <KitchenStaffPicker
         business={business}
+        note={ended}
         onPick={(s) => {
+          setEnded(undefined);
           setStaff(s);
           setPin("");
           clearLoginNotice();
@@ -221,7 +230,7 @@ function Board({
   businessName: string;
   staffName: string;
   onLock: () => void;
-  onExpired: () => void;
+  onExpired: (why: string) => void;
 }) {
   const { lang, syncLang, t } = useLang();
   const [board, setBoard] = useState<KitchenBoard | null>(null);
@@ -354,9 +363,9 @@ function Board({
       setLastOk(Date.now());
       setFetchError(null);
     } catch (e: unknown) {
-      if (e instanceof ApiError && e.status === 401) onExpired();
+      if (e instanceof ApiError && e.status === 401) return onExpired(e.detail);
       // Keep the last board on screen: a failed refresh must never look like an empty kitchen.
-      setFetchError(e instanceof ApiError ? e.detail : t("Tidak bisa terhubung ke server", "Could not connect to the server"));
+      setFetchError(sayFailure(e, t("Tidak bisa terhubung ke server", "Could not connect to the server")));
     } finally {
       inFlight.current = false;
       // A tap still on its way asks again itself when it is done.
@@ -480,7 +489,7 @@ function Board({
       replaceTicket(updated);
     } catch (e: unknown) {
       await handStill();
-      const message = e instanceof ApiError ? e.detail : t("Belum tersimpan — periksa koneksi, lalu coba lagi.", "Not saved — check connection and try again.");
+      const message = sayFailure(e, t("Belum tersimpan — periksa koneksi, lalu coba lagi.", "Not saved — check connection and try again."));
       notify(ticket.order_id, message);
       announce(ticket.order_id, `${orderLabel(ticket, lang)}: ${message}`);
     } finally {
@@ -500,7 +509,7 @@ function Board({
       const updated = await api<KitchenTicket>(`/pos/kitchen/${ticket.order_id}/lines/${line.line_id}`, { token, body: { done: !line.done } });
       replaceTicket(updated);
     } catch (e: unknown) {
-      const message = e instanceof ApiError ? e.detail : t("Belum tersimpan — coba lagi.", "Not saved — try again.");
+      const message = sayFailure(e, t("Belum tersimpan — coba lagi.", "Not saved — try again."));
       notify(ticket.order_id, message);
       announce(ticket.order_id, `${orderLabel(ticket, lang)}: ${message}`);
     } finally {

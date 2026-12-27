@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { api, ApiError } from "@/lib/api";
+import { api, sayFailure } from "@/lib/api";
 import { formatQty, formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import { orderTypeLabel, type OrderType } from "@/lib/types";
@@ -163,7 +163,7 @@ export function TransactionsView({
         .catch((e: unknown) => {
           if (!current) return;
           setResult({ total: 0, rows: [], query });
-          setError(e instanceof ApiError ? e.detail : t("Tidak bisa memuat transaksi.", "Could not load transactions."));
+          setError(sayFailure(e, t("Tidak bisa memuat transaksi.", "Could not load transactions.")));
         });
     }, query ? 250 : 0);
     return () => {
@@ -197,7 +197,7 @@ export function TransactionsView({
       setRestock(true);
       setAttempted(false);
     } catch (e) {
-      setError(e instanceof ApiError ? e.detail : t("Tidak bisa membuka struk.", "Could not open receipt."));
+      setError(sayFailure(e, t("Tidak bisa membuka struk.", "Could not open receipt.")));
     } finally {
       setLoadingDetail(false);
     }
@@ -227,7 +227,7 @@ export function TransactionsView({
       onReversed();
       setRevision((n) => n + 1);
     } catch (e) {
-      setError(e instanceof ApiError ? e.detail : t("Gagal memproses — coba lagi.", "Could not process — please try again."));
+      setError(sayFailure(e, t("Gagal memproses — coba lagi.", "Could not process — please try again.")));
     } finally {
       setBusy(false);
     }

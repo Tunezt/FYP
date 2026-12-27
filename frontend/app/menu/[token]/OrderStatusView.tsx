@@ -146,6 +146,7 @@ export function OrderStatusView({
   token,
   placed,
   brand,
+  note,
   onAgain,
   onAdd,
   onPaid,
@@ -154,6 +155,8 @@ export function OrderStatusView({
   /** `paid`: this phone has seen the order paid. */
   placed: { id: string; key: string | null; paid?: boolean };
   brand: string | null;
+  /** Something to know about this order, above everything else. */
+  note?: string | null;
   onAgain: () => void;
   onAdd: (table: string | null, orderNo?: string | null) => void;
   onPaid: () => void;
@@ -405,6 +408,11 @@ export function OrderStatusView({
             <span className="gm-bone block h-6 w-[117px] !rounded-full" />
           )}
         </div>
+        {note && (
+          <p role="status" className="gm-notice mt-2" data-tone="warn">
+            {note}
+          </p>
+        )}
         {!ticket ? (
           <section aria-busy="true" aria-label={headline}>
             <div className="gm-bone mt-6 h-4 w-28 !rounded-full" />

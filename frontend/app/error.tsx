@@ -5,13 +5,10 @@ import { usePathname } from "next/navigation";
 import { IconAlert, IconRefresh } from "@/components/icons";
 import { BrandMark, Landscape } from "@/components/ui";
 import { useLang } from "@/lib/i18n";
+import { useOpenAgain } from "@/lib/newVersion";
 
-export default function GlobalRouteError({
-  reset,
-}: {
-  error: Error & { digest?: string };
-  reset: () => void;
-}) {
+export default function GlobalRouteError({ error }: { error: Error & { digest?: string } }) {
+  const opening = useOpenAgain(error);
   const { isEn, t } = useLang();
   const path = usePathname() ?? "";
   // A guest and the staff have no home page here: only the owner's side does.
@@ -36,7 +33,9 @@ export default function GlobalRouteError({
             {t("Terjadi kendala saat membuka halaman", "Something went wrong")}
           </h1>
           <p className="ink-soft mx-auto mt-2 max-w-xs text-sm leading-relaxed [text-wrap:balance]">
-            {guest
+            {opening
+              ? t("Halaman ini dibuka lagi otomatis begitu internetnya nyambung. Pesanan yang sudah tersimpan tetap aman.", "This page opens again by itself once the internet is back. Saved work is safe.")
+              : guest
               ? t("Coba lagi sebentar. Kalau masih gagal, tanya ke kasir.", "Try again in a moment. If it still fails, ask at the counter.")
               : staff
                 ? t("Pesanan yang sudah tersimpan tetap aman. Coba lagi.", "Saved orders are safe. Try again.")
@@ -46,7 +45,7 @@ export default function GlobalRouteError({
                   )}
           </p>
           <div className="mt-6 flex flex-col gap-2.5 sm:flex-row sm:justify-center">
-            <button type="button" onClick={reset} className="btn-accent px-6 py-3 text-sm">
+            <button type="button" onClick={() => window.location.reload()} className="btn-accent px-6 py-3 text-sm">
               <IconRefresh className="h-4 w-4" />
               {t("Coba lagi", "Try again")}
             </button>

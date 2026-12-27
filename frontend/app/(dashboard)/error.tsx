@@ -4,13 +4,10 @@ import Link from "next/link";
 import { IconAlert, IconRefresh } from "@/components/icons";
 import { Glass } from "@/components/ui";
 import { useLang } from "@/lib/i18n";
+import { useOpenAgain } from "@/lib/newVersion";
 
-export default function DashboardError({
-  reset,
-}: {
-  error: Error & { digest?: string };
-  reset: () => void;
-}) {
+export default function DashboardError({ error }: { error: Error & { digest?: string } }) {
+  const opening = useOpenAgain(error);
   const { t } = useLang();
   return (
     <div className="animate-fade-up py-6">
@@ -26,13 +23,15 @@ export default function DashboardError({
           {t("Halaman ini belum bisa ditampilkan", "Could not display this page")}
         </h1>
         <p className="ink-soft mx-auto mt-2 max-w-sm text-sm leading-relaxed [text-wrap:balance]">
-          {t(
-            "Data usahamu tetap aman. Coba muat ulang bagian ini, atau kembali ke Ringkasan.",
-            "Your business data is safe. Try reloading this view or head back to Overview."
-          )}
+          {opening
+            ? t("Halaman ini dibuka lagi otomatis begitu internetnya nyambung. Data usahamu tetap aman.", "This page opens again by itself once the internet is back. Your business data is safe.")
+            : t(
+                "Data usahamu tetap aman. Coba muat ulang bagian ini, atau kembali ke Ringkasan.",
+                "Your business data is safe. Try reloading this view or head back to Overview."
+              )}
         </p>
         <div className="mt-6 flex flex-col gap-2.5 sm:flex-row sm:justify-center">
-          <button type="button" onClick={reset} className="btn-accent px-6 py-3 text-sm">
+          <button type="button" onClick={() => window.location.reload()} className="btn-accent px-6 py-3 text-sm">
             <IconRefresh className="h-4 w-4" />
             {t("Coba lagi", "Try again")}
           </button>
