@@ -24,6 +24,7 @@ from app.models import (
     Account, Alert, Approval, Business, Expense, GoodsReceipt, Item, ItemVariant, Modifier, ModifierGroup, PoLine, PostingRule,
     PurchaseOrder, Receipt, RecipeLine, Sale, Staff, Supplier, Uom, UomConversion,
 )
+from app.models.models import keep_entry_order
 from app.schemas.pos import DayTotal, OrderSummaryOut, OrdersPage, OwnerOrdersPage, ReceiptOut, RefundIn, ReversalIn, ReversalOut
 from app.schemas.dashboard import (
     ApprovalRow,
@@ -950,6 +951,7 @@ async def edit_recipe_line(line_id: uuid.UUID, payload: RecipeLineUpdateIn, ctx:
     line = await ctx.session.get(RecipeLine, line_id)
     if line is None:
         raise HTTPException(status_code=404, detail="Bahan resep tidak ditemukan")
+    await keep_entry_order(ctx.session, RecipeLine, RecipeLine.variant_id == line.variant_id)
     changes = payload.model_dump(exclude_none=True)
     if "quantity" in changes:
         line.quantity = changes["quantity"]

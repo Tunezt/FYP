@@ -19,7 +19,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Item, PoLine, PurchaseOrder, Supplier, Uom
-from app.models.models import in_entry_order
+from app.models.models import in_entry_order, keep_entry_order
 
 MONEY = Decimal("0.01")
 OPEN_STATUSES = ("ordered", "partially_received")
@@ -115,6 +115,7 @@ async def update_line(session: AsyncSession, po: PurchaseOrder, line: PoLine, **
         uom_id=changes["uom_id"] if "uom_id" in changes else line.uom_id,
     )
     item, quantity, unit_cost = await _validated_line(session, spec)
+    await keep_entry_order(session, PoLine, PoLine.po_id == po.id)
     line.item_id, line.quantity, line.unit_cost, line.uom_id = item.id, quantity, unit_cost, spec.uom_id
     line.line_total = (quantity * unit_cost).quantize(MONEY)
     line.updated_at = datetime.now(timezone.utc)

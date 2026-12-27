@@ -23,8 +23,11 @@ from sqlalchemy import (
     SmallInteger,
     Text,
     Time,
+    func,
     literal_column,
+    select,
     text,
+    update,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -68,6 +71,19 @@ def in_entry_order(model) -> tuple:
     `_entered` share one time per save; there the row's place in the table
     decides, which for rows that are only ever added is the order they came in."""
     return model.created_at, literal_column(f"{model.__tablename__}.ctid")
+
+
+async def keep_entry_order(session, model, of) -> None:
+    """Before a row of an entered list changes (`of`: which list). A changed row
+    gets a new place in the table, so rows that share one time would come back
+    in another order: give those a time of their own, in the order they have."""
+    place = func.row_number().over(partition_by=model.created_at, order_by=literal_column(f"{model.__tablename__}.ctid"))
+    rows = select(model.id, place.label("n")).where(of).subquery()
+    await session.execute(
+        update(model).where(model.id == rows.c.id, rows.c.n > 1)
+        .values(created_at=model.created_at + (rows.c.n - 1) * literal_column("interval '1 microsecond'"))
+        .execution_options(synchronize_session=False)
+    )
 
 
 staff_role = Enum("owner", "staff", "manager", name="staff_role", create_type=False)  # M15-T7 adds manager, migration 0031

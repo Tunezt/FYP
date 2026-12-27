@@ -12,8 +12,10 @@ from decimal import Decimal
 
 from sqlalchemy import select
 
-from app.models import Item, ItemVariant, Order, OrderLine
+from app.models import Item, ItemVariant, Order, OrderLine, PoLine, PurchaseOrder, RecipeLine, Supplier
 from app.services.catalog import create_modifier, create_modifier_group, ensure_default_variant, recipe_lines_for, set_recipe_line
+from app.services.purchasing import lines_of, mark_ordered, update_line
+from app.services.receiving import GrLineSpec, receive_goods
 from app.services.stock import open_item_stock
 from tests.test_prep_routing import _jobs, _owner
 from tests.test_service_journey import (  # noqa: F401 (fixtures)
@@ -121,3 +123,74 @@ async def test_a_recipe_keeps_the_order_its_ingredients_were_entered(client, ses
         await s.commit()
         await _set_tenant(s, c["bid"])
         assert [names[r.component_item_id] for r in await recipe_lines_for(s, c["standar"])] == entered
+
+
+async def test_a_recipe_saved_with_one_time_for_all_keeps_its_order_when_it_changes(client, session_factory, cafe):
+    """Recipes from before this, from an Excel file or the demo: whichever way an ingredient is changed, none of them moves."""
+    c = cafe
+    ids, _ = await _menu(session_factory, c)
+    entered = ["Soto", "Ayam", "Teh", "Bakso", "Mie", "Es"]
+    names = {str(v): k for k, v in ids.items()}
+    async with session_factory() as s:
+        await _set_tenant(s, c["bid"])
+        when = datetime(2026, 9, 1, tzinfo=timezone.utc)
+        lines = [RecipeLine(business_id=c["bid"], variant_id=c["standar"], component_item_id=ids[n], quantity=D(1), created_at=when) for n in entered]
+        for line in lines:
+            s.add(line)
+            await s.flush()
+        await s.commit()
+        first = str(lines[0].id)
+
+    async def shown():
+        resp = await client.get(f"/api/variants/{c['standar']}/recipe", headers=_owner(c))
+        assert resp.status_code == 200, resp.text
+        return [names[l["component_item_id"]] for l in resp.json()]
+
+    assert await shown() == entered
+    for name in ("Soto", "Teh", "Soto"):                                          # typed again with another amount
+        resp = await client.post(f"/api/variants/{c['standar']}/recipe", headers=_owner(c), json={"component_item_id": str(ids[name]), "quantity": "9"})
+        assert resp.status_code == 201 and await shown() == entered, name
+    async with session_factory() as s:                                           # one time for all again, for the other way in
+        await _set_tenant(s, c["bid"])
+        for line in await recipe_lines_for(s, c["standar"]):
+            line.created_at = when
+            await s.flush()
+        await s.commit()
+    assert await shown() == entered
+    resp = await client.patch(f"/api/recipe-lines/{first}", headers=_owner(c), json={"quantity": "3"})
+    assert resp.status_code == 200 and await shown() == entered
+
+
+async def test_a_purchase_with_one_time_for_all_keeps_its_order_when_it_changes_or_arrives(session_factory, client, cafe):
+    c = cafe
+    ids, _ = await _menu(session_factory, c)
+    entered = ["Soto", "Ayam", "Teh", "Bakso"]
+    names = {v: k for k, v in ids.items()}
+    async with session_factory() as s:
+        await _set_tenant(s, c["bid"])
+        when = datetime(2026, 9, 1, tzinfo=timezone.utc)
+        supplier = Supplier(business_id=c["bid"], name="Pasar")
+        s.add(supplier)
+        await s.flush()
+        po = PurchaseOrder(business_id=c["bid"], supplier_id=supplier.id, number=1)
+        s.add(po)
+        await s.flush()
+        for n in entered:
+            s.add(PoLine(business_id=c["bid"], po_id=po.id, item_id=ids[n], quantity=D(10), unit_cost=D(1000), line_total=D(10000), created_at=when))
+            await s.flush()
+
+        async def shown():
+            return [names[l.item_id] for l in await lines_of(s, po.id)]
+
+        lines = await lines_of(s, po.id)
+        assert await shown() == entered
+        await update_line(s, po, lines[0], quantity=D(20))
+        assert await shown() == entered
+        for line in lines:
+            line.created_at = when
+            await s.flush()
+        assert await shown() == entered
+        await mark_ordered(s, po)
+        await receive_goods(s, business_id=c["bid"], po_id=po.id, lines=[GrLineSpec(item_id=ids["Soto"], quantity=D(5), unit_cost=D(1000), po_line_id=lines[0].id)])
+        assert await shown() == entered
+        await s.rollback()

@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Item, ItemVariant, Modifier, ModifierGroup, RecipeLine
-from app.models.models import in_entry_order
+from app.models.models import in_entry_order, keep_entry_order
 
 DEFAULT_VARIANT_NAME = "Standar"
 
@@ -300,6 +300,7 @@ async def set_recipe_line(
         )
     ).scalar_one_or_none()
     if existing is not None:
+        await keep_entry_order(session, RecipeLine, RecipeLine.variant_id == variant.id)
         existing.quantity = quantity
         existing.uom_id = uom_id
         existing.is_active = True
@@ -316,6 +317,7 @@ async def set_recipe_line(
 
 
 async def deactivate_recipe_line(session: AsyncSession, line: RecipeLine) -> RecipeLine:
+    await keep_entry_order(session, RecipeLine, RecipeLine.variant_id == line.variant_id)
     line.is_active = False
     line.updated_at = datetime.now(timezone.utc)
     await session.flush()
