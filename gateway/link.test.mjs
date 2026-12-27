@@ -1,7 +1,7 @@
 // The link's life without WhatsApp: a fake socket and a hand-driven clock.
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -101,6 +101,52 @@ test('a single 401 that was a mistake costs nothing', async () => {
   for (let i = 0; i < 5; i++) { await r.close(401); await r.fire(); await r.open() }
   assert.equal(r.aside, 0)
   assert.equal(r.link.status().connected, true)
+})
+
+test('let in and logged out every time: slower and slower, then a person is asked', async () => {
+  const r = rig()
+  await r.start()
+  const from = r.clock
+  const waits = []
+  while (r.link.status().state !== 'needs_link' && waits.length < 30) {
+    await r.open(); await r.close(401)
+    if (r.link.status().state !== 'needs_link') waits.push(await r.fire())
+  }
+  assert.deepEqual(waits, [20_000, 40_000, 80_000, 160_000, 320_000, 600_000, 600_000])
+  assert.ok(r.clock - from < 3600_000) // within the hour somebody hears of it
+  assert.ok(r.aside >= 1)
+  await r.update({ qr: 'x' })
+  assert.equal(r.link.status().pairing_code, 'ABCD-1234')
+})
+
+test('a link that held a minute in between starts that count again', async () => {
+  const r = rig()
+  await r.start()
+  for (let i = 0; i < 20; i++) {
+    await r.open()
+    if (i % 5 === 4) r.clock += STABLE_MS
+    await r.close(401)
+    await r.fire()
+  }
+  assert.equal(r.aside, 0)
+  await r.open()
+  r.clock += STABLE_MS
+  await r.close(401)
+  assert.equal(await r.fire(), 20_000)
+})
+
+test('a session that cannot be read is set aside before anything else, and said', async () => {
+  const said = []
+  const order = []
+  const r = rig({
+    log: { log () {}, error: (...x) => said.push(x.join(' ')) },
+    repair: async () => { order.push('repair'); return order.length === 1 ? 'unreadable' : 'none' },
+    setAside: async () => { order.push('aside'); r.disk = {}; return '/data/auth.old' }
+  })
+  await r.start()
+  assert.deepEqual(order.slice(0, 2), ['repair', 'aside'])
+  assert.match(said.join('\n'), /could not be read.*\/data\/auth\.old/)
+  assert.equal(r.link.status().state, 'needs_link')
 })
 
 test('a code nobody typed does not start a loop of new codes; asking again gives a new one', async () => {
@@ -253,6 +299,51 @@ test('the saved session survives a half-written file, and is moved aside instead
     await setAside(dir)
     assert.equal(await repairCreds(dir), 'none')
     assert.equal(JSON.parse(await readFile(join(root, 'auth.old', 'creds.json'), 'utf8')).n, 1)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+for (const [what, bytes] of [['half a file', '{"noiseKey":{"priv'], ['an empty file', ''], ['a file without keys', '{}'], ['no creds.json at all', null]]) {
+  test(`a session folder with ${what} is kept aside whole, never deleted`, async () => {
+    const root = await mkdtemp(join(tmpdir(), 'poernama-gw-'))
+    const dir = join(root, 'auth')
+    try {
+      const keep = async n => {
+        await mkdir(dir)
+        if (bytes !== null) await writeFile(join(dir, 'creds.json'), bytes)
+        await writeFile(join(dir, 'session-1.json'), `{"n":${n}}`)
+        assert.equal(await repairCreds(dir), 'unreadable')
+        return setAside(dir)
+      }
+      const [first, second] = [await keep(1), await keep(2)] // the second does not push the first out
+      assert.notEqual(first, second)
+      for (const [where, n] of [[first, 1], [second, 2]]) {
+        assert.equal(JSON.parse(await readFile(join(where, 'session-1.json'), 'utf8')).n, n)
+        if (bytes !== null) assert.equal(await readFile(join(where, 'creds.json'), 'utf8'), bytes)
+      }
+      assert.equal(await repairCreds(dir), 'none')
+      assert.equal(await setAside(dir), null) // nothing there: nothing to keep
+      assert.deepEqual((await readdir(root)).sort(), ['auth.old', 'auth.old-2'])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+}
+
+test('a session folder that cannot be moved (it is the mounted disk itself) keeps its files inside', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'poernama-gw-'))
+  const dir = join(root, 'auth')
+  try {
+    await mkdir(dir)
+    await writeFile(join(dir, 'creds.json'), '{"noi')
+    const stuck = async () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }) }
+    const where = await setAside(dir, stuck)
+    assert.equal(where, join(dir, 'old'))
+    assert.equal(await readFile(join(where, 'creds.json'), 'utf8'), '{"noi')
+    assert.equal(await repairCreds(dir), 'none') // what is set aside is not found again
+    await writeFile(join(dir, 'creds.json'), '')
+    assert.equal(await setAside(dir, stuck), join(dir, 'old-2'))
   } finally {
     await rm(root, { recursive: true, force: true })
   }

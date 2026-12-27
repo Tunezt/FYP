@@ -29,7 +29,7 @@ Variables:
 | `PORT=8080` | `WHATSAPP_PROVIDER=gateway` |
 | `WA_NUMBER=6285128056588` | `WHATSAPP_GATEWAY_URL=https://<gateway domain>` |
 | `BACKEND_WEBHOOK_URL=https://<backend>/webhooks/gateway` | `WHATSAPP_GATEWAY_TOKEN=<same token>` |
-| `GATEWAY_TOKEN=<64 random characters>` | |
+| `GATEWAY_TOKEN=<64 random characters>` | `WHATSAPP_LINK_BUSINESS_IDS=<owner phone or business id>`: who may link the number again from the dashboard. Empty = nobody |
 
 ## Linking the number
 
@@ -46,7 +46,8 @@ Variables:
 | `reconnecting` | network, WhatsApp restarting, refused (also HTTP), retired version, dead line | tries for ever, 3 s to 60 s apart, reading the current version each time | nobody |
 | `replaced` | another program uses the same session (e.g. a second copy of this service) | tries again after 30 s, doubling to 10 minutes | stop the other copy |
 | `blocked` | WhatsApp blocks the number | tries again after 5 minutes, doubling to an hour | open WhatsApp on the bot's phone and read what it says |
-| `needs_link` | logged out: unlinked on the phone, or the phone was not opened for over 14 days | asks three times, then keeps the old session in `/data/auth.old` and waits | link the number again |
+| `needs_link` | logged out: unlinked on the phone, or the phone was not opened for over 14 days | asks three times, then keeps the old session in `/data/auth.old` (`.old-2`, … when there is one already) and waits. Let in and logged out at once, again and again: slower each time, eight times in about half an hour, then the same | link the number again |
+| `needs_link` | the saved session cannot be read and there is no good copy | keeps the whole folder in `/data/auth.old`, says so in the log, asks for a code | link the number again |
 
 The process never ends itself: Railway stops restarting a service after 10 crashes. The session
 file is written in one step, with a copy of the last one that worked (`creds.good.json`).
