@@ -22,7 +22,7 @@ from types import SimpleNamespace
 import httpx
 import openpyxl
 import pytest
-from sqlalchemy import text
+from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import Settings, get_settings
@@ -464,3 +464,12 @@ async def test_the_till_is_not_quoted_another_dishs_option(client, factory, two)
     for wrong in (foreign, str(uuid.uuid4())):
         r = await quote(own, wrong)
         assert r.status_code == 422 and "Pilihan tambahan" in r.json()["detail"], r.text
+
+    # An option or a whole group that was switched off has no price either.
+    for model, key in ((Modifier, extra[0].id), (ModifierGroup, extra[0].group_id)):
+        for on in (False, True):
+            async with factory() as s:
+                await _tenant(s, a.bid)
+                await s.execute(update(model).where(model.id == key).values(is_active=on))
+                await s.commit()
+            assert (await quote(own)).status_code == (200 if on else 422)

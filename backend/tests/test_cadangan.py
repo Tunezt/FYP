@@ -422,6 +422,64 @@ def test_a_message_that_waits_for_a_click_does_not_stop_the_next_try(run, cadang
     free[0].close()
 
 
+def test_a_run_that_hangs_ends_itself_and_says_so(cadangan, tmp_path):
+    """In a process of its own: the end of such a run is the end of the program."""
+    code = (
+        "import importlib.util, sys, time\n"
+        f"spec = importlib.util.spec_from_file_location('cadangan', r'{cadangan.__file__}')\n"
+        "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
+        "m.WHOLE_RUN_SECONDS = 1\n"
+        "m.fetch_tools = lambda: time.sleep(40)\n"
+        "m.show_message = lambda words: print('POPUP', words)\n"
+        "sys.argv = ['cadangan.py', '--diam']\n"
+        "m.main()\n")
+    start = time.monotonic()
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8",
+                          env={**os.environ, "BACKUP_DIR": str(tmp_path), "PYTHONUTF8": "1"}, timeout=60)
+    assert time.monotonic() - start < 35 and done.returncode == 1, done.stderr
+    assert "POPUP" in done.stdout and "tidak selesai dalam" in _file(tmp_path)
+
+
+def test_a_line_that_went_silent_is_not_asked_for_a_goodbye(cadangan, monkeypatch):
+    """A polite close waits for an answer that will not come."""
+    ended = []
+
+    class Line:
+        async def execute(self, *_):
+            raise TimeoutError
+
+        async def close(self, **_):
+            ended.append("waits")
+
+        def terminate(self):
+            ended.append("cut")
+
+    async def connect(*_, **__):
+        return Line()
+
+    monkeypatch.setattr(get_settings(), "backup_database_url", None)
+    monkeypatch.setattr(backup_job, "DUMP_TIMEOUT_SECONDS", backup_job.DUMP_TIMEOUT_SECONDS)   # put back afterwards
+    with pytest.raises(cadangan.Gagal, match="putus atau diam"):
+        asyncio.run(cadangan.back_up(SimpleNamespace(connect=connect), "postgresql://u:p@h/db"))
+    assert ended == ["cut"]
+
+
+def test_a_restore_is_no_proof_of_todays_backup(run, cadangan, monkeypatch, tmp_path):
+    proven = tmp_path / "alat" / "terakhir-berhasil.txt"
+    (tmp_path / "daily").mkdir()
+    (tmp_path / "daily" / "warung-pintar-20261101T030000Z.dump").write_text("x")
+    monkeypatch.setenv("PULIHKAN_KE", "postgresql://u:p@h/db")
+
+    async def restored(dump, target):
+        return "BERHASIL. Database baru terisi"
+
+    monkeypatch.setattr(cadangan, "restore_for_real", restored)
+    assert run("BERHASIL.", "--pulihkan") == (0, [])
+    assert not proven.exists()
+    assert run("BERHASIL. 51 tabel") == (0, [])
+    assert proven.exists()
+
+
 # ── restoring never touches something that is in use ─────────────────────────
 
 
@@ -469,6 +527,9 @@ def test_a_database_that_holds_something_is_never_filled(fill, small_db):
 def test_a_server_that_an_app_already_uses_is_left_alone(fill, small_db):
     """Roles belong to the whole server: a new password for app_role would stop the
     café that runs on another database of it."""
+    # The mark lies on the whole server: one left by a run of this test that was cut
+    # off would make this one red for ever, and the guard blind.
+    _sql(small_db, "comment on role app_role is null")
     assert "app_role sudah ada" in fill()                        # as on this machine, where it does
     _sql(small_db, "comment on role app_role is 'cadangan.py: pemulihan belum selesai'")
     try:
