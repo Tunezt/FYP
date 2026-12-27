@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { isDemo } from "@/lib/demo";
 import { useLang } from "@/lib/i18n";
@@ -75,6 +75,9 @@ export function PrinterTokens() {
   const devices = useOwnerData<PrintDevice[]>("/api/printers/devices");
   const routing = useOwnerData<Routing>("/api/printers/routing");
   const [testing, setTesting] = useState<string | null>(null);
+  // What the loop below reads: `devices.data` inside it is the list from before the press.
+  const seenNow = useRef(devices.data);
+  seenNow.current = devices.data;
 
   async function printTest(printer: PrinterToken["printer"]) {
     setTesting(printer);
@@ -82,9 +85,9 @@ export function PrinterTokens() {
     try {
       await mutate(`/api/printers/${printer}/test`, {});
       for (let i = 0; i < 12; i++) {
-        await new Promise((r) => setTimeout(r, 1200));
         devices.reload();
-        const seen = (devices.data ?? []).find((d) => d.printer === printer);
+        await new Promise((r) => setTimeout(r, 1200));
+        const seen = (seenNow.current ?? []).find((d) => d.printer === printer);
         if (seen && seen.test_state && seen.test_state !== "waiting") break;
       }
     } catch (e) {
