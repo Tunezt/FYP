@@ -81,6 +81,17 @@ export function readRupiah(text: string): number | null {
   return plain === null ? null : Math.round(Number(plain));
 }
 
+/** A text pasted into a rupiah box: its digits, or why it is not taken. */
+export function pasteRupiah(
+  text: string,
+  maxDigits: number
+): { digits: string; trouble: null } | { digits: null; trouble: "unclear" | "size" } {
+  const amount = readRupiah(text);
+  if (amount === null) return { digits: null, trouble: "unclear" };
+  const digits = String(amount);
+  return digits.length > maxDigits ? { digits: null, trouble: "size" } : { digits, trouble: null };
+}
+
 /** The number as the box shows it. */
 export function showDecimal(value: string, kind: DecimalKind, lang: Lang): string {
   if (isUnclear(value)) return value.slice(1);

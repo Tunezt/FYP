@@ -2550,7 +2550,7 @@ export function SellScreen({
                           invalid={showCashError}
                         />
                         {tendered && (
-                          <button type="button" onClick={() => setTendered("")} aria-label={t("Hapus", "Clear")} className="absolute right-0 top-0 flex h-full w-11 items-center justify-center rounded-xl">
+                          <button type="button" onClick={() => setTendered("")} aria-label={t("Hapus", "Clear")} className="absolute right-0 top-0 flex h-[3.875rem] w-11 items-center justify-center rounded-xl">
                             <IconClose className="h-[18px] w-[18px]" />
                           </button>
                         )}
