@@ -187,6 +187,7 @@ WITHOUT = {
     "/menu/{menu_token}/orders": "has its own client_ref",
     "/menu/{menu_token}/orders/{order_id}/lines": "has its own client_ref",
     "/menu/{menu_token}/quote": "stores nothing",
+    "/api/whatsapp/pair": "asks the gateway for a code, stores nothing",
     "/webhooks/whatsapp": "WhatsApp; repeats are known by message id",
     "/webhooks/gateway": "WhatsApp; repeats are known by message id",
 }
