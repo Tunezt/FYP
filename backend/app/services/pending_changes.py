@@ -140,10 +140,12 @@ def _words(s: str | None) -> set[str]:
 async def same_expenses(session: AsyncSession, business: Business, amount: Decimal, description: str | None) -> list[Expense]:
     """Costs already in the books that this one, typed in chat, may repeat, newest first: the same
     amount from a nota of the last days, or typed today for the same thing."""
+    from app.services.expenses import still_counts
+
     now = datetime.now(timezone.utc)
     rows = (await session.execute(
         select(Expense)
-        .where(Expense.amount == amount, func.greatest(Expense.occurred_at, Expense.created_at) >= now - timedelta(days=_SAME_NOTA_DAYS))
+        .where(still_counts(), Expense.amount == amount, func.greatest(Expense.occurred_at, Expense.created_at) >= now - timedelta(days=_SAME_NOTA_DAYS))
         .order_by(Expense.created_at.desc())
     )).scalars().all()
     today = business_day(now, business.timezone, business.day_start_hour)
@@ -157,9 +159,11 @@ async def same_expenses(session: AsyncSession, business: Business, amount: Decim
 
 async def recorded_lately(session: AsyncSession, amount: Decimal, days: int = 7) -> Expense | None:
     """For "udah kucatat belum?": the newest cost of this amount."""
+    from app.services.expenses import still_counts
+
     since = datetime.now(timezone.utc) - timedelta(days=days)
     return (await session.execute(
-        select(Expense).where(Expense.amount == amount, func.greatest(Expense.occurred_at, Expense.created_at) >= since)
+        select(Expense).where(still_counts(), Expense.amount == amount, func.greatest(Expense.occurred_at, Expense.created_at) >= since)
         .order_by(Expense.occurred_at.desc()).limit(1)
     )).scalar_one_or_none()
 
@@ -167,6 +171,8 @@ async def recorded_lately(session: AsyncSession, amount: Decimal, days: int = 7)
 async def booked_lately(session: AsyncSession, minutes: int = 60) -> tuple[list[tuple[Item, Decimal, datetime]], list[Expense]]:
     """What went into the books from the chat a moment ago, newest first: ([(item, change, when)]
     with the last change of each item, [costs typed by hand])."""
+    from app.services.expenses import still_counts
+
     since = datetime.now(timezone.utc) - timedelta(minutes=minutes)
     rows = await session.execute(
         select(Item, StockMovement.qty_delta, StockMovement.created_at).join(Item, Item.id == StockMovement.item_id)
@@ -177,7 +183,7 @@ async def booked_lately(session: AsyncSession, minutes: int = 60) -> tuple[list[
     for item, by, at in rows:
         last.setdefault(item.id, (item, Decimal(by), at))
     costs = (await session.execute(
-        select(Expense).where(Expense.source == "manual", Expense.receipt_id.is_(None), Expense.created_at >= since)
+        select(Expense).where(still_counts(), Expense.source == "manual", Expense.receipt_id.is_(None), Expense.created_at >= since)
         .order_by(Expense.created_at.desc())
     )).scalars().all()
     return list(last.values()), list(costs)
@@ -185,13 +191,15 @@ async def booked_lately(session: AsyncSession, minutes: int = 60) -> tuple[list[
 
 async def typed_expenses_like(session: AsyncSession, total: Decimal, day: datetime | None) -> list[Expense]:
     """Costs typed by hand (chat or dashboard, no photo) that a nota of this total may repeat, newest first."""
+    from app.services.expenses import still_counts
+
     if total <= 0:
         return []
     around = Expense.created_at >= datetime.now(timezone.utc) - timedelta(days=_SAME_NOTA_DAYS)
     if day is not None:
         around = Expense.occurred_at.between(day - timedelta(days=1), day + timedelta(days=_SAME_NOTA_DAYS))
     return (await session.execute(
-        select(Expense).where(Expense.amount == total, Expense.source == "manual", Expense.receipt_id.is_(None), around)
+        select(Expense).where(still_counts(), Expense.amount == total, Expense.source == "manual", Expense.receipt_id.is_(None), around)
         .order_by(Expense.created_at.desc())
     )).scalars().all()
 

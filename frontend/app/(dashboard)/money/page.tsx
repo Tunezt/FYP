@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { lookAgain } from "@/lib/api";
 import { useOwnerData } from "@/lib/hooks";
 import { formatRupiah } from "@/lib/format";
 import { dayLabel, daySubLabel, groupByDay, isRecentDayLabel, shortDateLabel, timeLabel } from "@/lib/dates";
@@ -10,6 +11,7 @@ import type {
   ApprovalRow,
   Business,
   CashMovementRow,
+  ExpenseRow,
   ExpensesPage,
   Page,
   PnlMonth,
@@ -17,11 +19,12 @@ import type {
   ShiftRow,
   ShiftTotals,
 } from "@/lib/types";
-import { DayGroup, DayList, EmptyState, ErrorState, Glass, ListSkeleton, PaneHead, Skeleton } from "@/components/ui";
+import { DayGroup, DayList, EmptyState, ErrorState, Glass, ListSkeleton, PaneHead, RowChevron, Skeleton } from "@/components/ui";
 import { HistoryFilters } from "@/components/HistoryFilters";
 import { HelpTip } from "@/components/HelpTip";
 import { IconCamera, IconChart, IconChevronLeft, IconChevronRight, IconNote, IconPlus, IconReceipt, IconShield } from "@/components/icons";
 import { AddExpenseSheet, expenseCategoriesFor, expenseCategoryLabel, NotaScanButton } from "@/components/ExpenseSheets";
+import { CancelExpenseSheet } from "@/components/CancelExpenseSheet";
 import type { Photo } from "@/lib/photo";
 import { Figure, PageTitle } from "@/components/motion";
 import { PnlBars } from "@/components/charts";
@@ -77,6 +80,7 @@ export default function MoneyPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [addPhoto, setAddPhoto] = useState<Photo | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState<ExpenseRow | null>(null);
   const pnl = useOwnerData<PnlMonth[]>("/api/pnl?months=6");
   const expenses = useOwnerData<ExpensesPage>(
     `/api/expenses?page=${expensePage}&page_size=100${expenseQuery}`
@@ -128,6 +132,12 @@ export default function MoneyPage() {
     receipts.reload();
     pnl.reload();
   };
+  const afterCancel = (message: string) => {
+    setCancelling(null);
+    setSaved(message);
+    window.setTimeout(() => setSaved((m) => (m === message ? null : m)), 6000);
+    lookAgain(); // the month, the drawers and this list all change with it
+  };
   const expenseTotalPages = expenses.data
     ? Math.max(1, Math.ceil(expenses.data.total / expenses.data.page_size))
     : 1;
@@ -175,6 +185,7 @@ export default function MoneyPage() {
         </p>
       )}
       <AddExpenseSheet open={addOpen} initialPhoto={addPhoto} onClose={() => setAddOpen(false)} onSaved={afterSave} />
+      <CancelExpenseSheet expense={cancelling} tz={tz} dayStart={dayStart} onClose={() => setCancelling(null)} onCancelled={afterCancel} />
 
       <div className="grid gap-[var(--g)] xl:grid-cols-12">
       {/* This month */}
@@ -624,7 +635,7 @@ export default function MoneyPage() {
             <p className="ink-soft text-[13px] font-medium tabular-nums">
               {allExpensesLoaded
                 ? t(`Total ${expenseGroups.length} hari`, `${expenseGroups.length} ${expenseGroups.length === 1 ? "day" : "days"} total`)
-                : t(`Total ${expenses.data.total} pengeluaran`, `${expenses.data.total} expenses total`)}
+                : t(`Total ${expenses.data.counted ?? expenses.data.total} pengeluaran`, `${expenses.data.counted ?? expenses.data.total} expenses total`)}
               <span className="ml-2 text-sm font-semibold text-[color:var(--ink)]">− {formatRupiah(expenseSum, lang)}</span>
             </p>
           )}
@@ -714,26 +725,56 @@ export default function MoneyPage() {
                     onToggle={() => toggleExpenseDay(group.key, group.label)}
                     count={expenses.data?.days?.[group.key]?.count ?? group.rows.length}
                   >
-                      {group.rows.map((expense) => (
-                        <li key={expense.id} className="list-row row-plain">
-                          <div className="min-w-0 flex-1">
-                            <p className="text-sm font-medium [overflow-wrap:anywhere]">
-                              {expense.description || expenseCategoryLabel(expense.category, lang) || t("Pengeluaran", "Expense")}
-                            </p>
-                            <p className="ink-faint text-xs">
-                              {expenseCategoryLabel(expense.category, lang)}
-                              {expense.source === "receipt"
-                                ? t(" · dari foto nota", " · from receipt photo")
-                                : expense.receipt_id
-                                  ? t(" · ada foto", " · has photo")
-                                  : ""}
-                            </p>
-                          </div>
-                          <span className="shrink-0 text-sm font-semibold tabular-nums">
-                            − {formatRupiah(expense.amount, lang)}
-                          </span>
-                        </li>
-                      ))}
+                      {group.rows.map((expense) => {
+                        const back = Number(expense.amount) < 0;
+                        const gone = Boolean(expense.cancelled_at) && !back;
+                        const when = expense.cancelled_at ? new Date(expense.cancelled_at) : null;
+                        const whenDay = when ? dayLabel(when, tz, dayStart, new Date(), lang).replace(/^[A-Z]/, (c) => c.toLowerCase()) : "";
+                        const body = (
+                          <>
+                            <div className="min-w-0 flex-1">
+                              <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm font-medium">
+                                <span className={`min-w-0 [overflow-wrap:anywhere] ${gone || back ? "ink-soft" : ""}`}>
+                                  {expense.description || expenseCategoryLabel(expense.category, lang) || t("Pengeluaran", "Expense")}
+                                </span>
+                                {gone && <span className="pill-bad">{t("dibatalkan", "cancelled")}</span>}
+                              </p>
+                              <p className="ink-faint text-xs">
+                                {back && when
+                                  ? t(
+                                      `dibatalkan ${whenDay} ${timeLabel(when, tz, lang)}`,
+                                      `cancelled ${whenDay} ${timeLabel(when, tz, lang)}`
+                                    )
+                                  : expenseCategoryLabel(expense.category, lang)}
+                                {back
+                                  ? ""
+                                  : expense.source === "receipt"
+                                    ? t(" · dari foto nota", " · from receipt photo")
+                                    : expense.receipt_id
+                                      ? t(" · ada foto", " · has photo")
+                                      : ""}
+                              </p>
+                            </div>
+                            <span
+                              className={`shrink-0 text-sm font-semibold tabular-nums ${gone ? "ink-faint line-through" : back ? "ink-soft" : ""}`}
+                            >
+                              {back ? "+" : "−"} {formatRupiah(Math.abs(Number(expense.amount)), lang)}
+                            </span>
+                          </>
+                        );
+                        return expense.can_cancel ? (
+                          <li key={expense.id}>
+                            <button type="button" onClick={() => setCancelling(expense)} aria-haspopup="dialog" className="list-row list-row-action">
+                              {body}
+                              <RowChevron />
+                            </button>
+                          </li>
+                        ) : (
+                          <li key={expense.id} className="list-row row-plain">
+                            {body}
+                          </li>
+                        );
+                      })}
                   </DayGroup>
                 );
               })}

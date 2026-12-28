@@ -12,16 +12,18 @@
  * would let someone move takings between days.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Select } from "@/components/Select";
 import { DateRangePicker } from "@/components/DateRangePicker";
-import { already } from "@/lib/api";
+import { already, api, ApiError, getOwnerToken } from "@/lib/api";
+import { hasSizeChoice, selectedModifiers, toggleModifier, unitPrice, type Product, type Selection } from "@/lib/choices";
+import { isDemo } from "@/lib/demo";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { FormHint, missingText } from "@/components/FormHint";
 import { DecimalInput, DecimalNote } from "@/components/DecimalInput";
 import { isDoubtful, isUnclear } from "@/lib/decimal";
 import { cafeDay, fromCafeTime, useCafeClock } from "@/lib/cafe-clock";
-import { formatRupiah } from "@/lib/format";
+import { formatQty, formatRupiah } from "@/lib/format";
 import { todayIso } from "@/lib/photo";
 import { useLang } from "@/lib/i18n";
 import { useSaveErrorText } from "@/components/SaveError";
@@ -30,7 +32,13 @@ import { EmptyState, Plate, Sheet, Skeleton } from "@/components/ui";
 import { HelpTip } from "@/components/HelpTip";
 import { IconBox, IconClose, IconPlus } from "@/components/icons";
 
-type Draft = { itemId: string; quantity: string };
+type Draft = { itemId: string; quantity: string; variantId: string | null; chosen: Selection["chosen"] };
+const EMPTY: Draft = { itemId: "", quantity: "1", variantId: null, chosen: {} };
+
+/** What can be chosen for each dish, read once when it is picked. A dish without
+ *  sizes or extras, and a server that does not know this yet, has nothing. */
+type Choices = Pick<Product, "variants" | "modifier_groups">;
+const NONE: Choices = { variants: [], modifier_groups: [] };
 
 const METHODS_ID = [
   { value: "cash", label: "Tunai" },
@@ -60,7 +68,8 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
   const [staffId, setStaffId] = useState("");
   const [method, setMethod] = useState<"cash" | "qris" | "transfer">("cash");
   const [note, setNote] = useState("");
-  const [lines, setLines] = useState<Draft[]>([{ itemId: "", quantity: "1" }]);
+  const [lines, setLines] = useState<Draft[]>([EMPTY]);
+  const [choices, setChoices] = useState<Record<string, Choices | "loading" | "failed">>({});
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -76,27 +85,61 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
   const active = (staff.data ?? []).filter((s) => s.is_active);
   const catalogue = (items.data ?? []).filter((i) => Number(i.sell_price) > 0);
 
-  const estimate = useMemo(
-    () =>
-      lines.reduce((sum, l) => {
-        const item = catalogue.find((i) => i.id === l.itemId);
-        return sum + (item ? Number(item.sell_price) * (Number(l.quantity) || 0) : 0);
-      }, 0),
-    [lines, catalogue]
-  );
+  const readChoices = useCallback((itemId: string) => {
+    if (!itemId || isDemo()) return;
+    setChoices((all) => ({ ...all, [itemId]: "loading" }));
+    api<Choices>(`/api/backdated-sales/choices/${itemId}`, { token: getOwnerToken() })
+      .then((c) => setChoices((all) => ({ ...all, [itemId]: c })))
+      // An older server has no such page: the dish is then sold as it always was.
+      .catch((e) => setChoices((all) => ({ ...all, [itemId]: e instanceof ApiError && e.status === 404 ? NONE : "failed" })));
+  }, []);
+
+  /** The dish of a line with what can be chosen for it. */
+  const productOf = (l: Draft): Product | null => {
+    const item = catalogue.find((i) => i.id === l.itemId);
+    if (!item) return null;
+    const known = choices[l.itemId];
+    return { id: item.id, name: item.name, sell_price: item.sell_price, ...(typeof known === "object" ? known : NONE) };
+  };
+  const chosenOf = (l: Draft): Selection => ({ variantId: l.variantId, chosen: l.chosen, qty: 1, notes: "" });
+  const eachOf = (l: Draft) => {
+    const p = productOf(l);
+    return p ? unitPrice(p, chosenOf(l)) : 0;
+  };
+  /** Nobody chose the size yet, or it is not known whether there is one to choose. */
+  const sizeOpen = (l: Draft) => {
+    const p = productOf(l);
+    return p !== null && hasSizeChoice(p) && !l.variantId;
+  };
+  const unread = (l: Draft) => l.itemId !== "" && typeof choices[l.itemId] === "string";
+
+  // A size nobody chose yet has no price: the standard one would look like an answer.
+  const estimate = lines.reduce((sum, l) => sum + (sizeOpen(l) ? 0 : eachOf(l) * (Number(l.quantity) || 0)), 0);
+  const settled = !lines.some((l) => sizeOpen(l) || unread(l));
+  /** A line as the server books it. */
+  const sent = (l: Draft) => {
+    const p = productOf(l);
+    const extras = p ? selectedModifiers(p, chosenOf(l)).map((m) => m.id) : [];
+    return {
+      item_id: l.itemId,
+      ...(l.variantId ? { variant_id: l.variantId } : {}),
+      ...(extras.length ? { modifier_ids: extras } : {}),
+      quantity: String(Number(l.quantity)),
+    };
+  };
 
   // The real total: tax, and the promo of the hour written on the slip. Until it
   // is there (or a server that cannot say yet) the menu prices added up stand in.
-  const priceKey = JSON.stringify([when, lines.filter((l) => l.itemId && Number(l.quantity) > 0).map((l) => [l.itemId, String(Number(l.quantity))])]);
+  const priceKey = JSON.stringify([when, settled ? lines.filter((l) => l.itemId && Number(l.quantity) > 0).map(sent) : []]);
   const [priced, setPriced] = useState<{ key: string; total: string; promo_total: string } | null>(null);
   useEffect(() => {
-    const [at, rows] = JSON.parse(priceKey) as [string, [string, string][]];
+    const [at, rows] = JSON.parse(priceKey) as [string, ReturnType<typeof sent>[]];
     if (!open || !at || rows.length === 0) return;
     let gone = false;
     const h = window.setTimeout(() => {
       mutate<{ total?: string; promo_total: string }>("/api/backdated-sales/quote", {
         sold_at: fromCafeTime(at).toISOString(),
-        lines: rows.map(([item_id, quantity]) => ({ item_id, quantity })),
+        lines: rows,
       })
         .then((q) => !gone && q.total !== undefined && setPriced({ key: priceKey, total: q.total, promo_total: q.promo_total }))
         .catch(() => undefined);
@@ -113,24 +156,31 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
   const unitOf = (l: Draft) => catalogue.find((i) => i.id === l.itemId)?.unit ?? "";
   const doubtful = lines.some((l) => isDoubtful(l.quantity, unitOf(l)));
   const unclear = doubtful || lines.some((l) => isUnclear(l.quantity));
-  const ready = when !== "" && timeValid && staffId !== "" && hasLine && !unclear;
+  const noSize = lines.some(sizeOpen);
+  const ready = when !== "" && timeValid && staffId !== "" && hasLine && !unclear && settled;
   const notFilled = missingText(
     t("Isi", "Enter"),
     [
       (when === "" || !timeValid) && t("tanggal dan jam", "date and time"),
       staffId === "" && t("kasir", "cashier"),
       !hasLine && !unclear && t("minimal satu barang", "at least one item"),
+      noSize && t("ukuran", "size"),
       unclear && !doubtful && t("jumlah barang", "item quantity"),
     ],
     lang
   );
-  const missing = notFilled || (doubtful ? t("Perjelas dulu jumlah barang", "Make the item quantity clear first") : null);
+  const missing = notFilled || (doubtful
+    ? t("Perjelas dulu jumlah barang", "Make the item quantity clear first")
+    : settled
+      ? null
+      : t("Ukuran dan tambahannya belum terbaca", "The sizes and extras are not loaded yet"));
 
   function reset() {
     setWhen(defaultWhen());
     setTimeText(defaultWhen().slice(11, 16));
     setNote("");
-    setLines([{ itemId: "", quantity: "1" }]);
+    setLines([EMPTY]);
+    setChoices({});
     setSubmitted(false);
     setError(null);
   }
@@ -150,7 +200,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
         note: note.trim() || null,
         lines: lines
           .filter((l) => l.itemId && Number(l.quantity) > 0)
-          .map((l) => ({ item_id: l.itemId, quantity: String(Number(l.quantity)) })),
+          .map(sent),
       });
       setDone(already(row) ? null : `#${row.number} · ${formatRupiah(row.total, lang)} ${t("tercatat", "recorded")}`);
       setOpen(false);
@@ -212,7 +262,9 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
                       ? Number(real.promo_total) > 0
                         ? t(`(sudah dipotong promo ${formatRupiah(real.promo_total, lang)})`, `(promo ${formatRupiah(real.promo_total, lang)} taken off)`)
                         : ""
-                      : `(${t("belum termasuk pajak dan promo", "before tax and promos")})`}
+                      : lines.some(sizeOpen)
+                        ? t("(tanpa barang yang belum dipilih ukurannya)", "(without items that still need a size)")
+                        : `(${t("belum termasuk pajak dan promo", "before tax and promos")})`}
                   </span>
                 </span>
                 <span className="text-base font-semibold tabular-nums">{formatRupiah(real?.total ?? estimate, lang)}</span>
@@ -310,12 +362,18 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
                       ariaLabel={t("Barang", "Item")}
                       options={catalogue.map((item) => ({
                         value: item.id,
-                        label: `${item.name} · ${formatRupiah(item.sell_price, lang)}`,
+                        // Once its sizes are on the screen, one price beside the name says the wrong thing.
+                        label:
+                          item.id === line.itemId && hasSizeChoice(productOf(line)!)
+                            ? item.name
+                            : `${item.name} · ${formatRupiah(item.sell_price, lang)}`,
                       }))}
                       value={line.itemId}
-                      onChange={(value) =>
-                        setLines(lines.map((l, j) => (j === i ? { ...l, itemId: value } : l)))
-                      }
+                      onChange={(value) => {
+                        if (value === line.itemId) return;
+                        setLines(lines.map((l, j) => (j === i ? { ...EMPTY, itemId: value, quantity: l.quantity } : l)));
+                        if (typeof choices[value] !== "object") readChoices(value);
+                      }}
                     />
                     <DecimalInput
                       className="field w-16 shrink-0 px-2 text-center"
@@ -338,11 +396,20 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
                     )}
                   </div>
                   <DecimalNote value={line.quantity} unit={unitOf(line)} className="text-right" />
+                  <LineChoices
+                    product={productOf(line)}
+                    state={choices[line.itemId]}
+                    selection={chosenOf(line)}
+                    quantity={Number(line.quantity) || 0}
+                    noSize={submitted && sizeOpen(line)}
+                    onRetry={() => readChoices(line.itemId)}
+                    onSelection={(sel) => setLines(lines.map((l, j) => (j === i ? { ...l, variantId: sel.variantId, chosen: sel.chosen } : l)))}
+                  />
                 </div>
               ))}
               <button
                 type="button"
-                onClick={() => setLines([...lines, { itemId: "", quantity: "1" }])}
+                onClick={() => setLines([...lines, EMPTY])}
                 className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg py-1 text-[13px] font-semibold text-[color:var(--accent)] hover:underline xl:min-h-0"
               >
                 <IconPlus className="h-3.5 w-3.5" /> {t("Tambah barang", "Add item")}
@@ -388,5 +455,100 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
         )}
       </Sheet>
     </Plate>
+  );
+}
+
+/** The size and the extras written on the slip, under the dish they belong to,
+ *  and what the line then costs. Nothing at all for a dish without them. */
+function LineChoices({
+  product,
+  state,
+  selection,
+  quantity,
+  noSize,
+  onRetry,
+  onSelection,
+}: {
+  product: Product | null;
+  state: Choices | "loading" | "failed" | undefined;
+  selection: Selection;
+  quantity: number;
+  noSize: boolean;
+  onRetry: () => void;
+  onSelection: (sel: Selection) => void;
+}) {
+  const { lang, t } = useLang();
+  if (!product) return null;
+  if (state === "failed") {
+    return (
+      <p className="mt-1.5 text-[13px] text-[color:var(--bad)]" role="alert">
+        {t("Ukuran dan tambahannya belum terbaca.", "Its sizes and extras could not be loaded.")}{" "}
+        <button type="button" onClick={onRetry} className="min-h-[44px] font-semibold underline xl:min-h-0">
+          {t("Coba lagi", "Try again")}
+        </button>
+      </p>
+    );
+  }
+  const sizes = hasSizeChoice(product);
+  if (!sizes && product.modifier_groups.length === 0) return null;
+  const each = unitPrice(product, selection);
+  const extra = (n: number) => (n === 0 ? "" : ` ${n > 0 ? "+" : "−"} ${formatRupiah(Math.abs(n), lang)}`);
+  return (
+    <div className="mt-2.5 space-y-2.5 pb-2">
+      {sizes && (
+        <div role="group" aria-label={t("Ukuran", "Size")}>
+          <span className={`mb-1.5 block text-[13px] font-medium ${noSize ? "text-[color:var(--bad)]" : "ink-soft"}`}>
+            {t("Ukuran", "Size")}
+          </span>
+          <div className="flex flex-wrap gap-1.5">
+            {product.variants.map((v) => (
+              <button
+                key={v.id}
+                type="button"
+                className="choice-chip tabular-nums"
+                aria-pressed={selection.variantId === v.id}
+                onClick={() => onSelection({ ...selection, variantId: v.id })}
+              >
+                {v.name} {formatRupiah(v.sell_price, lang)}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {product.modifier_groups.map((g) => (
+        <div key={g.id} role="group" aria-label={g.name}>
+          <span className="ink-soft mb-1.5 block text-[13px] font-medium">
+            {g.name} <span className="ink-faint font-normal">{t("(kalau tertulis)", "(if written)")}</span>
+          </span>
+          <div className="flex flex-wrap gap-1.5">
+            {g.modifiers.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                className="choice-chip tabular-nums"
+                aria-pressed={(selection.chosen[g.id] ?? []).includes(m.id)}
+                // On paper nothing is asked, so a choice can always be taken off again.
+                onClick={() => onSelection(toggleModifier(selection, { ...g, is_required: false, min_select: 0 }, m.id))}
+              >
+                {m.name}
+                {extra(Number(m.price_delta))}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+      <p className="flex items-baseline justify-between gap-3 text-sm">
+        <span className="ink-soft tabular-nums">
+          {sizes && !selection.variantId
+            ? t("Pilih ukurannya dulu", "Choose the size first")
+            : quantity !== 1 && quantity > 0
+              ? `${formatQty(quantity, lang)} × ${formatRupiah(each, lang)}`
+              : t("Harga baris ini", "This line")}
+        </span>
+        {!(sizes && !selection.variantId) && (
+          <span className="font-semibold tabular-nums">{formatRupiah(each * quantity, lang)}</span>
+        )}
+      </p>
+    </div>
   );
 }

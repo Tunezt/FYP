@@ -118,6 +118,20 @@ async def test_a_no_when_nothing_waits_any_more(phone, shelf):  # noqa: F811
     assert "Belum ada yang kucatat" not in reply and "Rp 88.000" in reply and "Keuangan" in reply
 
 
+async def test_an_expense_that_was_cancelled_on_the_dashboard_is_not_in_the_books_any_more(phone, session_factory, cafe):  # noqa: F811
+    from app.models import Expense
+    from app.services.expenses import cancel_expense
+
+    with picks(cost(88000, "gas")):
+        await phone.says("beli gas 88rb")
+        async with session_factory() as s:
+            await _set_tenant(s, cafe.id)
+            await cancel_expense(s, cafe, (await s.execute(select(Expense.id))).scalar_one())
+            await s.commit()
+        reply = await phone.says("gas jangan")
+    assert reply.replace("\u00a0", " ") == "Belum ada yang kucatat.\n\nPengeluaran Rp 88.000 juga tidak ada di catatan 7 hari terakhir."
+
+
 async def test_a_count_that_was_right_already_is_no_change_to_put_right(phone, shelf):  # noqa: F811
     await shelf("Telur Ayam", 2)
     with picks(stock_call(5, kind="added"), stock_call(2, "telur"), cost(20000, "beli lampu")):

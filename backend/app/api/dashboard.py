@@ -36,6 +36,7 @@ from app.schemas.dashboard import (
     BackdatedQuoteIn,
     BackdatedQuoteOut,
     BackdatedSaleIn,
+    PaperChoicesOut,
     PinLockoutRow,
     BalanceSheetOut,
     ProfitAndLossOut,
@@ -62,6 +63,7 @@ from app.schemas.dashboard import (
     VoucherUpdateIn,
     PricingSettingsOut,
     PricingSettingsPatch,
+    ExpenseCancelIn,
     ExpenseCreateIn,
     ExpenseRow,
     ExpenseDayTotal,
@@ -1127,20 +1129,24 @@ async def expenses(
     """Filtered in SQL for the same reason as /sales: the owner asking "what
     did we spend on bahan baku last week" must not get the answer computed from
     whichever 25 rows this page happens to hold."""
+    from app.services.expenses import expense_views, list_order
+
     business = await _business(ctx)
     filters = _day_range_filters(Expense.occurred_at, business, since, until)
     if category:
         filters.append(Expense.category == category)
 
-    total, amount_total = (
-        await ctx.session.execute(select(func.count(Expense.id), func.coalesce(func.sum(Expense.amount), 0)).where(*filters))
+    total, counted, amount_total = (
+        await ctx.session.execute(
+            select(func.count(Expense.id), func.coalesce(func.sum(func.sign(Expense.amount)), 0), func.coalesce(func.sum(Expense.amount), 0))
+            .where(*filters))
     ).one()
     rows = (
         (
             await ctx.session.execute(
                 select(Expense)
                 .where(*filters)
-                .order_by(Expense.occurred_at.desc())
+                .order_by(*list_order())
                 .offset((page - 1) * page_size)
                 .limit(page_size)
             )
@@ -1160,9 +1166,10 @@ async def expenses(
         days = {k.isoformat(): ExpenseDayTotal(count=0, total=Decimal(0)) for k in sorted(shown, reverse=True)}
         for moment, amount in spent:
             if (d := days.get(day_of(moment).isoformat())) is not None:
-                d.count += 1
+                d.count += 1 if amount > 0 else -1
                 d.total += amount
-    return ExpensesPage(total=int(total), page=page, page_size=page_size, rows=rows, amount_total=amount_total, days=days)
+    return ExpensesPage(total=int(total), counted=int(counted), page=page, page_size=page_size,
+                        rows=[ExpenseRow(**v) for v in await expense_views(ctx.session, rows)], amount_total=amount_total, days=days)
 
 
 # ── Expenses and nota photos from the dashboard (till-1) ─────────────────────
@@ -1273,6 +1280,28 @@ async def create_expense(payload: ExpenseCreateIn, ctx: OwnerCtx):
     except ExpenseInvalid:
         raise HTTPException(status_code=422, detail="Jumlah pengeluaran belum benar — harus lebih dari nol")
     return ExpenseRow.model_validate(expense)
+
+
+_CANCEL_ERRORS = {
+    "missing": (404, "Pengeluaran tidak ditemukan"),
+    "cancelled": (409, "Pengeluaran ini sudah dibatalkan"),
+    "cancellation": (409, "Ini catatan pembatalan. Kalau pengeluarannya ternyata benar, catat sekali lagi"),
+}
+
+
+@router.post("/expenses/{expense_id}/cancel", response_model=ExpenseRow)
+@sets
+async def cancel_expense(expense_id: uuid.UUID, payload: ExpenseCancelIn, ctx: OwnerCtx):
+    """Take a wrongly typed expense back, once. Nothing is deleted: the answer is
+    the row that takes it off again (services/expenses.py)."""
+    from app.services.expenses import ExpenseInvalid, cancel_expense as take_back, expense_views
+
+    try:
+        back = await take_back(ctx.session, await _business(ctx), expense_id, reason=payload.reason, cancelled_by=ctx.staff_id)
+    except ExpenseInvalid as exc:
+        status, detail = _CANCEL_ERRORS[exc.code]
+        raise HTTPException(status_code=status, detail=detail)
+    return ExpenseRow(**(await expense_views(ctx.session, [back]))[0])
 
 
 @router.post("/receipts/scan", response_model=NotaScanOut)
@@ -2309,6 +2338,26 @@ _BACKDATED_ERRORS = {
 BACKDATE_MAX_DAYS = 60
 
 
+@router.get("/backdated-sales/choices/{item_id}", response_model=PaperChoicesOut)
+async def paper_choices(item_id: uuid.UUID, ctx: OwnerCtx):
+    """The sizes and extras of one dish, only what is on the menu now."""
+    from app.schemas.pos import PosModifierGroupOut, PosModifierOut
+    from app.services.catalog import modifier_catalog
+
+    if await ctx.session.get(Item, item_id) is None:
+        raise HTTPException(status_code=404, detail="Barang tidak ditemukan")
+    sizes = (await ctx.session.execute(
+        select(ItemVariant).where(ItemVariant.item_id == item_id, ItemVariant.is_active.is_(True))
+        .order_by(ItemVariant.is_default.desc(), ItemVariant.sell_price, ItemVariant.name)
+    )).scalars().all()
+    groups = (await modifier_catalog(ctx.session, [item_id])).get(item_id, [])
+    return PaperChoicesOut(variants=sizes, modifier_groups=[
+        PosModifierGroupOut(id=g.id, name=g.name, selection=g.selection, is_required=g.is_required, min_select=g.min_select,
+                            max_select=g.max_select, modifiers=[PosModifierOut.model_validate(m) for m in mods])
+        for g, mods in groups if mods
+    ])
+
+
 @router.post("/backdated-sales/quote", response_model=BackdatedQuoteOut)
 async def quote_backdated_sale(payload: BackdatedQuoteIn, ctx: OwnerCtx):
     """What the slip will be recorded as, before it is: with the tax, and with
@@ -2361,7 +2410,7 @@ async def record_backdated_sale(payload: BackdatedSaleIn, ctx: OwnerCtx):
     # has and which is where a reversal already writes its own explanation.
     note = (payload.note or "").strip() or None
     lines = [
-        OrderLineSpec(item_id=l.item_id, variant_id=l.variant_id, quantity=l.quantity, notes=note)
+        OrderLineSpec(item_id=l.item_id, variant_id=l.variant_id, modifier_ids=l.modifier_ids, quantity=l.quantity, notes=note)
         for l in payload.lines
     ]
     # Price it first so the payment matches to the rupiah: a paper sale has no
@@ -2409,6 +2458,7 @@ async def _paper_bill(ctx: OwnerCtx, lines, sold_at: datetime):
     from app.api.pos import pricing_error
     from app.services.billing import price_bill
     from app.services.catalog import default_variant
+    from app.services.orders import ModifierSelectionInvalid, _resolve_modifiers
     from app.services.pricing import PricingInvalid
     from app.services.promos import CartLine
 
@@ -2421,7 +2471,16 @@ async def _paper_bill(ctx: OwnerCtx, lines, sold_at: datetime):
             await ctx.session.get(ItemVariant, spec.variant_id)
             if spec.variant_id else await default_variant(ctx.session, item.id)
         )
+        if spec.variant_id and (variant is None or variant.item_id != item.id or not variant.is_active):
+            raise HTTPException(status_code=409, detail=f"Ukuran {item.name} ini sudah tidak ada di menu. Pilih ukuran lain")
+        try:
+            extras = await _resolve_modifiers(ctx.session, item, spec.modifier_ids, ask=False)
+        except ModifierSelectionInvalid as exc:
+            raise HTTPException(status_code=409, detail=(
+                f"Tambahan {item.name} ini sudah tidak ada di menu. Pilih lagi" if exc.code == "unknown"
+                else f"Pilihan {exc.group_name} untuk {item.name} terlalu banyak"))
         price = Decimal(variant.sell_price) if variant is not None else Decimal(item.sell_price)
+        price += sum((Decimal(m.price_delta) for m in extras), Decimal(0))
         inputs.append(CartLine(item_id=item.id, unit_price=price, quantity=Decimal(spec.quantity)))
     try:
         return await price_bill(ctx.session, ctx.business_id, inputs, at=sold_at, order_type="takeaway", paper=True)

@@ -117,7 +117,7 @@ async def not_that_much(session: AsyncSession, line: dict, lang: str) -> str:
             f"Stok *{item.name}* di catatan cuma {now}, jadi tidak bisa dikurangi {short}.")
 
 
-CANCEL_EXPENSE = {
+HOW_TO_CANCEL = {
     "id": "Pengeluaran yang salah bisa dibatalkan di dashboard: buka Keuangan, ketuk barisnya, lalu Batalkan.",
     "en": "A wrong expense can be cancelled on the dashboard: open Finances, tap its row, then Cancel.",
 }
@@ -161,7 +161,7 @@ async def already_booked(session: AsyncSession, lang: str, *, said: str = "", be
         lines.append(f"- The expense of *{fmt_rp(e.amount, lang)}*{what} is already recorded." if en else
                      f"- Pengeluaran *{fmt_rp(e.amount, lang)}*{what} tadi sudah tercatat.")
     if wrong:
-        lines[-1] += f" {CANCEL_EXPENSE[lang]}"
+        lines[-1] += f" {HOW_TO_CANCEL[lang]}"
     return lines
 
 
@@ -298,9 +298,9 @@ async def _expense_text(session, business, read: Read, lang: str) -> str:
     money = fmt_rp(read.amount, lang)
     if read.why == "repair":
         return nothing(lang, (f"There is {expense_name(found, business, lang)} in the books. " if found else "") +
-                       "I can't change a recorded expense from this chat, only add a new one." if en else
+                       "I can't change a recorded expense from this chat, only add a new one. " + HOW_TO_CANCEL["en"] if en else
                        (f"Di catatan ada {expense_name(found, business, lang)}. " if found else "") +
-                       "Pengeluaran yang sudah tercatat tidak bisa kuubah dari chat ini, cuma bisa menambah yang baru.")
+                       "Pengeluaran yang sudah tercatat tidak bisa kuubah dari chat ini, cuma bisa menambah yang baru. " + HOW_TO_CANCEL["id"])
     if found is None:
         if read.why == "no":
             return nothing(lang, f"There is no {money} expense in the last 7 days either." if en else
@@ -309,8 +309,8 @@ async def _expense_text(session, business, read: Read, lang: str) -> str:
                               f"Pengeluaran {money} tidak ada di catatan 7 hari terakhir.\n") + example)
     name = expense_name(found, business, lang)
     if read.why == "no":
-        return nothing(lang, f"But {name} is already in the books. I can't remove it from this chat." if en else
-                       f"Tapi {name} sudah ada di catatan. Dari chat ini aku tidak bisa menghapusnya.")
+        return nothing(lang, f"But {name} is already in the books. I can't remove it from this chat. {HOW_TO_CANCEL['en']}" if en else
+                       f"Tapi {name} sudah ada di catatan. Dari chat ini aku tidak bisa menghapusnya. {HOW_TO_CANCEL['id']}")
     return (f"Already recorded: {name}. I added nothing." if en else f"Sudah tercatat: {name}. Tidak ada yang kutambah.")
 
 
