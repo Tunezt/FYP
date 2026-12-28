@@ -210,9 +210,13 @@ def parse_catalog_workbook(data: bytes, *, lang: str = "id") -> Workbook:
                 raise StockTemplateError(f"missing_columns: sheet '{name}' needs a name and quantity column")
             for idx, r in df.iterrows():
                 item_name = _norm(r[mapping["name"]])
-                if not item_name or item_name.lower() == "nan":
-                    continue
                 raw = {f: _cell(r, mapping, f) for f in ITEM_NUMBERS}
+                if not item_name or item_name.lower() == "nan":
+                    if any(_norm(v) for v in raw.values()):  # a dish whose name was forgotten, not an empty line
+                        wb.warnings.append(Remark(
+                            f"Sheet '{name}' row {idx + 2}: skipped, the item name is empty" if lang == "en"
+                            else f"Sheet '{name}' baris {idx + 2}: dilewati, nama barangnya kosong", _place(0, kind, idx + 2)))
+                    continue
                 wb.items.append({
                     "row": idx + 2, "name": item_name, "unit": _norm(_cell(r, mapping, "unit")) or "pcs", "raw": raw,
                     **{f: _num(raw[f], kind) if f in mapping else Decimal(0) for f, kind in ITEM_NUMBERS.items()},
