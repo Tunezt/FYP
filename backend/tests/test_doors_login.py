@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.api import auth as auth_api
@@ -497,3 +497,26 @@ async def test_the_right_pin_twice_at_once_is_not_called_wrong(factory, shop):
             with pytest.raises(ManagerPinThrottled) as refused:
                 await verify_manager_pin(a, OWNER_PIN, **asked)
         assert _cooldown_message(refused.value.cooldown) == "PIN yang tadi masih dicek — coba sekali lagi"
+
+
+async def test_one_number_registered_twice_at_once_is_one_cafe(factory, client):
+    """A double tap on the last button, or a repeat after a lost answer: the second
+    one read "Ada gangguan di server" while the café was there."""
+    from app.core.security import create_registration_token
+
+    for _ in range(3):
+        phone = f"62965{uuid.uuid4().int % 10**9:09d}"
+        body = {"registration_token": create_registration_token(phone), "business_name": "Kopi Dua Ketuk",
+                "owner_name": "Bu Ratna", "owner_pin": OWNER_PIN}
+        try:
+            answers = await asyncio.gather(*(client.post("/auth/register", json=body) for _ in range(3)))
+            assert sorted(r.status_code for r in answers) == [200, 409, 409], [r.text for r in answers]
+            assert {r.json()["detail"] for r in answers if r.status_code == 409} == {
+                "Nomor ini sudah punya usaha terdaftar — silakan masuk saja"}
+            r = await client.post("/auth/login-pin", json={"phone": phone, "pin": OWNER_PIN})
+            assert r.status_code == 200, r.text
+        finally:
+            async with factory() as s:
+                for biz in (await s.execute(select(Business).where(Business.owner_phone == phone))).scalars().all():
+                    await s.delete(biz)
+                await s.commit()
