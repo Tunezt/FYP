@@ -113,7 +113,8 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
   };
   const unread = (l: Draft) => l.itemId !== "" && typeof choices[l.itemId] === "string";
 
-  const estimate = lines.reduce((sum, l) => sum + eachOf(l) * (Number(l.quantity) || 0), 0);
+  // A size nobody chose yet has no price: the standard one would look like an answer.
+  const estimate = lines.reduce((sum, l) => sum + (sizeOpen(l) ? 0 : eachOf(l) * (Number(l.quantity) || 0)), 0);
   const settled = !lines.some((l) => sizeOpen(l) || unread(l));
   /** A line as the server books it. */
   const sent = (l: Draft) => {
@@ -261,7 +262,9 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
                       ? Number(real.promo_total) > 0
                         ? t(`(sudah dipotong promo ${formatRupiah(real.promo_total, lang)})`, `(promo ${formatRupiah(real.promo_total, lang)} taken off)`)
                         : ""
-                      : `(${t("belum termasuk pajak dan promo", "before tax and promos")})`}
+                      : lines.some(sizeOpen)
+                        ? t("(tanpa barang yang belum dipilih ukurannya)", "(without items that still need a size)")
+                        : `(${t("belum termasuk pajak dan promo", "before tax and promos")})`}
                   </span>
                 </span>
                 <span className="text-base font-semibold tabular-nums">{formatRupiah(real?.total ?? estimate, lang)}</span>
