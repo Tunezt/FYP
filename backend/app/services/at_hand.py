@@ -86,6 +86,8 @@ class AtHand:
         )
         await self._read(session, or_(Item.id.in_(new), Item.id.in_(used)))
         self.asked |= new
+        for item_id in new:         # also one the café does not have: it has no sizes, and the caller says so
+            self.variants.setdefault(item_id, [])
         for group, modifier in (await session.execute(
             select(ModifierGroup, Modifier).outerjoin(Modifier, and_(Modifier.group_id == ModifierGroup.id, Modifier.is_active.is_(True)))
             .where(ModifierGroup.item_id.in_(new), ModifierGroup.is_active.is_(True))

@@ -16,7 +16,7 @@ from sqlalchemy import event, text
 from app.core import db
 from app.core.config import get_settings
 from app.core.db import plain_session
-from app.core.security import create_token
+from app.core.security import create_menu_token, create_token
 from app.main import app
 from app.models import Customer, Item, Modifier, ModifierGroup, RecipeLine
 from app.services.catalog import ensure_default_variant
@@ -188,6 +188,32 @@ async def test_a_cancellation_and_sales_with_the_same_voucher_and_customer_do_no
         numbers = (await s.execute(text("select entry_no from journal_entries order by 1"))).scalars().all()
     assert uses == 6 and points == moved > 0
     assert numbers == list(range(1, len(numbers) + 1))
+
+
+# ── what is read before the dishes are held ─────────────────────────────────
+
+
+async def test_a_dish_the_server_does_not_know_is_said_in_words(cafe):
+    """The menu was replaced while a page with the old one was open."""
+    known, gone = _lines(cafe.menu[:1]), _lines([uuid.uuid4()])
+    guest = f"/menu/{create_menu_token(business_id=str(cafe.bid))}"
+    async with _client(cafe) as till:
+        held = (await till.post("/pos/drafts", json={"lines": known, "order_type": "dine_in", "table_label": "M9", "client_ref": uuid.uuid4().hex})).json()
+        said = {}
+        for lines in (gone, known + gone):
+            order = {"lines": lines, "order_type": "dine_in", "table_label": "M1"}
+            for how, path, more, words in (
+                ("post", "/pos/quote", {}, "Barang tidak ditemukan"),
+                ("post", "/pos/orders", {"client_ref": uuid.uuid4().hex, "payments": [{"method": "cash", "amount": 20000}]}, "Barang tidak ditemukan"),
+                ("post", "/pos/drafts", {"client_ref": uuid.uuid4().hex}, "Barang tidak ditemukan"),
+                ("put", f"/pos/open-orders/{held['id']}", {"rev": held["rev"]}, "Barang tidak ditemukan"),
+                ("post", f"{guest}/quote", {}, "Menu tidak ditemukan"),
+                ("post", f"{guest}/orders", {"client_ref": uuid.uuid4().hex, "guest_name": "Ani"}, "Menu tidak ditemukan"),
+            ):
+                r = await getattr(till, how)(path, json={**order, **more})
+                if r.status_code != 404 or not r.json()["detail"].startswith(words):
+                    said[path, len(lines)] = (r.status_code, r.text)
+    assert not said
 
 
 # ── an answer that did not change is not sent again ─────────────────────────
