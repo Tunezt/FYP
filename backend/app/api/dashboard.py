@@ -35,6 +35,7 @@ from app.schemas.dashboard import (
     BackdatedQuoteIn,
     BackdatedQuoteOut,
     BackdatedSaleIn,
+    PaperChoicesOut,
     PinLockoutRow,
     BalanceSheetOut,
     ProfitAndLossOut,
@@ -2308,6 +2309,26 @@ _BACKDATED_ERRORS = {
 BACKDATE_MAX_DAYS = 60
 
 
+@router.get("/backdated-sales/choices/{item_id}", response_model=PaperChoicesOut)
+async def paper_choices(item_id: uuid.UUID, ctx: OwnerCtx):
+    """The sizes and extras of one dish, only what is on the menu now."""
+    from app.schemas.pos import PosModifierGroupOut, PosModifierOut
+    from app.services.catalog import modifier_catalog
+
+    if await ctx.session.get(Item, item_id) is None:
+        raise HTTPException(status_code=404, detail="Barang tidak ditemukan")
+    sizes = (await ctx.session.execute(
+        select(ItemVariant).where(ItemVariant.item_id == item_id, ItemVariant.is_active.is_(True))
+        .order_by(ItemVariant.is_default.desc(), ItemVariant.sell_price, ItemVariant.name)
+    )).scalars().all()
+    groups = (await modifier_catalog(ctx.session, [item_id])).get(item_id, [])
+    return PaperChoicesOut(variants=sizes, modifier_groups=[
+        PosModifierGroupOut(id=g.id, name=g.name, selection=g.selection, is_required=g.is_required, min_select=g.min_select,
+                            max_select=g.max_select, modifiers=[PosModifierOut.model_validate(m) for m in mods])
+        for g, mods in groups if mods
+    ])
+
+
 @router.post("/backdated-sales/quote", response_model=BackdatedQuoteOut)
 async def quote_backdated_sale(payload: BackdatedQuoteIn, ctx: OwnerCtx):
     """What the slip will be recorded as, before it is: with the tax, and with
@@ -2360,7 +2381,7 @@ async def record_backdated_sale(payload: BackdatedSaleIn, ctx: OwnerCtx):
     # has and which is where a reversal already writes its own explanation.
     note = (payload.note or "").strip() or None
     lines = [
-        OrderLineSpec(item_id=l.item_id, variant_id=l.variant_id, quantity=l.quantity, notes=note)
+        OrderLineSpec(item_id=l.item_id, variant_id=l.variant_id, modifier_ids=l.modifier_ids, quantity=l.quantity, notes=note)
         for l in payload.lines
     ]
     # Price it first so the payment matches to the rupiah: a paper sale has no
@@ -2408,6 +2429,7 @@ async def _paper_bill(ctx: OwnerCtx, lines, sold_at: datetime):
     from app.api.pos import pricing_error
     from app.services.billing import price_bill
     from app.services.catalog import default_variant
+    from app.services.orders import ModifierSelectionInvalid, _resolve_modifiers
     from app.services.pricing import PricingInvalid
     from app.services.promos import CartLine
 
@@ -2420,7 +2442,16 @@ async def _paper_bill(ctx: OwnerCtx, lines, sold_at: datetime):
             await ctx.session.get(ItemVariant, spec.variant_id)
             if spec.variant_id else await default_variant(ctx.session, item.id)
         )
+        if spec.variant_id and (variant is None or variant.item_id != item.id or not variant.is_active):
+            raise HTTPException(status_code=409, detail=f"Ukuran {item.name} ini sudah tidak ada di menu. Pilih ukuran lain")
+        try:
+            extras = await _resolve_modifiers(ctx.session, item, spec.modifier_ids, ask=False)
+        except ModifierSelectionInvalid as exc:
+            raise HTTPException(status_code=409, detail=(
+                f"Tambahan {item.name} ini sudah tidak ada di menu. Pilih lagi" if exc.code == "unknown"
+                else f"Pilihan {exc.group_name} untuk {item.name} terlalu banyak"))
         price = Decimal(variant.sell_price) if variant is not None else Decimal(item.sell_price)
+        price += sum((Decimal(m.price_delta) for m in extras), Decimal(0))
         inputs.append(CartLine(item_id=item.id, unit_price=price, quantity=Decimal(spec.quantity)))
     try:
         return await price_bill(ctx.session, ctx.business_id, inputs, at=sold_at, order_type="takeaway", paper=True)

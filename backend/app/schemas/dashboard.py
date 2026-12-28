@@ -6,6 +6,8 @@ from zoneinfo import available_timezones
 
 from pydantic import AfterValidator, BaseModel, Field
 
+from app.schemas.pos import PosModifierGroupOut, PosVariantOut
+
 
 class Was(BaseModel):
     """For saving a form that was open for a while: what the changed fields
@@ -920,6 +922,13 @@ class BackdatedLineIn(BaseModel):
     variant_id: uuid.UUID | None = None
     modifier_ids: list[uuid.UUID] = Field(default_factory=list, max_length=20)
     quantity: Decimal = Field(gt=0, le=Decimal("9999"))
+
+
+class PaperChoicesOut(BaseModel):
+    """What can be chosen for one dish on a paper slip: as the till shows it."""
+
+    variants: list[PosVariantOut]
+    modifier_groups: list[PosModifierGroupOut]
 
 
 class BackdatedQuoteIn(BaseModel):
