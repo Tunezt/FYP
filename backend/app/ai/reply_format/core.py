@@ -191,21 +191,23 @@ def fmt_int(value: Any, lang: str = "id") -> str:
 
 
 def fmt_rp(value: Any, lang: str = "id", *, signed: bool = False) -> str:
-    d = _dec(value)
-    if d is None:
-        d = Decimal(0)
-    q = d.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    if q == 0:
-        q = Decimal("0.00")
-    sign = "-" if q < 0 else ("+" if signed and q > 0 else "")
-    aq = abs(q)
-    whole_raw, cents_raw = f"{aq:.2f}".split(".")
-    sep, dec = (",", ".") if lang == "en" else (".", ",")
-    whole_s = f"{int(whole_raw):,}".replace(",", sep)
-    cents = cents_raw.rstrip("0")
-    if cents:
-        return f"{sign}Rp {whole_s}{dec}{cents}"
-    return f"{sign}Rp {whole_s}"
+    """Whole rupiah: a share of a discount or an average has cents, money in a hand has not."""
+    whole = int((_dec(value) or Decimal(0)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    sign = "-" if whole < 0 else ("+" if signed and whole > 0 else "")
+    return f"{sign}Rp {fmt_int(abs(whole), lang)}"
+
+
+_RP_CENTS_RE = re.compile(r"(\bRp\.?[ \u00a0]*-?)(\d{1,3}(?:([.,])\d{3})+|\d{4,})(?!\3)[.,](\d{1,2})(?![\d.,]*\d)")
+
+
+def whole_rp(text: str) -> str:
+    """The same in a sentence a model wrote: "Rp 3.201.263,95" is "Rp 3.201.264"."""
+    def one(m: re.Match) -> str:
+        sep = m[3] or ""
+        n = int(re.sub(r"\D", "", m[2])) + (int(m[4].ljust(2, "0")) >= 50)
+        return m[1] + (f"{n:,}".replace(",", sep) if sep else str(n))
+
+    return _RP_CENTS_RE.sub(one, text)
 
 
 def fmt_pct(value: Any, lang: str = "id", *, signed: bool = False) -> str:
