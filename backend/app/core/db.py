@@ -11,6 +11,7 @@ explicitly and set the tenant context per business — never a cross-tenant quer
 by accident.
 """
 import ssl
+import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -18,7 +19,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy import ARRAY, Select, func, insert, literal, select, text
+from sqlalchemy import ARRAY, Select, event, func, insert, literal, select, text
+from sqlalchemy.exc import InvalidatePoolError
 from sqlalchemy.pool import NullPool
 
 from app.core.config import LOCAL_HOSTS, get_settings
@@ -72,12 +74,36 @@ if _ssl is not None:
 # transaction-mode pooler (prepared statements don't survive pooled connections).
 engine = create_async_engine(
     settings.database_url,
-    pool_pre_ping=True,
     pool_size=5,
     max_overflow=5,
     pool_timeout=10,
     connect_args=_connect_args,
 )
+
+USED_JUST_NOW = 5   # seconds
+
+
+@event.listens_for(engine.sync_engine, "checkin")
+def _put_back(connection, record) -> None:
+    record.info["put_back"] = time.monotonic()
+
+
+@event.listens_for(engine.sync_engine, "checkout")
+def _still_there(connection, record, _proxy) -> None:
+    """Does this connection still reach the database? One round trip, and none
+    when it was used just now. `pool_pre_ping` walks there and back four times
+    before every request (begin, prepare, run, rollback), and with the database
+    some milliseconds away that was a good part of every small answer."""
+    if connection.driver_connection.is_closed():
+        raise InvalidatePoolError()
+    put_back = record.info.get("put_back")     # None: opened this moment
+    if put_back is None or time.monotonic() - put_back < USED_JUST_NOW:
+        return
+    try:
+        connection.run_async(lambda line: line.execute("select 1", timeout=5))
+    except Exception as exc:
+        raise InvalidatePoolError() from exc   # the pool opens a new one
+
 
 SessionLocal = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 

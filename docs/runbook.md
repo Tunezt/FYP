@@ -461,6 +461,18 @@ arrives, the data is one server failure away from being gone. Deal with it today
 | `BACKUP_DIR is unset` / `not off-host` / `inside the deployment tree` | the destination is wrong | point `BACKUP_DIR` at storage on another machine and account |
 | `under the ... floor` / `no table data for:` | the dump came out incomplete | do not trust it; fix the cause and run again by hand |
 
+**How far is the database from the server?** Open `<server address>/health/db` in any browser, no
+login, and reload it three or four times. It reads one empty question five times and shows the middle
+one as `round_trip_ms`. It changes nothing and shows nothing about the cafe.
+
+| `round_trip_ms` | What it means |
+|---|---|
+| up to 5 | Server and database stand next to each other. This is how it should be. |
+| 5 to 20 | A payment takes a few tenths of a second longer. Fine to open with; look at the regions later. |
+| more than 20 | They are not in the same region. Every save waits for it many times over. In Railway, move the server to the region of the Supabase project (Settings, Region) before the cafe opens. |
+
+`"database": "unreachable"` instead of a number: see *The API is down*.
+
 ---
 
 ## Restoring from a backup

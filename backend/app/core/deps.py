@@ -60,17 +60,18 @@ def _extract_claims(request: Request, required_scope: str) -> dict:
     return claims
 
 
-async def _still_welcome(session: AsyncSession, claims: dict, staff_id: uuid.UUID | None) -> None:
+async def _still_welcome(session: AsyncSession, claims: dict, staff_id: uuid.UUID | None, rows: list | None = None) -> None:
     """A session ends when its person is switched off or their PIN is changed,
     not only when its twelve hours are up. `pm` marks the PIN it was opened
     with; a token from before that existed, still open on a tablet, passes.
     People are switched off, never deleted, so a missing row ends only a
-    session that carries a mark."""
+    session that carries a mark. `rows`: the person, when they were read already."""
     mark = claims.get("pm")
     if staff_id is None and mark is None:
         return
-    who = Staff.id == staff_id if staff_id is not None else Staff.role == "owner"
-    rows = (await session.execute(select(Staff.pin_hash, Staff.is_active).where(who))).all()
+    if rows is None:
+        who = Staff.id == staff_id if staff_id is not None else Staff.role == "owner"
+        rows = (await session.execute(select(Staff.pin_hash, Staff.is_active).where(who))).all()
     active = [row.pin_hash for row in rows if row.is_active]
     if (rows and not active) or (mark is not None and mark not in {pin_mark(h) for h in active}):
         raise HTTPException(status_code=401, detail=SESSION_ENDED)
@@ -85,15 +86,16 @@ async def _ctx(request: Request, required_scope: str) -> AsyncIterator[AuthConte
     once = await read_ref(request)
     async with SessionLocal() as session:
         await set_tenant(session, business_id)
+        person = None
         if required_scope == "pos":
             # Re-pairing a lost tablet must end the sessions it was holding, not
             # only stop new logins (M15-T8). One indexed read per till request.
             # The same read says whether this cashier was switched off meanwhile.
-            from app.models import Business, Staff
+            from app.models import Business
 
             row = (
                 await session.execute(
-                    select(Business.pairing_generation, Staff.is_active)
+                    select(Business.pairing_generation, Staff.id, Staff.pin_hash, Staff.is_active)
                     .outerjoin(Staff, (Staff.business_id == Business.id) & (Staff.id == staff_id))
                     .where(Business.id == business_id)
                 )
@@ -102,7 +104,9 @@ async def _ctx(request: Request, required_scope: str) -> AsyncIterator[AuthConte
                 raise HTTPException(status_code=401, detail=STALE_DEVICE)
             if row.is_active is False:
                 raise HTTPException(status_code=401, detail=SWITCHED_OFF)
-        await _still_welcome(session, claims, staff_id)
+            if staff_id is not None:
+                person = [row] if row.id is not None else []
+        await _still_welcome(session, claims, staff_id, person)
         pin_guard.remember_home(business_id, pin_guard.network_of(request.headers.get("x-real-ip")), required_scope)
         try:
             yield AuthContext(
