@@ -51,6 +51,25 @@ export function holdTaps(on: HTMLElement | Window, spot?: Spot, ms = SETTLE_MS):
   };
 }
 
+/** The Enter that closed a window, also held down or pressed twice, does not press
+ *  the button that gets the focus back. */
+function restEnter(button: HTMLButtonElement) {
+  const since = performance.now();
+  const stop = (e: KeyboardEvent) => {
+    if (e.key === "Enter" && (e.repeat || performance.now() - since < SETTLE_MS)) e.preventDefault();
+  };
+  button.addEventListener("keydown", stop);
+  button.addEventListener("keypress", stop); // of that same press: the focus moved in between
+  button.addEventListener(
+    "blur",
+    () => {
+      button.removeEventListener("keydown", stop);
+      button.removeEventListener("keypress", stop);
+    },
+    { once: true }
+  );
+}
+
 const REACHABLE = "button, input, select, textarea, a[href], [tabindex]";
 const seen = (el: Element) => el.getClientRects().length > 0;
 
@@ -64,14 +83,14 @@ function useKeepFocus(ref: RefObject<HTMLDivElement | null>) {
     const box = ref.current;
     const win = box?.matches("[aria-modal=true]") ? box : box?.querySelector<HTMLElement>("[aria-modal=true]");
     if (!win) return;
-    let byKey = false;
+    let byKey = "";
     if (seen(win) && !win.contains(document.activeElement)) {
       win.tabIndex = -1;
       win.style.outline = "none";
       win.focus({ preventScroll: true });
     }
     const onKey = (e: KeyboardEvent) => {
-      byKey = true;
+      byKey = e.key;
       if (e.key !== "Tab" || [...document.querySelectorAll("[aria-modal=true]")].filter(seen).at(-1) !== win) return;
       const at = document.activeElement;
       if (at?.closest(".popover-panel")) return; // an open list has its own order
@@ -83,7 +102,7 @@ function useKeepFocus(ref: RefObject<HTMLDivElement | null>) {
       (e.shiftKey ? last : first).focus();
     };
     const onPress = () => {
-      byKey = false;
+      byKey = "";
     };
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("pointerdown", onPress, true);
@@ -91,7 +110,9 @@ function useKeepFocus(ref: RefObject<HTMLDivElement | null>) {
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("pointerdown", onPress, true);
       // Only when nothing took the focus: the next window may have it already.
-      if (byKey && document.activeElement === document.body && opener instanceof HTMLButtonElement) opener.focus({ preventScroll: true });
+      if (!byKey || document.activeElement !== document.body || !(opener instanceof HTMLButtonElement)) return;
+      opener.focus({ preventScroll: true });
+      if (byKey === "Enter") restEnter(opener);
     };
   }, [ref, opener]);
 }
