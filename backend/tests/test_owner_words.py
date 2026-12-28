@@ -136,3 +136,24 @@ async def test_a_change_of_yesterday_is_no_answer_to_a_no_of_today(phone, shelf,
     with patch("app.services.pending_changes.datetime", later), picks(stock_call(2, "telur")):
         reply = await phone.says("telur jangan")
     assert "Belum ada yang kucatat" in reply
+
+
+# ── "mirip dengan" ───────────────────────────────────────────────────────────
+
+SHELF = ["Americano", "Biji Arabica", "Bubuk Matcha", "Cappuccino", "Croissant", "Cup Plastik 16oz", "Es Kopi Susu", "Gula Aren", "Kopi Arabica (cup)",
+         "Matcha Latte", "Nasi Goreng Spesial", "Pisang Goreng Keju", "Roti Bakar Coklat", "Susu UHT", "Teh Hitam", "Teh Tarik", "Telur Ayam"]
+SHELF_EN = ["16oz Cold Cups", "Arabica Beans", "Black Tea Leaves", "Butter Croissant", "Chocolate Toast", "Crispy Cheese Banana", "Free-Range Eggs",
+            "Fresh UHT Milk", "House Fried Rice", "Matcha Powder", "Palm Sugar"]
+
+
+@pytest.mark.parametrize(("read", "alike", "shelf_"), [
+    ("Kantong kresek", None, SHELF), ("Tisu gulung", None, SHELF), ("Sabun cuci piring", None, SHELF), ("Galon air mineral", None, SHELF), ("Plastic bags", None, SHELF_EN),
+    ("Gula pasir", "Gula Aren", SHELF), ("Susu bubuk", "Susu UHT", SHELF), ("Teh melati", "Teh Hitam", SHELF), ("Telor ayam kampung", "Telur Ayam", SHELF), ("Matcha bubuk", "Bubuk Matcha", SHELF),
+    ("Brown sugar", "Palm Sugar", SHELF_EN),
+])
+async def test_only_what_is_alike_is_suggested(read, alike, shelf_):
+    item, near = await match_item(None, read, [SimpleNamespace(name=n) for n in shelf_])
+    if alike is None:
+        assert item is None and near == []
+    else:
+        assert alike in [*near, *([item.name] if item else [])], near
