@@ -433,6 +433,8 @@ export default function OverviewPage() {
                     <small>
                       {item.made_to_order
                         ? t(`Bahan habis: ${item.limiting_ingredient ?? "–"}`, `Ingredient out: ${item.limiting_ingredient ?? "–"}`)
+                        : Number(item.current_stock) <= 0
+                        ? t("habis", "out of stock")
                         : item.days_remaining !== null
                         ? t(
                             `±${formatQty(item.days_remaining, lang)} hari lagi di laju sekarang`,
