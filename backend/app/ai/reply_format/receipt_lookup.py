@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import difflib
 import re
+from datetime import datetime
 from decimal import Decimal
 
 from app.ai.reply_format.core import (
@@ -19,6 +20,7 @@ from app.ai.reply_format.core import (
     fmt_rp,
     register,
 )
+from app.services.rag_query import parse_receipt_query
 
 MAX_MATCHES = 15
 
@@ -85,6 +87,27 @@ def _item_match_score(query: str, supplier_tokens: set[str], item_name: str) -> 
     return best_tok if best_tok >= 0.78 else 0.0
 
 
+def _latest(matches: list[dict], entries: list[tuple[dict, dict]], user_message: str, lang: str, tz_name: str) -> str:
+    """The lead for "kapan terakhir ...": the newest nota, not a sum over the ones shown."""
+    dated = [m for m in matches if m.get("date")]
+    if not dated or not parse_receipt_query(user_message or "", tz_name=tz_name).newest_first:
+        return ""
+    newest = max(dated, key=lambda m: datetime.fromisoformat(str(m["date"])))
+    item = next((it for m, it in entries if m is newest), None)
+    day = fmt_date(newest["date"], tz_name, lang, show_year=True)
+    supplier = str(newest.get("supplier") or "").strip()
+    of = _t(lang, f" dari {supplier}", f" from {supplier}", f" daripada {supplier}") if supplier else ""
+    price = item["price"] if item else newest.get("total_amount")
+    paren = f" ({fmt_rp(price, lang)})" if price is not None else ""
+    if item is None:
+        return _t(lang, f"Terakhir *{day}*{of}{paren}.", f"Last on *{day}*{of}{paren}.", f"Terakhir *{day}*{of}{paren}.")
+    what = f"{fmt_qty(item['qty'], item['unit'], lang)} {item['name']}" if item["qty"] is not None else item["name"]
+    return _t(
+        lang, f"Terakhir beli *{day}*: *{what}*{of}{paren}.", f"Last bought on *{day}*: *{what}*{of}{paren}.",
+        f"Terakhir beli *{day}*: *{what}*{of}{paren}.",
+    )
+
+
 @register("search_history")
 def format_receipt_lookup_found(facts: dict, user_message: str, lang: str, tz_name: str) -> ReplySpec | None:
     if facts.get("receipt_check_failed"):
@@ -117,6 +140,7 @@ def format_receipt_lookup_found(facts: dict, user_message: str, lang: str, tz_na
             scored.sort(key=lambda pair: pair[0], reverse=True)
             matched_entries.append((m, scored[0][1]))
 
+    latest = _latest(matches, matched_entries, user_message, lang, tz_name)
     if matched_entries:
         item_name = matched_entries[0][1]["name"]
         units_set = {it["unit"].lower() for _, it in matched_entries if it["unit"]}
@@ -160,6 +184,10 @@ def format_receipt_lookup_found(facts: dict, user_message: str, lang: str, tz_na
             f"{len(matched_entries)} matching {'receipt' if len(matched_entries) == 1 else 'receipts'}",
             f"{len(matched_entries)} resit sepadan",
         )
+        if latest:
+            lead = latest
+            n = len(matched_entries)
+            sub = "" if n == 1 else _t(lang, f"{n} nota terbaru", f"{n} newest receipts", f"{n} resit terbaharu")
 
         mlines: list[str] = []
         shown_entries = matched_entries[:MAX_MATCHES]
@@ -198,6 +226,8 @@ def format_receipt_lookup_found(facts: dict, user_message: str, lang: str, tz_na
         f"Found *{n_total}* matching {'receipt' if n_total == 1 else 'receipts'}.",
         f"Dijumpai *{n_total}* resit yang sepadan.",
     )
+    if latest:
+        lead = latest
     mlines = []
     for m in shown:
         sup = str(m.get("supplier") or _t(lang, "Nota", "Receipt", "Resit")).strip()

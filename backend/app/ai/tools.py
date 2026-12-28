@@ -16,6 +16,7 @@ reads, so the assistant and the dashboard cannot disagree. A static test keeps
 this file free of its own sums.
 """
 import uuid
+from functools import partial
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Awaitable, Callable
@@ -25,6 +26,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.periods import PERIODS, pct_change, previous_range
+from app.core.db import release
 from app.metrics import compute
 from app.models import Business, Item
 
@@ -49,11 +51,23 @@ def _num(value: Decimal | None) -> float | None:
 
 async def _match_items(session: AsyncSession, name_query: str) -> list[Item]:
     """Case-insensitive substring match; tolerant of partial names the owner
-    types ('arabica' matches 'Kopi Arabica')."""
+    types ('arabica' matches 'Kopi Arabica'). An item with exactly that name comes first."""
     rows = (
         await session.execute(select(Item).where(Item.name.icontains(name_query.strip(), autoescape=True)).order_by(Item.name))
     ).scalars()
-    return list(rows)
+    return sorted(rows, key=lambda i: not _same_name(i, name_query))
+
+
+def _same_name(item: Item, name_query: str) -> bool:
+    return item.name.strip().casefold() == name_query.strip().casefold()
+
+
+async def _kept_in_stock(session: AsyncSession, matches: list[Item]) -> list[Item]:
+    """Without the drinks and dishes made to order: "susu" is the milk, not Es Kopi Susu."""
+    from app.services.catalog import made_to_order_item_ids
+
+    made = await made_to_order_item_ids(session)
+    return [i for i in matches if i.id not in made]
 
 
 # ── get_stock ────────────────────────────────────────────────────────────────
@@ -261,16 +275,22 @@ async def get_profit(session: AsyncSession, business: Business, args: dict) -> d
     types.FunctionDeclaration(
         name="correct_stock",
         description=(
-            "Set an item's stock to a new absolute value after a physical count "
-            "('stok gula ternyata 5 kg', 'update arabica jadi 12'). Only for "
-            "corrections the owner states explicitly — never guess a value."
+            "The owner states a change in an item's stock: a new total after a count "
+            "('stok gula ternyata 5 kg', 'update arabica jadi 12'), goods that came in "
+            "('gula nambah 5 kg') or went out ('susu kepake 2 liter', 'kopi tumpah 1 kg'). "
+            "Only for figures the owner states explicitly — never guess a value and never add up yourself."
         ),
         parameters=types.Schema(
             type=types.Type.OBJECT,
             properties={
                 "item_name": types.Schema(type=types.Type.STRING),
                 "new_quantity": types.Schema(
-                    type=types.Type.NUMBER, description="The corrected absolute stock level."
+                    type=types.Type.NUMBER,
+                    description="The figure exactly as the owner wrote it: the new total, or the amount added or used.",
+                ),
+                "kind": types.Schema(
+                    type=types.Type.STRING, enum=["total", "added", "used"],
+                    description="What the figure is: the new total, an amount that came in, or an amount that went out.",
                 ),
             },
             required=["item_name", "new_quantity"],
@@ -287,7 +307,9 @@ async def correct_stock(session: AsyncSession, business: Business, args: dict) -
             (await session.execute(select(Item.name).order_by(Item.name))).scalars().all()
         )
         return {"ok": False, "error": "item_not_found", "known_items": all_names[:25]}
-    if len(matches) > 1:
+    if len(matches) > 1 and not _same_name(matches[0], args.get("item_name", "")):
+        matches = await _kept_in_stock(session, matches) or matches
+    if len(matches) > 1 and not _same_name(matches[0], args.get("item_name", "")):
         return {
             "ok": False,
             "error": "ambiguous_item",
@@ -429,7 +451,10 @@ async def search_history(session: AsyncSession, business: Business, args: dict) 
 
     tz_name = getattr(business, "timezone", None) or "Asia/Jakarta"
     try:
-        documents = await search_receipts(session, business.id, args.get("query", ""), tz_name=tz_name)
+        documents = await search_receipts(
+            session, business.id, args.get("query", ""), tz_name=tz_name, asked=args.get("asked"),
+            before_judge=None if session is None else partial(release, session, business.id),
+        )
     except ReceiptCheckFailed:
         # the router answers this with a fixed "can't check right now" line, never "not found"
         return {"matches": [], "receipt_check_failed": True}
@@ -514,7 +539,7 @@ async def get_purchase_history(session: AsyncSession, business: Business, args: 
         if not matches:
             return {"found": False, "query": name_query, "known_suppliers": (await _supplier_names(session))[:25]}
         supplier_id = matches[0].id
-    result = await compute(session, business, "purchase_history", period=period, supplier_id=supplier_id, limit=20)
+    result = await compute(session, business, "purchase_history", period=period, supplier_id=supplier_id)
     return {
         "found": True, "period": period, "period_label": result.period_label,
         "supplier": matches[0].name if name_query else None,
@@ -546,24 +571,25 @@ async def get_purchase_history(session: AsyncSession, business: Business, args: 
 async def get_supplier_prices(session: AsyncSession, business: Business, args: dict) -> dict:
     item_query = (args.get("item_name") or "").strip()
     supplier_query = (args.get("supplier_name") or "").strip()
-    item_id = supplier_id = None
+    item_ids = supplier_id = None
     if item_query:
         items = await _match_items(session, item_query)
         if not items:
             return {"found": False, "query": item_query, "known_items": [i.name for i in await _match_items(session, "")][:25]}
-        item_id = items[0].id
+        item_ids = {i.id for i in items}  # every item of that name: "susu" is also in Es Kopi Susu, which nobody sells to us
     if supplier_query:
         suppliers = await _match_supplier(session, supplier_query)
         if not suppliers:
             return {"found": False, "query": supplier_query, "known_suppliers": (await _supplier_names(session))[:25]}
         supplier_id = suppliers[0].id
-    result = await compute(session, business, "supplier_prices", item_id=item_id, supplier_id=supplier_id)
+    result = await compute(session, business, "supplier_prices", supplier_id=supplier_id)
     return {
         "found": True,
+        "query": item_query or None,
         "prices": [
             {"item": r["item"], "unit": r["unit"], "supplier": r["supplier"], "last_price": r["last_price"],
              "last_bought_at": r["last_bought_at"].isoformat(), "previous_price": r["previous_price"], "change_pct": r["change_pct"]}
-            for r in result.rows
+            for r in result.rows if item_ids is None or r["item_id"] in item_ids
         ],
     }
 
@@ -596,6 +622,7 @@ async def get_recipe_cost(session: AsyncSession, business: Business, args: dict)
             {"component": r["component"], "quantity": r["quantity"], "unit": r["unit"], "unit_cost": r["unit_cost"], "cost": r["cost"]}
             for r in result.rows
         ],
+        "also_named": [i.name for i in items[1:6]] if not _same_name(item, name_query) else [],
     }
 
 
@@ -615,7 +642,7 @@ async def get_recipe_cost(session: AsyncSession, business: Business, args: dict)
 )
 async def get_shift_summary(session: AsyncSession, business: Business, args: dict) -> dict:
     period = _period(args, "today")
-    result = await compute(session, business, "shift_summary", period=period, limit=20)
+    result = await compute(session, business, "shift_summary", period=period)
     return {
         "period": period, "period_label": result.period_label, "total_variance": _num(result.value),
         "shift_count": result.totals["count"], "off_count": result.totals["off"],
@@ -741,6 +768,9 @@ async def draft_purchase_order(session: AsyncSession, business: Business, args: 
         except Exception:
             qty = Decimal(0)
         matches = await _match_items(session, name) if name else []
+        if len(matches) > 1 and not _same_name(matches[0], name):
+            matches = await _kept_in_stock(session, matches) or matches
+            matches.sort(key=lambda i: i.id not in prices)  # what this supplier has sold us before
         if not matches or qty <= 0:
             unknown.append(name or "?")
             continue

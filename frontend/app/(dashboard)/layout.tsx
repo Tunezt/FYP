@@ -18,6 +18,7 @@ import { useSteadyTaps } from "@/components/taps";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { BrandMark, Landscape, Sheet, Skeleton } from "@/components/ui";
 import { UnsavedGate } from "@/components/UnsavedGate";
+import { WhatsAppNotice } from "@/components/WhatsAppStatus";
 import { Monogram } from "@/components/Wordmark";
 import { SlideIndicator, travel, travelArrived } from "@/components/motion";
 import "./dashboard.css";
@@ -358,6 +359,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </button>
           </div>
         )}
+        <WhatsAppNotice ready={ready} />
         {children}
       </main>
       <UnsavedGate />

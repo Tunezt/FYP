@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Business, Item
 from app.services import units
+from app.services.catalog import made_to_order_item_ids
 from app.services.suppliers import supplier_by_name
 
 MATCH_THRESHOLD = 0.72
@@ -56,7 +57,16 @@ def _score(read: str, name: str) -> float:
         return 1.0
     if r in n or n in r:
         return 0.9
-    return difflib.SequenceMatcher(None, r, n).ratio()
+    ratio = difflib.SequenceMatcher(None, r, n).ratio()
+    # "gula pasir" is no typo of "Gula Aren": a word of its own on both sides is another product.
+    if _own_words(r, n) and _own_words(n, r):
+        return min(ratio, MATCH_THRESHOLD - 0.01)
+    return ratio
+
+
+def _own_words(a: str, b: str) -> list[str]:
+    """The words of `a` that nothing in `b` looks like."""
+    return [w for w in a.split() if all(difflib.SequenceMatcher(None, w, v).ratio() < 0.6 for v in b.split())]
 
 
 async def match_item(session: AsyncSession, read_name: str, items: list[Item] | None = None) -> tuple[Item | None, list[str]]:
@@ -108,6 +118,9 @@ async def build_draft(session: AsyncSession, business: Business, parsed: dict) -
     supplier_text = (parsed.get("supplier") or "").strip()
     supplier = await supplier_by_name(session, supplier_text, active_only=True) if supplier_text else None
     items = (await session.execute(select(Item).order_by(Item.name))).scalars().all()
+    # Nobody sells us an Es Kopi Susu: a line reading "susu" is about the milk.
+    made = await made_to_order_item_ids(session)
+    bought = [i for i in items if i.id not in made]
 
     matched: list[dict] = []
     questions: list[dict] = []
@@ -135,7 +148,7 @@ async def build_draft(session: AsyncSession, business: Business, parsed: dict) -
                 questions.append({**base, "reason": "selected item not found" if en else "barang yang dipilih tidak ditemukan", "candidates": []})
                 continue
         else:
-            item, candidates = await match_item(session, read_name, items)
+            item, candidates = await match_item(session, read_name, bought)
         if item is None:
             if en:
                 reason = "similar to: " + ", ".join(candidates) if candidates else "not in your item list yet"
@@ -214,10 +227,12 @@ def draft_summary(draft: dict, lang: str = "id", *, include_confirm: bool = True
 
     if questions:
         q_lines = [f"*Needs check ({len(questions)})*" if en else f"*Perlu dicek ({len(questions)})*"]
-        skip_note = "Will be skipped unless you correct it." if en else "Akan dilewati kecuali kamu koreksi."
         for q in questions:
-            unit = q["unit_read"]
-            q_lines.append(f"❓ {Decimal(q['quantity']):g} {unit} {q['name_read']} — {q['reason']}. {skip_note}")
+            read = " ".join(x for x in (f"{Decimal(q['quantity']):g}", q["unit_read"], q["name_read"]) if x)
+            paid = Decimal(str(q.get("line_total") or 0))
+            q_lines.append(f"❓ {read}{', ' + _rp(paid, lang=lang) if paid > 0 else ''} — {q['reason']}")
+        q_lines.append("_Will be skipped for stock unless you correct the name._" if en
+                       else "_Akan dilewati dari stok, kecuali namanya kamu koreksi._")
         sections.append("\n".join(q_lines))
 
     meta: list[str] = []
@@ -232,6 +247,8 @@ def draft_summary(draft: dict, lang: str = "id", *, include_confirm: bool = True
         meta.append(f"Supplier: {draft['supplier_text']}" + (f" · {dt}" if dt else "") + f"\n_{unlisted}_")
     elif dt:
         meta.append(f"{'Date' if en else 'Tanggal'}: {dt}")
+    if not dt:
+        meta.append("_No date read: saved as today's._" if en else "_Tanggalnya tidak terbaca: dicatat hari ini._")
     if Decimal(draft["total_amount"]) > 0:
         meta.append(f"*Total: {_rp(draft['total_amount'], lang=lang)}*")
     if meta:
@@ -242,7 +259,14 @@ def draft_summary(draft: dict, lang: str = "id", *, include_confirm: bool = True
 
     if include_confirm:
         n = len(matched)
-        if en:
+        if not n and Decimal(draft["total_amount"]) > 0:
+            # YA still records what was paid, so that is what the question says.
+            tail = (
+                "Nothing here goes into stock. Reply *YES* to record only the expense, type the item names to fix them, or reply *NO*."
+                if en else
+                "Belum ada yang masuk stok. Balas *YA* untuk mencatat pengeluarannya saja, tulis koreksi nama barangnya, atau balas *TIDAK*."
+            )
+        elif en:
             tail = (
                 f"Reply *YES* to record {n} item {'line' if n == 1 else 'lines'} into stock, or type any correction."
                 if n else "No matched lines to record yet — type the item names to fix them, or reply *NO* to cancel."
@@ -279,16 +303,6 @@ async def confirm_draft(
     )
     session.add(receipt)
     await session.flush()
-
-    # Before the stock is touched: no till waits for Gemini.
-    try:
-        from app.services.rag import embed_receipt
-
-        await embed_receipt(session, receipt)
-    except Exception:  # embedding degrades search, never the commit
-        import logging
-
-        logging.getLogger("invoice_draft").exception("Embedding failed for receipt %s (non-fatal)", receipt.id)
 
     facts: dict = {"saved": True, "document_type": "receipt", "receipt_id": str(receipt.id),
                    "supplier": draft.get("supplier_name") or draft.get("supplier_text"),
@@ -333,4 +347,4 @@ async def confirm_draft(
         facts["expense_recorded"] = True
         facts["total_amount"] = float(total)
     await session.flush()
-    return facts
+    return facts  # the caller runs receipts.embed_saved once this is committed

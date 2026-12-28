@@ -15,5 +15,5 @@ DUPLICATE_HELP = (
 
 def localize_answer(text: str) -> str:
     for help_text in (QUOTA_HELP, LOOKUP_HELP):
-        text = text.removesuffix("\n\n" + help_text)
+        text = text.replace("\n\n" + help_text, "")
     return text.replace("\n\n" + DUPLICATE_HELP + "\n\n", "\n\n")

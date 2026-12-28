@@ -77,9 +77,9 @@ def format_customer_summary(facts: dict, _user_message: str, lang: str, tz_name:
     spend0 = _dec(c0.get("period_spend")) or Decimal(0)
     lead = _t(
         lang,
-        f"Pelanggan paling sering {label}: *{c0['name']}* ({pv0} kunjungan).",
-        f"Top customer {_en_in(label)}: *{c0['name']}* ({pv0} visits).",
-        f"Pelanggan paling kerap {label}: *{c0['name']}* ({pv0} lawatan).",
+        f"Belanja terbanyak {label}: *{c0['name']}* ({pv0} kunjungan).",
+        f"Top customer by spend {_en_in(label)}: *{c0['name']}* ({pv0} visits).",
+        f"Belanja terbanyak {label}: *{c0['name']}* ({pv0} lawatan).",
     )
     mlines: list[str] = []
     pt_word = _t(lang, "poin", "pts", "mata")
@@ -108,9 +108,11 @@ def format_customer_summary(facts: dict, _user_message: str, lang: str, tz_name:
         allowed_plain=(Decimal(pv0), Decimal(1), Decimal(5), Decimal(7), Decimal(30)),
         required_plain=Decimal(pv0),
         polarity="nonneg",
+        # The list is ordered by spend, so the first one need not be the most frequent.
+        forbidden_labels=(r"\bsering\b", r"\bkerap\b", r"\brajin\b", r"\bfrequent\w*\b", r"\boften\b", r"\bmost visits\b"),
         entity_names=(str(c0.get("name") or ""),),
     )
-    hint = "Lead with the #1 customer name and visit count (with unit 'visits' or 'kunjungan'). Do not list the rest."
+    hint = "Lead with the customer who SPENT the most and their visit count (with unit 'visits' or 'kunjungan'). Never call them the most frequent. Do not list the rest."
     return ReplySpec(
         fallback_lead=lead,
         block=_mono(mlines),

@@ -15,6 +15,7 @@ import logging
 import re
 import unicodedata
 import uuid
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -28,7 +29,7 @@ from sqlalchemy.orm import defer
 from app.ai.gemini import embed_text
 from app.ai.periods import business_day
 from app.models import Receipt
-from app.services.rag_query import AmountFilter, DateFilter, ParsedReceiptQuery, parse_receipt_query
+from app.services.rag_query import _MODIFIER_WORDS, NEGATIONS, AmountFilter, DateFilter, ParsedReceiptQuery, parse_receipt_query
 from app.services.receipt_typos import NameVocab, best_matches, match_receipts, typo_score
 
 logger = logging.getLogger("rag")
@@ -401,7 +402,10 @@ def _can_fast_accept(
 ) -> bool:
     """Safe fast-accept: never short-circuits when the query contains unverified digits,
     quantities, negations/modifiers, approximate filters, or dates/amounts that were not
-    verified against the receipt's structured columns."""
+    verified against the receipt's structured columns. Words that only ask for the newest
+    nota are left out: the date order answers those."""
+    if parsed.unordered is not None:
+        return _can_fast_accept(parsed.unordered.raw, text, parsed.unordered, receipt, tz_name)
     if parsed.has_unparsed_numbers or parsed.has_negation_or_modifier:
         return False
     if any(d.approximate for d in parsed.dates):
@@ -590,7 +594,47 @@ async def _typo_hits(
     return match_receipts(words, vocabs), receipts
 
 
-def _word_overlap(text: str, words: tuple[str, ...]) -> int:
+def _when(receipt: Receipt) -> tuple[float, float]:
+    """Sort key: when it was bought, then when it was photographed; undated ones are oldest."""
+    return tuple(d.timestamp() if isinstance(d, datetime) else 0.0 for d in (receipt.occurred_at, getattr(receipt, "created_at", None)))
+
+
+def _condition(parsed: ParsedReceiptQuery) -> bool:
+    """Does the question name anything besides "the newest": a thing, a shop, a day, an amount, a "not"?"""
+    rest = parsed.unordered or parsed
+    return parsed.has_date_or_amount or rest.has_negation_or_modifier or any(w not in _STOP for w in rest.residual_words)
+
+
+def _named(
+    parsed: ParsedReceiptQuery,
+    hits: dict[uuid.UUID, tuple[int, float]],
+    receipts: dict[uuid.UUID, Receipt],
+    tz_name: str,
+    unsure: int,
+) -> list[Receipt]:
+    """The receipts that carry the name asked about, newest first. "gula bukan gula aren" looks
+    for gula on a line without aren; when no receipt has every word, those with the most words
+    (misspelt ones too) count. These two are a guess, so only `unsure` of them are given and the
+    meaning search keeps its places. Empty when another condition decides the order."""
+    words = [w for w in parsed.residual_words if w.isalpha() and w not in _STOP]
+    cut = next((i for i, w in enumerate(words) if w in NEGATIONS), len(words))
+    wanted, unwanted = words[:cut], [w for w in words[cut + 1:] if w not in NEGATIONS]
+    if not wanted or set(words) & (_MODIFIER_WORDS - NEGATIONS):
+        return []
+
+    def fits(r: Receipt) -> bool:
+        supplier, *items = _receipt_names(r)
+        if not mentions(" ".join([supplier, *items]), wanted):
+            return False
+        return not _word_overlap(supplier, unwanted) and any(not _word_overlap(i, unwanted) and _word_overlap(i, wanted) for i in items)
+
+    exact = [] if unwanted else [r for r in receipts.values() if mentions(" ".join(_receipt_names(r)), wanted)]
+    guess = [r for r in receipts.values() if fits(r)] if unwanted else [receipts[rid] for rid in best_matches(hits)]
+    found = sorted((r for r in exact or guess if _matches_dates(r, parsed.dates, tz_name)), key=_when, reverse=True)
+    return found if exact else found[:unsure]
+
+
+def _word_overlap(text: str, words: Sequence[str]) -> int:
     if not words:
         return 0
     have = re.findall(r"[a-z0-9]+", _fold(text))
@@ -607,9 +651,15 @@ async def search_receipts(
     *,
     tz_name: str = "Asia/Jakarta",
     now: datetime | None = None,
+    asked: str | None = None,
+    before_judge: Callable[[], Awaitable[None]] | None = None,
 ) -> list[Document]:
     """Top-k receipt matches for a natural-language question, as LangChain
-    Documents (page_content = the embedded text, metadata = provenance)."""
+    Documents (page_content = the embedded text, metadata = provenance).
+
+    `asked`: the owner's own message, when `query` is a model's wording of it that may have
+    dropped "terakhir". `before_judge` runs once everything is read and before the AI judges:
+    the caller hands its database connection back there."""
     cutoff = MAX_DISTANCE if max_distance is None else max_distance
     clear_last_judge_outcome()
 
@@ -636,6 +686,16 @@ async def search_receipts(
     if parsed.is_pure_structured:
         matched = await _fetch_structured_receipts(session, business_id, parsed, tz_name=tz_name, pure=True)
         return [_to_document(r, receipt_to_document_text(r), None) for r in matched[: max(k, 20)]]
+
+    said = [parsed] if asked is None else [parsed, parse_receipt_query(asked, now=now, tz_name=tz_name)]
+    newest_first = any(p.newest_first for p in said)
+    if newest_first and not any(_condition(p) for p in said):
+        # "Nota terakhir": the dates alone answer it. Neither the meaning search nor the judge knows what is new.
+        rows = await session.execute(
+            select(Receipt).where(Receipt.business_id == business_id)
+            .order_by(Receipt.occurred_at.desc().nulls_last(), Receipt.created_at.desc()).limit(k)
+        )
+        return [_to_document(r, receipt_to_document_text(r), None) for r in rows.scalars()]
 
     # Vector retrieval (semantic neighbours within cut-off).
     query_vec = await embed_text(query)
@@ -665,8 +725,11 @@ async def search_receipts(
     # Name match (rag-fix-4): receipts whose item/supplier names the question spells, even
     # misspelt. A short typo question ("struk <item>?") can land just past the vector cut-off;
     # these candidates still go through verify(), so a word close to nothing real adds nothing.
-    lex_hits, lex_receipts = await _typo_hits(session, business_id, parsed)
-    for rid in best_matches(lex_hits)[:TYPO_CANDIDATES]:
+    names = parsed.unordered or parsed
+    lex_hits, lex_receipts = await _typo_hits(session, business_id, names)
+    # Newest first before any cut, or the last purchase is lost among thirty of the same item.
+    by_date = [r.id for r in _named(names, lex_hits, lex_receipts, tz_name, k)] if newest_first else []
+    for rid in (by_date or best_matches(lex_hits))[:TYPO_CANDIDATES]:
         if rid not in by_id:
             r = lex_receipts[rid]
             by_id[rid] = (r, None, receipt_to_document_text(r))
@@ -695,8 +758,12 @@ async def search_receipts(
 
     # Rank structured matches ahead of vector-only neighbours so hit@1 picks the date/amount match
     # first, then the receipts that name more of the question's words (typos included).
+    place = {rid: i for i, rid in enumerate(by_date)}  # asked for the newest: date order goes first
+
     def _rank_key(item: tuple[Receipt, float | None, str]):
         r, dist, text = item
+        if r.id in place:
+            return (0, place[r.id])
         s_score = 0
         if parsed.dates and _matches_dates(r, parsed.dates, tz_name):
             s_score += 2
@@ -707,11 +774,13 @@ async def search_receipts(
         lex_n, lex_score = lex_hits.get(r.id, (0, 0.0))
         w_hits = max(_word_overlap(text, parsed.residual_words), lex_n)
         dist_val = dist if dist is not None else cutoff
-        return (-s_score, -w_hits, -lex_score, dist_val)
+        return (1, -s_score, -w_hits, -lex_score, dist_val)
 
     candidates.sort(key=_rank_key)
     candidates = candidates[: max(k, 8)]
 
+    if before_judge is not None:
+        await before_judge()
     keep = await verify(
         query,
         [t for _r, _d, t in candidates],
@@ -720,9 +789,7 @@ async def search_receipts(
         tz_name=tz_name,
         now=now,
     )
-    documents = [
-        _to_document(receipt, text, dist)
-        for (receipt, dist, text), ok in zip(candidates, keep)
-        if ok
-    ]
-    return documents[:k]
+    kept = [c for c, ok in zip(candidates, keep) if ok]
+    if newest_first:
+        kept.sort(key=lambda c: _when(c[0]), reverse=True)
+    return [_to_document(receipt, text, dist) for receipt, dist, text in kept[:k]]

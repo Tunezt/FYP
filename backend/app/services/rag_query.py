@@ -175,6 +175,24 @@ _MODIFIER_WORDS = frozenset({
     "around", "about", "roughly", "approx", "approximately",
 })
 
+NEGATIONS = frozenset({"bukan", "selain", "tanpa", "kecuali", "without", "except"})
+
+# Words that ask for the newest one ("terakhir kali", "paling baru", "most recently"). They say
+# how to order the notas, not which nota it is, so they never make a name match uncertain.
+_NEWEST_RE = re.compile(
+    r"\b(?:(?:yang|yg)\s+)?(?:"
+    r"(?:(?:paling|plg)\s+)?(?:terakhir|terakir|terahir|trakhir|trakir|trahir|terkhir|trkhir|trkhr|terbaru|terkini)|"
+    r"(?:paling|plg)\s+(?:akhir|baru)|"
+    r"(?:the\s+)?(?:latest|newest|last|most\s+recent(?:ly)?|recently)"
+    r")(?:\s+(?:kali|time))?\b"
+)
+_WHEN_RE = re.compile(r"\b(?:kapan|kpn|kapn|kpan|bila|bilakah|when)\b")
+# With one of these the owner wants another order than newest first.
+_OTHER_ORDER = frozenset({
+    "pertama", "first", "oldest", "terlama", "paling", "termahal", "termurah", "mahal", "murah", "cheapest",
+    "expensive", "highest", "lowest", "biggest", "largest", "smallest",
+})
+
 # Strictly non-item, non-supplier grammar / receipt-noun / politeness words.
 # Deliberately excludes any food/drink/supplier/modifier word (e.g. "tahu" = tofu,
 # "toko", "pasar", "terakhir", "mahal", "bukan") so pure-structured mode never
@@ -333,6 +351,10 @@ class ParsedReceiptQuery:
     has_unparsed_numbers: bool
     has_negation_or_modifier: bool
     today: date
+    # "kapan" or "terakhir": the answer is the newest nota that matches.
+    newest_first: bool = False
+    # The same question without the words that ask for the newest one; None when it has none.
+    unordered: "ParsedReceiptQuery | None" = None
 
     @property
     def has_date_or_amount(self) -> bool:
@@ -1189,6 +1211,11 @@ def parse_receipt_query(
         if t not in residual:
             residual.append(t)
 
+    newest = [m.span() for m in _NEWEST_RE.finditer(remainder)]
+    # Spans keep their place through _mask_spans, so they can be cut out of the question itself.
+    unordered = parse_receipt_query(_mask_spans(folded, newest), now=moment, tz_name=tz_name) if newest else None
+    other_words = set(re.findall(r"[a-z]+", unordered.raw if unordered else folded))
+
     return ParsedReceiptQuery(
         raw=query,
         dates=tuple(dates),
@@ -1197,4 +1224,6 @@ def parse_receipt_query(
         has_unparsed_numbers=has_unparsed_numbers,
         has_negation_or_modifier=has_modifier,
         today=today,
+        newest_first=bool(newest or _WHEN_RE.search(folded)) and not other_words & _OTHER_ORDER,
+        unordered=unordered,
     )

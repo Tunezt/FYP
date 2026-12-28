@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from app.ai.reply_format.core import (
     LeadContract,
@@ -154,7 +154,7 @@ def format_profit(facts: dict, user_message: str, lang: str, _tz_name: str) -> R
     ]
     if cogs is not None:
         rows.append(None)
-        rows.append((_t(lang, "HPP (perkiraan)", "Est. COGS", "Kos (anggaran)"), fmt_rp(cogs, lang)))
+        rows.append((_t(lang, "HPP (perkiraan)", "Est. COGS", "Kos (anggaran)"), fmt_rp(cogs.quantize(Decimal(1), ROUND_HALF_UP), lang)))
 
     foot = _t(
         lang,

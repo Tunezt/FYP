@@ -33,6 +33,9 @@ API_VERSION = "v1beta"
 EMBEDDING_DIMS = 768  # matches vector(768) on receipts.embedding
 
 MAX_MINUTE_WAIT = 20  # seconds: a per-minute 429 shorter than this is waited out once
+# One question may never take longer than this, however many models and passes are left:
+# the owner is told to try again instead of waiting for minutes without a word.
+MAX_CALL_SECONDS = 75
 # Backoff sleeps between full-chain retry passes on transient 5xx / timeout spikes.
 TRANSIENT_BACKOFFS = (2.0, 5.0)
 _TRANSIENT_HTTP = (500, 502, 503, 504)
@@ -59,6 +62,28 @@ class QuotaExhausted(Exception):
         super().__init__("Gemini quota exhausted (daily)" if daily else "Gemini rate limit (per minute)")
         self.daily = daily
         self.resets_at = resets_at
+
+
+class AiKeyProblem(Exception):
+    """Google refuses the key itself (`reason` "key") or its prepaid credit or spending
+    limit is used up ("credit"). Trying again never helps: somebody has to act."""
+
+    def __init__(self, reason: str):
+        super().__init__(f"Gemini refuses this key ({reason})")
+        self.reason = reason
+
+
+_CREDIT = re.compile(r"credits? (?:are|is|have been) (?:depleted|exhausted)|prepa(?:id|yment) credit|spend(?:ing)? (?:cap|limit)", re.I)
+_BAD_KEY = re.compile(r"API[_ ]key|PERMISSION_DENIED|UNAUTHENTICATED|SERVICE_DISABLED", re.I)
+
+
+def key_problem(err: Exception) -> AiKeyProblem | None:
+    code = getattr(err, "code", None)
+    if code == 402 or (code in (400, 403, 429) and _CREDIT.search(str(err))):
+        return AiKeyProblem("credit")
+    if code in (401, 403) or (code == 400 and _BAD_KEY.search(str(err))):
+        return AiKeyProblem("key")
+    return None
 
 
 def next_daily_reset(now: datetime | None = None) -> datetime:
@@ -113,6 +138,15 @@ def _retry_seconds(err: Exception) -> float | None:
 
 async def _run(models: list[str], call):
     """Run `call(model)` down the chain; see the module docstring."""
+    try:
+        async with asyncio.timeout(MAX_CALL_SECONDS):
+            return await _down_the_chain(models, call)
+    except TimeoutError:
+        logger.warning("gemini: no answer from any model within %s s", MAX_CALL_SECONDS)
+        raise QuotaExhausted(False) from None
+
+
+async def _down_the_chain(models: list[str], call):
     max_passes = 1 + len(TRANSIENT_BACKOFFS)
     attempts = 0
     transient_errors = 0
@@ -141,6 +175,9 @@ async def _run(models: list[str], call):
                 return result
             except errors.APIError as e:
                 code = getattr(e, "code", None)
+                if (refused := key_problem(e)) is not None:
+                    logger.error("gemini %s: %s", model, refused)
+                    raise refused from e
                 if code == 429:
                     daily = "PerDay" in str(e) or "per day" in str(e).lower()
                     delay = _retry_seconds(e) or 60.0
@@ -214,10 +251,12 @@ async def force_tool_call(
     system: str,
     message: str,
     tools: list[types.FunctionDeclaration],
-) -> types.FunctionCall | None:
+    many: bool = False,
+) -> types.FunctionCall | list[types.FunctionCall] | None:
     """One Flash call, forced to pick exactly one function (mode=ANY). The
     chosen function IS the intent classification — routing and argument
-    extraction in a single round-trip."""
+    extraction in a single round-trip. `many`: all it picked, for a message
+    that asks more than one thing."""
     config = types.GenerateContentConfig(
         system_instruction=system,
         tools=[types.Tool(function_declarations=tools)],
@@ -233,6 +272,8 @@ async def force_tool_call(
         ),
     )
     calls = response.function_calls
+    if many:
+        return list(calls or [])
     return calls[0] if calls else None
 
 

@@ -33,10 +33,14 @@ logging.getLogger("uvicorn.access").addFilter(KeepKeysOut())
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    from app.whatsapp import watch
+
     await refuse_role_without_row_security(settings)
-    clearing = asyncio.create_task(forget_old_forever())
+    beside = [asyncio.create_task(forget_old_forever()), watch.start()]
     yield
-    clearing.cancel()
+    for task in beside:
+        if task is not None:
+            task.cancel()
 
 
 # The list of every route with its fields is for whoever builds this, not for visitors.
@@ -155,6 +159,7 @@ def _include_routers() -> None:
     from app.api.printing import printers_pos_router
     from app.whatsapp.webhook import router as webhook_router
     from app.api.public import router as public_router
+    from app.api.whatsapp import router as whatsapp_router
 
     app.include_router(auth_router)
     app.include_router(pos_router)
@@ -165,6 +170,7 @@ def _include_routers() -> None:
     app.include_router(printer_owner_router)
     app.include_router(printers_pos_router)
     app.include_router(webhook_router)
+    app.include_router(whatsapp_router)
     app.include_router(public_router)   # till-5b: the scanned web receipt
 
 

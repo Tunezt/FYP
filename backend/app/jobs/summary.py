@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -64,15 +65,22 @@ async def _revenue_and_count(session, business, **window) -> tuple[Decimal, int]
     return Decimal(revenue.value or 0), int(count.value or 0)
 
 
-async def build_summary(session: AsyncSession, business: Business, now: datetime | None = None) -> str | None:
+async def build_summary(
+    session: AsyncSession, business: Business, now: datetime | None = None, late: bool = False
+) -> str | None:
     """The message text, or None when there is nothing to report. The session
-    must be scoped to the business."""
+    must be scoped to the business. `late`: read when that day is no longer "today"."""
     lang = "en" if getattr(business, "language_preference", "id") == "en" else "id"
     en = lang == "en"
     days = _DAYS_EN if en else _DAYS
     now = now or datetime.now(timezone.utc)
     today = business_day(now, business.timezone, business.day_start_hour)
     parts: list[str] = []
+    _start, end, _ = period_range("today", business.timezone, now=now, day_start_hour=business.day_start_hour)
+    until = ""
+    if end - now > timedelta(seconds=1):  # still open: the figures are not the whole day's
+        clock = now.astimezone(ZoneInfo(business.timezone))
+        until = f" · until {clock:%H:%M}" if en else f" · sampai jam {clock:%H.%M}"
 
     revenue, count = await _revenue_and_count(session, business, period="today", now=now)
     refunded = (await compute(session, business, "refunds_of_earlier_sales", period="today", now=now)).value or Decimal(0)
@@ -82,15 +90,15 @@ async def build_summary(session: AsyncSession, business: Business, now: datetime
         yest = (yest_cmp.previous.value if yest_cmp.previous else 0) or 0
         if en:
             lines = [
-                f"*Daily summary, {days[today.weekday()]} {_date(today, lang='en')}*",
-                f"_{business.name}_",
+                f"*{'Summary of' if late else 'Daily summary,'} {days[today.weekday()]} {_date(today, lang='en')}*",
+                f"_{business.name}{until}_",
                 "",
                 f"> *{rp(revenue, 'en')} from {count} {'order' if count == 1 else 'orders'}*" if count else f"> *{rp(revenue, 'en')}*",
             ]
         else:
             lines = [
-                f"*Ringkasan hari ini, {days[today.weekday()]} {_date(today)}*",
-                f"_{business.name}_",
+                f"*Ringkasan {'' if late else 'hari ini, '}{days[today.weekday()]} {_date(today)}*",
+                f"_{business.name}{until}_",
                 "",
                 f"> *{rp(revenue)} dari {count} transaksi*" if count else f"> *{rp(revenue)}*",
             ]
@@ -115,9 +123,9 @@ async def build_summary(session: AsyncSession, business: Business, now: datetime
             lines.append(f"Yesterday at the same time: {rp(yest, 'en')}" if en else f"Kemarin jam yang sama: {rp(yest)}")
         if change:
             if en:
-                lines.append(f"Compared to yesterday (same time): {change} ({rp(yest, 'en')})")
+                lines.append(f"Compared to {'the day before' if late else 'yesterday (same time)'}: {change} ({rp(yest, 'en')})")
             else:
-                lines.append(f"Dibanding kemarin jam yang sama: {change} ({rp(yest)})")
+                lines.append(f"Dibanding {'hari sebelumnya' if late else 'kemarin jam yang sama'}: {change} ({rp(yest)})")
         if expense.value:
             if en:
                 lines.append(f"Expenses: {rp(expense.value, 'en')}")
@@ -180,11 +188,13 @@ async def build_summary(session: AsyncSession, business: Business, now: datetime
     return f"\n\n{_DIVIDER}\n\n".join(parts) + f"\n\n{footer}"
 
 
-async def send_summary(session: AsyncSession, business: Business, now: datetime | None = None) -> bool:
+async def send_summary(
+    session: AsyncSession, business: Business, now: datetime | None = None, late: bool = False
+) -> bool:
     """Builds and sends. True when a message went out."""
     if business.owner_phone in DEMO_OWNER_PHONES:
         return False
-    text = await build_summary(session, business, now)
+    text = await build_summary(session, business, now, late)
     if text is None:
         return False
     lang = "en" if getattr(business, "language_preference", "id") == "en" else "id"

@@ -225,3 +225,50 @@ async def test_tidak_discards_the_draft(session_factory, shop):
         await _set_tenant(s, c["bid"])
         assert (await s.get(Item, c["gula"])).current_stock == Decimal("4.000")
         assert (await s.execute(select(GoodsReceipt))).scalars().all() == []
+
+
+async def test_what_is_read_out_is_what_ya_does(session_factory, shop):
+    """A nota with nothing from the item list: "nothing to record" was said, and YA recorded the expense."""
+    c = shop
+    nota = {"document_type": "receipt", "supplier": "", "date": "", "total_amount": 34500, "confidence": "medium", "ambiguities": [],
+            "items": [{"name": "beras", "quantity": 2, "unit": "", "unit_price": 14000, "line_total": 28000},
+                      {"name": "indomie", "quantity": 2, "unit": "", "unit_price": 3250, "line_total": 6500}]}
+    async with session_factory() as s:
+        await _set_tenant(s, c["bid"])
+        biz = await s.get(Business, c["bid"])
+        out = draft_summary(await build_draft(s, biz, nota))
+    assert "❓ 2 beras, Rp 28.000 — belum ada di daftar barang" in out        # what was paid can be checked too
+    assert "Balas *YA* untuk mencatat pengeluarannya saja" in out and "Belum ada baris yang bisa dicatat" not in out
+    assert "dicatat hari ini" in out
+    assert out.count("Akan dilewati") == 1
+
+
+async def test_a_drink_made_here_is_never_what_a_supplier_sold(session_factory, shop):
+    from app.services.catalog import ensure_default_variant, set_recipe_line
+
+    c = shop
+    async with session_factory() as s:
+        await _set_tenant(s, c["bid"])
+        biz = await s.get(Business, c["bid"])
+        milk = (await s.execute(select(Item).where(Item.name == "Susu UHT", Item.business_id == c["bid"]))).scalar_one()
+        drink = Item(business_id=c["bid"], name="Es Kopi Susu", unit="cup", current_stock=Decimal(0), cost_price=Decimal(0), sell_price=Decimal(22000))
+        s.add(drink)
+        await s.flush()
+        await set_recipe_line(s, await ensure_default_variant(s, drink), milk, quantity=Decimal("0.1"), uom_id=milk.uom_id)
+        nota = {"items": [{"name": "Susu", "quantity": 2, "unit": "", "unit_price": 18000, "line_total": 36000}], "total_amount": 36000}
+        draft = await build_draft(s, biz, nota)
+        await s.rollback()
+    assert [m["item_name"] for m in draft["matched"]] == ["Susu UHT"]
+
+
+@pytest.mark.parametrize("read,expected", [
+    ("gula arn", "Gula Aren"), ("Gula Aren cap Jawa", "Gula Aren"), ("susu uth", "Susu UHT"),      # typos and extra words
+    ("Gula pasir", None), ("Susu bubuk", None),                                                    # another product
+])
+async def test_another_product_with_the_same_first_word_is_a_question(read, expected):
+    from types import SimpleNamespace
+
+    items = [SimpleNamespace(name="Gula Aren"), SimpleNamespace(name="Susu UHT")]
+    item, candidates = await match_item(None, read, items)
+    assert (item.name if item else None) == expected
+    assert item is not None or candidates                  # asked, with the near one named

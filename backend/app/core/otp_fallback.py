@@ -42,7 +42,7 @@ def state(settings: Settings | None = None, today: date | None = None) -> str:
     settings = settings or get_settings()
     if not settings.otp_log_fallback:
         return OFF
-    if not is_placeholder(settings.whatsapp_access_token):
+    if settings.whatsapp_provider == "gateway" or not is_placeholder(settings.whatsapp_access_token):
         return WHATSAPP_CONFIGURED
     if (today or _today()) > EXPIRES:
         return EXPIRED

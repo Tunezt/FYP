@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 
+import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,6 +36,11 @@ ALERT_KIND_LABEL_EN = {
     "stockout_risk": "stockout risk", "void_rate": "cashier void rate", "supplier_price": "supplier price change",
     "backup_failed": "backup failed",
 }
+
+
+def surely_not_out(exc: Exception) -> bool:
+    """No connection was made, so nothing was sent. Any other broken line may have carried the message."""
+    return isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
 
 
 async def deliver_unsent(session: AsyncSession, business: Business) -> int:
@@ -85,12 +91,19 @@ async def deliver_unsent(session: AsyncSession, business: Business) -> int:
         detail_lines.append(line)
 
     settings = get_settings()
-    await send_template(
-        business.owner_phone,
-        settings.whatsapp_alert_template,
-        [" & ".join(kinds), business.name, "\n".join(detail_lines)],  # the client makes these "; " for the Cloud template
-        language=business.language_preference,
-    )
+    try:
+        await send_template(
+            business.owner_phone,
+            settings.whatsapp_alert_template,
+            [" & ".join(kinds), business.name, "\n".join(detail_lines)],  # the client makes these "; " for the Cloud template
+            language=business.language_preference,
+        )
+    except httpx.TransportError as exc:
+        if surely_not_out(exc):
+            raise
+        # WhatsApp took it and only the answer is missing. Sending again would say it twice;
+        # if it was lost after all, the alerts still stand on the dashboard.
+        logger.warning("%d alert(s) of business %s: no answer from WhatsApp, taken as sent", len(unsent), business.id)
     for alert in unsent:
         alert.is_sent = True
     return len(unsent)
