@@ -28,6 +28,10 @@ const short = (s: string, months: string[]) => {
   return `${d.getDate()} ${months[d.getMonth()].slice(0, 3)}`;
 };
 
+/** One function for good, so it runs when the years open and not on every draw:
+ *  a list swiped by a finger would jump back. */
+const showPicked = (el: HTMLElement | null) => el?.querySelector("[aria-pressed=true]")?.scrollIntoView({ block: "center" });
+
 export function DateRangePicker({
   since,
   until,
@@ -110,7 +114,10 @@ export function DateRangePicker({
       }
       if (panelRef.current) keepTab(e, panelRef.current);
     };
-    const onMove = () => place();
+    // The page behind it moved: follow the field. The calendar's own scrolling is not that.
+    const onMove = (e: Event) => {
+      if (!(e.target instanceof Node && panelRef.current?.contains(e.target))) place();
+    };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
     window.addEventListener("resize", onMove);
@@ -268,8 +275,9 @@ export function DateRangePicker({
 
           {view !== "days" && (
             <div
+              key={view}
               className="grid max-h-[268px] grid-cols-3 gap-1 overflow-y-auto"
-              ref={(el) => el?.querySelector("[aria-pressed=true]")?.scrollIntoView({ block: "center" })}
+              ref={showPicked}
             >
               {view === "years"
                 ? years.map((y) => (

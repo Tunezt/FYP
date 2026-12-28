@@ -2231,6 +2231,11 @@ table {
   inset: -11px;
 }
 
+/* Above a field the mark reaches up, not into the field below it. */
+label .help-mark::after {
+  inset: -18px -11px -4px;
+}
+
 .help-mark:hover,
 .help-mark[data-state="open"] {
   background: var(--hover);

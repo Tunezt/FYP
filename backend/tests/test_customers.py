@@ -144,6 +144,11 @@ async def test_create_find_update_and_the_phone_is_the_key(session_factory, shop
         # A number inside a name is part of the name: "tanpa 3" is not everybody with a 3 in the phone number.
         assert await search_customers(s, "tanpa 3") == []
         assert [x.id for x in await search_customers(s, "Andi 0812-3456")] == [ids["andi"]]
+        # The name and the last four digits, as people say it; three digits are still part of a name.
+        for q in ("Andi 7890", "7890 andi", "ANDI 456-7890", "andi 0812"):
+            assert [x.id for x in await search_customers(s, q)] == [ids["andi"]], q
+        for q in ("tanpa 7890", "Andi 1111", "Andi 890"):
+            assert await search_customers(s, q) == [], q
         assert await search_customers(s, "%") == []
         andi = await s.get(Customer, ids["andi"])
         await update_customer(s, andi, name="Andi Wijaya", phone="0813 9999 0000", notes="")

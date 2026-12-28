@@ -19,7 +19,7 @@ import { already } from "@/lib/api";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { FormHint, missingText } from "@/components/FormHint";
 import { DecimalInput, DecimalNote } from "@/components/DecimalInput";
-import { isUnclear } from "@/lib/decimal";
+import { isDoubtful, isUnclear } from "@/lib/decimal";
 import { cafeDay, fromCafeTime, useCafeClock } from "@/lib/cafe-clock";
 import { formatRupiah } from "@/lib/format";
 import { todayIso } from "@/lib/photo";
@@ -110,18 +110,21 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
 
   const timeValid = /^([01]\d|2[0-3]):[0-5]\d$/.test(timeText);
   const hasLine = lines.some((l) => l.itemId && Number(l.quantity) > 0);
-  const unclear = lines.some((l) => isUnclear(l.quantity));
+  const unitOf = (l: Draft) => catalogue.find((i) => i.id === l.itemId)?.unit ?? "";
+  const doubtful = lines.some((l) => isDoubtful(l.quantity, unitOf(l)));
+  const unclear = doubtful || lines.some((l) => isUnclear(l.quantity));
   const ready = when !== "" && timeValid && staffId !== "" && hasLine && !unclear;
-  const missing = missingText(
+  const notFilled = missingText(
     t("Isi", "Enter"),
     [
       (when === "" || !timeValid) && t("tanggal dan jam", "date and time"),
       staffId === "" && t("kasir", "cashier"),
       !hasLine && !unclear && t("minimal satu barang", "at least one item"),
-      unclear && t("jumlah barang", "item quantity"),
+      unclear && !doubtful && t("jumlah barang", "item quantity"),
     ],
     lang
   );
+  const missing = notFilled || (doubtful ? t("Perjelas dulu jumlah barang", "Make the item quantity clear first") : null);
 
   function reset() {
     setWhen(defaultWhen());
@@ -317,6 +320,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
                     <DecimalInput
                       className="field w-16 shrink-0 px-2 text-center"
                       note={false}
+                      unit={unitOf(line)}
                       aria-label={t("Jumlah", "Quantity")}
                       value={line.quantity}
                       onValue={(v) => setLines(lines.map((l, j) => (j === i ? { ...l, quantity: v } : l)))}
@@ -333,7 +337,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
                       </button>
                     )}
                   </div>
-                  <DecimalNote value={line.quantity} className="text-right" />
+                  <DecimalNote value={line.quantity} unit={unitOf(line)} className="text-right" />
                 </div>
               ))}
               <button

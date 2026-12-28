@@ -112,6 +112,8 @@ export default function AlertsPage() {
 
   const open = (alerts.data ?? []).filter((a) => !a.is_acknowledged);
   const done = (alerts.data ?? []).filter((a) => a.is_acknowledged);
+  /** The server gives no more than this, what still needs doing first. */
+  const capped = (alerts.data?.length ?? 0) >= MOST;
   const hasHigh = open.some((a) => a.severity === "high");
   const sevCounts = [
     { key: "high", count: open.filter((a) => a.severity === "high").length, label: t("penting", "high") },
@@ -206,7 +208,7 @@ export default function AlertsPage() {
       ) : (
         <div
           className={
-            open.length > 0 && done.length > 0
+            open.length > 0 && (done.length > 0 || capped)
               ? "grid items-start gap-[var(--g)] lg:grid-cols-12"
               : ""
           }
@@ -238,7 +240,7 @@ export default function AlertsPage() {
                     return (
                       <li
                         key={alert.id}
-                        className="list-row flex-wrap max-sm:gap-y-1"
+                        className="list-row flex-wrap max-sm:gap-y-1.5"
                         data-leaving={leaving.has(alert.id) || undefined}
                         style={{ ["--row-inset" as string]: "4.25rem" }}
                       >
@@ -252,7 +254,7 @@ export default function AlertsPage() {
                                 <span aria-hidden>·</span>
                                 <Link
                                   href={action.href}
-                                  className="inline-flex min-h-[44px] -my-[13px] -mx-1.5 items-center gap-0.5 px-1.5 font-semibold text-[color:var(--accent)] hover:underline xl:relative xl:my-0 xl:mx-0 xl:min-h-0 xl:px-0 xl:after:absolute xl:after:-inset-x-1.5 xl:after:-inset-y-3 xl:after:content-['']"
+                                  className="inline-flex -mx-1.5 -mt-[25px] items-center gap-0.5 px-1.5 pt-[25px] font-semibold text-[color:var(--accent)] hover:underline xl:relative xl:m-0 xl:p-0 xl:after:absolute xl:after:-inset-x-1.5 xl:after:-inset-y-3 xl:after:content-['']"
                                 >
                                   {action.label}
                                   <IconChevronRight className="h-3 w-3" aria-hidden />
@@ -286,11 +288,11 @@ export default function AlertsPage() {
             </section>
           )}
 
-          {done.length > 0 && (
+          {(done.length > 0 || capped) && (
             <section className="group-card !mt-0 min-w-0 lg:col-span-5">
               <PaneHead className="!justify-start !gap-x-2">
                 <h2 className="section-title">{t("Sudah dibaca", "Acknowledged")}</h2>
-                <span className="pill-quiet tabular-nums">{done.length}{(alerts.data?.length ?? 0) >= MOST ? "+" : ""}</span>
+                {done.length > 0 && <span className="pill-quiet tabular-nums">{done.length}{capped ? "+" : ""}</span>}
               </PaneHead>
               <ul className="group-body pb-1.5">
                 {(showAllDone ? done : done.slice(0, DONE_FIRST)).map((alert) => {
@@ -331,9 +333,26 @@ export default function AlertsPage() {
               {done.length > DONE_FIRST && (
                 <div className="list-foot">
                   <button type="button" className="chip-btn" onClick={() => setShowAllDone((v) => !v)}>
-                    {showAllDone ? t("Tampilkan lebih sedikit", "Show fewer") : t(`Lihat semua (${done.length})`, `Show all (${done.length})`)}
+                    {showAllDone
+                      ? t("Tampilkan lebih sedikit", "Show fewer")
+                      : capped
+                        ? t(`Lihat ${done.length} yang terbaru`, `Show the newest ${done.length}`)
+                        : t(`Lihat semua (${done.length})`, `Show all (${done.length})`)}
                   </button>
                 </div>
+              )}
+              {capped && (
+                <p className="ink-soft px-4 pb-4 pt-1 text-[13px] leading-snug sm:px-5">
+                  {done.length > 0
+                    ? t(
+                        `Baru ${done.length} yang terbaru. Untuk yang lebih lama, pilih tanggalnya di atas.`,
+                        `Only the newest ${done.length} are here. For older ones, pick their dates above.`
+                      )
+                    : t(
+                        `Halaman ini memuat ${MOST} peringatan, yang belum beres lebih dulu. Untuk yang sudah dibaca, pilih tanggalnya di atas.`,
+                        `This page loads ${MOST} alerts, those still open first. For acknowledged ones, pick their dates above.`
+                      )}
+                </p>
               )}
             </section>
           )}

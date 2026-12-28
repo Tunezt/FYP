@@ -1,7 +1,7 @@
 // node --test lib/decimal.test.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { editDecimal, isUnclear, pasteRupiah, readDecimal, readRupiah, settleDecimal, showDecimal } from "./decimal.ts";
+import { editDecimal, isDoubtful, isUnclear, pasteRupiah, readDecimal, readRupiah, settleDecimal, showDecimal, twoReadings } from "./decimal.ts";
 
 const UNCLEAR = "ga jelas";
 
@@ -126,4 +126,31 @@ test("rupiah yang ga diterima bilang kenapa", () => {
     ["12.345.678.901", 10, null, "size"], ["12345678901", 10, null, "size"], ["1.000.000.000", 9, null, "size"], ["000012500", 6, "12500", null],
   ])
     assert.deepEqual(pasteRupiah(text, max), { digits, trouble }, text);
+});
+
+test("a thousand typed with a dot is never read in silence", () => {
+  for (const [typed, read, thousands] of [
+    ["1.500", "1.5", "1500"],
+    ["1,500", "1.5", "1500"],
+    ["12.000", "12", "12000"],
+    ["2,250", "2.25", "2250"],
+    ["1.505", "1.505", "1505"],
+  ]) {
+    for (const lang of ["id", "en"]) {
+      const { sent } = type(typed, "quantity", lang);
+      assert.deepEqual(twoReadings(sent), { read, thousands }, typed);
+      assert.equal(isDoubtful(sent, "pcs"), true, typed);
+      assert.equal(isDoubtful(sent, "kg"), false, typed);
+    }
+  }
+  for (const typed of ["1500", "1,5", "1,50", "12", "0,500", "0.125", "", "12.0"]) {
+    assert.equal(twoReadings(type(typed, "quantity", "id").sent), null, typed);
+  }
+});
+
+test("only whole pieces wait for a clear number, and never what was there already", () => {
+  for (const unit of ["pcs", "Porsi", " botol ", "btl.", "dus", "cup"]) assert.equal(isDoubtful("1.500", unit), true, unit);
+  for (const unit of ["kg", "g", "liter", "ml", "ons", ""]) assert.equal(isDoubtful("1.500", unit), false, unit);
+  assert.equal(isDoubtful("1.505", "pcs", "1.505"), false);
+  assert.equal(isDoubtful("1.505", "pcs", "1505"), true);
 });

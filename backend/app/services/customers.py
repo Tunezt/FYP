@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Customer, Order
@@ -129,6 +129,12 @@ async def search_customers(session: AsyncSession, q: str | None, *, limit: int =
                 conds.append(Customer.phone.contains(to_international_phone(digits)))
             except Exception:  # pragma: no cover — to_international_phone never raises today
                 pass
+        # "Wulan 1180": every word in the name and the last digits, four or more, in the phone number.
+        words = [w for w in q.split() if any(c.isalpha() for c in w)]
+        number = normalize_phone("".join(w for w in q.split() if w not in words))
+        if words and len(number) >= 4:
+            phone = or_(Customer.phone.contains(number), Customer.phone.contains(to_international_phone(number)))
+            conds.append(and_(phone, *(func.lower(Customer.name).contains(w.lower(), autoescape=True) for w in words)))
         stmt = stmt.where(or_(*conds))
     return (await session.execute(stmt.order_by(Customer.name, Customer.id).limit(limit))).scalars().all()
 

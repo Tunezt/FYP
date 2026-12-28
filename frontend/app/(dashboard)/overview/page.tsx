@@ -357,7 +357,7 @@ export default function OverviewPage() {
                 </span>
               )}
             </div>
-          ) : (
+          ) : trend.error && !trend.loading ? null : (
             <Skeleton className="mt-2 h-14 w-52 md:mt-1 md:h-[calc(clamp(28px,2.38vw,40px)*1.22)]" />
           )}
           {!trend.data && trend.error && !trend.loading ? (
