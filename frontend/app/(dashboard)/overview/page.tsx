@@ -284,7 +284,7 @@ export default function OverviewPage() {
             help={
               <HelpTip title={t("Stok menipis", "Low stock")}>
                 {t(
-                  "Barang di bawah batas minimum, yang habis dalam ±3 hari, atau yang habis sebelum kiriman berikutnya, kalau laju penjualan 14 hari terakhir bertahan.",
+                  "Barang di bawah batas minimum, yang habis dalam ±3 hari, atau yang habis sebelum kiriman berikutnya, kalau laju pemakaian 14 hari terakhir bertahan.",
                   "Items below reorder threshold, running out within ~3 days, or projected to run out before the next supplier delivery based on 14-day usage."
                 )}
               </HelpTip>

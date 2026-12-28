@@ -4,7 +4,7 @@ import { changesOnly, useSeen } from "@/lib/changes";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useMinWidth, useOpening, useOwnerData, useOwnerMutation } from "@/lib/hooks";
-import { formatQty, formatRupiah } from "@/lib/format";
+import { formatQty, formatRupiah, formatUsage } from "@/lib/format";
 import { useLang, type Lang } from "@/lib/i18n";
 import { byStockUrgency, PREP_STATION_LABEL, prepStationLabel, runsOutBeforeDelivery, stockLevel, type InventoryItem, type PrepStation } from "@/lib/types";
 import { EmptyState, ErrorState, Glass, ItemIcon, ListSkeleton, PaneHead, RowChevron, Sheet, Skeleton } from "@/components/ui";
@@ -271,14 +271,14 @@ export default function InventoryPage() {
           <PageTitle>{t("Stok", "Inventory")}</PageTitle>
           <p className="sky-note mt-1.5">
             {t(
-              "Perkiraan hari tersisa dihitung dari penjualan 14 hari terakhir",
-              "Estimated days remaining based on the last 14 days of sales"
+              "Perkiraan hari tersisa dihitung dari pemakaian 14 hari terakhir",
+              "Estimated days remaining based on usage over the last 14 days"
             )}
             <span className="ml-1.5 inline-flex align-middle">
               <HelpTip title={t("Hari tersisa", "Days remaining")}>
                 {t(
-                  "Sistem menghitung rata-rata penjualan harian tiap barang selama 14 hari, lalu memperkirakan kapan stok habis. Barang yang jarang terjual tidak diberi angka.",
-                  "The system averages each item's daily sales over 14 days to estimate when stock will run out. Rarely sold items are left blank."
+                  "Sistem menghitung rata-rata pemakaian harian tiap barang selama 14 hari, yang terjual dan yang dipakai resep, lalu memperkirakan kapan stok habis. Kafe yang baru buka dihitung sejak penjualan pertamanya. Barang yang tidak terpakai tidak diberi angka.",
+                  "The system averages what each item loses per day over 14 days, sold or used by recipes, to estimate when stock will run out. A cafe that has just opened is counted from its first sale. Items that are not used are left blank."
                 )}
               </HelpTip>
             </span>
@@ -741,7 +741,7 @@ function ItemRows({
                   <p className="ink-faint text-xs tabular-nums">
                     {item.made_to_order
                       ? t(`terbatas bahan: ${item.limiting_ingredient}`, `limited by: ${item.limiting_ingredient}`)
-                      : `~${formatQty(Number(item.avg_daily_usage).toFixed(1), lang)} ${item.unit}/${t("hari", "day")}`}
+                      : `~${formatUsage(Number(item.avg_daily_usage), lang)} ${item.unit}/${t("hari", "day")}`}
                   </p>
                 ) : null}
               </div>

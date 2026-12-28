@@ -7,6 +7,8 @@ const idr = new Intl.NumberFormat("id-ID", {
 });
 const numId = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 2 });
 const numEn = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+const smallId = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 3 });
+const smallEn = new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 });
 const intEn = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
 export function formatRupiah(amount: number | string, lang: Lang = getActiveLang()): string {
@@ -19,7 +21,17 @@ export function formatRupiah(amount: number | string, lang: Lang = getActiveLang
 }
 
 export function formatQty(amount: number | string, lang: Lang = getActiveLang()): string {
-  return (lang === "en" ? numEn : numId).format(Number(amount));
+  const n = Number(amount);
+  // 0,035 kg is not 0,04: under 0.1 the third decimal, as the server writes it (velocity.stock_text).
+  if (Math.abs(n) < 0.1) return (lang === "en" ? smallEn : smallId).format(n);
+  return (lang === "en" ? numEn : numId).format(n);
+}
+
+/** What is used per day: one decimal, and under 1 the first two digits that say
+ *  something ("0,28 kg/hari"), as in the warnings of the server. */
+export function formatUsage(perDay: number, lang: Lang = getActiveLang()): string {
+  const digits = perDay > 0 && perDay < 1 ? Math.min(6, Math.max(1, 1 - Math.floor(Math.log10(perDay)))) : 1;
+  return new Intl.NumberFormat(lang === "en" ? "en-US" : "id-ID", { maximumFractionDigits: digits }).format(perDay);
 }
 
 /** Compact Rupiah for chart axes — "1,5jt" / "500rb" in Indonesian, "1.5M" / "500K" in English. */
