@@ -51,6 +51,16 @@ const METHODS_EN = [
   { value: "transfer", label: "Bank transfer" },
 ] as const;
 
+type Method = "cash" | "qris" | "transfer";
+/** What the server says of a slip before it is saved. An older one knows only the totals. */
+type Quote = {
+  total?: string;
+  promo_total: string;
+  taken_off?: string;
+  free?: { name: string; size: string | null; quantity: string; promo: string }[];
+  drawer?: "open" | "closed" | null;
+};
+
 /** Yesterday at 19:00, on the café's clock. */
 const defaultWhen = () => `${cafeDay(new Date(Date.now() - 86_400_000))}T19:00`;
 
@@ -66,7 +76,8 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
   const [when, setWhen] = useState(defaultWhen);
   const [timeText, setTimeText] = useState(() => defaultWhen().slice(11, 16));
   const [staffId, setStaffId] = useState("");
-  const [method, setMethod] = useState<"cash" | "qris" | "transfer">("cash");
+  // Never chosen beforehand: a tap on QRIS that did not count would be saved as cash.
+  const [method, setMethod] = useState<Method | null>(null);
   const [note, setNote] = useState("");
   const [lines, setLines] = useState<Draft[]>([EMPTY]);
   const [choices, setChoices] = useState<Record<string, Choices | "loading" | "failed">>({});
@@ -133,26 +144,36 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
   // The real total: tax, and the promo of the hour written on the slip. Until it
   // is there (or a server that cannot say yet) the menu prices added up stand in.
   const priceKey = JSON.stringify([when, settled ? lines.filter((l) => l.itemId && Number(l.quantity) > 0).map(sent) : []]);
-  const [priced, setPriced] = useState<{ key: string; total: string; promo_total: string } | null>(null);
+  // Who served and how it was paid say whose drawer the cash is in, not what it costs.
+  const askKey = JSON.stringify([priceKey, staffId, method]);
+  const [priced, setPriced] = useState<(Quote & { key: string; asked: string; total: string }) | null>(null);
   const [asked, setAsked] = useState(0); // the same slip is priced again after the server refused it
   useEffect(() => {
-    const [at, rows] = JSON.parse(priceKey) as [string, ReturnType<typeof sent>[]];
+    const [key, who, how] = JSON.parse(askKey) as [string, string, Method | null];
+    const [at, rows] = JSON.parse(key) as [string, ReturnType<typeof sent>[]];
     if (!open || !at || rows.length === 0) return;
     let gone = false;
     const h = window.setTimeout(() => {
-      mutate<{ total?: string; promo_total: string }>("/api/backdated-sales/quote", {
+      mutate<Quote>("/api/backdated-sales/quote", {
         sold_at: fromCafeTime(at).toISOString(),
         lines: rows,
+        ...(who && how ? { staff_id: who, payment_method: how } : {}),
       })
-        .then((q) => !gone && q.total !== undefined && setPriced({ key: priceKey, total: q.total, promo_total: q.promo_total }))
+        .then((q) => !gone && q.total !== undefined && setPriced({ ...q, key, asked: askKey, total: q.total }))
         .catch(() => undefined);
     }, 250);
     return () => {
       gone = true;
       window.clearTimeout(h);
     };
-  }, [open, priceKey, mutate, asked]);
+  }, [open, askKey, mutate, asked]);
   const real = priced?.key === priceKey ? priced : null;
+  const drawer = priced?.asked === askKey ? priced.drawer : null;
+  const cashier = active.find((s) => s.id === staffId)?.name ?? "";
+  const counted = t(
+    `Shift ${cashier} waktu itu sudah ditutup, jadi hitungan kasnya tetap dan uang nota ini tidak ikut di situ.`,
+    `${cashier}'s shift at that time is already closed, so its cash count stays as it is, without the money of this slip.`
+  );
 
   const timeValid = /^([01]\d|2[0-3]):[0-5]\d$/.test(timeText);
   const hasLine = lines.some((l) => l.itemId && Number(l.quantity) > 0);
@@ -160,7 +181,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
   const doubtful = lines.some((l) => isDoubtful(l.quantity, unitOf(l)));
   const unclear = doubtful || lines.some((l) => isUnclear(l.quantity));
   const noSize = lines.some(sizeOpen);
-  const ready = when !== "" && timeValid && staffId !== "" && hasLine && !unclear && settled;
+  const ready = when !== "" && timeValid && staffId !== "" && hasLine && !unclear && settled && method !== null;
   const notFilled = missingText(
     t("Isi", "Enter"),
     [
@@ -169,6 +190,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
       !hasLine && !unclear && t("minimal satu barang", "at least one item"),
       noSize && t("ukuran", "size"),
       unclear && !doubtful && t("jumlah barang", "item quantity"),
+      method === null && t("cara bayar", "how it was paid"),
     ],
     lang
   );
@@ -183,6 +205,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
     setTimeText(defaultWhen().slice(11, 16));
     setNote("");
     setLines([EMPTY]);
+    setMethod(null);
     setChoices({});
     setSubmitted(false);
     setError(null);
@@ -196,7 +219,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
     setBusy(true);
     setError(null);
     try {
-      const row = await mutate<OrderRow>("/api/backdated-sales", {
+      const row = await mutate<OrderRow & Pick<Quote, "drawer">>("/api/backdated-sales", {
         sold_at: fromCafeTime(when).toISOString(),
         staff_id: staffId,
         payment_method: method,
@@ -206,7 +229,11 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
           .map(sent),
         ...(real ? { shown_total: real.total } : {}),
       });
-      setDone(already(row) ? null : `#${row.number} · ${formatRupiah(row.total, lang)} ${t("tercatat", "recorded")}`);
+      setDone(
+        already(row)
+          ? null
+          : `#${row.number} · ${formatRupiah(row.total, lang)} ${t("tercatat", "recorded")}${row.drawer === "closed" ? `. ${counted}` : ""}`
+      );
       setOpen(false);
       reset();
       onRecorded?.();
@@ -258,7 +285,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
 
       <Sheet
         open={open}
-        dirty={!busy && (note.trim() !== "" || lines.some((l) => l.itemId !== "" || l.quantity !== "1"))}
+        dirty={!busy && (note.trim() !== "" || method !== null || lines.some((l) => l.itemId !== "" || l.quantity !== "1"))}
         onClose={() => !busy && setOpen(false)}
         title={t("Penjualan dari nota kertas", "Sale from paper slip")}
         footer={
@@ -269,9 +296,13 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
                   {real ? "Total" : t("Perkiraan total", "Estimated total")}{" "}
                   <span className="ink-faint text-xs">
                     {real
-                      ? Number(real.promo_total) > 0
-                        ? t(`(sudah dipotong promo ${formatRupiah(real.promo_total, lang)})`, `(promo ${formatRupiah(real.promo_total, lang)} taken off)`)
-                        : ""
+                      ? real.taken_off === undefined
+                        ? Number(real.promo_total) > 0
+                          ? t("(promo sudah dihitung)", "(promos included)")
+                          : ""
+                        : Number(real.taken_off) > 0
+                          ? t(`(sudah dipotong promo ${formatRupiah(real.taken_off, lang)})`, `(promo ${formatRupiah(real.taken_off, lang)} taken off)`)
+                          : ""
                       : lines.some(sizeOpen)
                         ? t("(tanpa barang yang belum dipilih ukurannya)", "(without items that still need a size)")
                         : `(${t("belum termasuk pajak dan promo", "before tax and promos")})`}
@@ -279,6 +310,22 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
                 </span>
                 <span className="text-base font-semibold tabular-nums">{formatRupiah(real?.total ?? estimate, lang)}</span>
               </div>
+              {(real?.free ?? []).map((f) => (
+                <p key={`${f.promo}-${f.name}-${f.size}`} className="ink-soft text-[13px] leading-snug">
+                  {t("Ikut dicatat gratis", "Also recorded, for free")}: {formatQty(Number(f.quantity), lang)}× {f.name}
+                  {f.size ? ` · ${f.size}` : ""} ({t("promo", "promo")} {f.promo})
+                </p>
+              ))}
+              {drawer && (
+                <p className="ink-soft text-[13px] leading-snug">
+                  {drawer === "closed"
+                    ? counted
+                    : t(
+                        `Uangnya ikut dihitung di kas laci ${cashier}, shiftnya masih buka.`,
+                        `The money is counted in ${cashier}'s drawer, whose shift is still open.`
+                      )}
+                </p>
+              )}
               {error && (
                 <p className="notice notice-bad" role="alert">
                   {error}
@@ -427,7 +474,9 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
             </div>
 
             <div>
-              <span className="ink-soft mb-1.5 block text-[13px] font-medium">
+              <span
+                className={`mb-1.5 block text-[13px] font-medium ${submitted && method === null ? "text-[color:var(--bad)]" : "ink-soft"}`}
+              >
                 {t("Dibayar dengan", "Paid via")}
               </span>
               <div
