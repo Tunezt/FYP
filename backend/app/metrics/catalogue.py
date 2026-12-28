@@ -442,7 +442,8 @@ async def purchase_history(session: AsyncSession, ctx: MetricContext) -> MetricR
         .outerjoin(GoodsReceiptLine, GoodsReceiptLine.receipt_id == GoodsReceipt.id)
         .where(GoodsReceipt.received_at >= ctx.since, GoodsReceipt.received_at < ctx.until)
         .group_by(GoodsReceipt.id, Supplier.name)
-        .order_by(GoodsReceipt.received_at.desc())  # all of them: the value is their total
+        .order_by(GoodsReceipt.received_at.desc())
+        .limit(max(ctx.limit, 20))
     )
     if ctx.supplier_id is not None:
         stmt = stmt.where(GoodsReceipt.supplier_id == ctx.supplier_id)

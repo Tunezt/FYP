@@ -124,6 +124,8 @@ export function useSteadyTaps(quick = 1200) {
       end();
       const spot = { x: e.clientX, y: e.clientY };
       const at = performance.now();
+      // A picked option saves nothing and lies on the next field: half a second is enough there.
+      const least = (e.target as Element | null)?.closest?.("[role=option]") ? 0 : quick;
       let was = under(spot);
       const look = () => {
         const now = under(spot);
@@ -131,7 +133,7 @@ export function useSteadyTaps(quick = 1200) {
         if (now.el !== was.el || now.says !== was.says) {
           was = now;
           release();
-          const ms = Math.max(SETTLE_MS, quick - age);
+          const ms = Math.max(SETTLE_MS, least - age);
           const stop = holdTaps(window, spot, ms);
           const timer = window.setTimeout(stop, ms * 3); // long enough for a slow finger to lift
           release = () => {

@@ -4,31 +4,8 @@ import { useEffect, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { askEnd, EARLIER, getOwnerToken, getPosToken, LOOK_AGAIN, sayFailure, whenAt } from "@/lib/api";
 import { useLang } from "@/lib/i18n";
-import { goneMarks, look, type News, news, personOf, told } from "@/lib/once";
-
-/** What a save is called when only its address is left. */
-const NAMES: [RegExp, string, string][] = [
-  [/^POST .*\/void$/, "Pembatalan transaksi", "Void"],
-  [/^POST .*\/refund$/, "Pengembalian uang", "Refund"],
-  [/^POST \/pos\/cash$/, "Catatan kas", "Cash entry"],
-  [/^POST \/pos\/shift\/open$/, "Buka shift", "Opening the shift"],
-  [/^POST \/pos\/shift\/close$/, "Tutup shift", "Closing the shift"],
-  [/^POST .*\/reprint$/, "Cetak ulang", "Reprint"],
-  [/^POST .*\/points\/adjust$/, "Perubahan poin", "Points change"],
-  [/^POST .*\/customers$/, "Pelanggan baru", "New customer"],
-  [/^POST \/api\/expenses$/, "Pengeluaran", "Expense"],
-  [/^POST \/api\/receipts\/confirm$/, "Nota belanja", "Supplier receipt"],
-  [/^POST \/api\/backdated-sales$/, "Penjualan dari nota kertas", "Sale from paper slip"],
-  [/^POST \/api\/goods-receipts$/, "Barang masuk", "Goods received"],
-  [/^POST \/api\/purchase-orders$/, "Pesanan ke supplier", "Purchase order"],
-  [/^POST \/api\/items$/, "Barang baru", "New item"],
-  [/^POST \/auth\/staff$/, "Staf baru", "New staff member"],
-  [/^POST \/api\/vouchers$/, "Voucher baru", "New voucher"],
-  [/^POST \/api\/promos$/, "Promo baru", "New promo"],
-];
-/** The screen shows these for itself, nobody waits for them, or the server does
- *  not remember them (links and printers). */
-const NOT_SAID = /\/printers\/|\/pos-pairing|\/menu-link$|\/receipts\/scan$|\/print-jobs\/[^/]+\/(?!reprint)|\/alerts\/|\/receipt-choice$|\/complete-onboarding$|\/open-orders\/|\/tickets\//;
+import { goneMarks, look, type News, news, personOf, seeOthers, told } from "@/lib/once";
+import { nameOf, silent } from "@/lib/saves";
 
 /** The form that lies on top of the page, if any. */
 function topForm(): Element | null {
@@ -55,8 +32,8 @@ export function SavedEarlier({ area }: { area: "till" | "owner" }) {
     const me = () => personOf((area === "till" ? getPosToken() : getOwnerToken()) ?? "");
     const show = () => {
       const all = news(me());
-      all.filter((n) => NOT_SAID.test(n.key)).forEach((n) => told(n.ref));
-      const last = all.filter((n) => !NOT_SAID.test(n.key)).at(-1) ?? null;
+      all.filter((n) => silent(n.key)).forEach((n) => told(n.ref));
+      const last = all.filter((n) => !silent(n.key)).at(-1) ?? null;
       setNow((was) => (was?.ref === last?.ref && was?.kind === last?.kind ? was : last));
     };
     let asking = false;
@@ -64,6 +41,7 @@ export function SavedEarlier({ area }: { area: "till" | "owner" }) {
       if (asking) return;
       asking = true;
       try {
+        await seeOthers();
         for (const m of goneMarks(undefined, { who: me() })) await look(m, askEnd);
       } catch {
         /* still no connection: asked again in a moment */
@@ -97,8 +75,7 @@ export function SavedEarlier({ area }: { area: "till" | "owner" }) {
   const said = failed && failed.key === now?.key && failed.at === now.at ? failed.words : null;
   let words = done;
   if (!words && now) {
-    const [, id, en] = NAMES.find(([re]) => re.test(now.key)) ?? [null, "Perubahan", "Change"];
-    const at = whenAt(now.at);
+    const [id, en, at] = [nameOf(now, false), nameOf(now, true), whenAt(now.at)];
     words =
       now.kind === "lost"
         ? t(`${id} pukul ${at} tidak masuk. Ulangi kalau masih perlu.`, `${en} at ${at} did not go through. Repeat it if still needed.`)
@@ -118,7 +95,7 @@ export function SavedEarlier({ area }: { area: "till" | "owner" }) {
   };
   async function once() {
     if (busy || !now?.run) return;
-    const [, id, en] = NAMES.find(([re]) => re.test(now.key)) ?? [null, "Perubahan", "Change"];
+    const [id, en] = [nameOf(now, false), nameOf(now, true)];
     setBusy(true);
     setFailed(null);
     try {

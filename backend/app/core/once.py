@@ -3,8 +3,9 @@
 The café's connection drops in the middle of things: the server stores an
 expense, the answer never reaches the phone, and the owner presses Simpan again.
 A page sends `X-Client-Ref` with each save and keeps it until it knows what
-became of that save: from the answer, or by asking `.../once/{ref}/end`. The
-answer is written down in the same transaction as the save itself, so a second
+became of that save: from the answer, or by asking `.../once/{ref}/end`. Asking
+is the end of the reference, whatever the answer is: nothing that carries it
+changes anything afterwards. The answer is written down in the same transaction as the save itself, so a second
 arrival gets the first answer back and changes nothing.
 
 An answer is only given again while it is still true:
@@ -13,7 +14,8 @@ An answer is only given again while it is still true:
   counts the presses: a copy of an earlier press that arrives late runs no more;
 * the same words from another member of staff are a save of their own;
 * a payment, a held order and a guest's order carry a `client_ref` in their
-  body, and their own route looks at the order as it stands now.
+  body, and their own route looks at the order as it stands now. The till asks
+  about them at `/pos/orders/by-ref/{ref}/end`.
 
 `request_logs` holds the answers (channel `once`): no new table, tenant
 isolation already on it. The row's id is made from the reference, so finding it
@@ -131,6 +133,26 @@ async def _keep(ctx, ref: str, path: str, status: str, raw_query: str | None) ->
     )
 
 
+async def _add(ctx, ref: str, before: dict, **more) -> None:
+    """Remember something more about a stored save. The time it was stored stays."""
+    await ctx.session.execute(text("update request_logs set raw_query = :raw where id = :id and business_id = :b"),
+                              {"id": row_id(ctx.business_id, ref), "b": ctx.business_id, "raw": json.dumps(before | more)})
+
+
+async def end_order_ref(ctx, ref: str) -> None:
+    """The same end for a `client_ref`. The caller holds the lock on it (`find_by_client_ref`)."""
+    await _keep(ctx, ref, "", "ended", None)
+
+
+async def order_ref_ended(ctx, ref: str | None) -> bool:
+    kept = await _kept(ctx, ref) if ref else None
+    return kept is not None and kept.status == "ended"
+
+
+def too_late() -> HTTPException:
+    return HTTPException(status_code=409, detail=TOO_LATE, headers={"X-Once": "ended"})
+
+
 class SaveEndOut(BaseModel):
     at: datetime | None
     adds: bool = False   # something new was written, so doing it once more makes sense
@@ -144,8 +166,8 @@ def _lock_key(ctx, ref: str) -> dict[str, str]:
 async def end_ref(ctx, ref: str) -> SaveEndOut:
     """What became of the save that carried `ref`? `at` says when it was stored,
     null that it never was. Asking is the end of the reference: a copy still
-    underway through a slow network is not stored after the page has said that
-    it did not arrive. `busy`: it is being stored right now, ask again."""
+    underway through a slow network changes nothing after the page has said what
+    became of it. `busy`: it is being stored right now, ask again."""
     if not (await ctx.session.execute(text("select pg_try_advisory_xact_lock(hashtextextended(:k, 0))"), _lock_key(ctx, ref))).scalar_one():
         return SaveEndOut(at=None, busy=True)
     kept = await _kept(ctx, ref)
@@ -153,7 +175,9 @@ async def end_ref(ctx, ref: str) -> SaveEndOut:
         await _keep(ctx, ref, "", "ended", None)
     if kept is None or kept.status != "ok":
         return SaveEndOut(at=None)
-    return SaveEndOut(at=kept.created_at, adds=json.loads(kept.raw_query)["adds"])
+    before = json.loads(kept.raw_query)
+    await _add(ctx, ref, before, ended=True)
+    return SaveEndOut(at=kept.created_at, adds=before["adds"])
 
 
 def said_again(at: datetime, adds: bool = False) -> dict[str, str]:
@@ -188,7 +212,7 @@ def _wrap(endpoint):
         await ctx.session.execute(text("select pg_advisory_xact_lock(hashtextextended(:k, 0))"), _lock_key(ctx, ref))
         kept = await _kept(ctx, ref)
         if kept is not None and kept.status == "ended":
-            raise HTTPException(status_code=409, detail=TOO_LATE, headers={"X-Once": "ended"})
+            raise too_late()
         if kept is None:
             result = await endpoint(*args, **kwargs)
         else:
@@ -202,12 +226,13 @@ def _wrap(endpoint):
 
             if same and before["by"] == staff and getattr(kwargs.get("payload"), "current_stock", None) is not None:
                 return replay()   # a stock count holds for its own moment: what was sold since stays sold
-            if once.once_route.once_sets and 0 < press <= before.get("press", 0):
-                # A copy that hung in the network while a later press was stored.
-                # What was set since (the next shift, the person on again) stays.
-                if same and before["by"] == staff:
+            if once.once_route.once_sets and (before.get("ended") or 0 < press <= before.get("press", 0)):
+                # A copy that hung in the network while a later press was answered
+                # or the page asked. What was set since (the next shift, the
+                # person on again) stays.
+                if same and before["by"] == staff and not before.get("ended"):
                     return replay()
-                raise HTTPException(status_code=409, detail=TOO_LATE, headers={"X-Once": "ended"})
+                raise too_late()
             if once.once_route.once_sets:
                 try:
                     async with ctx.session.begin_nested():
@@ -215,6 +240,8 @@ def _wrap(endpoint):
                 except (HTTPException, ChangedElsewhere):
                     # Nothing left to do, because the first press did it.
                     if same and before["by"] == staff:
+                        if press:
+                            await _add(ctx, ref, before, press=press)   # the presses before this one are late from now on
                         return replay()
                     raise
             elif same and (before["by"] == staff or once.once_route.once_reads):

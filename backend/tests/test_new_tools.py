@@ -210,7 +210,7 @@ async def test_a_busy_month_is_added_up_whole(session_factory, shop):
             await receive_goods(s, c["bid"], supplier_id=c["jaya"], received_at=now - timedelta(days=3, minutes=i),
                                 lines=[GrLineSpec(item_id=c["gula"], quantity=D(1), unit_cost=D(12000))])
         history = await get_purchase_history(s, biz, {"period": "last_30_days"})
-        assert len(history["receipts"]) == 27 and history["total_received"] == 207500.0 + 25 * 12000
+        assert history["receipt_count"] == 27 and history["total_received"] == 207500.0 + 25 * 12000
 
         sari = (await s.execute(select(Staff).where(Staff.name == "Sari", Staff.business_id == c["bid"]))).scalar_one()
         for i in range(25):
