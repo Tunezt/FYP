@@ -76,12 +76,19 @@ async def post_events(
     session: AsyncSession, business_id: uuid.UUID, event_type: str, events: list[tuple[dict[str, Decimal], dict]],
 ) -> None:
     """Many events of one kind, (components, about) each, in one go."""
-    if not events:
-        return
-    rules = await rules_for(session, event_type)
-    await post_entries(session, business_id, [
+    await post_all(session, business_id, [(event_type, components, about) for components, about in events])
+
+
+async def post_all(session: AsyncSession, business_id: uuid.UUID, events: list[tuple[str, dict[str, Decimal], dict]]) -> None:
+    """Events of any kind, (event type, components, about) each, in one go and numbered in this order."""
+    rules = {event_type: await rules_for(session, event_type) for event_type in dict.fromkeys(e[0] for e in events)}
+    entries = [
         EntrySpec(lines=lines, event_type=event_type, **about)
-        for components, about in events if (lines := _lines(rules, event_type, components))])
+        for event_type, components, about in events if (lines := _lines(rules[event_type], event_type, components))]
+    if len(entries) == 1:
+        await post_entry(session, business_id, read_back=False, **vars(entries[0]))
+    else:
+        await post_entries(session, business_id, entries)
 
 
 async def reverse_event(

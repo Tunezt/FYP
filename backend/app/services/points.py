@@ -34,6 +34,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Customer, LoyaltySettings, PointsMovement
+from app.services.at_hand import held_in
 from app.services.posting import post_event
 
 MONEY = Decimal("0.01")
@@ -81,7 +82,8 @@ async def ensure_loyalty_settings(session: AsyncSession, business_id: uuid.UUID)
 
 async def loyalty_config(session: AsyncSession, business_id: uuid.UUID) -> LoyaltyConfig:
     """Read-only on the sale path (see pricing_config for why)."""
-    row = (await session.execute(select(LoyaltySettings))).scalar_one_or_none()
+    hand = held_in(session)
+    row = hand.loyalty if hand is not None else (await session.execute(select(LoyaltySettings))).scalar_one_or_none()
     return LoyaltyConfig.from_row(row) if row is not None else LoyaltyConfig()
 
 
@@ -169,9 +171,11 @@ async def record_points(
 async def award_points_for_order(
     session: AsyncSession, business_id: uuid.UUID, customer: Customer, order_id: uuid.UUID, *,
     eligible_amount: Decimal, staff_id: uuid.UUID | None = None, created_at: datetime | None = None,
-    config: LoyaltyConfig | None = None,
+    config: LoyaltyConfig | None = None, journal: list,
 ) -> PointsMovement | None:
-    """Earn on what was paid with money. Posts the cost. None when nothing is earned."""
+    """Earn on what was paid with money. None when nothing is earned. The cost goes
+    on `journal`, for the caller to post (`post_all`) after everything else: whoever
+    holds the journal must not wait for a customer that a refund is holding."""
     config = config or await loyalty_config(session, business_id)
     points = points_for_amount(eligible_amount, config)
     if points <= 0:
@@ -181,10 +185,8 @@ async def award_points_for_order(
         session, business_id, customer, points, "earn", source_type="order", source_id=order_id,
         amount=cost, staff_id=staff_id, created_at=created_at,
     )
-    await post_event(
-        session, business_id, "PointsEarned", {"points": cost}, source_type="order", source_id=order_id,
-        memo=f"{points} poin untuk {customer.name}", posted_at=created_at, created_by=staff_id,
-    )
+    journal.append(("PointsEarned", {"points": cost}, dict(
+        source_type="order", source_id=order_id, memo=f"{points} poin untuk {customer.name}", posted_at=created_at, created_by=staff_id)))
     return row
 
 

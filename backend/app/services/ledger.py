@@ -13,12 +13,13 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, insert, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db import insert_rows
+from app.core.db import as_rows
 from app.models import Account, JournalEntry, JournalLine
 from app.services.accounts import DEBIT_NORMAL
+from app.services.at_hand import held_in
 
 MONEY = Decimal("0.01")
 
@@ -65,8 +66,9 @@ async def post_entries(session: AsyncSession, business_id: uuid.UUID, entries: l
     if not entries:
         return
     codes = {spec.account_code for e in entries for spec in e.lines}
-    accounts = {a.code: a.id for a in (
-        await session.execute(select(Account).where(Account.code.in_(codes), Account.is_active.is_(True)))).scalars()}
+    hand = held_in(session)
+    accounts = hand.accounts if hand is not None and codes <= hand.accounts.keys() else dict((
+        await session.execute(select(Account.code, Account.id).where(Account.code.in_(codes), Account.is_active.is_(True)))).all())
     lines: list[dict] = []
     for e in entries:
         if not e.lines:
@@ -88,19 +90,24 @@ async def post_entries(session: AsyncSession, business_id: uuid.UUID, entries: l
             raise LedgerInvalid("unbalanced", f"debit {total_debit} credit {total_credit}")
 
     await one_at_a_time(session, "journal", business_id)
-    last, now = (await session.execute(select(func.coalesce(func.max(JournalEntry.entry_no), 0), func.now()))).one()
-    await insert_rows(session, JournalEntry, [
-        {"id": e.id, "business_id": business_id, "entry_no": no, "posted_at": e.posted_at or now, "memo": e.memo,
+    # Entries, their numbers and their lines in one statement: every other sale of the café waits for it.
+    new = as_rows(JournalEntry, [
+        {"id": e.id, "business_id": business_id, "entry_no": n, "posted_at": e.posted_at, "memo": e.memo,
          "source_type": e.source_type, "source_id": e.source_id, "event_type": e.event_type, "created_by": e.created_by}
-        for no, e in enumerate(entries, start=int(last) + 1)])
-    await insert_rows(session, JournalLine, lines)
+        for n, e in enumerate(entries, start=1)]).subquery()
+    columns = {c.name: c for c in new.c}
+    columns["entry_no"] += select(func.coalesce(func.max(JournalEntry.entry_no), 0)).scalar_subquery()
+    columns["posted_at"] = func.coalesce(new.c.posted_at, func.now())
+    written = insert(JournalEntry.__table__).from_select(list(columns), select(*columns.values())).returning(JournalEntry.__table__.c.id)
+    await session.execute(insert(JournalLine.__table__).from_select(list(lines[0]), as_rows(JournalLine, lines)).add_cte(written.cte("written")))
 
 
-async def post_entry(session: AsyncSession, business_id: uuid.UUID, **entry) -> JournalEntry:
-    """One entry; the fields are those of `EntrySpec`."""
+async def post_entry(session: AsyncSession, business_id: uuid.UUID, *, read_back: bool = True, **entry) -> JournalEntry | None:
+    """One entry; the fields are those of `EntrySpec`. A sale does not look at the
+    entry afterwards, so it saves the trip of reading it back."""
     spec = EntrySpec(**entry)
     await post_entries(session, business_id, [spec])
-    return await session.get_one(JournalEntry, spec.id)
+    return await session.get_one(JournalEntry, spec.id) if read_back else None
 
 
 async def entry_lines(session: AsyncSession, entry_id: uuid.UUID) -> list[JournalLine]:

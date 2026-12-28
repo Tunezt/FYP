@@ -41,6 +41,7 @@ from __future__ import annotations
 import re
 import unicodedata
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from types import SimpleNamespace
@@ -50,6 +51,7 @@ from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Business, Order, PrintDevice, PrintJob, Staff
+from app.services.at_hand import held_in
 
 # till-9: "pickup" is an online-delivery app's driver (GoFood, GrabFood, ShopeeFood).
 SERVICE_LABEL = {"dine_in": "Makan di sini", "takeaway": "Bawa pulang", "pickup": "Ojol", "delivery": "Antar kurir kafe"}
@@ -163,17 +165,53 @@ def _rp(amount, lang: str = "id") -> str:
 # ── Documents ────────────────────────────────────────────────────────────────
 
 
-async def _station_lines(session: AsyncSession, order: Order, station: str) -> list:
+@dataclass
+class JustSold:
+    """A sale the way its paper reads it, without asking the database for what was written a moment ago."""
+
+    receipt: dict                                  # as orders.load_receipt gives it
+    kitchen: list                                  # as kitchen._lines_of gives it
+    stations: dict[uuid.UUID, str | None]
+
+
+def _just_sold(session: AsyncSession, order: Order, created, customer) -> JustSold | None:
+    from app.services.kitchen import KitchenLine
+
+    hand = held_in(session)
+    if hand is None or not all(hand.has(cl.line.item_id) for cl in created.lines):
+        return None
+    sold = JustSold(receipt={
+        "order": order, "staff_name": hand.staff.name if order.staff_id is not None and hand.staff is not None else None,
+        "customer_name": customer.name if customer is not None else None, "lines": [], "payments": created.payments,
+    }, kitchen=[], stations={})
+    for cl in created.lines:
+        sizes = hand.variants[cl.line.item_id]
+        variant = next((v for v in sizes if v.id == cl.line.variant_id), None)
+        # The size is written whenever the product has sizes, as in load_receipt and on the kitchen's screen.
+        size = variant.name if variant is not None and (not variant.is_default or len(sizes) > 1) else None
+        sold.receipt["lines"].append({
+            "line": cl.line, "item_name": cl.item_name, "variant_name": variant.name if variant is not None else None, "size": size,
+            "modifiers": cl.modifiers,
+        })
+        sold.kitchen.append(KitchenLine(
+            name=f"{cl.item_name} · {size}" if size else cl.item_name, quantity=Decimal(cl.line.quantity),
+            modifiers=[m.name for m in cl.modifiers], notes=cl.line.notes, line_id=cl.line.id, item_name=cl.item_name, size=size,
+        ))
+        sold.stations[cl.line.id] = cl.line.prep_station
+    return sold
+
+
+async def _station_lines(session: AsyncSession, order: Order, station: str, sold: JustSold | None = None) -> list:
     """The order's own positive lines for one station. An item with no station
     set is sent to the front (bar), where someone can walk it back."""
     from app.services.kitchen import _lines_of
     from app.models import OrderLine
 
-    stations = dict((await session.execute(
+    stations = sold.stations if sold is not None else dict((await session.execute(
         select(OrderLine.id, OrderLine.prep_station).where(OrderLine.order_id == order.id, OrderLine.quantity > 0)
     )).all())
     out = []
-    for line in await _lines_of(session, order):
+    for line in sold.kitchen if sold is not None else await _lines_of(session, order):
         st = stations.get(line.line_id)
         routed = "bar" if st is None else st
         if routed == station:
@@ -232,11 +270,11 @@ def _slip(order: Order, station: str, lines, *, when: datetime, batch: int, canc
     return {"v": 1, "kind": CANCEL_KIND[station] if cancel else TICKET_KIND[station], "station": station, "blocks": blocks}
 
 
-async def render_ticket(session: AsyncSession, order: Order, station: str, *, cancel: bool = False) -> dict | None:
+async def render_ticket(session: AsyncSession, order: Order, station: str, *, cancel: bool = False, sold: JustSold | None = None) -> dict | None:
     """A preparation slip: no prices, no payment, no customer details — the
     table or number, the service, the time, the reference, and exactly what to
     make with every choice written out."""
-    lines = await _station_lines(session, order, station)
+    lines = await _station_lines(session, order, station, sold)
     if not lines:
         return None
     business = await session.get(Business, order.business_id)
@@ -244,7 +282,7 @@ async def render_ticket(session: AsyncSession, order: Order, station: str, *, ca
     return _slip(order, station, lines, when=when, batch=order.batch_no or 0, cancel=cancel, lang=_lang_of(business))
 
 
-async def render_receipt(session: AsyncSession, order: Order) -> dict:
+async def render_receipt(session: AsyncSession, order: Order, sold: JustSold | None = None) -> dict:
     """The customer's receipt: everything bought, with prices and payment.
 
     till-12 (owner's feedback, 2 Oct 2026), laid out the way established cafés
@@ -260,7 +298,7 @@ async def render_receipt(session: AsyncSession, order: Order) -> dict:
     from app.services.orders import load_receipt, order_number
     from app.services.pricing import pricing_config
 
-    data = await load_receipt(session, business_id=order.business_id, order_id=order.id)
+    data = sold.receipt if sold is not None else await load_receipt(session, business_id=order.business_id, order_id=order.id)
     business = await session.get(Business, order.business_id)
     lang = _lang_of(business)
     en = lang == "en"
@@ -281,7 +319,7 @@ async def render_receipt(session: AsyncSession, order: Order) -> dict:
     blocks.append({"t": "rule"})
     from app.services.kitchen import _lines_of
 
-    sized = {l.line_id: l for l in await _lines_of(session, order)}
+    sized = {l.line_id: l for l in (sold.kitchen if sold is not None else await _lines_of(session, order))}
     count = Decimal(0)
     sold = [entry for entry in data["lines"] if Decimal(entry["line"].quantity) > 0]
     # Before its discount: what comes off is said once, under the Subtotal these lines add up to.
@@ -470,46 +508,61 @@ def _paper_block(block: dict) -> dict:
 # ── The queue ────────────────────────────────────────────────────────────────
 
 
-async def _add_job(session, order: Order, *, printer: str, kind: str, document: dict, key: str, staff_id=None,
-                   copy: str = "original", reprint_of: uuid.UUID | None = None) -> PrintJob:
-    existing = (await session.execute(select(PrintJob).where(PrintJob.dedupe_key == key))).scalar_one_or_none()
-    if existing is not None:
-        return existing
-    document = {**document, "blocks": [_paper_block(b) for b in document["blocks"]]}
-    job = PrintJob(business_id=order.business_id, order_id=order.id, printer=printer, kind=kind, copy=copy,
-                   reprint_of=reprint_of, dedupe_key=key, document=document, created_by=staff_id)
-    session.add(job)
-    await session.flush()
-    return job
+async def _add_jobs(session, order: Order, papers: list[dict], *, staff_id=None, brand_new: bool = False) -> list[PrintJob]:
+    """`brand_new`: the order did not exist before this transaction, so nothing can be queued for it; the caller flushes."""
+    there = {} if brand_new or not papers else {j.dedupe_key: j for j in (await session.execute(
+        select(PrintJob).where(PrintJob.dedupe_key.in_([p["key"] for p in papers])))).scalars()}
+    jobs = []
+    for p in papers:
+        job = there.get(p["key"])
+        if job is None:
+            document = {**p["document"], "blocks": [_paper_block(b) for b in p["document"]["blocks"]]}
+            job = PrintJob(id=uuid.uuid4(), business_id=order.business_id, order_id=order.id, printer=p["printer"], kind=p["kind"],
+                           copy=p.get("copy", "original"), reprint_of=p.get("reprint_of"), dedupe_key=p["key"], document=document,
+                           created_by=staff_id)
+            session.add(job)
+        jobs.append(job)
+    if not brand_new:
+        await session.flush()
+    return jobs
 
 
-async def enqueue_for_paid_order(session: AsyncSession, order: Order, *, staff_id: uuid.UUID | None = None) -> list[PrintJob]:
+async def _add_job(session, order: Order, *, staff_id=None, **paper) -> PrintJob:
+    return (await _add_jobs(session, order, [paper], staff_id=staff_id))[0]
+
+
+def _receipt_paper(order: Order, document: dict) -> dict:
+    return {"printer": "front", "kind": "receipt", "document": document, "key": f"{order.id}:receipt"}
+
+
+async def enqueue_for_paid_order(session: AsyncSession, order: Order, *, staff_id: uuid.UUID | None = None,
+                                 created=None, customer=None) -> list[PrintJob]:
     """Called inside the payment's transaction. One receipt, one slip per
     station with items. Keyed on the financial order, so no retry can add a
-    second copy. A backdated paper sale was served long ago and prints nothing."""
+    second copy. A backdated paper sale was served long ago and prints nothing.
+    `created`: the sale as `create_order` just wrote it, with its `customer`."""
     if order.entry_source != "live":
         return []
     # till-5b: a café that asks first prints the customer's receipt only when
     # the cashier taps Kertas (enqueue_receipt); its slips always print.
     business = await session.get(Business, order.business_id)
     ask = business is not None and business.receipt_mode == "ask"
-    jobs = [] if ask else [await enqueue_receipt(session, order, staff_id=staff_id)]
-    if (order.cart or {}).get("batches"):
-        # An open bill (bill-1): every item already went out on its batch's
-        # slips, the last of them just before payment. Only the receipt is new.
-        return jobs
-    for station in ("bar", "kitchen"):
-        doc = await render_ticket(session, order, station)
+    sold = _just_sold(session, order, created, customer) if created is not None else None
+    brand_new = sold is not None and order.cart is None       # an open bill has a cart, and may have paper already
+    papers = [] if ask else [_receipt_paper(order, await render_receipt(session, order, sold))]
+    # An open bill (bill-1): every item already went out on its batch's
+    # slips, the last of them just before payment. Only the receipt is new.
+    for station in () if (order.cart or {}).get("batches") else ("bar", "kitchen"):
+        doc = await render_ticket(session, order, station, sold=sold)
         if doc is not None:
-            jobs.append(await _add_job(session, order, printer=STATION_PRINTER[station], kind=TICKET_KIND[station],
-                                       document=doc, key=f"{order.id}:{TICKET_KIND[station]}", staff_id=staff_id))
-    return jobs
+            papers.append({"printer": STATION_PRINTER[station], "kind": TICKET_KIND[station], "document": doc,
+                           "key": f"{order.id}:{TICKET_KIND[station]}"})
+    return await _add_jobs(session, order, papers, staff_id=staff_id, brand_new=brand_new)
 
 
 async def enqueue_receipt(session: AsyncSession, order: Order, *, staff_id: uuid.UUID | None = None) -> PrintJob:
     """The customer's receipt, once per financial order whoever asks twice."""
-    return await _add_job(session, order, printer="front", kind="receipt", document=await render_receipt(session, order),
-                          key=f"{order.id}:receipt", staff_id=staff_id)
+    return await _add_job(session, order, **_receipt_paper(order, await render_receipt(session, order)), staff_id=staff_id)
 
 
 async def on_order_reversed(session: AsyncSession, order: Order, *, staff_id: uuid.UUID | None = None) -> list[PrintJob]:
@@ -524,10 +577,11 @@ async def on_order_reversed(session: AsyncSession, order: Order, *, staff_id: uu
             key="reversed", staff_id=staff_id,
         )
     notices: list[PrintJob] = []
+    slips = {j.kind: j for j in (await session.execute(
+        select(PrintJob).where(PrintJob.order_id == order.id, PrintJob.kind.in_(TICKET_KIND.values()), PrintJob.copy == "original")
+    )).scalars()}
     for station in ("bar", "kitchen"):
-        original = (await session.execute(
-            select(PrintJob).where(PrintJob.order_id == order.id, PrintJob.kind == TICKET_KIND[station], PrintJob.copy == "original")
-        )).scalar_one_or_none()
+        original = slips.get(TICKET_KIND[station])
         if original is None:
             continue
         withdrawn = await session.execute(
@@ -1087,19 +1141,18 @@ async def enqueue_for_send(session: AsyncSession, order: Order, *, n: int, lines
     business = await session.get(Business, order.business_id)
     lang = _lang_of(business)
     when = await _local(session, order.business_id, datetime.now(timezone.utc))
-    jobs: list[PrintJob] = []
+    papers: list[dict] = []
     if nota:
         staff = await session.get(Staff, staff_id) if staff_id else None
         doc = await render_nota(session, order, lines, batch=batch, when=when, staff_name=staff.name if staff else None)
-        jobs.append(await _add_job(session, order, printer="front", kind="nota", document=doc,
-                                   key=send_key(order, n, "nota"), staff_id=staff_id))
+        papers.append({"printer": "front", "kind": "nota", "document": doc, "key": send_key(order, n, "nota")})
     for station in ("bar", "kitchen"):
         mine = [_cart_view(l) for l in lines if cart_station(l) == station]
         if mine:
-            jobs.append(await _add_job(session, order, printer=STATION_PRINTER[station], kind=TICKET_KIND[station],
-                                       document=_slip(order, station, mine, when=when, batch=batch, lang=lang),
-                                       key=send_key(order, n, TICKET_KIND[station]), staff_id=staff_id))
-    return jobs
+            papers.append({"printer": STATION_PRINTER[station], "kind": TICKET_KIND[station],
+                           "document": _slip(order, station, mine, when=when, batch=batch, lang=lang),
+                           "key": send_key(order, n, TICKET_KIND[station])})
+    return await _add_jobs(session, order, papers, staff_id=staff_id)
 
 
 async def cancel_cart_lines(session: AsyncSession, order: Order, removed: list[tuple[dict, Decimal]], remaining: list[dict], *,

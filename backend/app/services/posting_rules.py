@@ -21,6 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Account, PostingRule
+from app.services.at_hand import held_in
 
 # (event_type, component, debit_code, credit_code, description)
 STANDARD_RULES: list[tuple[str, str, str | None, str | None, str]] = [
@@ -117,6 +118,9 @@ async def ensure_standard_rules(session: AsyncSession, business_id: uuid.UUID) -
 
 async def rules_for(session: AsyncSession, event_type: str) -> dict[str, PostingRule]:
     """{component: rule} for the active rules of one event type."""
+    hand = held_in(session)
+    if hand is not None and event_type in hand.posting:
+        return hand.posting[event_type]
     rows = (
         await session.execute(
             select(PostingRule).where(PostingRule.event_type == event_type, PostingRule.is_active.is_(True))

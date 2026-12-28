@@ -351,15 +351,16 @@ async def get_low_stock(session: AsyncSession, business: Business, args: dict) -
     # formula); this tool only decides what "at risk" means, the same as the
     # stock page: below the reorder threshold, three days or less of stock at the
     # current rate, or out before the next delivery.
-    from app.jobs.rules import _typical_delivery_days
+    from app.jobs.rules import typical_delivery_days
     from app.services.velocity import stock_severity
 
     reading = await compute(session, business, "stock_days_remaining")
+    horizons = await typical_delivery_days(session, [r["item_id"] for r in reading.rows if r["days_remaining"] is not None])
     risky = []
     for r in sorted(reading.rows, key=lambda x: x["name"]):
         days = r["days_remaining"]
         if r["below_reorder_threshold"] or (
-            days is not None and (days <= 3 or days < await _typical_delivery_days(session, r["item_id"]))
+            days is not None and (days <= 3 or days < horizons[r["item_id"]])
         ):
             risky.append(
                 {

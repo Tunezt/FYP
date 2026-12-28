@@ -37,15 +37,17 @@ import hashlib
 import secrets
 import uuid
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-from sqlalchemy import Integer, func, select, text, update
+from sqlalchemy import Integer, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db import OPEN
 from app.models import Item, ItemVariant, Order, OrderLine, OrderLineModifier, Payment
 from app.models.models import in_entry_order
-from app.services.catalog import default_variant, made_to_order_item_ids
+from app.services.at_hand import with_the_catalogue
+from app.services.catalog import default_variant, made_to_order_item_ids, sizes_of
 from app.services.orders import (
     TWO_PLACES,
     CreatedLine,
@@ -66,6 +68,7 @@ from app.services.service_numbers import number_order
 
 MAX_OPEN_TICKETS = 50   # a public endpoint: the queue cannot grow without bound
 MAX_OPEN_DRAFTS = 40    # a till holding more unpaid orders than this has a different problem
+ASKED_AGAIN_WITHIN = timedelta(days=3)     # the menu page forgets a submission after some hours
 MENU_ORDER_TYPES = ("dine_in", "takeaway")
 MAX_BILL_LINES = 80     # a table's bill that grows past this is ordered at the counter
 POS_DRAFT_ORDER_TYPES = ("dine_in", "takeaway", "pickup")
@@ -152,6 +155,7 @@ async def find_by_client_ref(session: AsyncSession, business_id: uuid.UUID, clie
     )).scalar_one_or_none()
 
 
+@with_the_catalogue
 async def price_cart(
     session: AsyncSession,
     *,
@@ -205,9 +209,7 @@ async def price_cart(
             discount = min(discount, (unit_price * quantity).quantize(TWO_PLACES))
         inputs.append(CartLine(item_id=item.id, unit_price=unit_price, quantity=quantity, line_discount=discount, promos=spec.promos,
                                variant_id=variant.id if variant is not None else None))
-        sizes = (await session.execute(
-            select(func.count(ItemVariant.id)).where(ItemVariant.item_id == item.id, ItemVariant.is_active.is_(True))
-        )).scalar_one()
+        sizes = await sizes_of(session, item.id)
         cart_lines.append({
             "item_id": str(item.id), "item_name": item.name, "unit": item.unit,
             "variant_id": str(variant.id) if variant is not None else None,
@@ -249,7 +251,7 @@ async def place_ticket(
         return existing
     placed_at = placed_at or datetime.now(timezone.utc)
     waiting = int((await session.execute(
-        select(func.count(Order.id)).where(Order.status == "open", Order.source == "menu")
+        select(func.count(Order.id)).where(Order.status == OPEN, Order.source == "menu")
     )).scalar_one())
     if waiting >= MAX_OPEN_TICKETS:
         raise QueueFull()
@@ -311,8 +313,12 @@ async def _guest_add_replay(session: AsyncSession, client_ref: str | None) -> tu
     reference (the advisory lock on it is already held by find_by_client_ref)."""
     if not client_ref:
         return None
+    # On a bill that is open, or was paid or cancelled these days: a phone does not ask
+    # about an older one, and looking through every bill of a year takes a second.
+    lately = datetime.now(timezone.utc) - ASKED_AGAIN_WITHIN
     order = (await session.execute(
-        select(Order).where(Order.cart.contains({"guest_adds": [{"client_ref": client_ref}]}))
+        select(Order).where(or_(Order.status == OPEN, Order.sold_at >= lately),
+                            Order.cart.contains({"guest_adds": [{"client_ref": client_ref}]}))
     )).scalars().first()
     if order is None:
         return None
@@ -338,14 +344,20 @@ async def guest_backlog(session: AsyncSession) -> int:
     every join or add-more on an open order that has an unsent guest line. The
     public menu cannot pile up more than MAX_OPEN_TICKETS of them, whether it
     opens new tickets or keeps adding to one table's bill."""
-    n = 0
-    for o in (await session.execute(select(Order).where(Order.status == "open", Order.cart.is_not(None)))).scalars().all():
-        cart = o.cart or {}
-        if o.source == "menu" and not any(l.get("sent_batch") for l in cart.get("lines", [])):
-            n += 1
-        if any(l.get("guest_ref") and not l.get("sent_batch") for l in cart.get("lines", [])):
-            n += len(cart.get("guest_adds", []))
-    return n
+    return int((await session.execute(_BACKLOG)).scalar_one())
+
+
+# Counted where the bills are: all the carts of a full café are a megabyte.
+_BACKLOG = text("""
+    select coalesce(sum(case when o.source = 'menu' and not coalesce(l.sent, false) then 1 else 0 end
+                      + case when l.waiting and jsonb_typeof(o.cart->'guest_adds') = 'array' then jsonb_array_length(o.cart->'guest_adds') else 0 end), 0)
+    from orders o, lateral (
+        select bool_or(coalesce(x->>'sent_batch', '0') <> '0') as sent,
+               bool_or(coalesce(x->>'guest_ref', '') <> '' and coalesce(x->>'sent_batch', '0') = '0') as waiting
+        from jsonb_array_elements(case jsonb_typeof(o.cart->'lines') when 'array' then o.cart->'lines' else '[]' end) x
+    ) l
+    where o.status = 'open' and o.cart is not null
+""")
 
 
 @dataclass
@@ -444,6 +456,7 @@ def check_total(now: Decimal, shown: Decimal | None) -> None:
         raise QuoteMoved(Decimal(now), Decimal(shown))
 
 
+@with_the_catalogue
 async def add_guest_lines(
     session: AsyncSession,
     *,
@@ -504,6 +517,7 @@ async def add_guest_lines(
     return order, key
 
 
+@with_the_catalogue
 async def place_or_join(
     session: AsyncSession,
     *,
@@ -574,7 +588,7 @@ async def hold_draft(
     if existing is not None:
         return existing
     held = int((await session.execute(
-        select(func.count(Order.id)).where(Order.status == "open", Order.source == "pos")
+        select(func.count(Order.id)).where(Order.status == OPEN, Order.source == "pos")
     )).scalar_one())
     if held >= MAX_OPEN_DRAFTS:
         raise QueueFull()
@@ -732,7 +746,7 @@ async def update_open_order(
     rev_now = func.coalesce(Order.cart["rev"].astext.cast(Integer), 0)
     result = await session.execute(
         update(Order)
-        .where(Order.id == order.id, Order.business_id == business_id, Order.status == "open", rev_now == int(expected_rev))
+        .where(Order.id == order.id, Order.business_id == business_id, Order.status == OPEN, rev_now == int(expected_rev))
         .values(**values)
         .execution_options(synchronize_session=False)
     )
@@ -749,7 +763,7 @@ async def update_open_order(
 async def open_tickets(session: AsyncSession) -> list[Order]:
     """The QR queue, oldest first."""
     return list((await session.execute(
-        select(Order).where(Order.status == "open", Order.source == "menu").order_by(Order.created_at)
+        select(Order).where(Order.status == OPEN, Order.source == "menu").order_by(Order.created_at)
     )).scalars().all())
 
 
@@ -757,7 +771,7 @@ async def open_orders(session: AsyncSession) -> list[Order]:
     """Every unpaid held cart, QR and till alike, oldest first (svc-2). Sorted
     here: they are a handful, but the database guesses thousands and spends more
     on getting ready to sort them than on finding them."""
-    found = (await session.execute(select(Order).where(Order.status == "open", Order.cart.is_not(None)))).scalars().all()
+    found = (await session.execute(select(Order).where(Order.status == OPEN, Order.cart.is_not(None)))).scalars().all()
     return sorted(found, key=lambda o: (o.created_at, o.id))
 
 
@@ -929,6 +943,7 @@ async def settle_ticket(
         voucher_code=voucher_code,
         ticket=ticket,
         price_at=price_at,
+        watch_stock=True,
     )
     # The guest's page keeps reading the cart: it says what was really charged.
     ticket.cart = {

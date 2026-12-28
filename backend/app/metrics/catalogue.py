@@ -527,7 +527,7 @@ async def recipe_cost(session: AsyncSession, ctx: MetricContext) -> MetricResult
 @metric("shift_summary", description_id="Shift kasir yang ditutup dalam periode: modal, tunai, seharusnya, dihitung, selisih",
         description_en="Till shifts closed in the period: float, cash taken, expected, counted, variance", unit="list")
 async def shift_summary(session: AsyncSession, ctx: MetricContext) -> MetricResult:
-    from app.services.shifts import SHIFT_OFF, shift_totals, shift_view
+    from app.services.shifts import SHIFT_OFF, shift_totals, shift_views
 
     closed = (Shift.status == "closed", Shift.closed_at >= ctx.since, Shift.closed_at < ctx.until)
     totals = await shift_totals(session, *closed)
@@ -536,8 +536,7 @@ async def shift_summary(session: AsyncSession, ctx: MetricContext) -> MetricResu
     )).scalars().all()
     shifts = sorted(shifts, key=lambda sh: sh.closed_at, reverse=True)
     rows = []
-    for sh in shifts:
-        v = await shift_view(session, sh)
+    for v in await shift_views(session, shifts):
         rows.append({"shift_id": v["id"], "staff": v["staff_name"], "opened_at": v["opened_at"], "closed_at": v["closed_at"],
                      "opening_float": float(v["opening_float"]), "cash_sales": float(v["cash_sales"]),
                      "cash_refunds": float(v["cash_refunds"]), "cash_in": float(v["cash_in"]), "cash_out": float(v["cash_out"]),

@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Item, ItemVariant, Modifier, ModifierGroup, RecipeLine
 from app.models.models import in_entry_order, keep_entry_order
+from app.services.at_hand import held_in
 
 DEFAULT_VARIANT_NAME = "Standar"
 
@@ -29,11 +30,24 @@ class VariantInvalid(Exception):
 
 
 async def default_variant(session: AsyncSession, item_id: uuid.UUID) -> ItemVariant | None:
+    hand = held_in(session)
+    if hand is not None and hand.has(item_id):
+        return hand.default(item_id)
     return (
         await session.execute(
             select(ItemVariant).where(ItemVariant.item_id == item_id, ItemVariant.is_default.is_(True))
         )
     ).scalar_one_or_none()
+
+
+async def sizes_of(session: AsyncSession, item_id: uuid.UUID) -> int:
+    """How many sizes the item is sold in now."""
+    hand = held_in(session)
+    if hand is not None and hand.has(item_id):
+        return sum(v.is_active for v in hand.variants[item_id])
+    return (await session.execute(
+        select(func.count(ItemVariant.id)).where(ItemVariant.item_id == item_id, ItemVariant.is_active.is_(True))
+    )).scalar_one()
 
 
 async def ensure_default_variant(
@@ -371,31 +385,33 @@ async def servings_left_by_item(session: AsyncSession) -> dict[uuid.UUID, dict]:
     cover, and which ingredient runs out first (audit P0-4). The item's own
     `current_stock` is never consumed for these, so it is not a stock figure.
     Measured on the default variant (else the first active one with a recipe)."""
-    from app.services.units import UnitConversionMissing, convert_quantity
+    from app.services.at_hand import conversions, convert
 
-    variants = (await session.execute(
-        select(ItemVariant).join(RecipeLine, RecipeLine.variant_id == ItemVariant.id)
+    chosen: dict[uuid.UUID, tuple[uuid.UUID, list]] = {}      # by item: its size, and what that is made of
+    mixed = False
+    for v, line, comp in (await session.execute(
+        select(ItemVariant, RecipeLine, Item).join(RecipeLine, RecipeLine.variant_id == ItemVariant.id)
+        .join(Item, Item.id == RecipeLine.component_item_id)
         .where(RecipeLine.is_active.is_(True), ItemVariant.is_active.is_(True))
-        .distinct().order_by(ItemVariant.is_default.desc(), ItemVariant.created_at)
-    )).scalars().all()
-    chosen: dict[uuid.UUID, ItemVariant] = {}
-    for v in variants:
-        chosen.setdefault(v.item_id, v)
+        .order_by(ItemVariant.is_default.desc(), ItemVariant.created_at, *in_entry_order(RecipeLine))
+    )).all():
+        size, made_of = chosen.setdefault(v.item_id, (v.id, []))
+        if size == v.id:
+            made_of.append((line, comp))
+            mixed = mixed or bool(line.uom_id and comp.uom_id and line.uom_id != comp.uom_id)
+    factors = await conversions(session) if mixed else {}
     out: dict[uuid.UUID, dict] = {}
-    for item_id, variant in chosen.items():
-        lines = await recipe_lines_for(session, variant.id, active_only=True)
+    for item_id, (_, made_of) in chosen.items():
         best: Decimal | None = None
         limiting: str | None = None
-        for line in lines:
-            comp = await session.get(Item, line.component_item_id)
-            if comp is None or line.quantity <= 0:
+        for line, comp in made_of:
+            if line.quantity <= 0:
                 continue
-            stock = Decimal(comp.current_stock)
-            try:
-                if line.uom_id and comp.uom_id and line.uom_id != comp.uom_id:
-                    stock = await convert_quantity(session, stock, comp.uom_id, line.uom_id)
-            except UnitConversionMissing:
-                continue
+            stock: Decimal | None = Decimal(comp.current_stock)
+            if line.uom_id and comp.uom_id and line.uom_id != comp.uom_id:
+                stock = convert(factors, stock, comp.uom_id, line.uom_id)
+                if stock is None:
+                    continue
             n = max(stock, Decimal(0)) / Decimal(line.quantity)
             if best is None or n < best:
                 best, limiting = n, comp.name

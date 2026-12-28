@@ -20,32 +20,33 @@ from __future__ import annotations
 import asyncio
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sqlalchemy import Text, case, func, select
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.models import (
     Approval, Business, Item, ItemVariant, Modifier, ModifierGroup, Order, OrderLine, OrderLineModifier, Payment, RecipeLine,
     StockMovement,
 )
 from app.models.models import in_entry_order
-from app.services.catalog import RecipeUnitMismatch, default_variant, recipe_needs
+from app.services.at_hand import held_in, with_the_catalogue
+from app.services.catalog import RecipeUnitMismatch, default_variant, recipe_needs, sizes_of
 from app.services.customers import require_customer
 from app.services.points import (
     PointsInvalid, award_points_for_order, loyalty_config, redeem_points_for_payment, reverse_points_for_order,
 )
 from app.services.billing import Bill, free_lines, price_bill
-from app.services.free_items import take_from_stock
 from app.services.pricing import pricing_config
 from app.services.promos import CartLine
 from app.services.vouchers import redeem as redeem_voucher, reverse_for_order as reverse_voucher
-from app.services.sales import ATOMIC_DECREMENT, InsufficientStock, ItemNotFound
+from app.services.sales import InsufficientStock, ItemNotFound
 from app.services.service_numbers import number_order, service_label
-from app.services.stock import hold_stock, record_movement
+from app.services.stock import HeldStock, hold_stock, movement
 from app.services.units import UnitConversionMissing
 
 TWO_PLACES = Decimal("0.01")
@@ -55,10 +56,13 @@ class VariantNotFound(Exception):
     pass
 
 
-async def _active_recipe(session: AsyncSession, variant_id: uuid.UUID) -> list[RecipeLine]:
+async def _active_recipe(session: AsyncSession, variant: ItemVariant) -> list[RecipeLine]:
+    hand = held_in(session)
+    if hand is not None and hand.has(variant.item_id):
+        return hand.recipes.get(variant.id, [])
     return (
         await session.execute(
-            select(RecipeLine).where(RecipeLine.variant_id == variant_id, RecipeLine.is_active.is_(True))
+            select(RecipeLine).where(RecipeLine.variant_id == variant.id, RecipeLine.is_active.is_(True))
             .order_by(*in_entry_order(RecipeLine))
         )
     ).scalars().all()
@@ -80,7 +84,8 @@ async def _resolve_modifiers(session: AsyncSession, item: Item, modifier_ids: li
     return the Modifier rows (deduplicated, in the order given). `ask=False`
     when there is nobody to ask: a free item a promo adds, or a slip typed in
     from paper. A required choice may then stay unanswered."""
-    groups = (
+    hand = held_in(session)
+    groups = hand.groups.get(item.id, []) if hand is not None and hand.has(item.id) else (
         await session.execute(
             select(ModifierGroup).where(ModifierGroup.item_id == item.id, ModifierGroup.is_active.is_(True))
         )
@@ -138,10 +143,7 @@ async def require_explicit_choices(session: AsyncSession, lines: list["OrderLine
     for spec in lines:
         if spec.variant_id is not None:
             continue
-        sizes = (await session.execute(
-            select(func.count(ItemVariant.id)).where(ItemVariant.item_id == spec.item_id, ItemVariant.is_active.is_(True))
-        )).scalar_one()
-        if sizes > 1:
+        if await sizes_of(session, spec.item_id) > 1:
             item = await session.get(Item, spec.item_id)
             raise ChoiceMissing(item.name if item is not None else "")
 
@@ -247,8 +249,10 @@ class CreatedOrder:
     lines: list[CreatedLine] = field(default_factory=list)
     payments: list[Payment] = field(default_factory=list)
     bill: Bill | None = None      # what it came to; None when an already-paid order is read back
+    points: tuple[int, int] | None = None     # (earned, redeemed); None when it is read back
 
 
+@with_the_catalogue
 async def create_order(
     session: AsyncSession,
     *,
@@ -271,6 +275,8 @@ async def create_order(
     parent_order_id: uuid.UUID | None = None,
     external_ref: str | None = None,
     price_at: datetime | None = None,
+    client_ref: str | None = None,
+    watch_stock: bool = False,
 ) -> CreatedOrder:
     """`ticket` (M11-T1): an open e-menu row to fulfil. The sale is written on
     that row — its status flips open → completed under an atomic claim, so two
@@ -278,7 +284,14 @@ async def create_order(
 
     `price_at`: when the customer was shown the total (billing.price_moment);
     promos and vouchers are judged at that moment, everything else at `sold_at`.
-    No payments at all is right only for a bill that comes to nothing."""
+    No payments at all is right only for a bill that comes to nothing.
+
+    `client_ref` names a new order (tickets have their own); `watch_stock` warns
+    the owner of what runs low by this sale.
+
+    The order of things is part of it: 1. look up, 2. hold the stock, always in
+    the same order, 3. write, 4. the journal. Every other sale of the same dish
+    waits from 2 to the end, every other sale of the café from 4."""
     if not lines:
         raise EmptyOrder()
     sold_at = sold_at or datetime.now(timezone.utc)
@@ -346,7 +359,15 @@ async def create_order(
     # take stock and cost exactly like a paid line.
     queue: list[OrderLineSpec] = list(lines)
     bill: Bill | None = None
-    await hold_stock(session, [l.item_id for l in lines])
+    hand = held_in(session)
+    await hand.books(session)
+    pace = {}
+    if watch_stock:
+        from app.services.velocity import check_low_stock_after, pace_before
+
+        pace = await pace_before(session, [i for i in hand.asked if not hand.made_to_order(i)])
+    held = await HeldStock.of(session, hand.items)
+    await hand.after_waiting(session)
     while queue:
         spec = queue.pop(0)
         item = await session.get(Item, spec.item_id)
@@ -371,7 +392,7 @@ async def create_order(
         # A free item never stops a sale: it takes what the books still hold.
         free = spec.promo_id is not None
         takes: list[tuple[Item, Decimal, Decimal]] = []
-        recipe = await _active_recipe(session, variant.id) if variant is not None else []
+        recipe = await _active_recipe(session, variant) if variant is not None else []
         list_price = Decimal(variant.sell_price) if variant is not None else Decimal(item.sell_price)
         cost = Decimal(variant.cost_price) if variant is not None else Decimal(item.cost_price)
         if recipe:
@@ -383,12 +404,12 @@ async def create_order(
                 needs = []
             for component, needed in needs:
                 if free:
-                    needed, left = await take_from_stock(session, component.id, needed)
+                    needed, left = await held.take_what_is_there(component.id, needed)
                 else:
-                    left = (await session.execute(ATOMIC_DECREMENT, {"qty": needed, "item_id": component.id})).scalar_one_or_none()
+                    left = await held.take(component.id, needed)
                     if left is None:
                         raise InsufficientStock(component.name, component.current_stock)
-                component.current_stock = Decimal(left)
+                set_committed_value(component, "current_stock", left)      # `held` writes it, not the session item by item
                 takes.append((component, needed, Decimal(component.cost_price)))
             remaining = Decimal(item.current_stock)
             if takes or free:
@@ -396,12 +417,11 @@ async def create_order(
                 # components' current moving-average costs (M4-T5), per unit sold.
                 cost = (sum((unit_cost * needed for _c, needed, unit_cost in takes), Decimal(0)) / quantity).quantize(TWO_PLACES)
         elif free:
-            taken, remaining = await take_from_stock(session, item.id, quantity)
+            taken, remaining = await held.take_what_is_there(item.id, quantity)
             takes.append((item, taken, cost))
             cost = (cost * taken / quantity).quantize(TWO_PLACES)
         else:
-            result = await session.execute(ATOMIC_DECREMENT, {"qty": quantity, "item_id": item.id})
-            remaining = result.scalar_one_or_none()
+            remaining = await held.take(item.id, quantity)
             if remaining is None:
                 raise InsufficientStock(item.name, item.current_stock)
             takes.append((item, quantity, cost))
@@ -419,6 +439,7 @@ async def create_order(
             #    written yet and the stock decrements roll back with the caller.
             #    A voucher's use is taken after the order row exists, with the
             #    atomic guard — a refused use rolls the whole sale back.
+            await held.write()       # the free items' shelf is read from the books
             bill = await price_bill(
                 session, business_id,
                 [CartLine(item_id=p[1].id, unit_price=p[4], quantity=Decimal(p[0].quantity),
@@ -434,6 +455,7 @@ async def create_order(
                 for b in bill.promo.bonus_lines
             )
 
+    await held.write()
     n_cart = len(lines)
     figures = bill.priced
     subtotal, total = figures.subtotal, figures.total
@@ -466,6 +488,8 @@ async def create_order(
         await number_order(session, order, at=order.created_at, parent=parent)
     else:
         order = Order(
+            id=uuid.uuid4(),
+            client_ref=client_ref,
             shift_id=shift_id,
             business_id=business_id,
             staff_id=staff_id,
@@ -527,9 +551,14 @@ async def create_order(
             note=discount_note, created_at=sold_at,
         )
 
+    # The rows name each other here, so that they can go to the database together:
+    # the lines, then everything that hangs on them.
     created = CreatedOrder(order=order, bill=bill)
+    hanging: list = []
+    took: dict[uuid.UUID, Decimal] = {}
     for (spec, item, variant, modifiers, price, cost, remaining, takes), pl in zip(priced, figures.lines):
         line = OrderLine(
+            id=uuid.uuid4(),
             business_id=business_id,
             order_id=order.id,
             item_id=item.id,
@@ -542,27 +571,28 @@ async def create_order(
             notes=spec.notes,
             prep_station=item.prep_station,   # snapshot (prt-2): where it was made, then
         )
-        session.add(line)
-        await session.flush()
+        took[item.id] = took.get(item.id, Decimal(0)) + line.quantity
         # One ledger row per thing that left the books: the item, or every component of its recipe at its own cost.
         for taken_item, taken, unit_cost in takes:
             if taken > 0:
-                await record_movement(
-                    session, business_id=business_id, item_id=taken_item.id, qty_delta=-taken,
+                hanging.append(movement(
+                    business_id=business_id, item_id=taken_item.id, qty_delta=-taken,
                     reason="sale", source_type="sale", source_id=line.id,
                     unit_cost=unit_cost, staff_id=staff_id, created_at=sold_at,
-                )
+                ))
         # Snapshot the chosen modifiers: the receipt and old margins must not
         # change when the catalogue is edited later.
         snapshots = [
             OrderLineModifier(
-                business_id=business_id, order_line_id=line.id, modifier_id=m.id,
+                id=uuid.uuid4(), business_id=business_id, order_line_id=line.id, modifier_id=m.id,
                 name=m.name, price_delta=Decimal(m.price_delta),
             )
             for m in modifiers
         ]
-        session.add_all(snapshots)
+        hanging += snapshots
         created.lines.append(CreatedLine(line=line, item_name=item.name, remaining_stock=remaining, modifiers=snapshots))
+    session.add_all([cl.line for cl in created.lines])
+    await session.flush()
 
     if bill.voucher is not None:
         await redeem_voucher(
@@ -580,15 +610,15 @@ async def create_order(
             line_row = created.lines[n_cart + app_.bonus_index].line
         elif app_.line_index is not None:
             line_row = created.lines[app_.line_index].line
-        session.add(PromoApplication(
-            business_id=business_id, order_id=order.id, promo_id=app_.promo_id,
+        hanging.append(PromoApplication(
+            id=uuid.uuid4(), business_id=business_id, order_id=order.id, promo_id=app_.promo_id,
             order_line_id=line_row.id if line_row is not None else None, amount=app_.amount,
             bonus_quantity=app_.bonus_quantity,
         ))
-    await session.flush()
 
     for p in payments:
         payment = Payment(
+            id=uuid.uuid4(),
             business_id=business_id,
             order_id=order.id,
             shift_id=shift_id,
@@ -597,23 +627,42 @@ async def create_order(
             reference=p.reference,
             tendered=Decimal(p.tendered).quantize(TWO_PLACES) if p.tendered is not None and p.method == "cash" else None,
         )
-        session.add(payment)
         created.payments.append(payment)
+    session.add_all(hanging + created.payments)
+    # Paper (prt-3): the receipt and the preparation slips are owed from the
+    # moment the money is in, so they are written in this same transaction. A
+    # printer that is off, jammed or unreachable cannot roll the sale back.
+    from app.services.printing import enqueue_for_paid_order
+
+    await enqueue_for_paid_order(session, order, staff_id=staff_id, created=created, customer=customer)
     await session.flush()
 
     # 3b. Points (M8-T2). Paying with points spends them now, guarded — if the
     #     balance does not cover it the whole sale rolls back, stock included.
     loyalty = await loyalty_config(session, business_id)
     paid_in_points = sum((Decimal(p.amount) for p in payments if p.method == "points"), Decimal(0)).quantize(TWO_PLACES)
+    spent = None
     if paid_in_points > 0:
-        await redeem_points_for_payment(
+        spent = await redeem_points_for_payment(
             session, business_id, customer, order.id, rupiah=paid_in_points, staff_id=staff_id,
             created_at=sold_at, config=loyalty,
         )
 
+    # Earn on what was paid with money, never on the part paid with points.
+    journal: list = []
+    earned = None
+    if customer is not None and loyalty.is_active:
+        earned = await award_points_for_order(
+            session, business_id, customer, order.id, eligible_amount=total - paid_in_points,
+            staff_id=staff_id, created_at=sold_at, config=loyalty, journal=journal,
+        )
+    created.points = (earned.points_delta if earned is not None else 0, -spent.points_delta if spent is not None else 0)
+    if watch_stock:
+        await check_low_stock_after(session, business_id, pace, held.before, took)
+
     # 4. The books, in this same transaction (M6-T4): money in per method,
     #    reclassifications, and cost of goods. If this fails, the sale fails.
-    from app.services.posting import post_event
+    from app.services.posting import post_all
 
     components: dict[str, Decimal] = {}
     for p in payments:
@@ -623,22 +672,9 @@ async def create_order(
     components["cogs"] = sum(
         ((Decimal(cl.line.unit_cost_at_sale or 0) * Decimal(cl.line.quantity)) for cl in created.lines), Decimal(0)
     ).quantize(TWO_PLACES)
-    await post_event(
-        session, business_id, "OrderCompleted", components, source_type="order", source_id=order.id,
-        memo=f"penjualan #{str(order.id)[-8:].upper()}", posted_at=sold_at, created_by=staff_id,
-    )
-    # Earn on what was paid with money, never on the part paid with points.
-    if customer is not None and loyalty.is_active:
-        await award_points_for_order(
-            session, business_id, customer, order.id, eligible_amount=total - paid_in_points,
-            staff_id=staff_id, created_at=sold_at, config=loyalty,
-        )
-    # Paper (prt-3): the receipt and the preparation slips are owed from the
-    # moment the money is in, so they are written in this same transaction. A
-    # printer that is off, jammed or unreachable cannot roll the sale back.
-    from app.services.printing import enqueue_for_paid_order
-
-    await enqueue_for_paid_order(session, order, staff_id=staff_id)
+    sold = ("OrderCompleted", components, dict(
+        source_type="order", source_id=order.id, memo=f"penjualan #{str(order.id)[-8:].upper()}", posted_at=sold_at, created_by=staff_id))
+    await post_all(session, business_id, [sold, *journal])
     return created
 
 
@@ -651,8 +687,6 @@ async def create_order(
 # field that changes, and it is a state transition the enum exists for. In the
 # `sales` view the reversal nets the original to zero, which is the accounting
 # effect readers should see.
-
-from sqlalchemy import select, text as sql_text  # noqa: E402
 
 from app.core.security import verify_pin  # noqa: E402
 from app.models import Staff  # noqa: E402
@@ -674,14 +708,17 @@ class ManagerPinRejected(Exception):
     pass
 
 
-RESTOCK = sql_text(
-    """
-    update items
-    set current_stock = current_stock + :qty, updated_at = now()
-    where id = :item_id
-    returning current_stock
-    """
-)
+async def _taken_by(session: AsyncSession, order: Order, line_ids: list[uuid.UUID]) -> list[StockMovement]:
+    """What a sale took off the books. The ledger is found by item and time, not by
+    sale: asked only by sale, the database reads a year of it for every line."""
+    of_the_sale = select(StockMovement).where(
+        StockMovement.source_type == "sale", StockMovement.source_id.in_(line_ids), StockMovement.reason == "sale",
+    )
+    day = timedelta(days=1)
+    found = (await session.execute(of_the_sale.where(
+        StockMovement.item_id.in_(select(Item.id)), StockMovement.created_at.between(order.sold_at - day, order.sold_at + day),
+    ))).scalars().all()
+    return list(found or (await session.execute(of_the_sale)).scalars().all())
 
 
 APPROVER_ROLES = ("owner", "manager")
@@ -791,8 +828,17 @@ async def _reverse(
     ).scalars().all()
     payments = (await session.execute(select(Payment).where(Payment.order_id == order_id))).scalars().all()
 
+    line_ids = [l.id for l in originals]
+    chosen: dict[uuid.UUID, list[OrderLineModifier]] = {}
+    for snap in (await session.execute(
+        select(OrderLineModifier).where(OrderLineModifier.order_line_id.in_(line_ids)).order_by(*in_entry_order(OrderLineModifier))
+    )).scalars():
+        chosen.setdefault(snap.order_line_id, []).append(snap)
+    taken: dict[uuid.UUID, list[StockMovement]] = {}
     if restock:
-        await hold_stock(session, [l.item_id for l in originals])
+        for m in await _taken_by(session, order, line_ids):
+            taken.setdefault(m.source_id, []).append(m)
+        held = await hold_stock(session, [l.item_id for l in originals])
 
     now = datetime.now(timezone.utc)
     reason = "sale_void" if kind == "void" else "refund"
@@ -801,8 +847,10 @@ async def _reverse(
     tag = f"{kind} {'by' if is_en else 'oleh'} {manager.name}" + (f": {note}" if note else "")
     reversal = Reversal(order=order, reversing_lines=[], reversing_payments=[], restocked={})
 
+    hanging: list = []
     for line in originals:
         reversing = OrderLine(
+            id=uuid.uuid4(),
             business_id=business_id,
             order_id=order_id,
             item_id=line.item_id,
@@ -814,49 +862,42 @@ async def _reverse(
             unit_cost_at_sale=line.unit_cost_at_sale,
             notes=tag,
         )
-        session.add(reversing)
-        await session.flush()
         reversal.reversing_lines.append(reversing)
         # The reversing line itemises the same modifiers (the receipt of a void
         # shows what was undone).
-        for snap in (await session.execute(select(OrderLineModifier).where(OrderLineModifier.order_line_id == line.id).order_by(*in_entry_order(OrderLineModifier)))).scalars():
-            session.add(OrderLineModifier(
-                business_id=business_id, order_line_id=reversing.id, modifier_id=snap.modifier_id,
+        hanging += [
+            OrderLineModifier(
+                id=uuid.uuid4(), business_id=business_id, order_line_id=reversing.id, modifier_id=snap.modifier_id,
                 name=snap.name, price_delta=snap.price_delta,
+            )
+            for snap in chosen.get(line.id, [])
+        ]
+        # Put back exactly what the sale took: the item itself, or — for a
+        # made-to-order variant — every component the recipe consumed.
+        for m in taken.get(line.id, []):
+            back = -Decimal(m.qty_delta)
+            reversal.restocked[m.item_id] = await held.put_back(m.item_id, back)
+            hanging.append(movement(
+                business_id=business_id, item_id=m.item_id, qty_delta=back, reason=reason,
+                source_type="sale", source_id=reversing.id, unit_cost=m.unit_cost, staff_id=staff_id, created_at=now,
             ))
-        if restock:
-            # Put back exactly what the sale took: the item itself, or — for a
-            # made-to-order variant — every component the recipe consumed.
-            taken = (
-                await session.execute(
-                    select(StockMovement).where(
-                        StockMovement.source_type == "sale", StockMovement.source_id == line.id,
-                        StockMovement.reason == "sale",
-                    )
-                )
-            ).scalars().all()
-            for m in taken:
-                back = -Decimal(m.qty_delta)
-                after = (await session.execute(RESTOCK, {"qty": back, "item_id": m.item_id})).scalar_one()
-                reversal.restocked[m.item_id] = Decimal(after)
-                await record_movement(
-                    session,
-                    business_id=business_id,
-                    item_id=m.item_id,
-                    qty_delta=back,
-                    reason=reason,
-                    source_type="sale",
-                    source_id=reversing.id,
-                    unit_cost=m.unit_cost,
-                    staff_id=staff_id,
-                    created_at=now,
-                )
+    session.add_all(reversal.reversing_lines)
+    await session.flush()
+    session.add_all(hanging)
+    if reversal.restocked:
+        await held.write()
+        # Stock came in: the warnings it answers are over (as in record_movement).
+        from app.services.velocity import close_what_is_over, warned_about
+
+        for item_id in await warned_about(session, list(reversal.restocked)):
+            await close_what_is_over(session, held.items[item_id], now, restocked=True)
 
     shift_id = await open_shift_id(session, staff_id)  # the refund leaves the acting cashier's till (M7-T1)
     for p in payments:
         if p.amount <= 0:
             continue
         reversing_payment = Payment(
+            id=uuid.uuid4(),
             business_id=business_id,
             order_id=order_id,
             shift_id=shift_id,
@@ -880,10 +921,12 @@ async def _reverse(
         session, business_id, action=kind, approver=manager, requested_by=staff_id,
         order_id=order_id, amount=Decimal(order.total or 0), note=note, created_at=now,
     )
-    # Points (M8-T2): what this order earned is taken back, what it spent returns.
-    await reverse_points_for_order(session, business_id, order_id, staff_id=staff_id, created_at=now, memo=tag)
+    # In the order in which a sale takes them, the journal last: the other way
+    # round, a sale with the same voucher and this one would wait for each other.
     # Vouchers (M8-T4): the use goes back to the code.
     await reverse_voucher(session, business_id, order_id)
+    # Points (M8-T2): what this order earned is taken back, what it spent returns.
+    await reverse_points_for_order(session, business_id, order_id, staff_id=staff_id, created_at=now, memo=tag)
 
     # The books (M6-T4): a void flips the sale's entry; a refund posts returns
     # per method (and inventory back when restocked). Same transaction.
@@ -1055,13 +1098,6 @@ async def list_orders(
     have their own screen, and cancelling one is a different action entirely."""
     from app.models import Customer
 
-    lines = (
-        select(OrderLine.order_id, func.count(OrderLine.id).label("n"),
-               func.sum(items_on(OrderLine.quantity)).label("cups"))
-        .where(OrderLine.quantity > 0)
-        .group_by(OrderLine.order_id)
-        .subquery()
-    )
     # Only a reversed bill looks this up.
     reversed_at = case(
         (Order.status.in_(("voided", "refunded")),
@@ -1070,28 +1106,30 @@ async def list_orders(
          .correlate(Order).scalar_subquery()),
         else_=None,
     )
-    base = (
-        select(Order, Staff.name, Customer.name, func.coalesce(lines.c.n, 0), func.coalesce(lines.c.cups, 0), reversed_at)
-        .outerjoin(Staff, Staff.id == Order.staff_id)
-        .outerjoin(Customer, Customer.id == Order.customer_id)
-        .outerjoin(lines, lines.c.order_id == Order.id)
-        .where(Order.status.in_(statuses))
+    which = [
+        Order.status.in_(statuses),
         # A cancelled unpaid cart (a QR ticket or a held draft, svc-2) was never
         # a sale: nothing was paid, so it is not a receipt anyone can void.
-        .where((Order.cart.is_(None)) | (~Order.cart.has_key("cancelled")))
-    )
+        (Order.cart.is_(None)) | (~Order.cart.has_key("cancelled")),
+        *_asked_for(q, staff_id),
+    ]
     if since is not None:
-        base = base.where(Order.sold_at >= since)
+        which.append(Order.sold_at >= since)
     if until is not None:
-        base = base.where(Order.sold_at < until)
-    base = base.where(*_asked_for(q, staff_id))
-
-    total = (await session.execute(
-        select(func.count()).select_from(base.order_by(None).subquery())
-    )).scalar_one()
-    rows = (await session.execute(
-        base.order_by(Order.sold_at.desc(), Order.id).offset(offset).limit(limit)
+        which.append(Order.sold_at < until)
+    total = (await session.execute(select(func.count(Order.id)).where(*which))).scalar_one()
+    page = (await session.execute(
+        select(Order, Staff.name, Customer.name, reversed_at)
+        .outerjoin(Staff, Staff.id == Order.staff_id)
+        .outerjoin(Customer, Customer.id == Order.customer_id)
+        .where(*which).order_by(Order.sold_at.desc(), Order.id).offset(offset).limit(limit)
     )).all()
+    # The items of these bills only: adding up those of a whole year first is what made this list slow.
+    counted = {order_id: (n, cups) for order_id, n, cups in (await session.execute(
+        select(OrderLine.order_id, func.count(OrderLine.id), func.sum(items_on(OrderLine.quantity)))
+        .where(OrderLine.order_id.in_([row[0].id for row in page]), OrderLine.quantity > 0).group_by(OrderLine.order_id)
+    )).all()} if page else {}
+    rows = [(o, staff_name, customer_name, *counted.get(o.id, (0, 0)), undone) for o, staff_name, customer_name, undone in page]
     return [
         OrderSummary(
             id=o.id, number=order_number(o.id), sold_at=o.sold_at, status=o.status,

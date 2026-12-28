@@ -145,12 +145,11 @@ async def overview(ctx: OwnerCtx):
         float(month_rev_cmp.previous.value or 0) - float(month_exp_cmp.previous.value or 0)
         if month_rev_cmp.previous and month_exp_cmp.previous else 0.0
     )
-    today_revenue = await compute(ctx.session, business, "revenue", period="today")
+    today_revenue = today_cmp.current
     today_tx = await compute(ctx.session, business, "transaction_count", period="today")
     today_refunds = await compute(ctx.session, business, "refunds_of_earlier_sales", period="today")
     yesterday_revenue = await compute(ctx.session, business, "revenue", period="yesterday")
-    month_revenue = await compute(ctx.session, business, "revenue", period="this_month")
-    month_expenses = await compute(ctx.session, business, "expense_total", period="this_month")
+    month_revenue, month_expenses = month_rev_cmp.current, month_exp_cmp.current
     stock = await compute(ctx.session, business, "stock_on_hand")
     unacked = (
         await ctx.session.execute(
@@ -268,16 +267,17 @@ async def inventory(ctx: OwnerCtx):
     business = await _business(ctx)
     from app.metrics import compute
 
-    from app.jobs.rules import _typical_delivery_days
+    from app.jobs.rules import typical_delivery_days
 
     reading = await compute(ctx.session, business, "stock_days_remaining")
     by_id = {r["item_id"]: r for r in reading.rows}
+    horizons = await typical_delivery_days(ctx.session, [i for i, r in by_id.items() if r.get("days_remaining") is not None])
     items = (await ctx.session.execute(select(Item).order_by(Item.name))).scalars().all()
     out: list[InventoryItem] = []
     for item in items:
         r = by_id.get(item.id, {})
         # The same horizon the Peringatan rule uses, so Stok and alerts agree.
-        horizon = await _typical_delivery_days(ctx.session, item.id) if r.get("days_remaining") is not None else None
+        horizon = horizons.get(item.id)
         daily = r.get("daily_usage") or 0.0
         out.append(
             InventoryItem(
@@ -2039,8 +2039,8 @@ async def list_shifts(
     cash that moved in and out of its drawer."""
     from app.models import CashMovement
     from app.schemas.pos import CashMovementOut, OwnerShiftOut
-    from app.services.cash import cash_movement_view
-    from app.services.shifts import list_shifts as _list, shift_view
+    from app.services.cash import cash_movement_views
+    from app.services.shifts import list_shifts as _list, shift_views
 
     shifts = await _list(ctx.session, limit=limit, offset=offset, off_only=off)
     moved: dict[uuid.UUID, list[CashMovementOut]] = {}
@@ -2048,9 +2048,9 @@ async def list_shifts(
         select(CashMovement).where(CashMovement.shift_id.in_([sh.id for sh in shifts]))
         .order_by(CashMovement.occurred_at.desc(), CashMovement.id)
     )
-    for m in rows.scalars():
-        moved.setdefault(m.shift_id, []).append(CashMovementOut(**await cash_movement_view(ctx.session, m)))
-    return [OwnerShiftOut(**await shift_view(ctx.session, sh), movements=moved.get(sh.id, [])) for sh in shifts]
+    for m in await cash_movement_views(ctx.session, rows.scalars().all()):
+        moved.setdefault(m["shift_id"], []).append(CashMovementOut(**m))
+    return [OwnerShiftOut(**sh, movements=moved.get(sh["id"], [])) for sh in await shift_views(ctx.session, shifts)]
 
 
 @router.get("/shifts/summary")
@@ -2427,6 +2427,6 @@ async def list_approvals(
 async def list_cash_movements(ctx: OwnerCtx, limit: int = Query(default=50, ge=1, le=500)):
     """Cash in and out (M7-T2), newest first."""
     from app.schemas.pos import CashMovementOut
-    from app.services.cash import cash_movement_view, list_cash_movements as _list
+    from app.services.cash import cash_movement_views, list_cash_movements as _list
 
-    return [CashMovementOut(**await cash_movement_view(ctx.session, r)) for r in await _list(ctx.session, limit=limit)]
+    return [CashMovementOut(**m) for m in await cash_movement_views(ctx.session, await _list(ctx.session, limit=limit))]

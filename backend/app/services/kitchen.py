@@ -61,6 +61,7 @@ from decimal import Decimal
 from sqlalchemy import and_, func, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db import OPEN
 from app.models import (
     Approval, Item, ItemVariant, KitchenEvent, KitchenLineEvent, Order, OrderLine, OrderLineModifier, PromoApplication,
     Staff,
@@ -385,8 +386,8 @@ async def _recent(session: AsyncSession, now: datetime | None, handed_over: bool
     window = timedelta(hours=BOARD_WINDOW_HOURS)
     since = moment - window
     arms = [
-        and_(Order.status == "open", Order.cart.has_key("batches")),
-        and_(Order.status != "open", Order.sold_at >= since, Order.sold_at <= moment + timedelta(minutes=5)),
+        and_(Order.status == OPEN, Order.cart.has_key("batches")),
+        and_(Order.status != OPEN, Order.sold_at >= since, Order.sold_at <= moment + timedelta(minutes=5)),
         # A cancelled bill keeps the time it was opened, which can be long before.
         and_(Order.status == "voided", Order.sold_at >= since - timedelta(days=BILL_OPEN_DAYS), Order.sold_at < since,
              Order.cart["cancelled"]["at"].astext >= since.isoformat()),
@@ -394,7 +395,7 @@ async def _recent(session: AsyncSession, now: datetime | None, handed_over: bool
     if handed_over:
         # Sold before the window, handed over in it.
         arms.append(and_(
-            Order.status != "open", Order.sold_at >= since - window, Order.sold_at < since,
+            Order.status != OPEN, Order.sold_at >= since - window, Order.sold_at < since,
             select(KitchenEvent.id).where(KitchenEvent.order_id == Order.id, KitchenEvent.state == "done", KitchenEvent.created_at >= since).exists(),
         ))
     found = (await session.execute(union_all(*[select(Order.id).where(RUNG_UP, arm) for arm in arms]))).scalars().all()

@@ -51,8 +51,7 @@ def moving_average(on_hand: Decimal, old_cost: Decimal, qty_in: Decimal, unit_co
     return (total / (on_hand + Decimal(qty_in))).quantize(MONEY, rounding=ROUND_HALF_UP)
 
 
-async def record_movement(
-    session: AsyncSession,
+def movement(
     *,
     business_id: uuid.UUID,
     item_id: uuid.UUID,
@@ -64,10 +63,10 @@ async def record_movement(
     staff_id: uuid.UUID | None = None,
     created_at: datetime | None = None,
 ) -> StockMovement:
-    """Append one ledger row. A zero delta is still recorded when the caller
-    asks for it (an opname that confirms the count is real history), so this
-    never silently drops a call."""
-    movement = StockMovement(
+    """One ledger row, for a caller that writes many at once. It brings its own id:
+    rows without one are sent to the database one by one."""
+    row = StockMovement(
+        id=uuid.uuid4(),
         business_id=business_id,
         item_id=item_id,
         qty_delta=Decimal(qty_delta),
@@ -78,20 +77,34 @@ async def record_movement(
         staff_id=staff_id,
     )
     if created_at is not None:
-        movement.created_at = created_at
-    session.add(movement)
+        row.created_at = created_at
+    return row
+
+
+async def record_movement(session: AsyncSession, *, item_id: uuid.UUID, **about) -> StockMovement:
+    """Append one ledger row; `about` is the rest of `movement`. A zero delta is
+    still recorded when the caller asks for it (an opname that confirms the count
+    is real history), so this never silently drops a call."""
+    row = movement(item_id=item_id, **about)
+    session.add(row)
     await session.flush()
-    if movement.qty_delta > 0:
+    if row.qty_delta > 0:
         # Stock came in, by whatever way: the warnings it answers are over.
         from app.services.velocity import close_what_is_over
 
         item = await session.get(Item, item_id)
         await session.refresh(item, ["current_stock"])       # a refund raises it in the database only
         await close_what_is_over(session, item, datetime.now(timezone.utc), restocked=True)
-    return movement
+    return row
 
 
-async def hold_stock(session: AsyncSession, item_ids: list[uuid.UUID]) -> None:
+async def _hold(session: AsyncSession, which) -> dict[uuid.UUID, Item]:
+    return {item.id: item for item in (await session.execute(
+        select(Item).where(which).order_by(Item.id).with_for_update(key_share=True).execution_options(populate_existing=True)
+    )).scalars()}
+
+
+async def hold_stock(session: AsyncSession, item_ids: list[uuid.UUID]) -> HeldStock:
     """Take these items, what a promo gives with them and what the recipes of all
     of those use, always in the same order.
     Two tills selling the same two dishes the other way round would otherwise
@@ -104,9 +117,61 @@ async def hold_stock(session: AsyncSession, item_ids: list[uuid.UUID]) -> None:
         select(RecipeLine.component_item_id).join(ItemVariant, ItemVariant.id == RecipeLine.variant_id)
         .where(ItemVariant.item_id.in_(item_ids) | ItemVariant.item_id.in_(gifts), RecipeLine.is_active.is_(True))
     )
-    await session.execute(
-        select(Item.id).where(Item.id.in_(item_ids) | Item.id.in_(gifts) | Item.id.in_(used)).order_by(Item.id).with_for_update(key_share=True)
-    )
+    return HeldStock(session, await _hold(session, Item.id.in_(item_ids) | Item.id.in_(gifts) | Item.id.in_(used)))
+
+
+class HeldStock:
+    """The items a sale (or its cancellation) holds and what is left of each while
+    its lines are gone through. Nobody else can change them until it is done, so
+    it is reckoned here and written in one statement, however many lines there are."""
+
+    def __init__(self, session: AsyncSession, items: dict[uuid.UUID, Item]):
+        self.session, self.items = session, items
+        self.left = {i: Decimal(item.current_stock) for i, item in items.items()}
+        self.before = dict(self.left)
+        self._changed: set[uuid.UUID] = set()
+
+    @classmethod
+    async def of(cls, session: AsyncSession, item_ids) -> "HeldStock":
+        """In the order of `hold_stock`; the caller names the recipes' items too."""
+        return cls(session, await _hold(session, Item.id.in_(list(item_ids))))
+
+    async def _have(self, item_id: uuid.UUID) -> Decimal:
+        if item_id not in self.left:        # a promo or a recipe that is no longer on today's menu
+            for i, item in (await _hold(self.session, Item.id == item_id)).items():
+                self.items[i], self.left[i], self.before[i] = item, Decimal(item.current_stock), Decimal(item.current_stock)
+        return self.left[item_id]
+
+    async def take(self, item_id: uuid.UUID, quantity: Decimal) -> Decimal | None:
+        """What is left after taking `quantity`; None when there is not that much, and then nothing is taken."""
+        have = await self._have(item_id)
+        if have < quantity:
+            return None
+        self.left[item_id] = (have - quantity).quantize(QTY, rounding=ROUND_HALF_UP)
+        self._changed.add(item_id)
+        return self.left[item_id]
+
+    async def take_what_is_there(self, item_id: uuid.UUID, quantity: Decimal) -> tuple[Decimal, Decimal]:
+        """A free item is on the table already, so its sale is never refused: the
+        books give what they still hold. Returns (taken, left)."""
+        taken = min(await self._have(item_id), quantity)
+        return taken, await self.take(item_id, taken)
+
+    async def put_back(self, item_id: uuid.UUID, quantity: Decimal) -> Decimal:
+        self.left[item_id] = (await self._have(item_id) + quantity).quantize(QTY, rounding=ROUND_HALF_UP)
+        self._changed.add(item_id)
+        return self.left[item_id]
+
+    async def write(self) -> None:
+        if not self._changed:
+            return
+        items = Item.__table__
+        new = as_rows(Item, [{"id": i, "current_stock": self.left[i]} for i in sorted(self._changed)]).subquery()
+        await self.session.execute(
+            update(items).where(items.c.id == new.c.id).values(current_stock=new.c.current_stock, updated_at=func.now()))
+        for i in self._changed:
+            set_committed_value(self.items[i], "current_stock", self.left[i])
+        self._changed.clear()
 
 
 @dataclass

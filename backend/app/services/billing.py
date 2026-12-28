@@ -24,12 +24,11 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Business, Item, ItemVariant, Order
+from app.models import Business, Item, Order
 from app.services import free_items
-from app.services.catalog import default_variant
+from app.services.catalog import default_variant, sizes_of
 from app.services.pricing import LineInput, PricedOrder, PricingConfig, price_order, pricing_config
 from app.services.promos import Application, BonusLine, CartLine, PromoResult, PromoRule, apply_promos, is_open, load_rules, whole
 from app.services.vouchers import VoucherQuote, check_voucher, voucher_by_code
@@ -227,9 +226,7 @@ async def free_lines(session: AsyncSession, bill: Bill, given: list[BonusLine]) 
     for b in given:
         item = await session.get(Item, b.item_id)
         variant = await default_variant(session, b.item_id)
-        sizes = (await session.execute(
-            select(func.count(ItemVariant.id)).where(ItemVariant.item_id == b.item_id, ItemVariant.is_active.is_(True))
-        )).scalar_one()
+        sizes = await sizes_of(session, b.item_id)
         out.append({
             "promo": b.key, "promo_id": str(b.promo_id), "promo_name": b.promo_name,
             "item_id": str(b.item_id), "item_name": item.name if item else "?",
