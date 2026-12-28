@@ -138,8 +138,17 @@ export function useStayAwake(on: boolean) {
     if (!on || !("wakeLock" in navigator)) return;
     let lock: WakeLockSentinel | null = null;
     let left = false;
+    let asking = false;
+    let again = false;
     const ask = async () => {
-      if (document.visibilityState !== "visible" || (lock && !lock.released)) return;
+      if (left || document.visibilityState !== "visible" || (lock && !lock.released)) return;
+      // One at a time: two answers would be two holds, and only one is given back.
+      if (asking) {
+        again = true;
+        return;
+      }
+      asking = true;
+      again = false;
       try {
         const got = await navigator.wakeLock.request("screen");
         if (left) void got.release();
@@ -147,6 +156,8 @@ export function useStayAwake(on: boolean) {
       } catch {
         /* refused: asked again at the next touch or return */
       }
+      asking = false;
+      if (again) void ask(); // the page may have been away while it was asked
     };
     void ask();
     document.addEventListener("visibilitychange", ask);
