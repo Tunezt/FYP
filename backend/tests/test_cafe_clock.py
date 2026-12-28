@@ -56,6 +56,14 @@ async def test_the_owner_chooses_the_zone_and_every_page_learns_it(client, cafe)
     assert await zones() == {"Asia/Makassar"}
 
 
+async def test_the_till_learns_when_the_cafes_day_starts(client, cafe):
+    """It calls a shift and a slip of an earlier business day by their day."""
+    c = cafe
+    assert (await client.get("/pos/config", headers=_auth(c["pos"]))).json()["day_start_hour"] == 0
+    assert (await client.patch("/api/business", headers=_owner(c), json={"day_start_hour": 4})).status_code == 200
+    assert (await client.get("/pos/config", headers=_auth(c["pos"]))).json()["day_start_hour"] == 4
+
+
 async def test_changing_the_zone_keeps_the_open_shift_the_bills_and_the_money(client, cafe):
     c, pos = cafe, _auth(cafe["pos"])
     # Half a day away from the start of the café's day, so that the same day goes on in both zones whenever this runs.

@@ -10,7 +10,7 @@ import { DISH_STAGES, DishPhoto, dishLook, type DishPhotoId, type DishStage } fr
 import { Figure, MoonSpinner, SlideIndicator } from "@/components/motion";
 import { IconCheck, IconChevronRight, IconClose, IconPlus, IconSearch } from "@/components/icons";
 import { IconMinus, IconTrash } from "./menuIcons";
-import { settleTaps, useBackCloses, useSettle } from "./layers";
+import { settleRows, settleTaps, useBackCloses, useSettle } from "./layers";
 import { MenuCartSheet } from "./MenuCartSheet";
 import { MenuItemSheet } from "./MenuItemSheet";
 import { OrderMoment, type Landed } from "./OrderMoment";
@@ -375,7 +375,9 @@ export default function MenuPage() {
                 m
               );
               if (dropped.length) {
+                settleRows();
                 setCart(kept);
+                setQuoteError(null); // the notice says it, with the name of the dish
                 setNotice(
                   t(
                     `${dropped.join(", ")} baru saja habis dan dihapus dari pesananmu.`,
@@ -451,6 +453,7 @@ export default function MenuPage() {
     }
     setBusy(true);
     setSubmitError(null);
+    setNotice(null); // read, and sent all the same
     // One reference per submission, kept across retries and refreshes: if the
     // first try reached the café before the signal dropped, the retry returns
     // that same order instead of a second one. A cart changed in between keeps
@@ -555,6 +558,8 @@ export default function MenuPage() {
           if (m) {
             const { kept, dropped, moved } = refreshCart(left ?? cart, m);
             setCart(kept);
+            if (dropped.length) settleRows();
+            if (dropped.length || moved.length) setSubmitError(null); // the notice says it, with the name of the dish
             if (dropped.length)
               setNotice(
                 t(
@@ -1070,7 +1075,8 @@ export default function MenuPage() {
         )}
       </div>
 
-      {notice && (
+      {/* While the bag is open it is said there (MenuCartSheet). */}
+      {notice && !checkout && (
         <div role="status" className="gm-notice mt-2" data-tone="warn">
           <p className="min-w-0 flex-1">{notice}</p>
           <button type="button" onClick={() => setNotice(null)} aria-label={t("Tutup pemberitahuan", "Dismiss notice")}>
@@ -1254,6 +1260,8 @@ export default function MenuPage() {
         quote={quote}
         quoteError={quoteError}
         submitError={submitError}
+        notice={notice}
+        onNoticeRead={() => setNotice(null)}
         busy={busy}
         onClose={() => !busy && setCheckout(false)}
         onEditLine={(l) => openPicker(l.item, l.uid, lineSelection(l))}

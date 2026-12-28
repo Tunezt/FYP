@@ -330,6 +330,7 @@ async def pos_config(ctx: PosCtx):
         whatsapp_receipts=whatsapp_live(),
         language_preference=(business.language_preference if business else "id") or "id",
         timezone=business.timezone if business else None,
+        day_start_hour=business.day_start_hour if business else 0,
     )
 
 

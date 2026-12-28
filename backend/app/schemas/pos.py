@@ -449,6 +449,7 @@ class PosConfigOut(BaseModel):
     whatsapp_receipts: bool = False  # till-5b/7: the bot's number is live; until then "Belum aktif"
     language_preference: str = "id"
     timezone: str | None = None      # the café's own clock: every screen shows its times in it
+    day_start_hour: int = 0          # M15-T4: a shift or a slip from before this hour is of the day before
 
 
 class ReceiptChoiceIn(BaseModel):

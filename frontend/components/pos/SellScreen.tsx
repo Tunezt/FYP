@@ -14,9 +14,11 @@ import { IconAlert, IconArrowDown, IconArrowUp, IconCheck, IconChevronDown, Icon
 import { SavedEarlier } from "@/components/SavedEarlier";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { formatQty, formatRupiah, initials } from "@/lib/format";
-import { setCafeClock } from "@/lib/cafe-clock";
+import { cafeBusinessDay, isEarlierDay, setCafeClock } from "@/lib/cafe-clock";
+import { shortDateLabel, weekdayLabel } from "@/lib/dates";
 import { useOpening, useStayAwake, useTryAgain } from "@/lib/hooks";
 import { translateApiError, useLang, type Lang } from "@/lib/i18n";
+import { printerLabel } from "@/lib/printer";
 import { isOut, keepSame, leftOf, roomFor, stepQty } from "@/lib/still-there";
 import {
   displayName,
@@ -58,7 +60,6 @@ import { changesText, fieldsText, listItems, mergeOrder, takeOut } from "@/compo
 import { readDraft, writeDraft, type TillDraft, type Unsure } from "@/components/pos/tillDraft";
 import {
   BrowserPrintSheet,
-  printerLabel,
   printStatusMeta,
   PrintJobRow,
   PrintQueueSheet,
@@ -122,7 +123,7 @@ type Quote = {
 };
 
 // till-9: "app" — an ojol order the customer already paid in GoFood/Grab/Shopee.
-type PosConfig = { require_shift: boolean; receipt_mode: "always" | "ask"; whatsapp_receipts: boolean; language_preference?: string; timezone?: string | null };
+type PosConfig = { require_shift: boolean; receipt_mode: "always" | "ask"; whatsapp_receipts: boolean; language_preference?: string; timezone?: string | null; day_start_hour?: number };
 type Shift = {
   id: string;
   staff_name: string;
@@ -155,6 +156,23 @@ type Ctx =
   | { kind: "open"; id: string; rev: number; title: string; order: string | null; source: "pos" | "menu"; baseline: string; seen: ActiveOrder };
 
 type View = "new" | "active" | "history";
+
+/** The old shift this till was told to go on with, and on which business day. */
+const GO_ON = "wp_pos_old_shift";
+const goesOn = () => {
+  try {
+    return localStorage.getItem(GO_ON);
+  } catch {
+    return null;
+  }
+};
+const goOn = (day: string) => {
+  try {
+    localStorage.setItem(GO_ON, day);
+  } catch {
+    /* no storage: asked again at the next sign-in */
+  }
+};
 
 const lineKey = (l: CartLine) => identityKey(l.item.id, l.variant?.id ?? null, l.modifiers.map((m) => m.id), l.notes);
 const linePrice = (l: CartLine) =>
@@ -2027,6 +2045,32 @@ export function SellScreen({
   // The closing sheet stays until its message is read: the shift may turn out to be closed while it is open.
   const shiftGate = !!config?.require_shift && shift === null && !shiftResult && shiftSheet !== "close";
 
+  // ── A shift that was forgotten on another day ───────────────────────────
+  // Asked at sign-in, and on a till that nobody locked once it has been left
+  // alone for a while. "Lanjut" is kept for the rest of that business day.
+  const [askOldShift, setAskOldShift] = useState(false);
+  const isOldShift = (s: Shift | null | undefined): s is Shift => !!s && isEarlierDay(s.opened_at, config?.day_start_hour);
+  const openedAt = (s: Shift) => `${weekdayLabel(new Date(s.opened_at), undefined, lang)}, ${clockTime(s.opened_at, lang)}`;
+  const openedText = (s: Shift) => t(`dibuka ${openedAt(s)}`, `opened ${openedAt(s)}`);
+  const askedOldShift = useRef<string | null>(null); // since this sign-in; null: not looked at yet
+  const lookAtShift = useRef(() => {});
+  lookAtShift.current = () => {
+    if (!config || shift === undefined) return;
+    const signedIn = askedOldShift.current === null;
+    if (signedIn) askedOldShift.current = "";
+    if (!isOldShift(shift)) return;
+    const thisDay = `${shift.id} ${cafeBusinessDay()}`;
+    const alone = Date.now() - lastTouch.current > 10 * 60_000 && ctx.kind === "new" && cart.length === 0;
+    if (askedOldShift.current === thisDay || !(signedIn || alone) || goesOn() === thisDay) return;
+    askedOldShift.current = thisDay;
+    setAskOldShift(true);
+  };
+  useEffect(() => lookAtShift.current(), [shift, config]);
+  useEffect(() => {
+    const id = window.setInterval(() => lookAtShift.current(), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
   // ── The order being typed survives a reload and the PIN (kasir-4) ────────
   const door = pairingToken.slice(-12);
   const [kept, setKept] = useState<TillDraft | null>(() => readDraft(door));
@@ -2350,6 +2394,9 @@ export function SellScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, ctx]);
 
+  // One window at a time: the question waits for the ones about money.
+  const asksOldShift = askOldShift && isOldShift(shift) && !askKept && !paying && !shiftSheet && !cashSheet;
+
   // ── Panel props, shared by the side panel and the drawer ────────────────
   const panelCtx: PanelContext = ctx.kind === "new" ? { kind: "new" } : { kind: "open", id: ctx.id, title: ctx.title, order: ctx.order, source: ctx.source, dirty };
   const panelLines = cart.map((l) => ({
@@ -2380,6 +2427,8 @@ export function SellScreen({
       if (picker || receiptAsk || browserJob || previewJob) return;
       if (askKept) {
         if (kept && !busy) restoreKept(kept);
+      } else if (asksOldShift) {
+        setAskOldShift(false);
       } else if (discarding) {
         setDiscarding(false);
       } else if (conflict) {
@@ -2555,7 +2604,13 @@ export function SellScreen({
           ) : (
             <button type="button" onClick={() => openShiftSheet("close")} className="till-tool !gap-1.5 text-left" title={t("Tutup shift", "Close shift")}>
               <span>
-                <span className="ink-soft block text-[12.5px] font-medium leading-tight">{t("Kas seharusnya", "Expected cash")}</span>
+                {isOldShift(shift) ? (
+                  <span className="block text-[12.5px] font-semibold leading-tight text-[color:var(--warn)]">
+                    {t(`Kas sejak ${shortDateLabel(new Date(shift.opened_at), undefined, lang)}`, `Cash since ${shortDateLabel(new Date(shift.opened_at), undefined, lang)}`)}
+                  </span>
+                ) : (
+                  <span className="ink-soft block text-[12.5px] font-medium leading-tight">{t("Kas seharusnya", "Expected cash")}</span>
+                )}
                 <span className="block text-[16px] font-bold leading-tight tabular-nums">{formatRupiah(shift.expected_cash ?? shift.opening_float)}</span>
               </span>
               <IconChevronDown className="ink-soft h-4 w-4 shrink-0" />
@@ -3581,7 +3636,7 @@ export function SellScreen({
         return (
           <Sheet
             title={isOpenMode ? t("Buka shift", "Open shift") : t("Tutup shift", "Close shift")}
-            sub={isOpenMode ? t("Hitung modal awal yang ada di laci kasir.", "Count the opening cash float in the drawer.") : `${businessName} · ${staffName}`}
+            sub={isOpenMode ? t("Hitung modal awal yang ada di laci kasir.", "Count the opening cash float in the drawer.") : [businessName, staffName, shift && openedText(shift)].filter(Boolean).join(" · ")}
             onClose={() => !busy && setShiftSheet(null)}
             footer={
               <>
@@ -3783,7 +3838,7 @@ export function SellScreen({
         return (
           <Sheet
             title={t("Shift ditutup", "Shift closed")}
-            sub={shiftResult.staff_name}
+            sub={`${shiftResult.staff_name} · ${openedText(shiftResult)}`}
             onClose={() => setShiftResult(null)}
             footer={
               <button type="button" onClick={() => setShiftResult(null)} className="till-btn till-btn-lg mb-7 w-full" data-tone="primary">
@@ -4005,6 +4060,55 @@ export function SellScreen({
         </Sheet>
       )}
 
+      {asksOldShift && isOldShift(shift) && (
+        <Sheet
+          z={60}
+          title={t("Shift ini dari hari lain", "This shift is from another day")}
+          sub={`${shift.staff_name} · ${openedText(shift)}`}
+          onClose={() => setAskOldShift(false)}
+          footer={
+            <div className="flex gap-3 pb-7">
+              <button
+                type="button"
+                onClick={() => {
+                  goOn(`${shift.id} ${cafeBusinessDay()}`);
+                  setAskOldShift(false);
+                }}
+                className="till-btn till-btn-lg min-w-[7.5rem]"
+              >
+                {t("Lanjut saja", "Continue")}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAskOldShift(false);
+                  openShiftSheet("close");
+                }}
+                className="till-btn till-btn-lg flex-1"
+                data-tone="primary"
+              >
+                {t("Tutup shift itu", "Close that shift")}
+              </button>
+            </div>
+          }
+        >
+          <SheetBody className="!pt-5">
+            <p className="till-notice" data-tone="warn">
+              {t(
+                "Shift itu belum pernah ditutup. Kalau lanjut, penjualan sekarang masuk ke shift itu, bukan ke hari ini.",
+                "That shift was never closed. If you continue, sales from now on go into that shift, not into today's."
+              )}
+            </p>
+            <p className="mt-4 text-[17px] font-medium leading-relaxed">
+              {t("Tutup dulu: hitung uang di laci. Sesudah itu buka shift baru.", "Close it first: count the cash in the drawer. Then open a new shift.")}
+            </p>
+            <dl className="mt-5">
+              <Figure strong label={t("Kas seharusnya", "Expected cash")} value={formatRupiah(shift.expected_cash ?? shift.opening_float)} />
+            </dl>
+          </SheetBody>
+        </Sheet>
+      )}
+
       {askKept && kept && (
         <Sheet
           z={60}
@@ -4178,7 +4282,7 @@ export function SellScreen({
       )}
 
       {printSheet && (
-        <PrintQueueSheet token={token} queue={printQueue} onClose={() => setPrintSheet(false)} onBrowserPrint={setBrowserJob} onPreview={setPreviewJob} />
+        <PrintQueueSheet token={token} queue={printQueue} dayStart={config?.day_start_hour} onClose={() => setPrintSheet(false)} onBrowserPrint={setBrowserJob} onPreview={setPreviewJob} />
       )}
       {previewJob && <BrowserPrintSheet jobId={previewJob} token={token} previewOnly onDone={() => setPreviewJob(null)} />}
       {browserJob && (
