@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { DishPhoto } from "@/components/DishPhoto";
 import { FormHint } from "@/components/FormHint";
-import { IconNote, IconPlus } from "@/components/icons";
+import { IconClose, IconNote, IconPlus } from "@/components/icons";
 import { Figure, MoonSpinner, SlideIndicator, shake } from "@/components/motion";
 import { displayName, isQuickAdd } from "@/lib/choices";
 import { formatQty, formatRupiah } from "@/lib/format";
@@ -25,6 +25,8 @@ export function MenuCartSheet({
   quote,
   quoteError,
   submitError,
+  notice,
+  onNoticeRead,
   busy,
   onClose,
   onEditLine,
@@ -46,6 +48,9 @@ export function MenuCartSheet({
   quote: Quote | null;
   quoteError: string | null;
   submitError: string | null;
+  /** What changed in the bag without the guest: a dish that is gone, a new price. */
+  notice: string | null;
+  onNoticeRead: () => void;
   busy: boolean;
   onClose: () => void;
   onEditLine: (line: CartLine) => void;
@@ -112,10 +117,23 @@ export function MenuCartSheet({
     </div>
   );
 
+  // By the total it changed, right above the button, which stays where it is.
+  const changed = notice && (
+    <div role="status" className="gm-notice mt-2.5" data-tone="warn">
+      <p className="min-w-0 flex-1">{notice}</p>
+      <button type="button" onClick={onNoticeRead} aria-label={t("Tutup pemberitahuan", "Dismiss notice")}>
+        <IconClose className="h-[18px] w-[18px]" />
+      </button>
+    </div>
+  );
+
   const footer = empty ? (
-    <button type="button" onClick={onClose} className="gm-cta gm-press">
-      {t("Kembali ke menu", "Back to menu")}
-    </button>
+    <>
+      {changed}
+      <button type="button" onClick={onClose} className={`gm-cta gm-press ${changed ? "mt-2.5" : ""}`}>
+        {t("Kembali ke menu", "Back to menu")}
+      </button>
+    </>
   ) : (
     <>
       {/* Pinned with the total: the tax is read before the order is sent. */}
@@ -151,6 +169,7 @@ export function MenuCartSheet({
         </span>
       </div>
 
+      {changed}
       {submitError ? (
         <p role="alert" className="gm-notice mt-2.5" data-tone={/gratis (baru saja habis|sudah tidak berlaku)|just sold out|no longer applies|^Total pesananmu berubah|^Your total changed/i.test(submitError) ? "warn" : "bad"}>
           {submitError}

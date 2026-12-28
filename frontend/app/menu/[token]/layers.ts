@@ -100,6 +100,11 @@ let lastTap: Spot | null = null;
 /** The old sheet is gone after 240 ms; from there the usual half second. */
 const HOLD_MS = 240 + SETTLE_MS;
 
+/** Rows moved without a tap of the guest: for half a second no tap counts, wherever it lands. */
+export function settleRows() {
+  window.setTimeout(holdTaps(window), SETTLE_MS * 3);
+}
+
 /** Something else is under the finger now: another tap on that spot waits. */
 export function settleTaps() {
   if (lastTap) window.setTimeout(holdTaps(window, lastTap, HOLD_MS), HOLD_MS + 1000); // long enough for a slow finger to lift
