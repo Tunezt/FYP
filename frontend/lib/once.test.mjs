@@ -692,6 +692,19 @@ test("the same typed again while the line is gone: the close question knows it m
   assert.deepEqual(said(), [`stored ${ICE}`], "once, and not also as lost");
 });
 
+test("the same is stored already, and about another one nobody can be asked: the page says what it does know", async () => {
+  const srv = newServer();
+  await lost(srv);
+  shut();
+  await tick(srv);
+  const other = await import("./once.ts?elsewhere");
+  open();
+  await save(srv, GAS, { net: "before", page: other }); // without an answer, from a tab that is closed since
+  srv.line = false;
+  assert.equal((await save(srv, ICE)).stop?.what.name, ICE, "not: this is not saved yet");
+  assert.deepEqual(srv.rows, [ICE]);
+});
+
 test("the shift counted again: the first count is named, and nothing asks to repeat the second (finding 1)", async () => {
   const srv = newServer();
   const close = { path: "/pos/shift/close", ask: async () => ({ at: "2026-12-28T00:17:00Z", adds: false }) };
@@ -724,6 +737,29 @@ test("two requests from one press: a no to one says nothing about the other", as
   b.over("refused");
   second.over("refused");
   assert.equal(unanswered(SARI), false, "both refused: nothing left to ask");
+});
+
+test("closed and opened again before the page looked: that is another form, and the first is still told", async () => {
+  const sheet = () => {
+    const el = { isConnected: true };
+    globalThis.document = { querySelector: () => (el.isConnected ? el : null) };
+    return el;
+  };
+  const srv = newServer();
+  const first = sheet();
+  await save(srv, ICE, { net: "before" });
+  first.isConnected = false;
+  sheet();
+  assert.equal((await save(srv, GAS)).says, "stored");
+  assert.deepEqual(said(), [`lost ${ICE}`]);
+  // The very same typed again that fast: asked about first, not stored twice.
+  const again = newServer();
+  const second = sheet();
+  await save(again, ICE, { net: "after" });
+  second.isConnected = false;
+  sheet();
+  assert.equal((await save(again, ICE)).stop?.end, "stored");
+  assert.deepEqual(again.rows, [ICE]);
 });
 
 // ── A closed browser and a second tab (finding 4) ───────────────────────────
@@ -805,6 +841,29 @@ withTabs("closed with something typed that was not sent: that is named too", asy
   assert.deepEqual(said(SARI, page).sort(), [`lost ${GAS}`, `stored ${ICE}`].sort());
 });
 
+withTabs("closed while the question about the first one was still out: the second one is named as well", async () => {
+  const srv = newServer();
+  const old = await newTab();
+  open();
+  await save(srv, ICE, { net: "after", page: old });
+  const answered = asks(srv);
+  let go;
+  srv.slowAsk = new Promise((done) => (go = done));
+  const pressed = save(srv, GAS, { page: old });
+  await new Promise(setImmediate);
+  shut();
+  assert.deepEqual(said(SARI, old), [], "it may still be sent, so it is not called lost");
+  old.close();
+  const page = await newTab();
+  for (const m of page.goneMarks(undefined, { who: SARI })) {
+    srv.slowAsk = null;
+    await page.look(m, answered);
+  }
+  assert.deepEqual(said(SARI, page).sort(), [`lost ${GAS}`, `stored ${ICE}`].sort());
+  go();
+  await pressed;
+});
+
 withTabs("closed, and the login gone too: the message waits for the same person", async () => {
   const srv = newServer();
   const old = await newTab();
@@ -830,6 +889,7 @@ withTabs("two tabs open: neither ends the other's save, on its way or with its f
   await look2(srv, two);
   assert.equal(srv.kept.has(p.ref), false, "nobody asked under the first tab's feet");
   assert.deepEqual(said(SARI, two), []);
+  assert.deepEqual(two.waiting(SARI).map((m) => [m.what.name, m.here]), [[ICE, false]], "but the close question there knows about it");
   assert.equal((await save(srv, ICE, { page: one })).says, "stored");
   assert.deepEqual(srv.rows, [GAS, ICE]);
 });

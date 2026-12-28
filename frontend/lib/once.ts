@@ -80,7 +80,11 @@ export function newKey(): string {
 }
 const LOAD = newKey();
 const viewNow = () => (typeof location === "undefined" ? "" : location.pathname);
-const sheetNow = () => typeof document !== "undefined" && document.querySelector('[role="dialog"]') !== null;
+const formNow = () => (typeof document === "undefined" ? null : document.querySelector('[role="dialog"]'));
+const sheetNow = () => formNow() !== null;
+/** The very sheet each save of this load was pressed in: closed and opened again at once is another form. */
+const forms = new Map<string, Element | null>();
+const formGone = (ref: string) => forms.get(ref)?.isConnected === false;
 
 // ── Which tabs are open ─────────────────────────────────────────────────────
 
@@ -157,7 +161,7 @@ const inAir = (m: Mark) => m.air > 0 && (m.load === LOAD || others.has(m.load));
 function current(who: string, now: number): Mark[] {
   const before = readAll(now);
   const [view, sheet] = [viewNow(), sheetNow()];
-  const there = (m: Mark) => (m.load === LOAD ? inAir(m) || (m.who === who && m.view === view && (!m.sheet || sheet)) : others.has(m.load));
+  const there = (m: Mark) => (m.load === LOAD ? inAir(m) || (m.who === who && m.view === view && (!m.sheet || (sheet && !formGone(m.ref)))) : others.has(m.load));
   const all = before.map((m) => (m.gone || there(m) ? m : { ...m, gone: true }));
   if (all.some((m, i) => m !== before[i])) writeAll(all);
   return all;
@@ -169,11 +173,11 @@ export function goneMarks(key?: string, { now = Date.now(), who = "" } = {}): Ma
 }
 
 /** The saves without an answer, for the question before a form is closed.
- *  `here`: pressed in the form that is still open. */
+ *  `here`: pressed in the form that is open here. */
 export function waiting(who: string, now = Date.now()): (Mark & { here: boolean })[] {
   return current(who, now)
-    .filter((m) => m.who === who && !m.end && !inAir(m) && (m.gone || m.load === LOAD))
-    .map((m) => ({ ...m, here: !m.gone }));
+    .filter((m) => m.who === who && !m.end && !inAir(m))
+    .map((m) => ({ ...m, here: !m.gone && m.load === LOAD }));
 }
 export const unanswered = (who: string, now = Date.now()) => waiting(who, now).length > 0;
 
@@ -183,6 +187,7 @@ export const openOn = (key: string, who: string, now = Date.now()) =>
 
 /** This reference is over. */
 export function drop(ref: string, now = Date.now()) {
+  forms.delete(ref);
   const all = readAll(now);
   if (all.some((m) => m.ref === ref)) writeAll(all.filter((m) => m.ref !== ref));
 }
@@ -250,7 +255,7 @@ const pressedHere = (all: Mark[], who: string, key: string, print: string) =>
 export function takeRef(method: string, path: string, body: string, now = Date.now(), { who = "", blind = false, ref: fixed, what }: Extra = {}) {
   const key = `${method} ${path}`;
   const print = printOf(body);
-  const all = readAll(now);
+  const all = current(who, now);
   const old = fixed ? all.find((m) => m.ref === fixed) : pressedHere(all, who, key, print);
   const ref = fixed ?? old?.ref ?? newKey();
   const tries = (old?.tries ?? 0) + 1;
@@ -259,6 +264,7 @@ export function takeRef(method: string, path: string, body: string, now = Date.n
     ...all.filter((m) => m.ref !== ref),
     { key, ref, who, print, what, at: now, tries, air: (old?.air ?? 0) + 1, cut: old?.cut, blind: unsure, load: LOAD, view: viewNow(), sheet: sheetNow(), gone: false },
   ]);
+  forms.set(ref, formNow());
   // Typed again and saved: whoever does that no longer needs the offer.
   offers = offers.filter((o) => o.ref === ref || !(o.who === who && o.key === key && o.print === print));
   const offer = offers.find((o) => o.ref === ref);
@@ -312,45 +318,57 @@ export async function press(method: string, path: string, body: string, ask: Ask
   offers.filter((o) => o.used && o.who === who && o.key === key).forEach((o) => change(o.ref, { gone: true }, Date.now()));
   const mine = () => current(who, Date.now()).filter((m) => m.who === who && m.key === key);
   const same = (m: Mark) => m.print === print;
-  const dropAll = (list: Mark[]) => list.forEach((m) => drop(m.ref));
-  /** What is typed now and is not sent, so that it can be named when its form is gone. */
-  const notSent = () => {
-    if (extra.quiet || mine().some((m) => same(m) && !m.end)) return;
-    const now = Date.now();
+  /** What is typed now and is not sent, so that it can be named when its form
+   *  is gone. It takes the place of the one before it. "asking": it may still
+   *  be sent, so nothing is said about it while this page is open. */
+  const notSent = (why: "asking" | "stopped" | null) => {
+    mine().filter((m) => m.end === "lost" && (same(m) || (m.load === LOAD && !m.gone))).forEach((m) => drop(m.ref));
+    if (!why || extra.quiet || mine().some((m) => same(m) && !m.end)) return;
+    const [now, ref] = [Date.now(), newKey()];
+    forms.set(ref, formNow());
     writeAll([
       ...readAll(now),
-      { key, ref: newKey(), who, print, what: extra.what, at: now, tries: 0, air: 0, blind: false, load: LOAD, view: viewNow(), sheet: sheetNow(), gone: false, end: "lost" },
+      { key, ref, who, print, what: extra.what, at: now, tries: 0, air: why === "asking" ? 1 : 0, blind: false, load: LOAD, view: viewNow(), sheet: sheetNow(), gone: false, end: "lost" },
     ]);
   };
 
-  dropAll(mine().filter((m) => m.end === "lost" && (same(m) || (m.load === LOAD && !m.gone)))); // repeated or replaced by this press
-  if (pressedHere(readAll(Date.now()), who, key, print)) return take();
   // Another open tab looks after its own form, unless it is about the very same thing.
-  for (const m of mine().filter((m) => !m.end && (same(m) || (!inAir(m) && (m.gone || m.load === LOAD))))) {
-    try {
-      if (inAir(m)) throw new Error("on its way");
-      await look(m, ask);
-    } catch {
-      notSent();
-      throw new Held(m, same(m));
+  const retry = pressedHere(mine(), who, key, print);
+  const before = retry ? [] : mine().filter((m) => !m.end && (same(m) || (!inAir(m) && (m.gone || m.load === LOAD))));
+  notSent(before.length ? "asking" : null);
+  if (retry) return take();
+  const settle = async (list: Mark[]) => {
+    for (const m of list) {
+      try {
+        if (inAir(m)) throw new Error("on its way");
+        await look(m, ask);
+      } catch {
+        notSent("stopped");
+        throw new Held(m, same(m));
+      }
     }
-  }
+  };
+  const ended = () => mine().filter((m) => m.end && m.end !== "lost");
+  const answered = (m: Mark) => m.asked !== undefined && Math.abs(Date.now() - m.asked) > DOUBLE_TAP;
+  const stop = (m: Mark) => {
+    const asked = m.askedWith === print && m.asked ? m.asked : Date.now();
+    ended().filter((x) => x.ref === m.ref || (same(m) && same(x))).forEach((x) => change(x.ref, { told: true, asked, askedWith: print }, Date.now()));
+    notSent(m.adds && !same(m) ? "stopped" : null);
+    return { stop: m, same: same(m) };
+  };
 
-  const now = Date.now();
-  const ended = mine().filter((m) => m.end && m.end !== "lost");
-  const seen = (m: Mark) => m.asked !== undefined && Math.abs(now - m.asked) > DOUBLE_TAP;
+  await settle(before.filter(same));
+  const equal = ended().filter((m) => same(m) && m.adds);
+  const there = equal.findLast((m) => m.end === "stored") ?? equal.at(-1);
+  if (there && !(answered(there) && there.askedWith === print)) return stop(there);
+
+  await settle(before.filter((m) => !same(m)));
   // Corrected in the same form: the first one is there, this one is not.
-  const first = ended.filter((m) => !same(m) && m.load === LOAD && !m.gone && (!m.asked || !seen(m)));
-  const names = (m: Mark) => !extra.quiet && method === "POST" && (m.adds || m.what !== undefined);
-  const there =
-    ended.findLast((m) => same(m) && m.adds && m.end === "stored") ?? ended.findLast((m) => same(m) && m.adds) ?? null;
-  const stop = there && !(seen(there) && there.askedWith === print) ? there : first.findLast(names);
-  if (stop) {
-    ended.filter((m) => m === stop || (same(stop) && same(m))).forEach((m) => change(m.ref, { told: true, asked: stop.askedWith === print ? stop.asked ?? now : now, askedWith: print }, now));
-    if (stop.adds && !same(stop)) notSent();
-    return { stop, same: same(stop) };
-  }
-  // A change of the same thing, or a late "it never arrived": this press takes its place.
-  dropAll([...ended.filter(same), ...first, ...mine().filter((m) => m.end === "lost" && (same(m) || (m.load === LOAD && !m.gone)))]);
+  const first = ended().filter((m) => !same(m) && m.load === LOAD && !m.gone && !answered(m));
+  const corrected = first.findLast((m) => !extra.quiet && method === "POST" && (m.adds || m.what !== undefined));
+  if (corrected) return stop(corrected);
+
+  notSent(null);
+  [...ended().filter(same), ...first].forEach((m) => drop(m.ref)); // this press takes their place
   return take();
 }
