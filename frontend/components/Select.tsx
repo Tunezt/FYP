@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { IconCheck, IconChevronDown } from "@/components/icons";
 import { Portal } from "@/components/ui";
 import { useLang } from "@/lib/i18n";
@@ -45,7 +45,12 @@ export function Select({
   const [active, setActive] = useState(0);
   const [pos, setPos] = useState<{ left?: number; right?: number; top?: number; bottom?: number; width: number; above: boolean } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  // Runs once, when the list is really on the page: it opens at the chosen entry.
+  const onPanel = useCallback((el: HTMLDivElement | null) => {
+    panelRef.current = el;
+    el?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "center" });
+  }, []);
   const typed = useRef({ text: "", at: 0 });
   const listId = useId();
 
@@ -87,7 +92,10 @@ export function Select({
         setOpen(false);
       }
     };
-    const onMove = () => place();
+    // The page behind it moved: follow the field. The list's own scrolling is not that.
+    const onMove = (e: Event) => {
+      if (!(e.target instanceof Node && panelRef.current?.contains(e.target))) place();
+    };
     document.addEventListener("mousedown", onDocDown);
     window.addEventListener("resize", onMove);
     window.addEventListener("scroll", onMove, true);
@@ -99,11 +107,12 @@ export function Select({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, all.length]);
 
-  // The choice the keyboard is on is always in sight, also the chosen one on opening.
+  // The choice the keyboard is on is always in sight. Not on every move of the
+  // panel: a list swiped by a finger would jump back.
   const byKey = useRef(true);
   useEffect(() => {
     if (open && byKey.current) document.getElementById(`${listId}-${active}`)?.scrollIntoView({ block: "nearest" });
-  }, [open, active, listId, pos]);
+  }, [open, active, listId]);
 
   const take = (index: number) => {
     const option = all[index];
@@ -186,7 +195,7 @@ export function Select({
       {open && pos && (
         <Portal>
         <div
-          ref={panelRef}
+          ref={onPanel}
           id={listId}
           role="listbox"
           aria-activedescendant={`${listId}-${active}`}
