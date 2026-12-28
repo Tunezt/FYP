@@ -41,6 +41,7 @@ export type Page<T> = { total: number; page: number; page_size: number; rows: T[
 /** The totals cover everything the filter matches and whole days, not only this page. */
 export type ExpensesPage = Page<ExpenseRow> & {
   amount_total?: string;
+  counted?: number; // `total` without what was cancelled
   days?: Record<string, { count: number; total: string }>;
 };
 
@@ -114,6 +115,12 @@ export type ExpenseRow = {
   source: string;
   receipt_id: string | null;
   occurred_at: string;
+  // A server that cannot cancel yet leaves these out.
+  cancelled_at?: string | null; // cancelled then; also on the cancellation itself
+  cancels?: string | null; // a cancellation: which one it takes back
+  can_cancel?: boolean;
+  drawer?: { cashier: string; open: boolean } | null; // paid from this till
+  goods?: string[]; // what its receipt photo brought into stock
 };
 
 export type PnlMonth = { month: string; revenue: number; expenses: number; net: number };

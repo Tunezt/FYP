@@ -14,6 +14,7 @@ const NAMES: [RegExp, string, string][] = [
   [/^POST .*\/points\/adjust$/, "Perubahan poin", "Points change"],
   [/^POST .*\/customers$/, "Pelanggan baru", "New customer"],
   [/^POST \/api\/expenses$/, "Pengeluaran", "Expense"],
+  [/^POST \/api\/expenses\/[^/]+\/cancel$/, "Pembatalan pengeluaran", "Cancelling the expense"],
   [/^POST \/api\/receipts\/confirm$/, "Nota belanja", "Supplier receipt"],
   [/^POST \/api\/backdated-sales$/, "Penjualan dari nota kertas", "Sale from paper slip"],
   [/^POST \/api\/goods-receipts$/, "Barang masuk", "Goods received"],

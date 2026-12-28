@@ -496,6 +496,11 @@ class ModifierUpdateIn(Was):
     is_active: bool | None = None
 
 
+class ExpenseDrawer(BaseModel):
+    cashier: str
+    open: bool
+
+
 class ExpenseRow(BaseModel):
     id: uuid.UUID
     amount: Decimal
@@ -504,18 +509,28 @@ class ExpenseRow(BaseModel):
     source: str
     receipt_id: uuid.UUID | None
     occurred_at: datetime
+    cancelled_at: datetime | None = None    # this one was cancelled then, or is the cancellation itself
+    cancels: uuid.UUID | None = None        # a cancellation: which one it takes back
+    can_cancel: bool = False
+    drawer: ExpenseDrawer | None = None     # paid from this till
+    goods: list[str] = []                   # what its nota brought into stock
 
     model_config = {"from_attributes": True}
 
 
+class ExpenseCancelIn(BaseModel):
+    reason: str | None = Field(default=None, max_length=120)
+
+
 class ExpenseDayTotal(BaseModel):
-    count: int
+    count: int                              # a cancelled one and its cancellation count for nothing
     total: Decimal
 
 
 class ExpensesPage(Paginated):
     rows: list[ExpenseRow]
     amount_total: Decimal = Decimal(0)          # everything the filter matches, not only this page
+    counted: int | None = None                  # `total` without what was cancelled
     days: dict[str, ExpenseDayTotal] = {}       # whole business days, for the days on this page
 
 
@@ -903,6 +918,7 @@ class ApprovalRow(BaseModel):
 class BackdatedLineIn(BaseModel):
     item_id: uuid.UUID
     variant_id: uuid.UUID | None = None
+    modifier_ids: list[uuid.UUID] = Field(default_factory=list, max_length=20)
     quantity: Decimal = Field(gt=0, le=Decimal("9999"))
 
 

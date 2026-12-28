@@ -185,8 +185,10 @@ async def test_was_it_recorded_is_looked_up(phone, books):  # noqa: F811
     with picks(cost(88000)):
         await phone.says("beli gas 88rb")
         assert "Sudah tercatat: pengeluaran Rp" in await phone.says("gas 88rb itu udah kucatat belum")
-        assert "tidak bisa menghapusnya" in await phone.says("batalkan pengeluaran gas 88rb tadi")
-        assert "tidak bisa kuubah" in await phone.says("pengeluaran gas 88rb kecatat dua kali")
+        no = await phone.says("batalkan pengeluaran gas 88rb tadi")
+        assert "tidak bisa menghapusnya" in no and "buka Keuangan, ketuk barisnya, lalu Batalkan" in no
+        no = await phone.says("pengeluaran gas 88rb kecatat dua kali")
+        assert "tidak bisa kuubah" in no and "buka Keuangan, ketuk barisnya, lalu Batalkan" in no
     assert (await books())[2] == 1
 
 

@@ -61,6 +61,7 @@ from app.schemas.dashboard import (
     VoucherUpdateIn,
     PricingSettingsOut,
     PricingSettingsPatch,
+    ExpenseCancelIn,
     ExpenseCreateIn,
     ExpenseRow,
     ExpenseDayTotal,
@@ -1112,20 +1113,24 @@ async def expenses(
     """Filtered in SQL for the same reason as /sales: the owner asking "what
     did we spend on bahan baku last week" must not get the answer computed from
     whichever 25 rows this page happens to hold."""
+    from app.services.expenses import expense_views, list_order
+
     business = await _business(ctx)
     filters = _day_range_filters(Expense.occurred_at, business, since, until)
     if category:
         filters.append(Expense.category == category)
 
-    total, amount_total = (
-        await ctx.session.execute(select(func.count(Expense.id), func.coalesce(func.sum(Expense.amount), 0)).where(*filters))
+    total, counted, amount_total = (
+        await ctx.session.execute(
+            select(func.count(Expense.id), func.coalesce(func.sum(func.sign(Expense.amount)), 0), func.coalesce(func.sum(Expense.amount), 0))
+            .where(*filters))
     ).one()
     rows = (
         (
             await ctx.session.execute(
                 select(Expense)
                 .where(*filters)
-                .order_by(Expense.occurred_at.desc())
+                .order_by(*list_order())
                 .offset((page - 1) * page_size)
                 .limit(page_size)
             )
@@ -1145,9 +1150,10 @@ async def expenses(
         days = {k.isoformat(): ExpenseDayTotal(count=0, total=Decimal(0)) for k in sorted(shown, reverse=True)}
         for moment, amount in spent:
             if (d := days.get(day_of(moment).isoformat())) is not None:
-                d.count += 1
+                d.count += 1 if amount > 0 else -1
                 d.total += amount
-    return ExpensesPage(total=int(total), page=page, page_size=page_size, rows=rows, amount_total=amount_total, days=days)
+    return ExpensesPage(total=int(total), counted=int(counted), page=page, page_size=page_size,
+                        rows=[ExpenseRow(**v) for v in await expense_views(ctx.session, rows)], amount_total=amount_total, days=days)
 
 
 # ── Expenses and nota photos from the dashboard (till-1) ─────────────────────
@@ -1258,6 +1264,28 @@ async def create_expense(payload: ExpenseCreateIn, ctx: OwnerCtx):
     except ExpenseInvalid:
         raise HTTPException(status_code=422, detail="Jumlah pengeluaran belum benar — harus lebih dari nol")
     return ExpenseRow.model_validate(expense)
+
+
+_CANCEL_ERRORS = {
+    "missing": (404, "Pengeluaran tidak ditemukan"),
+    "cancelled": (409, "Pengeluaran ini sudah dibatalkan"),
+    "cancellation": (409, "Ini catatan pembatalan. Kalau pengeluarannya ternyata benar, catat sekali lagi"),
+}
+
+
+@router.post("/expenses/{expense_id}/cancel", response_model=ExpenseRow)
+@sets
+async def cancel_expense(expense_id: uuid.UUID, payload: ExpenseCancelIn, ctx: OwnerCtx):
+    """Take a wrongly typed expense back, once. Nothing is deleted: the answer is
+    the row that takes it off again (services/expenses.py)."""
+    from app.services.expenses import ExpenseInvalid, cancel_expense as take_back, expense_views
+
+    try:
+        back = await take_back(ctx.session, await _business(ctx), expense_id, reason=payload.reason, cancelled_by=ctx.staff_id)
+    except ExpenseInvalid as exc:
+        status, detail = _CANCEL_ERRORS[exc.code]
+        raise HTTPException(status_code=status, detail=detail)
+    return ExpenseRow(**(await expense_views(ctx.session, [back]))[0])
 
 
 @router.post("/receipts/scan", response_model=NotaScanOut)
