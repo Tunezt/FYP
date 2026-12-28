@@ -369,6 +369,14 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
                                       />
                                     </label>
                                   </div>
+                                  {(receipt.payments ?? []).some((p) => p.method === "cash") && (
+                                    <p className="ink-soft text-[13px] leading-snug">
+                                      {t(
+                                        "Dibayar tunai. Dari sini hitungan laci kasir tidak berubah. Kalau uangnya keluar dari laci, lakukan ini di layar kasir, menu Riwayat.",
+                                        "Paid in cash. From here the till's drawer count does not change. If the money comes out of the drawer, do this on the till, under Transactions."
+                                      )}
+                                    </p>
+                                  )}
                                   <SaveError text={error} />
                                   <button
                                     onClick={submit}
