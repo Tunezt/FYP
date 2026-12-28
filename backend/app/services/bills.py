@@ -39,6 +39,7 @@ from decimal import Decimal
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db import OPEN
 from app.models import Item, Order
 from app.services.orders import DiscountNeedsManager, OrderLineSpec, TicketNotOpen, verify_manager_pin
 
@@ -163,14 +164,15 @@ async def open_bill_for_table(session: AsyncSession, label: str | None, *, exclu
     key = table_key(label)
     if key is None:
         return None
+    # Names first: the bills of all the other tables stay where they are.
     rows = (await session.execute(
-        select(Order).where(Order.status == "open", Order.cart.is_not(None), Order.order_type == "dine_in",
-                            Order.parent_order_id.is_(None), Order.table_label.is_not(None))
+        select(Order.id, Order.table_label).where(Order.status == OPEN, Order.cart.is_not(None), Order.order_type == "dine_in",
+                                                  Order.parent_order_id.is_(None), Order.table_label.is_not(None))
         .order_by(Order.created_at, Order.id)
-    )).scalars().all()
+    )).all()
     for o in rows:
         if o.id != exclude_id and table_key(o.table_label) == key:
-            return o
+            return (await session.execute(select(Order).where(Order.id == o.id, Order.status == OPEN))).scalar_one_or_none()
     return None
 
 
@@ -226,18 +228,18 @@ async def _check_stock(session: AsyncSession, order: Order, lines: list[dict]) -
             wanted[l["item_id"]] = wanted.get(l["item_id"], Decimal(0)) + Decimal(l["quantity"])
     if not wanted:
         return
+    from app.services.free_items import PROMISED
+
     promised: dict[str, Decimal] = {}
-    others = (await session.execute(select(Order).where(Order.status == "open", Order.cart.is_not(None)))).scalars().all()
-    for o in others:
-        for l in sent_lines(o) + free_of(o):
-            if l["item_id"] in wanted:
-                promised[l["item_id"]] = promised.get(l["item_id"], Decimal(0)) + Decimal(l["quantity"])
+    for item_id, _, quantity, times in (await session.execute(PROMISED, {"but_not": None})).all():
+        promised[item_id] = promised.get(item_id, Decimal(0)) + Decimal(quantity) * times
+    books = {str(i): (name, Decimal(stock)) for i, name, stock in (await session.execute(
+        select(Item.id, Item.name, Item.current_stock).where(Item.id.in_([uuid.UUID(i) for i in wanted])))).all()}
     for item_id, qty in wanted.items():
-        item = await session.get(Item, uuid.UUID(item_id))
-        on_books = Decimal(item.current_stock) if item is not None else Decimal(0)
+        name, on_books = books.get(item_id, ("", Decimal(0)))
         left = on_books - promised.get(item_id, Decimal(0))
         if left < qty:
-            raise StockShort(item.name if item is not None else "", max(left, Decimal(0)))
+            raise StockShort(name, max(left, Decimal(0)))
 
 
 async def send(session: AsyncSession, *, order: Order, expected_rev: int | None, staff_id: uuid.UUID | None,

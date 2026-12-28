@@ -32,15 +32,17 @@ class VelocityReading:
     days_remaining: Decimal | None  # None = no usage in window ("not moving")
 
 
-async def compute_item_velocity(session: AsyncSession, item: Item) -> VelocityReading:
+async def compute_item_velocity(session: AsyncSession, item: Item, sold: Decimal | None = None) -> VelocityReading:
+    """`sold`: what was sold in the window, when the caller knows it already."""
     since = datetime.now(timezone.utc) - timedelta(days=VELOCITY_WINDOW_DAYS)
-    sold = (
-        await session.execute(
-            select(func.coalesce(func.sum(Sale.quantity), 0)).where(
-                Sale.item_id == item.id, Sale.sold_at >= since
+    if sold is None:
+        sold = (
+            await session.execute(
+                select(func.coalesce(func.sum(Sale.quantity), 0)).where(
+                    Sale.item_id == item.id, Sale.sold_at >= since
+                )
             )
-        )
-    ).scalar_one()
+        ).scalar_one()
     avg_daily = Decimal(sold) / VELOCITY_WINDOW_DAYS
     days_remaining = (
         (item.current_stock / avg_daily).quantize(Decimal("0.1")) if avg_daily > 0 else None
@@ -158,10 +160,12 @@ async def reopen_closed(
     return True
 
 
-async def _state(session: AsyncSession, item: Item, moment: datetime) -> tuple[VelocityReading, Decimal | None, str | None]:
+async def _state(
+    session: AsyncSession, item: Item, moment: datetime, sold: Decimal | None = None
+) -> tuple[VelocityReading, Decimal | None, str | None]:
     """How an item stands for a warning of the till: its pace, the days left
     (0 = out) and how urgent that is, None when there is nothing to say."""
-    reading = await compute_item_velocity(session, item)
+    reading = await compute_item_velocity(session, item, sold)
     days = reading.days_remaining
     minimum = item.reorder_threshold or 0
     if days is None and item.current_stock <= 0 and (
@@ -183,7 +187,9 @@ async def warned_about(session: AsyncSession, item_ids: list[uuid.UUID]) -> list
         .distinct().order_by(Alert.related_item_id))).scalars())
 
 
-async def close_what_is_over(session: AsyncSession, item: Item, moment: datetime, *, restocked: bool = False) -> None:
+async def close_what_is_over(
+    session: AsyncSession, item: Item, moment: datetime, *, restocked: bool = False, sold: Decimal | None = None
+) -> None:
     """Close the warnings that are no longer true: all of them when the item is
     not low any more, and after new stock also those that say something worse
     than how it stands now. New stock ends what the owner had answered too, so
@@ -195,7 +201,7 @@ async def close_what_is_over(session: AsyncSession, item: Item, moment: datetime
         return
     from app.jobs.rules import _typical_delivery_days
 
-    _, days, severity = await _state(session, item, moment)
+    _, days, severity = await _state(session, item, moment, sold)
     if severity is None and days is not None and days < await _typical_delivery_days(session, item.id):
         severity = "medium"     # out before the next delivery: the night's own warning
     if severity is not None:
@@ -213,8 +219,46 @@ async def _moved(session: AsyncSession, item_id: uuid.UUID, *how) -> bool:
     ).first() is not None
 
 
+@dataclass
+class Pace:
+    """How an item stood before the sale: sold in the window, on the books, and whether a warning is open."""
+    sold: Decimal
+    stock: Decimal
+    warned: bool
+
+
+async def pace_before(session: AsyncSession, item_ids: list[uuid.UUID]) -> dict[uuid.UUID, Pace]:
+    """For `check_low_stock_after`: adding up two weeks of sales takes a moment, so a
+    sale asks before it holds its items. Made-to-order items are left out by the caller."""
+    if not item_ids:
+        return {}
+    since = datetime.now(timezone.utc) - timedelta(days=VELOCITY_WINDOW_DAYS)
+    sold = select(func.coalesce(func.sum(Sale.quantity), 0)).where(Sale.item_id == Item.id, Sale.sold_at >= since).scalar_subquery()
+    warned = select(Alert.id).where(Alert.related_item_id == Item.id, Alert.type.in_(STOCK_ALERTS), _closed.is_(None),
+                                    Alert.is_acknowledged.is_(False)).exists()
+    return {i: Pace(Decimal(n), Decimal(stock), w) for i, n, stock, w in (await session.execute(
+        select(Item.id, sold, Item.current_stock, warned).where(Item.id.in_(item_ids)))).all()}
+
+
+async def check_low_stock_after(
+    session: AsyncSession, business_id: uuid.UUID, before: dict[uuid.UUID, Pace], held: dict[uuid.UUID, Decimal], took: dict[uuid.UUID, Decimal],
+) -> None:
+    """`check_low_stock_for_item` for what a sale just took (`took`, by item), asking
+    nothing while there is nothing to say. `held` is the stock when the sale got
+    hold of it: less than in `before` means that others sold some meanwhile."""
+    moment = datetime.now(timezone.utc)
+    for item_id, quantity in took.items():
+        pace = before.get(item_id)
+        if pace is None:
+            continue
+        sold = pace.sold + max(pace.stock - held[item_id], Decimal(0)) + quantity
+        item = await session.get_one(Item, item_id)
+        if pace.warned or (await _state(session, item, moment, sold))[2] is not None:
+            await check_low_stock_for_item(session, business_id, item_id, sold=sold if pace.stock == held[item_id] else None)
+
+
 async def check_low_stock_for_item(
-    session: AsyncSession, business_id: uuid.UUID, item_id: uuid.UUID, now: datetime | None = None
+    session: AsyncSession, business_id: uuid.UUID, item_id: uuid.UUID, now: datetime | None = None, sold: Decimal | None = None
 ) -> Alert | None:
     """Post-sale synchronous check. Inserts a low_stock alert when the item
     drops below the configured days-remaining threshold or its own minimum, or
@@ -227,12 +271,12 @@ async def check_low_stock_for_item(
         return None
     from app.services.catalog import made_to_order_item_ids
 
-    if item_id in await made_to_order_item_ids(session):
+    if sold is None and item_id in await made_to_order_item_ids(session):
         return None  # its ingredients are consumed, not its own stock (audit P0-4)
     moment = now or datetime.now(timezone.utc)
-    reading, days, severity = await _state(session, item, moment)
+    reading, days, severity = await _state(session, item, moment, sold)
     if severity is None:
-        await close_what_is_over(session, item, moment)
+        await close_what_is_over(session, item, moment, sold=sold)
         return None
 
     # Same subject as the nightly stockout_risk rule (M10-T2), so an item

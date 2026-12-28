@@ -507,7 +507,7 @@ export default function PromosPage() {
       )}
 
       {/* Vouchers (M8-T4) */}
-      <section className="group-card">
+      <section className="group-card" hidden={promos.loading && !promos.data}>{/* nothing below a list whose length is not known yet */}
         <PaneHead>
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="flex items-center gap-2 section-title">

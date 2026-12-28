@@ -27,7 +27,9 @@ from decimal import Decimal
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db import OPEN
 from app.models import CashMovement, Payment, Shift, Staff
+from app.services.at_hand import held_in
 from app.services.ledger import one_at_a_time
 from app.services.posting import post_event
 
@@ -56,7 +58,7 @@ async def current_shift(session: AsyncSession, staff_id: uuid.UUID | None) -> Sh
     if staff_id is None:
         return None
     return (
-        await session.execute(select(Shift).where(Shift.staff_id == staff_id, Shift.status == "open"))
+        await session.execute(select(Shift).where(Shift.staff_id == staff_id, Shift.status == OPEN))
     ).scalar_one_or_none()
 
 
@@ -65,11 +67,17 @@ async def open_shift_id(session: AsyncSession, staff_id: uuid.UUID | None) -> uu
     done, so the count always includes this sale; sales do not wait for each other."""
     if staff_id is None:
         return None
-    return (
+    hand = held_in(session)
+    if hand is not None and staff_id in hand.shift:
+        return hand.shift[staff_id]
+    found = (
         await session.execute(
-            select(Shift.id).where(Shift.staff_id == staff_id, Shift.status == "open").with_for_update(read=True)
+            select(Shift.id).where(Shift.staff_id == staff_id, Shift.status == OPEN).with_for_update(read=True)
         )
     ).scalar_one_or_none()
+    if hand is not None:
+        hand.shift[staff_id] = found
+    return found
 
 
 async def open_shift(
@@ -91,37 +99,49 @@ async def open_shift(
 
 
 async def cash_summary(session: AsyncSession, shift: Shift) -> CashSummary:
-    """What the drawer should hold: float + cash payments − cash refunds
-    + cash in − cash out, over everything stamped with this shift. Only
+    return (await cash_summaries(session, [shift]))[shift.id]
+
+
+async def cash_summaries(session: AsyncSession, shifts: list[Shift]) -> dict[uuid.UUID, CashSummary]:
+    """What each drawer should hold: float + cash payments − cash refunds
+    + cash in − cash out, over everything stamped with that shift. Only
     movements that went through the drawer carry a shift (M7-T2), so this
     counts all of them."""
     # Imported here, not at module scope: cash.py needs open_shift_id from us.
     from app.services.cash import OUTFLOWS
 
-    taken, handed_back = (
-        await session.execute(
+    ids = [shift.id for shift in shifts]
+    paid = {
+        shift_id: (taken, handed_back) for shift_id, taken, handed_back in await session.execute(
             select(
+                Payment.shift_id,
                 func.coalesce(func.sum(func.greatest(Payment.amount, 0)), 0),
                 func.coalesce(func.sum(func.least(Payment.amount, 0)), 0),
-            ).where(Payment.shift_id == shift.id, Payment.method == "cash")
+            ).where(Payment.shift_id.in_(ids), Payment.method == "cash").group_by(Payment.shift_id)
         )
-    ).one()
+    }
     outflow = CashMovement.kind.in_(OUTFLOWS)
-    moved_in, moved_out = (
-        await session.execute(
+    moved = {
+        shift_id: (moved_in, moved_out) for shift_id, moved_in, moved_out in await session.execute(
             select(
+                CashMovement.shift_id,
                 func.coalesce(func.sum(case((outflow, 0), else_=CashMovement.amount)), 0),
                 func.coalesce(func.sum(case((outflow, CashMovement.amount), else_=0)), 0),
-            ).where(CashMovement.shift_id == shift.id)
+            ).where(CashMovement.shift_id.in_(ids)).group_by(CashMovement.shift_id)
         )
-    ).one()
-    cash_sales, cash_refunds = Decimal(taken).quantize(MONEY), (-Decimal(handed_back)).quantize(MONEY)
-    cash_in, cash_out = Decimal(moved_in).quantize(MONEY), Decimal(moved_out).quantize(MONEY)
-    opening = Decimal(shift.opening_float).quantize(MONEY)
-    return CashSummary(
-        opening, cash_sales, cash_refunds, cash_in, cash_out,
-        opening + cash_sales - cash_refunds + cash_in - cash_out,
-    )
+    }
+    out = {}
+    for shift in shifts:
+        taken, handed_back = paid.get(shift.id, (0, 0))
+        moved_in, moved_out = moved.get(shift.id, (0, 0))
+        cash_sales, cash_refunds = Decimal(taken).quantize(MONEY), (-Decimal(handed_back)).quantize(MONEY)
+        cash_in, cash_out = Decimal(moved_in).quantize(MONEY), Decimal(moved_out).quantize(MONEY)
+        opening = Decimal(shift.opening_float).quantize(MONEY)
+        out[shift.id] = CashSummary(
+            opening, cash_sales, cash_refunds, cash_in, cash_out,
+            opening + cash_sales - cash_refunds + cash_in - cash_out,
+        )
+    return out
 
 
 async def close_shift(
@@ -198,8 +218,16 @@ async def shift_totals(session: AsyncSession, *filters) -> dict:
 
 async def shift_view(session: AsyncSession, shift: Shift) -> dict:
     """What both the kiosk and the owner see: the row plus its live cash summary."""
-    staff = await session.get(Staff, shift.staff_id)
-    summary = await cash_summary(session, shift)
+    return (await shift_views(session, [shift]))[0]
+
+
+async def shift_views(session: AsyncSession, shifts: list[Shift]) -> list[dict]:
+    summaries = await cash_summaries(session, shifts)
+    names = {s.id: s for s in (await session.execute(select(Staff).where(Staff.id.in_({sh.staff_id for sh in shifts})))).scalars()}
+    return [_view(shift, names.get(shift.staff_id), summaries[shift.id]) for shift in shifts]
+
+
+def _view(shift: Shift, staff: Staff | None, summary: CashSummary) -> dict:
     return {
         "id": shift.id, "staff_id": shift.staff_id, "staff_name": staff.name if staff else "?",
         "status": shift.status, "opening_float": shift.opening_float,

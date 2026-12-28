@@ -10,6 +10,9 @@ export const SETTLE_MS = 500;
 const SAME_SPOT_PX = 60;
 /** How long a slow server may take to change what is under the finger. */
 const WATCH_MS = 15000;
+/** After a press the tapped spot is looked at on every frame for this long, then ten
+ *  times a second: a frame costs a cheap tablet a third of its processor. */
+const CLOSE_MS = 1500;
 
 export type Spot = { x: number; y: number };
 
@@ -17,10 +20,9 @@ export type Spot = { x: number; y: number };
  *  was meant for the button that was there before, not for the one that took
  *  its place under the finger. With a `spot`, only taps around it wait. Only
  *  fingers and the mouse do; the keyboard (a click without a press) works right
- *  away. Returns how to stop. */
-export function holdTaps(on: HTMLElement | Window, spot?: Spot, ms = SETTLE_MS): () => void {
+ *  away. `press` is a press that is under way right now. Returns how to stop. */
+export function holdTaps(on: HTMLElement | Window, spot?: Spot, ms = SETTLE_MS, press?: MouseEvent): () => void {
   let since = Infinity;
-  let early = false;
   // Counted from when the change is on screen, not from when it was asked for.
   const frame = requestAnimationFrame(() => {
     since = performance.now();
@@ -31,7 +33,8 @@ export function holdTaps(on: HTMLElement | Window, spot?: Spot, ms = SETTLE_MS):
     e.preventDefault();
     e.stopPropagation();
   };
-  const press = (e: Event) => {
+  let early = !!press && tooSoon(press);
+  const pressed = (e: Event) => {
     early = tooSoon(e as MouseEvent);
   };
   const mouse = (e: Event) => {
@@ -40,12 +43,12 @@ export function holdTaps(on: HTMLElement | Window, spot?: Spot, ms = SETTLE_MS):
   const click = (e: Event) => {
     if ((e as MouseEvent).detail > 0 && (early || tooSoon(e as MouseEvent))) stop(e as MouseEvent);
   };
-  on.addEventListener("pointerdown", press, true);
+  on.addEventListener("pointerdown", pressed, true);
   on.addEventListener("mousedown", mouse, true);
   on.addEventListener("click", click, true);
   return () => {
     cancelAnimationFrame(frame);
-    on.removeEventListener("pointerdown", press, true);
+    on.removeEventListener("pointerdown", pressed, true);
     on.removeEventListener("mousedown", mouse, true);
     on.removeEventListener("click", click, true);
   };
@@ -176,10 +179,18 @@ export const freeTaps = () => watches.forEach((free) => free());
 export function useSteadyTaps(quick = 1200) {
   useEffect(() => {
     let frame = 0;
+    let later = 0;
+    let close = 0; // looked at on every frame until then
     let release = () => {};
-    const end = () => {
+    let look: (press?: MouseEvent) => void = () => {};
+    const rest = () => {
       cancelAnimationFrame(frame);
-      frame = 0;
+      window.clearTimeout(later);
+    };
+    const end = () => {
+      rest();
+      look = () => {};
+      window.removeEventListener("pointerdown", pressing, true);
     };
     const free = () => {
       end();
@@ -194,23 +205,33 @@ export function useSteadyTaps(quick = 1200) {
       // A picked option saves nothing and lies on the next field: half a second is enough there.
       const least = (e.target as Element | null)?.closest?.("[role=option]") ? 0 : quick;
       let was = under(spot);
-      const look = () => {
+      close = at + CLOSE_MS;
+      window.addEventListener("pointerdown", pressing, true);
+      look = (press) => {
+        rest();
         const now = under(spot);
         const age = performance.now() - at;
         if (now.el !== was.el || now.says !== was.says) {
           was = now;
           release();
           const ms = Math.max(SETTLE_MS, least - age);
-          const stop = holdTaps(window, spot, ms);
+          const stop = holdTaps(window, spot, ms, press);
           const timer = window.setTimeout(stop, ms * 3); // long enough for a slow finger to lift
           release = () => {
             window.clearTimeout(timer);
             stop();
           };
         }
-        frame = age < WATCH_MS ? requestAnimationFrame(look) : 0;
+        if (age >= WATCH_MS) end();
+        else if (performance.now() < close) frame = requestAnimationFrame(() => look());
+        else later = window.setTimeout(() => look(), 100);
       };
-      frame = requestAnimationFrame(look);
+      frame = requestAnimationFrame(() => look());
+    };
+    // What changed since the last look is seen before the press can land on it.
+    const pressing = (e: MouseEvent) => {
+      close = performance.now() + CLOSE_MS;
+      look(e);
     };
     watches.add(free);
     window.addEventListener("click", tapped, true);

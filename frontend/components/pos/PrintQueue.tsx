@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { api, sayFailure } from "@/lib/api";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { api, sayFailure, type Seen } from "@/lib/api";
 import { IconDots, Sheet, tableName } from "@/components/pos/parts";
 import { getActiveLang, translateApiError, useLang, type Lang } from "@/lib/i18n";
 import { clockTime, printKindLabel } from "@/lib/pos";
@@ -148,10 +148,11 @@ export function usePrintQueue(token: string | null) {
   const [open, setOpen] = useState<PrintJob[] | null>(null);
   const [devices, setDevices] = useState<PrintDevice[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const jobsSeen = useRef<Seen>(null);
   const load = useCallback(async () => {
     try {
       const [jobs, seen] = await Promise.all([
-        api<PrintJob[]>("/pos/print-jobs?scope=open", { token }),
+        api<PrintJob[]>("/pos/print-jobs?scope=open", { token, seen: jobsSeen }),
         api<PrintDevice[]>("/pos/printers", { token }).catch(() => null),
       ]);
       setOpen(jobs);

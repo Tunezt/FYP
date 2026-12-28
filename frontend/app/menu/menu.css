@@ -304,6 +304,8 @@
   position: relative;
   height: 214px;
   overflow: hidden;
+  /* A phone only works out the cards near the screen. The fixed height keeps their place. */
+  content-visibility: auto;
   border-radius: 18px;
   isolation: isolate;
   transition: transform 260ms var(--gm-ease);

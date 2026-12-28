@@ -11,6 +11,8 @@ if sys.platform == "win32":
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
+from starlette.background import BackgroundTask
 
 from app.core.config import get_settings, runs_on_this_machine
 
@@ -48,8 +50,11 @@ _docs = {} if runs_on_this_machine(settings) else {"docs_url": None, "redoc_url"
 app = FastAPI(title="Warung Pintar API", version="0.1.0", lifespan=lifespan, **_docs)
 
 from app.core.db_errors import PlainFailures  # noqa: E402
+from app.core.unchanged import Unchanged  # noqa: E402
 
-app.add_middleware(PlainFailures)   # added first = innermost, inside CORS
+app.add_middleware(Unchanged)   # added first = innermost: it compares the answer before it is packed
+app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)   # a menu or a list of bills becomes a tenth on the wifi
+app.add_middleware(PlainFailures)   # inside CORS
 app.add_middleware(BodyLimit)   # inside CORS too, so the page can read the refusal
 app.add_middleware(
     CORSMiddleware,
@@ -68,7 +73,9 @@ app.add_middleware(
     allow_headers=["*"],
     # bill-1: a 409 for a busy table names the open bill so the till can open it
     # core/once.py: says that a repeated save is recognised here, and when it was stored
-    expose_headers=["X-Open-Bill-Id", "X-Once", "X-Once-At", "X-Once-Adds"],
+    # core/unchanged.py: ETag
+    expose_headers=["X-Open-Bill-Id", "X-Once", "X-Once-At", "X-Once-Adds", "ETag"],
+    max_age=7200,   # a browser asks "may I?" once per address, a trip of its own, and keeps the answer this long
 )
 
 
@@ -109,23 +116,23 @@ async def latency_header(request: Request, call_next):
     business_id = getattr(request.state, "business_id", None)
     path = request.url.path
     if business_id is not None and path.startswith("/api") and path != "/api/stock-template" and response.status_code != 503:
-        try:
-            from app.core.db import tenant_session
-            from app.models import RequestLog
-
-            async with tenant_session(business_id) as session:
-                session.add(
-                    RequestLog(
-                        business_id=business_id,
-                        channel="dashboard",
-                        path=path,
-                        latency_ms=latency_ms,
-                        status="ok" if response.status_code < 400 else str(response.status_code),
-                    )
-                )
-        except Exception:
-            logger.exception("request_logs write failed (non-fatal)")
+        # After the answer has left: nobody waits for a line in the log.
+        response.background = BackgroundTask(_log_dashboard_call, business_id, path, latency_ms, response.status_code)
     return response
+
+
+async def _log_dashboard_call(business_id, path: str, latency_ms: int, status_code: int) -> None:
+    from app.core.db import tenant_session
+    from app.models import RequestLog
+
+    try:
+        async with tenant_session(business_id) as session:
+            session.add(RequestLog(
+                business_id=business_id, channel="dashboard", path=path, latency_ms=latency_ms,
+                status="ok" if status_code < 400 else str(status_code),
+            ))
+    except Exception:
+        logger.exception("request_logs write failed (non-fatal)")
 
 
 @app.get("/health")
@@ -135,6 +142,10 @@ async def health():
 
 @app.get("/health/db")
 async def health_db():
+    """Is the database there, and how far away? `round_trip_ms` is one question
+    there and back, the middle one of five that ask for nothing. A sale asks
+    some thirty in a row, so this number times thirty is what the till waits.
+    docs/runbook.md says which number is good."""
     from sqlalchemy import text
 
     from app.core.db import plain_session
@@ -143,7 +154,12 @@ async def health_db():
     try:
         async with plain_session() as session:
             await session.execute(text("select 1"))
-        return {"status": "ok", "database": "connected"}
+            trips = []
+            for _ in range(5):
+                start = time.perf_counter()
+                await session.execute(text("select 1"))
+                trips.append((time.perf_counter() - start) * 1000)
+        return {"status": "ok", "database": "connected", "round_trip_ms": round(sorted(trips)[2], 1)}
     except Exception as exc:
         logger.warning("database health check failed: %s", exc)
         return {"status": "error", "database": "unreachable", "detail": db_unavailable()}

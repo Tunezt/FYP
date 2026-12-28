@@ -40,6 +40,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import PricingSettings
+from app.services.at_hand import held_in
 
 MONEY = Decimal("0.01")
 ROUNDING_MODES = ("nearest", "up", "down")
@@ -317,5 +318,6 @@ async def pricing_config(session: AsyncSession, business_id: uuid.UUID) -> Prici
     concurrent first sales would race on the unique key). Registration, the
     seed and migration 0019 guarantee the row; a business somehow without one
     is priced with the defaults, which is what the row would have said."""
-    row = (await session.execute(select(PricingSettings))).scalar_one_or_none()
+    hand = held_in(session)
+    row = hand.pricing if hand is not None else (await session.execute(select(PricingSettings))).scalar_one_or_none()
     return PricingConfig.from_row(row) if row is not None else PricingConfig()

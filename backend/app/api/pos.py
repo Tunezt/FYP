@@ -22,6 +22,7 @@ from sqlalchemy import select, update
 from app.core.db import tenant_session
 from app.ai.periods import period_range
 from app.services import pin_guard
+from app.services.at_hand import at_hand
 from app.services.billing import price_moment, tax_terms
 from app.services.free_items import take_turn
 from app.core.deps import PosCtx
@@ -453,17 +454,22 @@ async def pos_quote(payload: QuoteIn, ctx: PosCtx):
     """Price the cart without selling it (M7-T4b): the kiosk shows the customer
     exactly what `POST /pos/orders` will charge, from the same pure function,
     so the screen and the ledger cannot disagree by a rupiah. Writes nothing."""
-    from app.services.billing import cart_line, price_bill, promos_short
-    from app.services.catalog import default_variant
-    from app.services.promos import CartLine
-    from app.services.vouchers import normalize_code
-
     # On a table's open bill the lines keep the promos they were ordered with.
     cart = {}
     if payload.order_id is not None:
         order = await ctx.session.get(Order, payload.order_id)
         if order is not None and order.status == "open":
             cart = order.cart or {}
+    async with at_hand(ctx.session, ctx.business_id, [l.item_id for l in payload.lines], staff_id=ctx.staff_id, cart=cart):
+        return await _quote(payload, ctx, cart)
+
+
+async def _quote(payload: QuoteIn, ctx, cart: dict) -> QuoteOut:
+    from app.services.billing import cart_line, price_bill, promos_short
+    from app.services.catalog import default_variant
+    from app.services.promos import CartLine
+    from app.services.vouchers import normalize_code
+
     stored = {l["uid"]: l for l in cart.get("lines", []) if l.get("uid")}
     lines: list[CartLine] = []
     for l in payload.lines:
@@ -551,7 +557,7 @@ async def pos_create_order(payload: OrderIn, ctx: PosCtx, response: Response = N
     """A multi-line order with one or more payments (M3-T3). All-or-nothing:
     an out-of-stock line or payments that do not add up leave nothing behind."""
     start = time.perf_counter()
-    await take_turn(ctx.session, ctx.business_id, sale=True)
+    await take_turn(ctx.session, ctx.business_id, sale=True, items=[l.item_id for l in payload.lines])
     specs = [
         OrderLineSpec(item_id=l.item_id, variant_id=l.variant_id, modifier_ids=list(l.modifier_ids),
                       quantity=l.quantity, notes=l.notes,
@@ -571,28 +577,31 @@ async def pos_create_order(payload: OrderIn, ctx: PosCtx, response: Response = N
     if await order_ref_ended(ctx, payload.client_ref):
         raise too_late()   # the till has said that this one did not arrive
     # A replay of a sale already made is answered above; new money needs a shift.
-    await require_open_shift(ctx)
     try:
-        await require_explicit_choices(ctx.session, specs)
-        created = await create_order(
-            ctx.session,
-            business_id=ctx.business_id,
-            staff_id=ctx.staff_id,
-            order_type=payload.order_type,
-            lines=specs,
-            payments=[PaymentSpec(method=p.method, amount=p.amount, reference=p.reference, tendered=p.tendered) for p in payload.payments],
-            bill_discount=payload.bill_discount,
-            manager_pin=payload.manager_pin,
-            customer_id=payload.customer_id,
-            voucher_code=payload.voucher_code,
-            table_label=payload.table_label,
-            delivery_address=payload.delivery_address,
-            guest_name=payload.guest_name,
-            guest_phone=payload.guest_phone,
-            parent_order_id=payload.parent_order_id,
-            external_ref=payload.external_ref,
-            price_at=price_moment(payload.priced_at),
-        )
+        async with at_hand(ctx.session, ctx.business_id, [l.item_id for l in specs], staff_id=ctx.staff_id):
+            await require_open_shift(ctx)
+            await require_explicit_choices(ctx.session, specs)
+            created = await create_order(
+                ctx.session,
+                business_id=ctx.business_id,
+                staff_id=ctx.staff_id,
+                order_type=payload.order_type,
+                lines=specs,
+                payments=[PaymentSpec(method=p.method, amount=p.amount, reference=p.reference, tendered=p.tendered) for p in payload.payments],
+                bill_discount=payload.bill_discount,
+                manager_pin=payload.manager_pin,
+                customer_id=payload.customer_id,
+                voucher_code=payload.voucher_code,
+                table_label=payload.table_label,
+                delivery_address=payload.delivery_address,
+                guest_name=payload.guest_name,
+                guest_phone=payload.guest_phone,
+                parent_order_id=payload.parent_order_id,
+                external_ref=payload.external_ref,
+                price_at=price_moment(payload.priced_at),
+                client_ref=payload.client_ref or None,
+                watch_stock=True,
+            )
     except ParentOrderInvalid as exc:
         raise HTTPException(status_code=409, detail=_PARENT_ERRORS[exc.code])
     except ChoiceMissing as exc:
@@ -643,12 +652,6 @@ async def pos_create_order(payload: OrderIn, ctx: PosCtx, response: Response = N
             detail=f"Pembayaran {_rp(exc.paid)} tidak sama dengan total {_rp(exc.total)}",
         )
 
-    if payload.client_ref:
-        created.order.client_ref = payload.client_ref
-        await ctx.session.flush()
-    for cl in created.lines:
-        await check_low_stock_for_item(ctx.session, ctx.business_id, cl.line.item_id)
-
     ctx.session.add(
         RequestLog(
             business_id=ctx.business_id,
@@ -665,7 +668,7 @@ async def _order_out(session, created) -> OrderOut:
     order = created.order
     from app.services.points import points_of_order
 
-    earned, redeemed = await points_of_order(session, order.id)
+    earned, redeemed = created.points or await points_of_order(session, order.id)
     return OrderOut(
         id=order.id,
         order_type=order.order_type,
@@ -739,18 +742,23 @@ async def pos_settle_ticket(order_id: uuid.UUID, payload: TicketSettleIn, ctx: P
             if ticket.status in _UNDONE:
                 raise _undone(ticket.status)
             _say_again(response, ticket.sold_at)
+            paid_before = True
         else:
             if await order_ref_ended(ctx, payload.client_ref):
                 raise too_late()
-            await require_open_shift(ctx)
-        created = await settle_ticket(
-            ctx.session, business_id=ctx.business_id, ticket=ticket, staff_id=ctx.staff_id,
-            payments=[PaymentSpec(method=p.method, amount=p.amount, reference=p.reference, tendered=p.tendered) for p in payload.payments],
-            bill_discount=payload.bill_discount, manager_pin=payload.manager_pin,
-            customer_id=payload.customer_id, voucher_code=payload.voucher_code,
-            expected_rev=payload.rev, client_ref=payload.client_ref,
-            price_at=price_moment(payload.priced_at) if payload.priced_at is not None else None,
-        )
+            paid_before = False
+        cart = ticket.cart or {}
+        async with at_hand(ctx.session, ctx.business_id, [uuid.UUID(l["item_id"]) for l in cart.get("lines", [])], staff_id=ctx.staff_id, cart=cart):
+            if not paid_before:
+                await require_open_shift(ctx)
+            created = await settle_ticket(
+                ctx.session, business_id=ctx.business_id, ticket=ticket, staff_id=ctx.staff_id,
+                payments=[PaymentSpec(method=p.method, amount=p.amount, reference=p.reference, tendered=p.tendered) for p in payload.payments],
+                bill_discount=payload.bill_discount, manager_pin=payload.manager_pin,
+                customer_id=payload.customer_id, voucher_code=payload.voucher_code,
+                expected_rev=payload.rev, client_ref=payload.client_ref,
+                price_at=price_moment(payload.priced_at) if payload.priced_at is not None else None,
+            )
     except TicketNotFound:
         raise HTTPException(status_code=404, detail="Pesanan tidak ditemukan")
     except TicketNotOpen as exc:
@@ -788,8 +796,6 @@ async def pos_settle_ticket(order_id: uuid.UUID, payload: TicketSettleIn, ctx: P
     except PaymentMismatch as exc:
         raise HTTPException(status_code=422, detail=f"Pembayaran {_rp(exc.paid)} tidak sama dengan total {_rp(exc.total)}")
 
-    for cl in created.lines:
-        await check_low_stock_for_item(ctx.session, ctx.business_id, cl.line.item_id)
     ctx.session.add(RequestLog(
         business_id=ctx.business_id, channel="pos", path="/pos/tickets/settle",
         latency_ms=int((time.perf_counter() - start) * 1000), status="ok",
@@ -941,6 +947,12 @@ def _cart_specs(lines) -> list[OrderLineSpec]:
                       line_discount=l.line_discount)
         for l in lines
     ]
+
+
+def _catalogue_of_bill(ctx, order, lines=()):
+    """What is on an open bill, and what `lines` add to it (services/at_hand.py)."""
+    items = {uuid.UUID(l["item_id"]) for l in (order.cart or {}).get("lines", [])} | {l.item_id for l in lines}
+    return at_hand(ctx.session, ctx.business_id, items, staff_id=ctx.staff_id, cart=order.cart)
 
 
 async def _active_views(session, orders, tickets_by_id=None):
@@ -1123,11 +1135,12 @@ async def pos_hold_draft(payload: DraftIn, ctx: PosCtx, response: Response = Non
             order = await bills.send(ctx.session, order=order, expected_rev=None, staff_id=ctx.staff_id, manager_pin=payload.manager_pin)
         return order
 
-    try:
-        order = await _bill_errors(run)
-    except ParentOrderInvalid as exc:
-        raise HTTPException(status_code=409, detail=_PARENT_ERRORS[exc.code])
-    return (await _active_views(ctx.session, [order]))[0]
+    async with at_hand(ctx.session, ctx.business_id, [l.item_id for l in payload.lines], staff_id=ctx.staff_id):
+        try:
+            order = await _bill_errors(run)
+        except ParentOrderInvalid as exc:
+            raise HTTPException(status_code=409, detail=_PARENT_ERRORS[exc.code])
+        return (await _active_views(ctx.session, [order]))[0]
 
 
 @router.put("/open-orders/{order_id}", response_model=ActiveOrderOut)
@@ -1156,13 +1169,14 @@ async def pos_update_open_order(order_id: uuid.UUID, payload: OpenOrderUpdateIn,
             updated = await bills.send(ctx.session, order=updated, expected_rev=None, staff_id=ctx.staff_id, manager_pin=payload.manager_pin)
         return updated
 
-    try:
-        order = await _bill_errors(run)
-    except TicketNotOpen as exc:
-        raise HTTPException(status_code=409, detail=_TICKET_CLOSED.get(exc.status, "Pesanan ini sudah diproses"))
-    except OrderChanged as exc:
-        raise HTTPException(status_code=409, detail=order_changed_message(exc))
-    return (await _active_views(ctx.session, [order]))[0]
+    async with _catalogue_of_bill(ctx, order, payload.lines):
+        try:
+            order = await _bill_errors(run)
+        except TicketNotOpen as exc:
+            raise HTTPException(status_code=409, detail=_TICKET_CLOSED.get(exc.status, "Pesanan ini sudah diproses"))
+        except OrderChanged as exc:
+            raise HTTPException(status_code=409, detail=order_changed_message(exc))
+        return (await _active_views(ctx.session, [order]))[0]
 
 
 @router.post("/open-orders/{order_id}/reprice", response_model=ActiveOrderOut)
@@ -1206,9 +1220,10 @@ async def pos_send_open_order(order_id: uuid.UUID, payload: SendIn, ctx: PosCtx)
         order = await get_open_order(ctx.session, order_id)
     except TicketNotFound:
         raise HTTPException(status_code=404, detail="Pesanan tidak ditemukan")
-    order = await _bill_errors(lambda: bills.send(ctx.session, order=order, expected_rev=payload.rev, staff_id=ctx.staff_id,
-                                                  manager_pin=payload.manager_pin))
-    return (await _active_views(ctx.session, [order]))[0]
+    async with _catalogue_of_bill(ctx, order):
+        order = await _bill_errors(lambda: bills.send(ctx.session, order=order, expected_rev=payload.rev, staff_id=ctx.staff_id,
+                                                      manager_pin=payload.manager_pin))
+        return (await _active_views(ctx.session, [order]))[0]
 
 
 @router.post("/open-orders/{order_id}/lines/{uid}/cancel", response_model=ActiveOrderOut)
@@ -1223,11 +1238,12 @@ async def pos_cancel_sent_line(order_id: uuid.UUID, uid: str, payload: LineCance
         order = await get_open_order(ctx.session, order_id)
     except TicketNotFound:
         raise HTTPException(status_code=404, detail="Pesanan tidak ditemukan")
-    order = await _bill_errors(lambda: bills.cancel_sent_line(
-        ctx.session, business_id=ctx.business_id, order=order, uid=uid, quantity=payload.quantity,
-        reason=payload.reason, expected_rev=payload.rev, staff_id=ctx.staff_id,
-    ))
-    return (await _active_views(ctx.session, [order]))[0]
+    async with _catalogue_of_bill(ctx, order):
+        order = await _bill_errors(lambda: bills.cancel_sent_line(
+            ctx.session, business_id=ctx.business_id, order=order, uid=uid, quantity=payload.quantity,
+            reason=payload.reason, expected_rev=payload.rev, staff_id=ctx.staff_id,
+        ))
+        return (await _active_views(ctx.session, [order]))[0]
 
 
 async def receipt_view(session, business_id: uuid.UUID, order_id: uuid.UUID) -> ReceiptOut:
@@ -1629,13 +1645,13 @@ async def pos_record_cash(payload: CashMovementIn, ctx: PosCtx):
 @router.get("/cash", response_model=list[CashMovementOut])
 async def pos_cash_movements(ctx: PosCtx):
     """This cashier's open shift's movements, newest first (empty without a shift)."""
-    from app.services.cash import cash_movement_view, list_cash_movements
+    from app.services.cash import cash_movement_views, list_cash_movements
     from app.services.shifts import current_shift
 
     shift = await current_shift(ctx.session, ctx.staff_id)
     if shift is None:
         return []
-    return [CashMovementOut(**await cash_movement_view(ctx.session, r)) for r in await list_cash_movements(ctx.session, shift_id=shift.id)]
+    return [CashMovementOut(**m) for m in await cash_movement_views(ctx.session, await list_cash_movements(ctx.session, shift_id=shift.id))]
 
 
 # ── Kitchen display (M11-T2) ─────────────────────────────────────────────────

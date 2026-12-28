@@ -7,7 +7,9 @@ import "./globals.css";
 // Figtree is the till, the kitchen, the guest menu and the receipt, where
 // figures have to line up. globals.css decides which one a screen speaks with
 // (--font-display / --font-inter), so components never name a typeface.
-const urbanist = Urbanist({ subsets: ["latin"], variable: "--font-urbanist", display: "swap" });
+// A guest on a phone line never sees Urbanist, so it is not fetched ahead: a
+// dashboard page asks for it itself, once, and then has it.
+const urbanist = Urbanist({ subsets: ["latin"], variable: "--font-urbanist", display: "swap", preload: false });
 const figtree = Figtree({ subsets: ["latin"], variable: "--font-figtree", display: "swap" });
 
 export const metadata: Metadata = {
@@ -43,6 +45,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="id" className={`${urbanist.variable} ${figtree.variable}`} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+        {/* Every page asks our server something first thing: meet it while the scripts are still coming. */}
+        {process.env.NEXT_PUBLIC_API_URL && <link rel="preconnect" href={process.env.NEXT_PUBLIC_API_URL} crossOrigin="anonymous" />}
       </head>
       <body className="font-sans">
         <LangProvider>{children}</LangProvider>

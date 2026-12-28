@@ -142,15 +142,29 @@ async def rule_margin_drop(session: AsyncSession, business: Business, now: datet
 
 
 async def _typical_delivery_days(session: AsyncSession, item_id: uuid.UUID) -> int:
-    """Median gap between the item's last goods receipts, or the default."""
-    dates = (await session.execute(
-        select(GoodsReceipt.received_at).join(GoodsReceiptLine, GoodsReceiptLine.receipt_id == GoodsReceipt.id)
-        .where(GoodsReceiptLine.item_id == item_id).order_by(GoodsReceipt.received_at.desc()).limit(6)
-    )).scalars().all()
-    if len(dates) < 2:
-        return DEFAULT_DELIVERY_DAYS
-    gaps = [(dates[i] - dates[i + 1]).total_seconds() / 86400 for i in range(len(dates) - 1)]
-    return max(1, int(round(statistics.median(gaps))))
+    return (await typical_delivery_days(session, [item_id]))[item_id]
+
+
+async def typical_delivery_days(session: AsyncSession, item_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+    """Median gap between each item's last goods receipts, or the default."""
+    last = (
+        select(GoodsReceiptLine.item_id, GoodsReceipt.received_at,
+               func.row_number().over(partition_by=GoodsReceiptLine.item_id, order_by=GoodsReceipt.received_at.desc()).label("n"))
+        .join(GoodsReceipt, GoodsReceiptLine.receipt_id == GoodsReceipt.id)
+        .where(GoodsReceiptLine.item_id.in_(item_ids)).subquery()
+    )
+    dates: dict[uuid.UUID, list] = {}
+    for item_id, at in (await session.execute(
+        select(last.c.item_id, last.c.received_at).where(last.c.n <= 6).order_by(last.c.item_id, last.c.n)
+    )).all():
+        dates.setdefault(item_id, []).append(at)
+
+    def typical(d: list) -> int:
+        if len(d) < 2:
+            return DEFAULT_DELIVERY_DAYS
+        return max(1, int(round(statistics.median((d[i] - d[i + 1]).total_seconds() / 86400 for i in range(len(d) - 1)))))
+
+    return {i: typical(dates.get(i, [])) for i in item_ids}
 
 
 async def rule_stockout_risk(session: AsyncSession, business: Business, now: datetime | None = None) -> list[RuleAlert]:
@@ -159,11 +173,12 @@ async def rule_stockout_risk(session: AsyncSession, business: Business, now: dat
     found: list[RuleAlert] = []
     lang = _lang(business)
     en = lang == "en"
+    horizons = await typical_delivery_days(session, [r["item_id"] for r in reading.rows if r["days_remaining"] is not None])
     for r in reading.rows:
         days = r["days_remaining"]
         if days is None:
             continue
-        horizon = await _typical_delivery_days(session, r["item_id"])
+        horizon = horizons[r["item_id"]]
         if days >= horizon:
             continue
         days_s = _num(days, lang)

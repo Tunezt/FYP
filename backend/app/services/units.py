@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Item, Uom, UomConversion
+from app.services.at_hand import conversions, convert, held_in
 from app.services.sales import ATOMIC_DECREMENT, InsufficientStock
 from app.services.stock import record_movement
 
@@ -128,20 +129,11 @@ async def convert_quantity(session: AsyncSession, quantity: Decimal, from_uom_id
     quantity = Decimal(quantity)
     if from_uom_id == to_uom_id:
         return quantity
-    direct = (
-        await session.execute(
-            select(UomConversion.factor).where(UomConversion.from_uom_id == from_uom_id, UomConversion.to_uom_id == to_uom_id)
-        )
-    ).scalar_one_or_none()
-    if direct is not None:
-        return quantity * Decimal(direct)
-    reverse = (
-        await session.execute(
-            select(UomConversion.factor).where(UomConversion.from_uom_id == to_uom_id, UomConversion.to_uom_id == from_uom_id)
-        )
-    ).scalar_one_or_none()
-    if reverse is not None:
-        return quantity / Decimal(reverse)
+    hand = held_in(session)
+    factors = hand.factors if hand is not None and hand.factors is not None else await conversions(session)
+    converted = convert(factors, quantity, from_uom_id, to_uom_id)
+    if converted is not None:
+        return converted
     f = await session.get(Uom, from_uom_id)
     t = await session.get(Uom, to_uom_id)
     raise UnitConversionMissing(f.code if f else "?", t.code if t else "?")

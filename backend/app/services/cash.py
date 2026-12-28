@@ -122,8 +122,18 @@ async def list_cash_movements(
 
 
 async def cash_movement_view(session: AsyncSession, row: CashMovement) -> dict:
-    staff = await session.get(Staff, row.staff_id) if row.staff_id else None
-    supplier = await session.get(Supplier, row.supplier_id) if row.supplier_id else None
+    return (await cash_movement_views(session, [row]))[0]
+
+
+async def cash_movement_views(session: AsyncSession, rows: list[CashMovement]) -> list[dict]:
+    named = {}
+    for model, ids in ((Staff, {r.staff_id for r in rows} - {None}), (Supplier, {r.supplier_id for r in rows} - {None})):
+        if ids:
+            named |= {x.id: x for x in (await session.execute(select(model).where(model.id.in_(ids)))).scalars()}
+    return [_view(row, named.get(row.staff_id), named.get(row.supplier_id)) for row in rows]
+
+
+def _view(row: CashMovement, staff: Staff | None, supplier: Supplier | None) -> dict:
     return {
         "id": row.id, "shift_id": row.shift_id, "staff_id": row.staff_id,
         "staff_name": staff.name if staff else None, "kind": row.kind, "via": row.via,

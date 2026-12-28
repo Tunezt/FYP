@@ -44,6 +44,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Promo, PromoApplication, PromoCondition
 from app.models.models import in_entry_order
+from app.services.at_hand import held_in
 
 MONEY = Decimal("0.01")
 QTY = Decimal("0.001")
@@ -327,21 +328,18 @@ async def load_rules(session: AsyncSession, *, include_inactive: bool = False, a
     """`as_of` (a sale typed in from paper): the promos that existed at that
     moment. One switched off since then counts; one made later does not. Its
     terms are today's, because older ones are not kept."""
-    stmt = select(Promo).order_by(Promo.name, Promo.id)
+    hand = held_in(session)
+    if hand is not None and hand.rules is not None and as_of is None and not include_inactive:
+        return list(hand.rules)
+    stmt = select(Promo, PromoCondition).outerjoin(PromoCondition, PromoCondition.promo_id == Promo.id).order_by(Promo.name, Promo.id)
     if as_of is not None:
         stmt = stmt.where(Promo.created_at <= as_of, or_(Promo.is_active.is_(True), Promo.updated_at > as_of))
     elif not include_inactive:
         stmt = stmt.where(Promo.is_active.is_(True))
-    promos = (await session.execute(stmt)).scalars().all()
-    if not promos:
-        return []
-    conds = (
-        await session.execute(select(PromoCondition).where(PromoCondition.promo_id.in_([p.id for p in promos])))
-    ).scalars().all()
-    by_promo: dict[uuid.UUID, list[PromoCondition]] = {}
-    for c in conds:
-        by_promo.setdefault(c.promo_id, []).append(c)
-    return [PromoRule.from_rows(p, by_promo.get(p.id, [])) for p in promos]
+    by_promo: dict[uuid.UUID, tuple[Promo, list[PromoCondition]]] = {}
+    for promo, condition in (await session.execute(stmt)).all():
+        by_promo.setdefault(promo.id, (promo, []))[1].extend([condition] if condition is not None else [])
+    return [PromoRule.from_rows(promo, conditions) for promo, conditions in by_promo.values()]
 
 
 def _validate_condition(kind: str, spec: dict) -> dict:

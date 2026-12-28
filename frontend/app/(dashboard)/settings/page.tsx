@@ -512,7 +512,7 @@ export default function SettingsPage() {
       <section id="profil">
         <h2 className="mb-2 section-title">{t("Profil usaha", "Business profile")}</h2>
         {business.loading && !business.data ? (
-          <Skeleton className="h-40" />
+          <Skeleton className="h-[678px] md:h-[542px]" />
         ) : business.error && !business.data ? (
           <Plate>
             <ErrorState onRetry={business.reload} />
