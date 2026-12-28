@@ -7,13 +7,16 @@ siap-live/checks/aman/hosted_like.py; here is what decides whether the word
 Needs the local Postgres (roadmap §2). No skip marker: unreachable DB fails.
 """
 import asyncio
+import hashlib
 import importlib.util
 import os
+import shutil
 import struct
 import subprocess
 import sys
 import time
 import uuid
+import zipfile
 from contextlib import nullcontext
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -536,3 +539,49 @@ def test_a_server_that_an_app_already_uses_is_left_alone(fill, small_db):
         assert fill() == "writes"                                # left by a run that was cut off: goes on
     finally:
         _sql(small_db, "comment on role app_role is null")
+
+
+# ── on the owner's laptop, not in our shell (siap-pindah, after the review) ──
+
+
+def test_the_tools_run_on_a_plain_windows(cadangan, monkeypatch):
+    """A first install, then the whole empty Postgres with only System32 in PATH. Our own shell is Git Bash, which
+    lends a missing DLL by accident; a new PowerShell window, a double click and the daily task do not."""
+    monkeypatch.setenv("PATH", str(Path(os.environ["SystemRoot"]) / "System32"))
+    cadangan.fetch_tools()
+    for tool in ("pg_dump", "pg_restore"):
+        subprocess.run([str(cadangan.TOOLS / "bin" / f"{tool}.exe"), "--version"], check=True, capture_output=True)
+
+    async def ask(url):
+        conn = await asyncpg.connect(url.replace("+asyncpg", ""))
+        try:
+            await conn.execute("create extension vector")
+            return await conn.fetchval("select ('[1,2]'::vector <-> '[1,4]'::vector)::int")
+        finally:
+            await conn.close()
+
+    with cadangan.EmptyPostgres() as empty:
+        assert asyncio.run(ask(empty.url)) == 2
+
+
+def test_an_earlier_set_without_the_missing_file_is_replaced(cadangan, monkeypatch, tmp_path):
+    """The first version of this script left a set behind that only ran in our shell."""
+    (cadangan.TOOLS / "bin").mkdir(parents=True)
+    (cadangan.TOOLS / "bin" / "pg_dump.exe").write_bytes(b"old")
+    packed = tmp_path / "x.whl"
+    with zipfile.ZipFile(packed, "w") as made:
+        for name in ("pg/bin/pg_dump.exe", "pg/bin/libwinpthread-1.dll"):
+            made.writestr(name, "new")
+    fetched = []
+
+    def download(command, **_):
+        fetched.append(command)
+        shutil.copy(packed, Path(command[-1]) / "x.whl")
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(cadangan, "WHEELS", [("pg==1", hashlib.sha256(packed.read_bytes()).hexdigest(), "pg/", "")])
+    monkeypatch.setattr(cadangan.subprocess, "run", download)
+    cadangan.fetch_tools()
+    assert (cadangan.TOOLS / "bin" / "pg_dump.exe").read_bytes() == b"new"
+    cadangan.fetch_tools()
+    assert len(fetched) == 1            # complete now: nothing to fetch
