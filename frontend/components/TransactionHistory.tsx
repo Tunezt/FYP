@@ -330,13 +330,15 @@ export function TransactionHistory({
             label={group.label}
             sub={daySubLabel(group.date, tz, dayStart, new Date(), lang)}
             meta={
-              <>
+              // Two short lines inside the height the row has anyway.
+              <span className="block text-right leading-[17px]">
                 <span className="ink-faint font-normal">
                   {dayCount} {t("transaksi", dayCount === 1 ? "sale" : "sales")}
                 </span>
                 <span className="ink-faint mx-1.5" aria-hidden>·</span>
                 {formatRupiah(dayTotal, lang)}
-              </>
+                <span className="ink-faint block text-[11.5px] font-normal leading-[14px]">{t("termasuk pajak", "incl. tax")}</span>
+              </span>
             }
             open={isOpen(group.key, group.label)}
             onToggle={() => toggle(group.key, group.label)}

@@ -24,20 +24,20 @@ type PrintDevice = {
 type Routing = { bar: number; kitchen: number; none: number; unmapped: { id: string; name: string }[] };
 
 const TEST_TEXT_ID: Record<string, { text: string; tone: "good" | "warn" | "bad" | "quiet" }> = {
-  waiting: { text: "Menunggu bridge mengambilnya…", tone: "quiet" },
+  waiting: { text: "Menunggu printer mengambilnya…", tone: "quiet" },
   printed: { text: "Tercetak — printer mengonfirmasi", tone: "good" },
   delivered: { text: "Terkirim ke printer (printer tidak bisa memastikan kertas keluar)", tone: "warn" },
   uncertain: { text: "Belum pasti tercetak — cek kertasnya", tone: "warn" },
   failed: { text: "Gagal", tone: "bad" },
-  not_picked_up: { text: "Tidak diambil bridge — pastikan bridge jalan di tablet", tone: "bad" },
+  not_picked_up: { text: "Tidak keluar — pastikan program printer di tablet jalan", tone: "bad" },
 };
 const TEST_TEXT_EN: Record<string, { text: string; tone: "good" | "warn" | "bad" | "quiet" }> = {
-  waiting: { text: "Waiting for print bridge to pick up…", tone: "quiet" },
+  waiting: { text: "Waiting for the printer to pick it up…", tone: "quiet" },
   printed: { text: "Printed — printer confirmed", tone: "good" },
   delivered: { text: "Sent to printer (printer cannot confirm paper output)", tone: "warn" },
   uncertain: { text: "Uncertain — check the paper tray", tone: "warn" },
   failed: { text: "Failed", tone: "bad" },
-  not_picked_up: { text: "Not picked up — check that the bridge is running on the tablet", tone: "bad" },
+  not_picked_up: { text: "Did not print — check that the printer app is running on the tablet", tone: "bad" },
 };
 
 const DEVICE_TEXT_ID: Record<string, string> = {
@@ -127,8 +127,8 @@ export function PrinterTokens() {
       setError({
         at: printer,
         text: t(
-          "Ini mode demo — token printer hanya bisa dibuat setelah masuk dengan nomor HP dan PIN pemilik.",
-          "Demo mode — printer tokens can only be created after signing in with the owner phone and PIN."
+          "Ini mode demo — kode printer hanya bisa dibuat setelah masuk dengan nomor HP dan PIN pemilik.",
+          "Demo mode — printer codes can only be created after signing in with the owner phone and PIN."
         ),
       });
       return;
@@ -137,12 +137,12 @@ export function PrinterTokens() {
     try {
       const tok = await mutate<PrinterToken>(`/api/printers/${printer}/token`, {});
       if (!tok?.token) {
-        setError({ at: printer, text: t("Token belum diterima dari server — coba lagi.", "Token not received from server — please try again.") });
+        setError({ at: printer, text: t("Kode belum diterima dari server — coba lagi.", "Code not received from server — please try again.") });
         return;
       }
       setTokens((prev) => ({ ...prev, [printer]: tok }));
     } catch (e) {
-      setError({ at: printer, text: errorText(e, t("Token belum bisa dibuat. Coba lagi.", "Could not create token. Try again.")) });
+      setError({ at: printer, text: errorText(e, t("Kode belum bisa dibuat. Coba lagi.", "Could not create the code. Try again.")) });
     } finally {
       setBusy(null);
     }
@@ -154,8 +154,8 @@ export function PrinterTokens() {
         {t("Printer", "Printers")}
         <HelpTip title={t("Printer", "Printers")}>
           {t(
-            "Kasir tidak mengirim ke printer secara langsung. Setiap slip disimpan dulu di server, lalu program print bridge di jaringan kafe (laptop, HP Android dengan Termux, atau komputer kecil) mengambilnya dengan token di bawah dan mengirimnya ke printer. Kalau printer mati, slip tidak hilang dan penjualan tidak batal. Sebelum printer tersambung, kasir tetap bisa mencetak manual lewat browser.",
-            "The till queues each slip on the server, and the local print bridge pulls jobs with the device token below. If a printer goes offline, slips stay queued and sales continue uninterrupted. Until a bridge is linked, staff can still print manually via the browser."
+            "Setiap slip disimpan dulu, lalu diambil program printer di tablet kafe dan dikirim ke printer. Program itu mengenali kafemu dari kode di bawah. Kalau printer mati, slip tidak hilang dan penjualan tidak batal. Sebelum printer tersambung, kasir tetap bisa mencetak manual lewat browser.",
+            "Each slip is saved first, then the printer app on the café's tablet picks it up and sends it to the printer. The app knows your café by the code below. If a printer goes offline, no slip is lost and sales continue. Until a printer is connected, staff can still print manually via the browser."
           )}
         </HelpTip>
       </h2>
@@ -177,8 +177,8 @@ export function PrinterTokens() {
                   {busy === p.id
                     ? t("Membuat…", "Creating…")
                     : tokens[p.id]
-                      ? t("Buat ulang token", "Regenerate token")
-                      : t("Buat token perangkat", "Create device token")}
+                      ? t("Buat ulang kode", "New code")
+                      : t("Buat kode printer", "Create printer code")}
                 </button>
               </div>
             </div>
@@ -190,8 +190,8 @@ export function PrinterTokens() {
                 <CopyField value={tokens[p.id]!.token} />
                 <p className="ink-faint text-xs">
                   {t(
-                    `Pasang di perangkat ${p.name.toLowerCase()} saja. Tidak ada masa berlaku: token ini terus dipakai sampai kamu menekan “Tablet hilang?” di bagian Layar kasir.`,
-                    `Install on the ${p.name.toLowerCase()} bridge only. This token stays valid until you use “Lost tablet?” under POS terminal.`
+                    `Pasang untuk ${p.name.toLowerCase()} saja. Tidak ada masa berlaku: kode ini terus dipakai sampai kamu menekan “Tablet hilang?” di bagian Layar kasir.`,
+                    `Enter it for the ${p.name.toLowerCase()} only. This code stays valid until you use “Lost tablet?” under POS terminal.`
                   )}
                 </p>
               </div>
@@ -199,7 +199,7 @@ export function PrinterTokens() {
           </div>
         ))}
         <button onClick={devices.reload} className="btn-quiet px-3 py-1.5 text-xs">
-          {t("Periksa status bridge lagi", "Refresh bridge status")}
+          {t("Periksa printer lagi", "Check printers again")}
         </button>
         <Routing routing={routing.data} onAssign={assign} errorOf={errorOf} />
       </Plate>
@@ -215,7 +215,7 @@ function BridgeSeen({ devices, loaded }: { devices: PrintDevice[]; loaded: boole
   if (devices.length === 0) {
     return (
       <p className="ink-faint text-xs">
-        {t("Belum ada print bridge yang melapor untuk printer ini.", "No print bridge has reported in for this printer yet.")}
+        {t("Printer ini belum melapor.", "This printer has not reported in.")}
       </p>
     );
   }
@@ -223,7 +223,7 @@ function BridgeSeen({ devices, loaded }: { devices: PrintDevice[]; loaded: boole
     <ul className="space-y-0.5">
       {devices.map((d) => (
         <li key={d.device} className="text-xs" style={{ color: d.silent || !["ready", "reachable"].includes(d.state) ? "var(--warn)" : "var(--ink-soft)" }}>
-          Bridge {d.device}: {d.silent ? t("tidak melapor sejak", "silent since") : `${deviceText[d.state] ?? d.state} ·`}{" "}
+          {t("Perangkat", "Device")} {d.device}: {d.silent ? t("tidak melapor sejak", "silent since") : `${deviceText[d.state] ?? d.state} ·`}{" "}
           {new Date(d.last_seen_at).toLocaleString(isEn ? "en-GB" : "id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: cafeZone() })}
         </li>
       ))}
@@ -273,7 +273,9 @@ function Routing({
           )}
         </p>
       </div>
-      {routing.unmapped.length === 0 ? (
+      {routing.bar + routing.kitchen + routing.none + routing.unmapped.length === 0 ? (
+        <p className="ink-soft text-xs">{t("Belum ada produk yang dijual.", "Nothing on sale yet.")}</p>
+      ) : routing.unmapped.length === 0 ? (
         <p className="text-xs" style={{ color: "var(--good)" }}>
           {t("Semua produk sudah punya tujuan.", "Every item has a prep station assigned.")}
         </p>

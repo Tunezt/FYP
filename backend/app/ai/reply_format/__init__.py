@@ -39,6 +39,7 @@ from app.ai.reply_format.core import (
     fmt_rp,
     glue_rp,
     register,
+    whole_rp,
 )
 
 for _mod in sorted(pkgutil.iter_modules(__path__), key=lambda m: m.name):

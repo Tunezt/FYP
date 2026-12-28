@@ -476,8 +476,7 @@ async def owner_printer_test(printer: Literal["front", "kitchen"], ctx: OwnerCtx
     reporting for that printer: there would be nobody to print it."""
     asked = await printing.request_test(ctx.session, business_id=ctx.business_id, printer=printer)
     if not asked:
-        raise HTTPException(status_code=409, detail="Belum ada print bridge yang melapor untuk printer ini — "
-                                                    "jalankan bridge di tablet dulu")
+        raise HTTPException(status_code=409, detail="Printer ini belum melapor. Jalankan dulu program printer di tablet.")
     return await _devices(ctx.session)
 
 

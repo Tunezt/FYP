@@ -34,6 +34,8 @@ class OverviewOut(BaseModel):
     unacknowledged_alerts: int
     low_stock_items: int
     onboarding_completed: bool
+    ever_sold: bool = True             # the first steps stay on the page until the first sale
+    till_opened: bool = True           # somebody signed in at the till and opened a shift
 
 
 class TrendPoint(BaseModel):
@@ -41,6 +43,7 @@ class TrendPoint(BaseModel):
     revenue: float
     transactions: int
     refunds_earlier: float = 0   # given back that day for sales of other days
+    before_first_sale: bool = False   # this café did not sell yet: no day to average over
 
 
 class SaleRow(BaseModel):

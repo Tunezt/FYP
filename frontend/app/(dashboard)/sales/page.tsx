@@ -14,7 +14,8 @@ import { HistoryFilters } from "@/components/HistoryFilters";
 import { ReversalPanel } from "@/components/ReversalPanel";
 import { BackdatedSaleForm } from "@/components/BackdatedSaleForm";
 import { Figure, PageTitle } from "@/components/motion";
-import { completedAverage, TrendChart } from "@/components/charts";
+import { averageWithToday, completedAverage } from "@/lib/first-days";
+import { TrendChart } from "@/components/charts";
 
 const RANGES_ID = [
   { value: "7", label: "7 hari" },
@@ -60,6 +61,7 @@ export default function SalesPage() {
   const best = points.reduce<TrendPoint | null>((top, p) => (!top || p.revenue > top.revenue ? p : top), null);
   const daysShown = trend.data ? trend.data.length : range;
   const salesAvg = completedAverage(points);
+  const avgWithToday = averageWithToday(points);
 
   return (
     <div className="animate-fade-up space-y-[var(--g)]">
@@ -85,9 +87,9 @@ export default function SalesPage() {
                   <dd className="font-semibold tabular-nums">{formatQty(rangeTx, lang)}</dd>
                 </div>
                 <div className="xl:hairline-t xl:flex xl:items-baseline xl:justify-between xl:gap-3 xl:py-2.5">
-                  <dt className="ink-soft">{t("Rata-rata per hari", "Daily average")}</dt>
+                  <dt className="ink-soft">{t("Rata-rata s.d. hari ini", "Average incl. today")}</dt>
                   <dd className="font-semibold tabular-nums">
-                    {points.length > 0 ? formatRupiah(Math.round(rangeTotal / points.length), lang) : "—"}
+                    {avgWithToday !== null ? formatRupiah(Math.round(avgWithToday), lang) : "—"}
                   </dd>
                 </div>
                 <div className="xl:hairline-t xl:flex xl:items-baseline xl:justify-between xl:gap-3 xl:py-2.5">
@@ -131,14 +133,16 @@ export default function SalesPage() {
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-1 md:px-5">
             <h2 className="section-title">{t("Penjualan harian", "Daily sales")}</h2>
             {trend.data && trend.data.length >= 2 && (
-              <p className="ink-soft flex items-center gap-3.5 text-[13px]">
+              <p className="ink-soft flex items-center gap-2 sm:gap-3.5 text-[13px]">
                 {salesAvg !== null && salesAvg > 0 && (
-                  <span className="inline-flex items-center gap-1.5 tabular-nums">
+                  <span className="inline-flex items-center gap-1 sm:gap-1.5 tabular-nums">
                     <span className="inline-block w-3.5 border-t border-dashed border-[color:var(--ink-faint)]" aria-hidden />
-                    {t("Rata-rata", "Avg")} {formatCompactRupiah(Math.round(salesAvg), lang)}
+                    <span className="sm:hidden">{t("Hari penuh", "Full-day avg")}</span>
+                    <span className="max-sm:hidden">{t("Rata-rata hari penuh", "Full-day avg")}</span>
+                    {formatCompactRupiah(Math.round(salesAvg), lang)}
                   </span>
                 )}
-                <span className="inline-flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 sm:gap-1.5">
                   <span className="inline-block w-3.5 border-t-2 border-dotted border-[color:var(--chart-1)]" aria-hidden />
                   {t("Hari ini", "Today")}
                 </span>

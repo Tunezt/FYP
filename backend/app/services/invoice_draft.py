@@ -69,13 +69,18 @@ def _own_words(a: str, b: str) -> list[str]:
     return [w for w in a.split() if all(difflib.SequenceMatcher(None, w, v).ratio() < 0.6 for v in b.split())]
 
 
+def _shares_a_word(a: str, b: str) -> bool:
+    """Letters in common are not enough to say "mirip": "kantong kresek" has half of those of "Pisang Goreng Keju"."""
+    return any(len(w) > 2 and difflib.SequenceMatcher(None, w, v).ratio() >= 0.7 for w in a.split() for v in b.split())
+
+
 async def match_item(session: AsyncSession, read_name: str, items: list[Item] | None = None) -> tuple[Item | None, list[str]]:
     """Best matching item, or None plus the names of near misses (candidates)."""
     if items is None:
         items = (await session.execute(select(Item).order_by(Item.name))).scalars().all()
     scored = sorted(((_score(read_name, i.name), i) for i in items), key=lambda t: t[0], reverse=True)
     if not scored or scored[0][0] < MATCH_THRESHOLD:
-        return None, [i.name for s, i in scored[:3] if s >= 0.5]
+        return None, [i.name for s, i in scored[:3] if s >= 0.5 and _shares_a_word(_norm(read_name), _norm(i.name))]
     best_score, best = scored[0]
     if best_score < 1.0 and len(scored) > 1 and scored[1][0] >= MATCH_THRESHOLD and best_score - scored[1][0] < AMBIGUITY_GAP:
         return None, [i.name for s, i in scored[:3] if s >= MATCH_THRESHOLD]  # ambiguous: ask

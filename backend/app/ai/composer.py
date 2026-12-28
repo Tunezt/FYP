@@ -18,6 +18,7 @@ from app.ai.reply_format import (
     _norm_num_token,
     _parse_rp_str,
     build_reply_spec,
+    whole_rp,
 )
 from app.models import Business
 
@@ -477,7 +478,7 @@ async def compose_reply(
             # The figures are already here; only the wording of the first line is lost.
             logger.warning("opening line not written (%s); sending the fixed one", exc)
             raw = ""
-        return spec.render(_sanitize_lead(raw, spec, reply_lang))
+        return spec.render(_sanitize_lead(whole_rp(raw or ""), spec, reply_lang))
 
     prompt = (
         f"Owner's message: {user_message}\n\n"
@@ -485,4 +486,4 @@ async def compose_reply(
         f"FACTS:\n{json.dumps(facts, ensure_ascii=False, default=str)}\n\n"
         "Compose the reply now."
     )
-    return await generate_text(system=system, message=prompt)
+    return whole_rp(await generate_text(system=system, message=prompt))

@@ -17,6 +17,8 @@ export type Overview = {
   unacknowledged_alerts: number;
   low_stock_items: number;
   onboarding_completed: boolean;
+  ever_sold?: boolean; // absent on an older server
+  till_opened?: boolean;
 };
 
 export type TrendPoint = {
@@ -24,6 +26,7 @@ export type TrendPoint = {
   revenue: number;
   transactions: number;
   refunds_earlier?: number; // given back that day for sales of other days
+  before_first_sale?: boolean; // this café did not sell yet
 };
 
 export type SaleRow = {

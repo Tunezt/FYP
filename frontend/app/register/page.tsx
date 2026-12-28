@@ -25,19 +25,8 @@ import {
 import { initials } from "@/lib/format";
 import { useSteadyTaps } from "@/components/taps";
 import { normalizeLang, useLang } from "@/lib/i18n";
+import { BUSINESS_TYPES } from "@/lib/business-type";
 
-const BUSINESS_TYPES_ID = [
-  { value: "cafe", label: "Kafe" },
-  { value: "warung", label: "Warung" },
-  { value: "toko", label: "Toko" },
-  { value: "lainnya", label: "Lainnya" },
-];
-const BUSINESS_TYPES_EN = [
-  { value: "cafe", label: "Cafe" },
-  { value: "warung", label: "Eatery" },
-  { value: "toko", label: "Shop" },
-  { value: "lainnya", label: "Other" },
-];
 
 const LANGUAGES = [
   { value: "id", label: "Bahasa Indonesia" },
@@ -59,7 +48,7 @@ function ErrorNote({ children }: { children: React.ReactNode }) {
 export default function RegisterPage() {
   const { lang, isEn, setLang, t } = useLang();
   useSteadyTaps();
-  const businessTypes = isEn ? BUSINESS_TYPES_EN : BUSINESS_TYPES_ID;
+  const businessTypes = BUSINESS_TYPES.map((b) => ({ value: b.value as string, label: isEn ? b.en : b.id }));
   const router = useRouter();
   const [regToken, setRegToken] = useState<string | null | "missing">(null);
   const [step, setStep] = useState<Step>(1);

@@ -3,7 +3,7 @@
 import { api, getOwnerToken } from "@/lib/api";
 import { changesOnly, useSeen } from "@/lib/changes";
 import { Wordmark } from "@/components/Wordmark";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import QRCode from "qrcode";
 import { Select } from "@/components/Select";
 import { OWNER_TOKEN_KEY } from "@/lib/api";
@@ -25,7 +25,10 @@ import { DecimalInput } from "@/components/DecimalInput";
 import { isUnclear, showDecimal } from "@/lib/decimal";
 import { IconCheck, IconDownload, IconPlus, IconUpload } from "@/components/icons";
 import { formatRupiah, initials } from "@/lib/format";
+import { businessTypeStored, businessTypeWord } from "@/lib/business-type";
 import { WhatsAppLink } from "@/components/WhatsAppStatus";
+
+const neverChanges = () => () => {};
 
 const ROLE_LABEL: Record<string, string> = {
   owner: "akses penuh kasir & dashboard",
@@ -218,6 +221,9 @@ export default function SettingsPage() {
       setImportBusy(false);
     }
   }
+
+  // The whole address, as it is typed on a tablet that has never been there.
+  const tillAddress = `${useSyncExternalStore(neverChanges, () => window.location.host, () => "")}/kasir`;
 
   const b = business.data;
   const storedProfile = {
@@ -532,9 +538,9 @@ export default function SettingsPage() {
                 <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Jenis usaha", "Business type")}</span>
                 <input
                   className="field"
-                  value={draft.business_type}
-                  onChange={(e) => setProfileDraft({ ...draft, business_type: e.target.value })}
-                  placeholder={t("cafe / warung / toko", "cafe / restaurant / shop")}
+                  value={businessTypeWord(draft.business_type, isEn)}
+                  onChange={(e) => setProfileDraft({ ...draft, business_type: businessTypeStored(e.target.value) })}
+                  placeholder={t("kafe / warung / toko", "cafe / restaurant / shop")}
                 />
               </label>
             </div>
@@ -1176,13 +1182,13 @@ export default function SettingsPage() {
               {isEn ? (
                 <>
                   Open this link once on the cashier tablet browser. After that, the till always lives at{" "}
-                  <b>/kasir</b> on that tablet (and can be added to the home screen) — staff just pick their name and
+                  <b>{tillAddress}</b> on that tablet (and can be added to the home screen) — staff just pick their name and
                   enter their PIN.
                 </>
               ) : (
                 <>
-                  Buka tautan ini sekali di browser tablet kasir. Setelah itu kasir selalu ada di alamat
-                  pendek <b>/kasir</b> di tablet itu (bisa ditambahkan ke layar utama) — staf tinggal pilih
+                  Buka tautan ini sekali di browser tablet kasir. Setelah itu kasir selalu ada di alamat{" "}
+                  <b>{tillAddress}</b> di tablet itu (bisa ditambahkan ke layar utama) — staf tinggal pilih
                   nama dan masukkan PIN.
                 </>
               )}
@@ -1204,11 +1210,11 @@ export default function SettingsPage() {
               <p className="ink-soft mt-1 text-xs leading-relaxed">
                 {isEn ? (
                   <>
-                    Open <span className="font-mono font-semibold text-[color:var(--ink)]">/kasir</span> on the cashier tablet and sign in once with the owner phone and PIN. No link needed. After that the till stays at /kasir on that tablet (add it to the home screen); staff just pick their name and enter their PIN.
+                    Open <span className="font-mono font-semibold text-[color:var(--ink)] [overflow-wrap:anywhere]">{tillAddress}</span> on the cashier tablet and sign in once with the owner phone and PIN. No link needed. After that the till stays at that address on the tablet (add it to the home screen); staff just pick their name and enter their PIN.
                   </>
                 ) : (
                   <>
-                    Buka <span className="font-mono font-semibold text-[color:var(--ink)]">/kasir</span> di tablet kasir lalu masuk sekali dengan nomor HP dan PIN pemilik. Tidak perlu tautan. Setelah itu kasir selalu ada di /kasir di tablet itu (bisa ditambahkan ke layar utama); staf tinggal pilih nama dan masukkan PIN.
+                    Buka <span className="font-mono font-semibold text-[color:var(--ink)] [overflow-wrap:anywhere]">{tillAddress}</span> di tablet kasir lalu masuk sekali dengan nomor HP dan PIN pemilik. Tidak perlu tautan. Setelah itu kasir selalu ada di alamat itu (bisa ditambahkan ke layar utama); staf tinggal pilih nama dan masukkan PIN.
                   </>
                 )}
               </p>
@@ -1287,8 +1293,8 @@ export default function SettingsPage() {
                 <p className="text-sm font-medium">{t("Putuskan semua perangkat?", "Disconnect all devices?")}</p>
                 <p className="ink-soft text-xs">
                   {t(
-                    "Semua tautan kasir lama berhenti berlaku, dan kasir yang sedang terbuka — termasuk tablet yang masih bagus — langsung keluar. Pakai ini kalau tablet hilang atau dicuri. Setelah itu buka tautan baru di perangkat pengganti, kasir tinggal masuk lagi dengan PIN. Kedua printer juga berhenti: struk dan slip dapur baru keluar lagi setelah token printer yang baru dipasang di tablet kafe. Transaksi yang sudah tercatat tidak berubah.",
-                    "All old POS links stop working and any active till sessions — including working tablets — are signed out immediately. Use this if a tablet is lost or stolen, then open the new link on the replacement device. Both printers stop too: receipts and kitchen slips only print again once new printer tokens are installed on the café tablet. Past transactions are unaffected."
+                    "Semua tautan kasir lama berhenti berlaku, dan kasir yang sedang terbuka — termasuk tablet yang masih bagus — langsung keluar. Pakai ini kalau tablet hilang atau dicuri. Setelah itu buka tautan baru di perangkat pengganti, kasir tinggal masuk lagi dengan PIN. Kedua printer juga berhenti: struk dan slip dapur baru keluar lagi setelah kode printer yang baru dipasang di tablet kafe. Transaksi yang sudah tercatat tidak berubah.",
+                    "All old POS links stop working and any active till sessions — including working tablets — are signed out immediately. Use this if a tablet is lost or stolen, then open the new link on the replacement device. Both printers stop too: receipts and kitchen slips only print again once new printer codes are entered on the café tablet. Past transactions are unaffected."
                   )}
                 </p>
                 <SaveError text={now.errorOf("repair")} className="!my-3" />
