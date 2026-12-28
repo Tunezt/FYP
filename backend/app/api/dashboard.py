@@ -2136,7 +2136,8 @@ async def owner_orders(
     into a mistake found after the shift closed (M15-T11). The till's own list
     (`GET /pos/orders`) stops at today; this one does not, because that is the
     difference the two screens exist for."""
-    from app.schemas.pos import OrderSummaryOut
+    from app.schemas.pos import CancelledBillOut, OrderSummaryOut
+    from app.services.cancelled_bills import cancelled_bills, count_cancelled
     from app.services.orders import list_orders
 
     business = await _business(ctx)
@@ -2156,8 +2157,17 @@ async def owner_orders(
             ctx.session, business, rows, q=q, staff_id=staff_id, before=before,
             last=offset + len(rows) >= total, since=since, until=until,
         )
+    # Never a sale, so in no row, count or figure above. Each stands on the page whose time it was cancelled in.
+    cancelled, how_many = [], 0
+    if rows or not offset:
+        last = offset + len(rows) >= total
+        cancelled = await cancelled_bills(
+            ctx.session, since=start if last else rows[-1].sold_at, until=before[0].sold_at if before else end, q=q, staff_id=staff_id,
+        )
+        how_many = len(cancelled) if last and not offset else await count_cancelled(ctx.session, since=start, until=end, q=q, staff_id=staff_id)
     return OwnerOrdersPage(
         total=total, rows=[OrderSummaryOut(**vars(r)) for r in rows], days=days, day_details=details,
+        cancelled=[CancelledBillOut.model_validate(b, from_attributes=True) for b in cancelled], cancelled_total=how_many,
     )
 
 
@@ -2207,10 +2217,22 @@ async def _day_totals(
 @router.get("/orders/{order_id}/receipt", response_model=ReceiptOut)
 async def owner_receipt(order_id: uuid.UUID, ctx: OwnerCtx):
     """The same receipt the cashier printed, shaped by the same function — the
-    owner deciding whether to void must not be looking at a different document."""
+    owner deciding whether to void must not be looking at a different document.
+    A bill that was cancelled before it was paid never had one: its items are
+    the ones that stood on it."""
     from app.api.pos import receipt_view
+    from app.schemas.pos import LineModifierOut, ReceiptLineOut
+    from app.services.cancelled_bills import lines_of, never_paid
 
-    return await receipt_view(ctx.session, ctx.business_id, order_id)
+    receipt = await receipt_view(ctx.session, ctx.business_id, order_id)
+    order = await ctx.session.get(Order, order_id)
+    if never_paid(order):
+        receipt.lines = [
+            ReceiptLineOut(name=l.name, variant=l.size, size=l.size, quantity=l.quantity, unit_price=l.unit_price, line_total=l.line_total,
+                           modifiers=[LineModifierOut(name=m, price_delta=Decimal(0)) for m in l.modifiers], notes=l.notes)
+            for l in lines_of(order)
+        ]
+    return receipt
 
 
 @contextmanager

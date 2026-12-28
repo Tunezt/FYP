@@ -1153,7 +1153,8 @@ async def list_orders(
     which = [
         Order.status.in_(statuses),
         # A cancelled unpaid cart (a QR ticket or a held draft, svc-2) was never
-        # a sale: nothing was paid, so it is not a receipt anyone can void.
+        # a sale: nothing was paid, so it is not a receipt anyone can void. The
+        # owner reads those the kitchen made beside this list (cancelled_bills.py).
         (Order.cart.is_(None)) | (~Order.cart.has_key("cancelled")),
         *_asked_for(q, staff_id),
     ]
@@ -1186,9 +1187,9 @@ async def list_orders(
     ], int(total)
 
 
-def _asked_for(q: str, staff_id: uuid.UUID | None) -> list:
-    """The list's search and cashier filter, as conditions on `orders`."""
-    found = [Order.staff_id == staff_id] if staff_id is not None else []
+def _asked_for(q: str, staff_id: uuid.UUID | None, person=Order.staff_id) -> list:
+    """The list's search and cashier filter, as conditions on `orders`. `person`: whose bill it is."""
+    found = [person == staff_id] if staff_id is not None else []
     needle = (q or "").strip().replace("-", "").replace("#", "").upper()
     if needle:
         number = func.upper(func.right(func.cast(Order.id, Text), 8))
