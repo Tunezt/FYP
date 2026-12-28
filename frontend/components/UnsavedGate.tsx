@@ -7,7 +7,7 @@ import { Sheet } from "@/components/ui";
 import { getOwnerToken } from "@/lib/api";
 import { useLang } from "@/lib/i18n";
 import { personOf, unanswered } from "@/lib/once";
-import { hasUnsaved, onUnsavedChange, setGate } from "@/lib/unsaved";
+import { hasUnsaved, onUnsavedChange, setGate, topWindow } from "@/lib/unsaved";
 
 /** The one question before something typed is thrown away. It hears the ways
  *  out of a page: a link in the app, the back button, and a reload or a closed
@@ -49,12 +49,13 @@ export function UnsavedGate() {
       setLeave({ then: () => router.push(to) });
     };
     // The back button cannot be refused, so a spare step of this same page is
-    // laid on top while something is being filled in: going back lands on the
-    // page itself, and the question follows. A spare step nobody needs any more
-    // is walked over.
+    // laid on top while something is being filled in or a window is open: going
+    // back lands on the page itself, and the question follows or the window
+    // closes. A spare step nobody needs any more is walked over.
     const onSpare = () => Boolean(history.state?.spareStep);
+    const needed = () => hasUnsaved() || topWindow() !== undefined;
     const lay = () => {
-      if (!hasUnsaved() || onSpare()) return;
+      if (!needed() || onSpare()) return;
       history.pushState({ ...history.state, spareStep: true }, "", location.href);
       here.current = true;
     };
@@ -66,13 +67,15 @@ export function UnsavedGate() {
         return;
       }
       if (was === here.current) return;
-      if (!was || !hasUnsaved()) {
+      if (!was || !needed()) {
         leaving.current = true;
         history.back();
         return;
       }
       lay();
       freeTaps(); // "Discard" may sit right where "Keep editing" was just tapped
+      const close = topWindow();
+      if (close) return close(); // asks by itself when something in it is not saved
       setLeave({
         then: () => {
           leaving.current = true;

@@ -43,7 +43,7 @@ export function Select({
   const effectivePlaceholder = placeholder ?? t("Semua", "All");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
-  const [pos, setPos] = useState<{ left: number; top: number; width: number; above: boolean } | null>(null);
+  const [pos, setPos] = useState<{ left?: number; right?: number; top?: number; bottom?: number; width: number; above: boolean } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const typed = useRef({ text: "", at: 0 });
@@ -57,12 +57,14 @@ export function Select({
     const el = triggerRef.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
-    const panelHeight = Math.min(all.length * 40 + 16, 280);
+    const panelHeight = Math.min(all.length * 44 + 12, 288);
     const below = window.innerHeight - r.bottom;
     const above = below < panelHeight + 16 && r.top > below;
+    // Grows away from the nearer edge, so a long name is never cut by the screen.
+    const right = r.left + r.width / 2 > window.innerWidth / 2;
     setPos({
-      left: r.left,
-      top: above ? r.top - panelHeight - 6 : r.bottom + 6,
+      ...(right ? { right: window.innerWidth - r.right } : { left: r.left }),
+      ...(above ? { bottom: window.innerHeight - r.top + 6 } : { top: r.bottom + 6 }),
       width: r.width,
       above,
     });
@@ -70,6 +72,7 @@ export function Select({
 
   const openPanel = () => {
     place();
+    byKey.current = true;
     setActive(selectedIndex);
     setOpen(true);
   };
@@ -96,6 +99,12 @@ export function Select({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, all.length]);
 
+  // The choice the keyboard is on is always in sight, also the chosen one on opening.
+  const byKey = useRef(true);
+  useEffect(() => {
+    if (open && byKey.current) document.getElementById(`${listId}-${active}`)?.scrollIntoView({ block: "nearest" });
+  }, [open, active, listId, pos]);
+
   const take = (index: number) => {
     const option = all[index];
     if (!option) return;
@@ -112,8 +121,12 @@ export function Select({
       }
       return;
     }
-    if (e.key === "Escape") {
+    byKey.current = true;
+    if (e.key === "Tab") {
+      setOpen(false);
+    } else if (e.key === "Escape") {
       e.preventDefault();
+      e.stopPropagation(); // the list only, not the sheet it stands in
       setOpen(false);
       triggerRef.current?.focus();
     } else if (e.key === "ArrowDown") {
@@ -153,6 +166,7 @@ export function Select({
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-controls={open ? listId : undefined}
+        aria-activedescendant={open ? `${listId}-${active}` : undefined}
         aria-label={ariaLabel}
         onClick={() => (open ? setOpen(false) : openPanel())}
         onKeyDown={onKeyDown}
@@ -179,7 +193,14 @@ export function Select({
           tabIndex={-1}
           onKeyDown={onKeyDown}
           className={`popover-panel ${pos.above ? "origin-bottom" : "origin-top"}`}
-          style={{ left: pos.left, top: pos.top, minWidth: Math.max(pos.width, 168) }}
+          style={{
+            left: pos.left,
+            right: pos.right,
+            top: pos.top,
+            bottom: pos.bottom,
+            minWidth: Math.max(pos.width, 168),
+            maxWidth: "calc(100vw - 24px)",
+          }}
         >
           {all.map((option, index) => {
             const isSelected = option.value === value;
@@ -189,13 +210,16 @@ export function Select({
                 id={`${listId}-${index}`}
                 role="option"
                 aria-selected={isSelected}
-                onMouseEnter={() => setActive(index)}
+                onMouseMove={() => {
+                  byKey.current = false;
+                  setActive(index);
+                }}
                 onClick={() => take(index)}
-                className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2 text-sm transition-colors ${
+                className={`pick-row flex cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2 text-sm transition-colors ${
                   index === active ? "bg-[color:var(--row-hover)]" : ""
                 } ${isSelected ? "font-semibold" : ""}`}
               >
-                <span className="truncate">{option.label}</span>
+                <span className="min-w-0 [overflow-wrap:anywhere]">{option.label}</span>
                 {isSelected && (
                   <IconCheck className="h-4 w-4 shrink-0 text-[color:var(--accent)]" aria-hidden />
                 )}
