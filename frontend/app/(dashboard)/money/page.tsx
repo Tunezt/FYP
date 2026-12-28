@@ -396,7 +396,7 @@ export default function MoneyPage() {
               return (
                 <article key={shift.id} className="flex flex-col">
                   <div className="flex items-baseline justify-between gap-3">
-                    <p className="truncate text-sm font-semibold">{shift.staff_name}</p>
+                    <p className="min-w-0 text-sm font-semibold [overflow-wrap:anywhere]">{shift.staff_name}</p>
                     <p className="ink-faint shrink-0 text-xs tabular-nums">
                       {dayLabel(new Date(shift.opened_at), tz, dayStart, new Date(), lang)} · {timeLabel(new Date(shift.opened_at), tz, lang)}
                       {shift.closed_at ? `–${timeLabel(new Date(shift.closed_at), tz, lang)}` : ""}
@@ -465,7 +465,7 @@ export default function MoneyPage() {
                     {shift.notes && <p className="ink-soft italic">“{shift.notes}”</p>}
                     {movements.map((m) => (
                       <div key={m.id} className="flex justify-between gap-3">
-                        <span className="ink-soft min-w-0 truncate">
+                        <span className="ink-soft min-w-0 [overflow-wrap:anywhere]">
                           {cashKindLabel[m.kind]}
                           {m.supplier_name ? ` · ${m.supplier_name}` : ""} — {m.reason}
                         </span>
@@ -571,11 +571,11 @@ export default function MoneyPage() {
                     {approvalLabel[a.action] ?? a.action}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-semibold">
+                    <p className="text-sm font-semibold [overflow-wrap:anywhere]">
                       {a.approver_name}
                       <span className="ink-faint font-normal"> ({roleLabel[a.approver_role] ?? a.approver_role})</span>
                     </p>
-                    <p className="ink-soft text-xs sm:truncate">
+                    <p className="ink-soft text-xs [overflow-wrap:anywhere]">
                       {a.requested_by_name ? t(`diminta ${a.requested_by_name} · `, `requested by ${a.requested_by_name} · `) : ""}
                       {dayLabel(new Date(a.created_at), tz, dayStart, new Date(), lang)} {timeLabel(new Date(a.created_at), tz, lang)}
                       {a.note ? <span className="hidden sm:inline">{` · “${a.note}”`}</span> : ""}
@@ -717,7 +717,7 @@ export default function MoneyPage() {
                       {group.rows.map((expense) => (
                         <li key={expense.id} className="list-row row-plain">
                           <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-medium">
+                            <p className="text-sm font-medium [overflow-wrap:anywhere]">
                               {expense.description || expenseCategoryLabel(expense.category, lang) || t("Pengeluaran", "Expense")}
                             </p>
                             <p className="ink-faint text-xs">
@@ -816,7 +816,7 @@ export default function MoneyPage() {
                 <li key={receipt.id} className="list-row" style={{ ["--row-inset" as string]: "4.25rem" }}>
                   <ReceiptThumb src={receipt.image_signed_url} />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">
+                    <p className="text-sm font-medium [overflow-wrap:anywhere]">
                       {receipt.supplier || t("Tanpa nama supplier", "Unknown supplier")}
                     </p>
                     <p className="ink-faint text-xs">
