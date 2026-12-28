@@ -30,13 +30,14 @@ from app.models import (
     Order, PurchaseOrder, Receipt, RecipeLine, Sale, Shift, Staff, Supplier, Uom, UomConversion,
 )
 from app.models.models import keep_entry_order
-from app.schemas.pos import DayDetail, DayTotal, OrderSummaryOut, OrdersPage, OwnerOrdersPage, ReceiptOut, RefundIn, ReversalIn, ReversalOut
+from app.schemas.pos import DayDetail, DayTotal, OrderSummaryOut, OrdersPage, OwnerOrdersPage, PaperSaleOut, ReceiptOut, RefundIn, ReversalIn, ReversalOut
 from app.schemas.dashboard import (
     ApprovalRow,
     BackdatedQuoteIn,
     BackdatedQuoteOut,
     BackdatedSaleIn,
     PaperChoicesOut,
+    PaperFreeOut,
     PinLockoutRow,
     BalanceSheetOut,
     ProfitAndLossOut,
@@ -2385,11 +2386,27 @@ async def quote_backdated_sale(payload: BackdatedQuoteIn, ctx: OwnerCtx):
     """What the slip will be recorded as, before it is: with the tax, and with
     the promos of the time written on it. Writes nothing."""
     sold_at = payload.sold_at if payload.sold_at.tzinfo else payload.sold_at.replace(tzinfo=timezone.utc)
-    figures = (await _paper_bill(ctx, payload.lines, sold_at)).priced
-    return BackdatedQuoteOut(subtotal=figures.subtotal, promo_total=figures.promo_total, tax_total=figures.tax_total, total=figures.total)
+    from app.services.billing import free_lines
+
+    bill = await _paper_bill(ctx, payload.lines, sold_at)
+    figures = bill.priced
+    free = await free_lines(ctx.session, bill, bill.free.given)
+    return BackdatedQuoteOut(
+        subtotal=figures.subtotal, promo_total=figures.promo_total, tax_total=figures.tax_total, total=figures.total,
+        taken_off=figures.promo_total - sum((Decimal(f["line_total"]) for f in free), Decimal(0)),
+        free=[PaperFreeOut(name=f["item_name"], size=f["variant_name"], quantity=f["quantity"], promo=f["promo_name"]) for f in free],
+        drawer=await _paper_drawer(ctx, payload.staff_id, payload.payment_method, sold_at) if figures.total else None,
+    )
 
 
-@router.post("/backdated-sales", response_model=OrderSummaryOut, status_code=201)
+async def _paper_drawer(ctx: OwnerCtx, staff_id: uuid.UUID | None, method: str | None, sold_at: datetime) -> str | None:
+    from app.services.shifts import shift_at
+
+    drawer = await shift_at(ctx.session, staff_id, sold_at) if method == "cash" else None
+    return drawer.status if drawer is not None else None
+
+
+@router.post("/backdated-sales", response_model=PaperSaleOut, status_code=201)
 async def record_backdated_sale(payload: BackdatedSaleIn, ctx: OwnerCtx):
     """Enter a sale that happened on paper (M15-T10).
 
@@ -2466,7 +2483,8 @@ async def record_backdated_sale(payload: BackdatedSaleIn, ctx: OwnerCtx):
     order = created.order
     from app.services.orders import order_number
 
-    return OrderSummaryOut(
+    return PaperSaleOut(
+        drawer=await _paper_drawer(ctx, staff.id, payload.payment_method, sold_at) if total else None,
         id=order.id, number=order_number(order.id), sold_at=order.sold_at, status=order.status,
         order_type=order.order_type, total=order.total, line_count=len(created.lines),
         item_count=sum(int(q) if q == int(q) else 1 for q in (l.line.quantity for l in created.lines)),

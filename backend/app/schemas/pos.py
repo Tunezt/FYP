@@ -390,6 +390,10 @@ class OrderSummaryOut(BaseModel):
     reversed_at: datetime | None = None   # when it was voided or refunded
 
 
+class PaperSaleOut(OrderSummaryOut):
+    drawer: str | None = None         # as in the quote: `closed` when that shift was counted already
+
+
 class OrdersPage(BaseModel):
     total: int
     rows: list[OrderSummaryOut]

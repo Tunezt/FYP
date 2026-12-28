@@ -324,8 +324,14 @@ async def create_order(
     # passed through one (M15-T10). Stamping it with whatever shift happens to
     # be open now would inflate today's expected cash by money that was taken
     # two days ago and is not in the drawer, so the cashier's count comes up
-    # short by exactly the amount somebody typed in to be helpful.
-    shift_id = await open_shift_id(session, staff_id) if entry_source == "live" else None
+    # short by exactly the amount somebody typed in to be helpful. Only cash
+    # that was taken during the shift that is still open lies in that drawer
+    # (siap-batal-2); one that was counted already stays as it was counted.
+    if from_paper:
+        drawer = await shift_at(session, staff_id, sold_at) if any(p.method == "cash" for p in payments) else None
+        shift_id = await still_open(session, drawer.id) if drawer is not None else None
+    else:
+        shift_id = await open_shift_id(session, staff_id)
     # An addition to a paid order (svc-3): checked before any stock moves. The
     # parent is only read — its lines, payments and kitchen progress stay as
     # they are; this sale is its own receipt.
@@ -735,7 +741,7 @@ async def create_order(
 from app.core.security import verify_pin  # noqa: E402
 from app.models import Staff  # noqa: E402
 from app.services import pin_guard  # noqa: E402
-from app.services.shifts import open_shift_id
+from app.services.shifts import open_shift_id, shift_at, still_open
 
 
 class OrderNotFound(Exception):
@@ -937,6 +943,11 @@ async def _reverse(
             await close_what_is_over(session, held.items[item_id], now, restocked=True)
 
     shift_id = await open_shift_id(session, staff_id)  # the refund leaves the acting cashier's till (M7-T1)
+    if order.entry_source == "manual_backdated":
+        # Typed in from paper. Cancelled: it never happened, so its cash comes off the drawer it was counted
+        # into and no other. Paid back by somebody without a drawer (the owner): out of that same one.
+        paper_drawer = await still_open(session, next((p.shift_id for p in payments if p.amount > 0), None))
+        shift_id = paper_drawer if kind == "void" else shift_id or paper_drawer
     for p in payments:
         if p.amount <= 0:
             continue
