@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { Select } from "@/components/Select";
 import { changesOnly, useSeen } from "@/lib/changes";
@@ -9,7 +9,7 @@ import { formatCompactRupiah, formatQty, formatRupiah, initials } from "@/lib/fo
 import { dayLabel } from "@/lib/dates";
 import { useLang, type Lang } from "@/lib/i18n";
 import { todayIso } from "@/lib/photo";
-import { sameDraft } from "@/lib/unsaved";
+import { askFirst, sameDraft } from "@/lib/unsaved";
 import type { Business, CustomerRow, Page, PointsMovementRow } from "@/lib/types";
 import { EmptyState, ErrorState, Glass, Sheet, Skeleton } from "@/components/ui";
 import { HelpTip } from "@/components/HelpTip";
@@ -44,7 +44,7 @@ export default function CustomersPage() {
   const [showInactive, setShowInactive] = useState(false);
   const [sortBy, setSortBy] = useState<"name" | "spent" | "points" | "visits" | "recent">("name");
   const customers = useOwnerData<Page<CustomerRow>>(
-    `/api/customers?q=${encodeURIComponent(q)}&page=${page}&page_size=30&include_inactive=${showInactive}`
+    `/api/customers?q=${encodeURIComponent(q)}&page=${page}&page_size=30&include_inactive=${showInactive}&sort=${sortBy}`
   );
   const business = useOwnerData<Business>("/api/business");
   const mutate = useOwnerMutation();
@@ -99,7 +99,14 @@ export default function CustomersPage() {
     seen.forget();
   }
 
+  const pointsTyped = adjust.delta !== "" || adjust.notes.trim() !== "";
+  const dirty = !sameDraft(draft, was) || pointsTyped;
+
   async function save() {
+    if (draft.name.trim() && pointsTyped) {
+      setAdjustError(t("Poin ini belum diterapkan. Tekan Terapkan dulu, atau kosongkan.", "These points are not applied yet. Tap Apply first, or clear them."));
+      return;
+    }
     if (!draft.name.trim()) {
       setSubmitted(true);
       nameRef.current?.focus();
@@ -146,6 +153,10 @@ export default function CustomersPage() {
   }
 
   const totalPages = customers.data ? Math.max(1, Math.ceil(customers.data.total / customers.data.page_size)) : 1;
+  // Fewer customers than before (one switched off, a list narrowed): not an empty page past the end.
+  useEffect(() => {
+    if (customers.data && !customers.loading && page > totalPages) setPage(totalPages);
+  }, [customers.data, customers.loading, page, totalPages]);
   const sortedRows = useMemo(() => {
     const rows = [...(customers.data?.rows ?? [])];
     if (sortBy === "spent") return rows.sort((a, b) => Number(b.total_spent) - Number(a.total_spent));
@@ -217,7 +228,10 @@ export default function CustomersPage() {
           allowEmpty={false}
           ariaLabel={t("Urutkan pelanggan", "Sort customers")}
           value={sortBy}
-          onChange={(v) => setSortBy(v as typeof sortBy)}
+          onChange={(v) => {
+            setSortBy(v as typeof sortBy);
+            setPage(1);
+          }}
           className="w-44"
           options={[
             { value: "name", label: t("Nama A–Z", "Name A–Z") },
@@ -227,8 +241,15 @@ export default function CustomersPage() {
             { value: "recent", label: t("Terakhir datang", "Most recent") },
           ]}
         />
-        <label className="flex min-h-[44px] cursor-pointer items-center gap-2 text-sm font-medium xl:min-h-0">
-          <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
+        <label className="flex min-h-[44px] cursor-pointer items-center gap-2 text-sm font-medium xl:relative xl:min-h-0 xl:after:absolute xl:after:-inset-y-3 xl:after:inset-x-0 xl:after:content-['']">
+          <input
+            type="checkbox"
+            checked={showInactive}
+            onChange={(e) => {
+              setShowInactive(e.target.checked);
+              setPage(1);
+            }}
+          />
           {t("Tampilkan yang nonaktif", "Show inactive")}
         </label>
       </div>
@@ -377,7 +398,7 @@ export default function CustomersPage() {
 
       <Sheet
         open={editing !== null}
-        dirty={!busy && (!sameDraft(draft, was) || adjust.delta !== "" || adjust.notes.trim() !== "")}
+        dirty={!busy && dirty}
         title={editing === "new" ? t("Pelanggan baru", "New customer") : t("Ubah pelanggan", "Edit customer")}
         onClose={() => !busy && setEditing(null)}
         footer={
@@ -399,7 +420,7 @@ export default function CustomersPage() {
                 </button>
                 {editing !== "new" && (
                   <button
-                    onClick={() => toggleActive(editing)}
+                    onClick={() => (dirty ? askFirst(() => void toggleActive(editing)) : void toggleActive(editing))}
                     disabled={busy}
                     className={`btn-quiet px-4 py-3 ${editing.is_active ? "hover:!text-[color:var(--bad)]" : ""}`}
                   >
@@ -532,7 +553,7 @@ export default function CustomersPage() {
                   <ul className="surface-inset mt-3 space-y-1.5 rounded-xl px-3 py-2.5 text-[13px]">
                     {history.data.map((m) => (
                       <li key={m.id} className="flex justify-between gap-2">
-                        <span className="ink-soft truncate">
+                        <span className="ink-soft min-w-0 [overflow-wrap:anywhere]">
                           {pointReasonLabel[m.reason]}
                           {m.notes ? ` — ${m.notes}` : ""} · {dayLabel(new Date(m.created_at), tz, dayStart, new Date(), lang)}
                         </span>

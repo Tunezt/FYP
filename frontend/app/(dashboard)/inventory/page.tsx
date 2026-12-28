@@ -293,7 +293,7 @@ export default function InventoryPage() {
                   <IconPlus className="h-4 w-4" />
                   {t("Tambah barang pertama", "Add first item")}
                 </button>
-                <Link href="/settings" className="btn-quiet px-4 py-2.5 text-sm">
+                <Link href="/settings#impor" className="btn-quiet px-4 py-2.5 text-sm">
                   {t("Impor Excel di Pengaturan", "Import Excel in Settings")}
                 </Link>
               </>
@@ -437,6 +437,7 @@ export default function InventoryPage() {
         open={sheetOpen}
         dirty={!busy && !sameDraft(draft, was)}
         onClose={() => {
+          if (busy) return;
           setSubmitted(false);
           setAdding(false);
           setEditing(null);
