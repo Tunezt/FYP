@@ -126,7 +126,14 @@ export type ExpenseRow = {
   goods?: string[]; // what its receipt photo brought into stock
 };
 
-export type PnlMonth = { month: string; revenue: number; expenses: number; net: number };
+export type PnlMonth = {
+  month: string;
+  revenue: number;
+  expenses: number;
+  net: number;
+  /** Paid to suppliers from the drawer this month, in none of the three. Missing from an older server. */
+  supplier_paid?: number;
+};
 
 /** `AlertRow.metric`: what the kitchen had was paid while the stock did not cover it (backend services/short_served.py). */
 export const SERVED_SHORT = "served_short";
@@ -259,6 +266,26 @@ export type OrdersPage = {
   days?: Record<string, { count: number; total: string }>;
   /** What the day's figures already leave out: voided bills, and money given back for other days' bills. */
   day_details?: Record<string, { voided: number; refunded_earlier: string }>;
+  /** Cancelled before anybody paid, in the time this page covers. In no figure. Missing from an older server. */
+  cancelled?: CancelledBill[];
+  cancelled_total?: number;
+};
+
+/** A bill the kitchen had, cancelled before it was paid: never a sale, and nothing was given back. */
+export type CancelledBill = {
+  id: string;
+  number: string;
+  order_no?: string;
+  order_type: string;
+  table_label: string | null;
+  guest_name: string | null;
+  total: string;
+  item_count: number;
+  cancelled_at: string;
+  cancelled_by: string | null;
+  reason: string | null;
+  /** Items that were sent and cancelled one by one before that. */
+  taken_off: { name: string; size: string | null; quantity: string; line_total: string; modifiers: string[]; reason: string | null }[];
 };
 
 export type ReceiptLine = {

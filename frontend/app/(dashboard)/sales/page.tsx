@@ -56,6 +56,8 @@ export default function SalesPage() {
   const dayStart = business.data?.day_start_hour ?? 0;
 
   const totalPages = sales.data ? Math.max(1, Math.ceil(sales.data.total / 40)) : 1;
+  // Bills cancelled before payment stand in the list too, so what it says it found includes them.
+  const found = (sales.data?.total ?? 0) + (sales.data?.cancelled_total ?? 0);
   const rangeTotal = (trend.data ?? []).reduce((sum, p) => sum + p.revenue, 0);
   const rangeTx = (trend.data ?? []).reduce((sum, p) => sum + p.transactions, 0);
   const points = trend.data ?? [];
@@ -196,14 +198,14 @@ export default function SalesPage() {
                 {t("Riwayat transaksi", "Transaction history")}
                 {filtered && sales.data && (
                   <span className="pill-quiet tabular-nums">
-                    {sales.data.total} {t("hasil", sales.data.total === 1 ? "result" : "results")}
+                    {found} {t("hasil", found === 1 ? "result" : "results")}
                   </span>
                 )}
               </h2>
             <p className="ink-soft mt-1 text-[13px]">
               {t(
-                "Total tiap struk dan tiap hari di bawah ini adalah yang dibayar pelanggan, sudah termasuk pajak. Uang refund dikurangi di hari uangnya dikembalikan.",
-                "Receipt and daily totals below reflect customer-paid amounts, including tax. Refunds come off on the day the money went back."
+                "Total tiap struk dan tiap hari di bawah ini adalah yang dibayar pelanggan, sudah termasuk pajak. Uang refund dikurangi di hari uangnya dikembalikan. Tagihan yang dibatalkan sebelum dibayar ikut terlihat, tapi tidak dihitung.",
+                "Receipt and daily totals below reflect customer-paid amounts, including tax. Refunds come off on the day the money went back. Bills cancelled before payment are shown but not counted."
               )}
             </p>
             <HistoryFilters
@@ -229,6 +231,7 @@ export default function SalesPage() {
           </PaneHead>
           <TransactionHistory
             orders={sales.data?.rows ?? []}
+            cancelled={sales.data?.cancelled}
             days={sales.data?.days}
             details={sales.data?.day_details}
             loading={sales.loading}

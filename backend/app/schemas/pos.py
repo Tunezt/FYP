@@ -311,6 +311,17 @@ class ReceiptLineOut(BaseModel):
     notes: str | None
 
 
+class TakenOffOut(BaseModel):
+    """An item that was sent and then cancelled by itself, before its whole bill was."""
+
+    name: str
+    size: str | None = None
+    quantity: Decimal
+    line_total: Decimal
+    modifiers: list[str] = []
+    reason: str | None = None
+
+
 class ReceiptOut(BaseModel):
     order_id: uuid.UUID
     number: str                     # short human reference, last 8 of the id
@@ -379,6 +390,10 @@ class OrderSummaryOut(BaseModel):
     reversed_at: datetime | None = None   # when it was voided or refunded
 
 
+class PaperSaleOut(OrderSummaryOut):
+    drawer: str | None = None         # as in the quote: `closed` when that shift was counted already
+
+
 class OrdersPage(BaseModel):
     total: int
     rows: list[OrderSummaryOut]
@@ -406,12 +421,35 @@ class DayDetail(BaseModel):
     refunded_earlier: Decimal = Decimal(0)   # given back that day for bills of other days: not in the rows under it
 
 
+class CancelledBillOut(BaseModel):
+    """A bill the kitchen had, cancelled before it was paid. Not a sale: `total`
+    is what it came to and stands in no figure of the page."""
+
+    id: uuid.UUID
+    number: str
+    order_no: str = ""
+    service_date: date | None = None
+    order_type: str
+    table_label: str | None = None
+    guest_name: str | None = None
+    total: Decimal
+    item_count: int
+    cancelled_at: datetime
+    cancelled_by: str | None = None
+    reason: str | None = None
+    taken_off: list[TakenOffOut] = []
+
+
 class OwnerOrdersPage(OrdersPage):
     """The owner's list also carries each shown day's whole-day figures, so a
     day header never sums only the rows that fit on this page (fin-p0-8).
-    Keys are business days, YYYY-MM-DD."""
+    Keys are business days, YYYY-MM-DD.
+    `cancelled`: the bills cancelled before payment in the time this page covers,
+    each on one page only; `cancelled_total` is how many the filters match."""
     days: dict[str, DayTotal] = {}
     day_details: dict[str, DayDetail] = {}
+    cancelled: list[CancelledBillOut] = []
+    cancelled_total: int = 0
 
 
 class ReversalIn(BaseModel):

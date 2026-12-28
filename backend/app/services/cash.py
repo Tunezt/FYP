@@ -20,7 +20,7 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import CashMovement, Staff, Supplier
@@ -110,6 +110,20 @@ async def record_cash_movement(
         source_type="cash_movement", source_id=row.id, memo=reason, posted_at=occurred_at, created_by=staff_id,
     )
     return row
+
+
+async def paid_to_suppliers(session: AsyncSession, since: datetime, until: datetime) -> Decimal:
+    """What suppliers were paid out of the drawer in [since, until). In no profit
+    figure: it is an expense once its nota is recorded, or a photographed nota
+    would count twice. So the owner is told beside the profit (siap-batal-4)."""
+    return Decimal((
+        await session.execute(
+            select(func.coalesce(func.sum(CashMovement.amount), 0)).where(
+                CashMovement.kind == "supplier_payment", CashMovement.via == "cash",
+                CashMovement.occurred_at >= since, CashMovement.occurred_at < until,
+            )
+        )
+    ).scalar_one())
 
 
 async def list_cash_movements(

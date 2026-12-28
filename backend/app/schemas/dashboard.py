@@ -544,6 +544,7 @@ class PnlMonth(BaseModel):
     revenue: float
     expenses: float
     net: float
+    supplier_paid: float = 0  # paid to suppliers from the drawer; in none of the three until its nota is recorded
 
 
 class AlertRow(BaseModel):
@@ -936,15 +937,29 @@ class PaperChoicesOut(BaseModel):
 
 
 class BackdatedQuoteIn(BaseModel):
+    staff_id: uuid.UUID | None = None         # with `payment_method`: whose drawer the cash went into
+    payment_method: str | None = None
     sold_at: datetime
     lines: list[BackdatedLineIn] = Field(min_length=1, max_length=50)
 
 
+class PaperFreeOut(BaseModel):
+    """A free item a promo adds: it is written down with the slip and leaves the stock."""
+
+    name: str
+    size: str | None = None
+    quantity: Decimal
+    promo: str
+
+
 class BackdatedQuoteOut(BaseModel):
     subtotal: Decimal
-    promo_total: Decimal
+    promo_total: Decimal                      # the price of the free items included
     tax_total: Decimal
     total: Decimal
+    taken_off: Decimal                        # what the promos really take off the price
+    free: list[PaperFreeOut]
+    drawer: Literal["open", "closed"] | None = None   # where the cash of this slip belongs; None: in no shift, or not cash
 
 
 class BackdatedSaleIn(BaseModel):

@@ -8,7 +8,9 @@ problem, not an edit.
 
 Attribution: `create_order` stamps the cashier's open shift on the order
 and its payments; a reversal stamps the *acting* cashier's open shift on the
-reversing payments, because the refund leaves that till. A sale with no open
+reversing payments, because the refund leaves that till. A sale typed in from
+paper belongs to the drawer its cash went into (`shift_at`), as long as nobody
+counted that one yet. A sale with no open
 shift is still a sale (`shift_id` NULL) — M7 discipline is about the count,
 not about refusing customers.
 
@@ -24,7 +26,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import OPEN
@@ -78,6 +80,31 @@ async def open_shift_id(session: AsyncSession, staff_id: uuid.UUID | None) -> uu
     if hand is not None:
         hand.shift[staff_id] = found
     return found
+
+
+async def shift_at(session: AsyncSession, staff_id: uuid.UUID | None, at: datetime) -> Shift | None:
+    """The shift this cashier had at `at`, open still or closed since: where the cash
+    of a paper note went. A note says no seconds, so a drawer opened at 08.00.40 was
+    there at 08.00."""
+    if staff_id is None:
+        return None
+    return (
+        await session.execute(
+            select(Shift).where(
+                Shift.staff_id == staff_id, func.date_trunc("minute", Shift.opened_at) <= at,
+                or_(Shift.status == OPEN, Shift.closed_at > at),
+            ).order_by(Shift.opened_at.desc(), Shift.id).limit(1)
+        )
+    ).scalar_one_or_none()
+
+
+async def still_open(session: AsyncSession, shift_id: uuid.UUID | None) -> uuid.UUID | None:
+    """That drawer, when nobody counted it yet; it cannot be closed until the caller is done."""
+    if shift_id is None:
+        return None
+    return (
+        await session.execute(select(Shift.id).where(Shift.id == shift_id, Shift.status == OPEN).with_for_update(read=True))
+    ).scalar_one_or_none()
 
 
 async def open_shift(

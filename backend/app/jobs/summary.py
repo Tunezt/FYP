@@ -84,7 +84,12 @@ async def build_summary(
 
     revenue, count = await _revenue_and_count(session, business, period="today", now=now)
     refunded = (await compute(session, business, "refunds_of_earlier_sales", period="today", now=now)).value or Decimal(0)
-    if count or refunded:
+    from app.services.cancelled_bills import cancelled_bills
+    from app.services.cash import paid_to_suppliers
+
+    # Food that went out and was never paid: said also on a day that sold nothing else.
+    cancelled = await cancelled_bills(session, since=_start, until=end)
+    if count or refunded or cancelled:
         # Yesterday up to the same hour: the message goes out while the day is still running.
         yest_cmp = await compare_with_previous(session, business, "revenue", period="today", now=now)
         yest = (yest_cmp.previous.value if yest_cmp.previous else 0) or 0
@@ -111,13 +116,20 @@ async def build_summary(
                 f"> Already less a refund of {rp(refunded, 'en')} for sales from earlier days"
                 if en else f"> Sudah dikurangi refund {rp(refunded)} dari penjualan hari sebelumnya"
             )
+        if cancelled:
+            n, worth = len(cancelled), sum((b.total for b in cancelled), Decimal(0))
+            lines.append(
+                f"> Cancelled before payment: {n} {'bill' if n == 1 else 'bills'}, {rp(worth, 'en')} (not in the sales)"
+                if en else f"> Dibatalkan sebelum dibayar: {n} tagihan, {rp(worth)} (tidak masuk penjualan)"
+            )
         change = _change(revenue, yest, lang=lang)
         expense = await compute(session, business, "expense_total", period="today", now=now)
         # The same "untung" as the dashboard and the WhatsApp answer. What the goods
         # cost is not taken off again: buying them is already an expense.
         profit = revenue - Decimal(expense.value or 0)
         below = revenue < 0 < yest
-        if change or below or expense.value:
+        supplier = await paid_to_suppliers(session, _start, end)
+        if change or below or expense.value or supplier:
             lines.append("")
         if below:
             lines.append(f"Yesterday at the same time: {rp(yest, 'en')}" if en else f"Kemarin jam yang sama: {rp(yest)}")
@@ -133,6 +145,11 @@ async def build_summary(
             else:
                 lines.append(f"Pengeluaran: {rp(expense.value)}")
                 lines.append(f"Laba bersih: *{rp(profit)}*")
+        if supplier:
+            lines.append(
+                f"Paid to suppliers from the drawer: {rp(supplier, 'en')}. It counts as an expense once its receipt is recorded."
+                if en else f"Dibayar ke supplier dari laci: {rp(supplier)}. Baru dihitung sebagai pengeluaran kalau notanya dicatat."
+            )
         top = await compute(session, business, "top_items_by_revenue", period="today", limit=3, now=now)
         if top.rows:
             prefix = "Best sellers: " if en else "Terlaris: "

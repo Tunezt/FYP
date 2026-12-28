@@ -204,12 +204,16 @@ async def rule_stockout_risk(session: AsyncSession, business: Business, now: dat
 
 
 async def rule_void_rate(session: AsyncSession, business: Business, now: datetime | None = None) -> list[RuleAlert]:
+    """Paid bills that were voided, and bills cancelled before payment that the
+    kitchen had. All of them stand in Penjualan, under this cashier's name."""
+    from app.services.cancelled_bills import IS_A_BILL, MOMENT, OPENED_BEFORE, PERSON
+
     moment = now or datetime.now(timezone.utc)
     since = moment - timedelta(days=30)
     rows = (await session.execute(
         select(Staff.id, Staff.name, func.count(Order.id), func.count(Order.id).filter(Order.status == "voided"))
-        .join(Order, Order.staff_id == Staff.id)
-        .where(Order.sold_at >= since).group_by(Staff.id, Staff.name)
+        .join(Order, PERSON == Staff.id)
+        .where(Order.sold_at >= since - OPENED_BEFORE, MOMENT >= since, IS_A_BILL).group_by(Staff.id, Staff.name)
     )).all()
     if not rows:
         return []

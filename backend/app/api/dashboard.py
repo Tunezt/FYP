@@ -30,13 +30,14 @@ from app.models import (
     Order, PurchaseOrder, Receipt, RecipeLine, Sale, Shift, Staff, Supplier, Uom, UomConversion,
 )
 from app.models.models import keep_entry_order
-from app.schemas.pos import DayDetail, DayTotal, OrderSummaryOut, OrdersPage, OwnerOrdersPage, ReceiptOut, RefundIn, ReversalIn, ReversalOut
+from app.schemas.pos import DayDetail, DayTotal, OrderSummaryOut, OrdersPage, OwnerOrdersPage, PaperSaleOut, ReceiptOut, RefundIn, ReversalIn, ReversalOut
 from app.schemas.dashboard import (
     ApprovalRow,
     BackdatedQuoteIn,
     BackdatedQuoteOut,
     BackdatedSaleIn,
     PaperChoicesOut,
+    PaperFreeOut,
     PinLockoutRow,
     BalanceSheetOut,
     ProfitAndLossOut,
@@ -1401,14 +1402,19 @@ async def pnl(ctx: OwnerCtx, months: int = Query(default=6, ge=1, le=12)):
     money page has always shown — the accounting P&L is /api/statements)."""
     business = await _business(ctx)
     from app.metrics import local_month_windows, series
+    from app.services.cash import paid_to_suppliers
 
     windows = local_month_windows(business, months)
     revenue = await series(ctx.session, business, "revenue", windows)
     spend = await series(ctx.session, business, "expense_total", windows)
-    return [
+    out = [
         PnlMonth(month=key, revenue=float(r.value or 0), expenses=float(e.value or 0), net=float(r.value or 0) - float(e.value or 0))
         for (key, r), (_k, e) in zip(revenue, spend)
     ]
+    # Only the current month's is on the page.
+    _key, since, until = windows[-1]
+    out[-1].supplier_paid = float(await paid_to_suppliers(ctx.session, since, until))
+    return out
 
 
 @router.get("/alerts", response_model=list[AlertRow])
@@ -2160,7 +2166,8 @@ async def owner_orders(
     into a mistake found after the shift closed (M15-T11). The till's own list
     (`GET /pos/orders`) stops at today; this one does not, because that is the
     difference the two screens exist for."""
-    from app.schemas.pos import OrderSummaryOut
+    from app.schemas.pos import CancelledBillOut, OrderSummaryOut
+    from app.services.cancelled_bills import cancelled_bills, count_cancelled
     from app.services.orders import list_orders
 
     business = await _business(ctx)
@@ -2180,8 +2187,17 @@ async def owner_orders(
             ctx.session, business, rows, q=q, staff_id=staff_id, before=before,
             last=offset + len(rows) >= total, since=since, until=until,
         )
+    # Never a sale, so in no row, count or figure above. Each stands on the page whose time it was cancelled in.
+    cancelled, how_many = [], 0
+    if rows or not offset:
+        last = offset + len(rows) >= total
+        cancelled = await cancelled_bills(
+            ctx.session, since=start if last else rows[-1].sold_at, until=before[0].sold_at if before else end, q=q, staff_id=staff_id,
+        )
+        how_many = len(cancelled) if last and not offset else await count_cancelled(ctx.session, since=start, until=end, q=q, staff_id=staff_id)
     return OwnerOrdersPage(
         total=total, rows=[OrderSummaryOut(**vars(r)) for r in rows], days=days, day_details=details,
+        cancelled=[CancelledBillOut.model_validate(b, from_attributes=True) for b in cancelled], cancelled_total=how_many,
     )
 
 
@@ -2231,10 +2247,22 @@ async def _day_totals(
 @router.get("/orders/{order_id}/receipt", response_model=ReceiptOut)
 async def owner_receipt(order_id: uuid.UUID, ctx: OwnerCtx):
     """The same receipt the cashier printed, shaped by the same function — the
-    owner deciding whether to void must not be looking at a different document."""
+    owner deciding whether to void must not be looking at a different document.
+    A bill that was cancelled before it was paid never had one: its items are
+    the ones that stood on it."""
     from app.api.pos import receipt_view
+    from app.schemas.pos import LineModifierOut, ReceiptLineOut
+    from app.services.cancelled_bills import lines_of, never_paid
 
-    return await receipt_view(ctx.session, ctx.business_id, order_id)
+    receipt = await receipt_view(ctx.session, ctx.business_id, order_id)
+    order = await ctx.session.get(Order, order_id)
+    if never_paid(order):
+        receipt.lines = [
+            ReceiptLineOut(name=l.name, variant=l.size, size=l.size, quantity=l.quantity, unit_price=l.unit_price, line_total=l.line_total,
+                           modifiers=[LineModifierOut(name=m, price_delta=Decimal(0)) for m in l.modifiers], notes=l.notes)
+            for l in lines_of(order)
+        ]
+    return receipt
 
 
 @contextmanager
@@ -2387,11 +2415,27 @@ async def quote_backdated_sale(payload: BackdatedQuoteIn, ctx: OwnerCtx):
     """What the slip will be recorded as, before it is: with the tax, and with
     the promos of the time written on it. Writes nothing."""
     sold_at = payload.sold_at if payload.sold_at.tzinfo else payload.sold_at.replace(tzinfo=timezone.utc)
-    figures = (await _paper_bill(ctx, payload.lines, sold_at)).priced
-    return BackdatedQuoteOut(subtotal=figures.subtotal, promo_total=figures.promo_total, tax_total=figures.tax_total, total=figures.total)
+    from app.services.billing import free_lines
+
+    bill = await _paper_bill(ctx, payload.lines, sold_at)
+    figures = bill.priced
+    free = await free_lines(ctx.session, bill, bill.free.given)
+    return BackdatedQuoteOut(
+        subtotal=figures.subtotal, promo_total=figures.promo_total, tax_total=figures.tax_total, total=figures.total,
+        taken_off=figures.promo_total - sum((Decimal(f["line_total"]) for f in free), Decimal(0)),
+        free=[PaperFreeOut(name=f["item_name"], size=f["variant_name"], quantity=f["quantity"], promo=f["promo_name"]) for f in free],
+        drawer=await _paper_drawer(ctx, payload.staff_id, payload.payment_method, sold_at) if figures.total else None,
+    )
 
 
-@router.post("/backdated-sales", response_model=OrderSummaryOut, status_code=201)
+async def _paper_drawer(ctx: OwnerCtx, staff_id: uuid.UUID | None, method: str | None, sold_at: datetime) -> str | None:
+    from app.services.shifts import shift_at
+
+    drawer = await shift_at(ctx.session, staff_id, sold_at) if method == "cash" else None
+    return drawer.status if drawer is not None else None
+
+
+@router.post("/backdated-sales", response_model=PaperSaleOut, status_code=201)
 async def record_backdated_sale(payload: BackdatedSaleIn, ctx: OwnerCtx):
     """Enter a sale that happened on paper (M15-T10).
 
@@ -2468,7 +2512,8 @@ async def record_backdated_sale(payload: BackdatedSaleIn, ctx: OwnerCtx):
     order = created.order
     from app.services.orders import order_number
 
-    return OrderSummaryOut(
+    return PaperSaleOut(
+        drawer=await _paper_drawer(ctx, staff.id, payload.payment_method, sold_at) if total else None,
         id=order.id, number=order_number(order.id), sold_at=order.sold_at, status=order.status,
         order_type=order.order_type, total=order.total, line_count=len(created.lines),
         item_count=sum(int(q) if q == int(q) else 1 for q in (l.line.quantity for l in created.lines)),
