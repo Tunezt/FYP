@@ -256,6 +256,11 @@ async def test_pos_and_owner_endpoints(session_factory, shop):
         with pytest.raises(HTTPException) as exc:
             await pos_add_customer(PosCustomerIn(name="X", phone="123"), pos)
         assert exc.value.status_code == 422
+        # The till reloaded in the middle of a payment asks for that one member.
+        everyone = await pos_search_customers(pos, q="")
+        for one in everyone:
+            assert [r.id for r in await pos_search_customers(pos, q="", id=one.id)] == [one.id]
+        assert await pos_search_customers(pos, q="", id=uuid.uuid4()) == []
         found = await pos_search_customers(pos, q="2222")
         assert [x.id for x in found] == [added.id]
         out = await pos_create_order(

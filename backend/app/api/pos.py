@@ -33,7 +33,7 @@ from app.schemas.menu import (
 )
 from app.schemas.pos import KitchenBoardOut, KitchenLineIn, KitchenLineOut, KitchenStateIn, KitchenTicketOut
 from app.core.security import create_token, decode_token, pin_mark, verify_pin
-from app.models import Business, Item, ItemVariant, Modifier, ModifierGroup, Order, RequestLog, Staff
+from app.models import Business, Customer, Item, ItemVariant, Modifier, ModifierGroup, Order, RequestLog, Staff
 from app.schemas.pos import (
     ItemOut,
     OrderIn,
@@ -1502,11 +1502,15 @@ async def pos_loyalty(ctx: PosCtx):
 
 
 @router.get("/customers", response_model=list[PosCustomerOut])
-async def pos_search_customers(ctx: PosCtx, q: str = Query(default="", max_length=60)):
-    """Find a customer by name or phone to attach to the order (M8-T1)."""
+async def pos_search_customers(ctx: PosCtx, q: str = Query(default="", max_length=60), id: uuid.UUID | None = None):
+    """Find a customer by name or phone to attach to the order (M8-T1). With
+    `id` only that one: the till reloaded in the middle of their payment."""
     from app.services.customers import customer_views, search_customers
 
-    rows = await search_customers(ctx.session, q, limit=10)
+    if id is not None:
+        rows = (await ctx.session.execute(select(Customer).where(Customer.id == id, Customer.is_active.is_(True)))).scalars().all()
+    else:
+        rows = await search_customers(ctx.session, q, limit=10)
     return [await _pos_customer_out(ctx, v) for v in await customer_views(ctx.session, rows)]
 
 

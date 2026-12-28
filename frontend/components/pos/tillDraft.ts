@@ -1,3 +1,4 @@
+import type { KeptPay } from "@/lib/pay-typed";
 import type { ActiveOrder } from "@/lib/pos";
 
 /** The order being typed, kept on this tablet (kasir-4) so a reload or a locked
@@ -35,6 +36,8 @@ export type TillDraft = {
   externalRef: string;
   billDiscount: string;
   voucherCode: string;
+  /** What was typed in the payment window. Missing: nothing, or an older page wrote this. */
+  pay?: KeptPay;
   /** The open order being changed, as the till last knew it. */
   seen: ActiveOrder | null;
   /** The references go along, so trying again after a reload is still the same submission. */
@@ -48,7 +51,7 @@ export type TillDraft = {
 export function readDraft(door: string): TillDraft | null {
   try {
     const d = JSON.parse(localStorage.getItem(KEY) ?? "null") as TillDraft | null;
-    return d && d.v === 1 && d.door === door && Array.isArray(d.cart) && (d.cart.length > 0 || (d.seen && d.unsure === "pay")) ? d : null;
+    return d && d.v === 1 && d.door === door && Array.isArray(d.cart) && (d.cart.length > 0 || (d.seen && (d.unsure === "pay" || d.pay))) ? d : null;
   } catch {
     return null;
   }

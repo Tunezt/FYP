@@ -7,6 +7,7 @@ import { missingText } from "@/components/FormHint";
 import { BigFigure, Figure, FreeOutNote, Hint, IconMinus, MoneyField, orderTitle, Sheet, SheetBody, StepHeader, Stepper, tableName, Tick, TillBrand } from "@/components/pos/parts";
 import { Arriving, SETTLE_MS } from "@/components/taps";
 import { payParts, type PayMode } from "@/lib/pay-parts";
+import { keepPay, NOTHING_TYPED, payWay, renameOrder, payOf, typeFor, type PayTyped, type TypedByOrder } from "@/lib/pay-typed";
 import { PosPhoto } from "@/components/pos/PosPhoto";
 import { PosProductPicker } from "@/components/pos/PosProductPicker";
 import { IconAlert, IconArrowDown, IconArrowUp, IconCheck, IconChevronDown, IconClose, IconLock, IconPlus, IconPrinter, IconSearch, IconWallet } from "@/components/icons";
@@ -260,6 +261,17 @@ export function SellScreen({
 
   // ── The order being built ───────────────────────────────────────────────
   const [ctx, setCtx] = useState<Ctx>({ kind: "new" });
+  // Whose order this is. Everything typed for a payment is kept under that name,
+  // so another order on the panel starts with nothing, whichever way it came.
+  const [newOrder, setNewOrder] = useState(newRef);
+  const orderKey = ctx.kind === "open" ? ctx.id : newOrder;
+  const [byOrder, setByOrder] = useState<TypedByOrder<CustomerLite>>({});
+  const pay = payOf(byOrder, orderKey);
+  const { cashPart, tendered, customer, customerQuery, customerNew, usePoints, voucherCode, billDiscount, managerPin, deliveryAddress, deliveryPhone } = pay;
+  /** `order` is the one that was on the panel when this was asked, also when the answer comes later. */
+  const typePay = (change: Partial<PayTyped<CustomerLite>>, order = orderKey) => setByOrder((all) => typeFor(all, order, change));
+  /** The order on the panel is on the server now, as `saved`: it is still the same one. */
+  const nowSaved = (saved: ActiveOrder) => setByOrder((all) => renameOrder(all, orderKey, saved.id));
   const [cart, setCart] = useState<CartLine[]>([]);
   const [sentLines, setSentLines] = useState<ActiveLine[]>([]);
   // till-4 (decision 1): no type until the cashier taps one, so a pre-selected
@@ -315,8 +327,8 @@ export function SellScreen({
   const sentTable = ctx.kind === "open" && tableBill && sentLines.length > 0 ? ctx.seen.table_label ?? "" : null;
   const tableUnsaved = sentTable !== null && !sameTable(tableLabel, sentTable);
   // What is on the panel at this moment, for code that waited for an answer.
-  const live = useRef({ ctx, cart, orderType, guestName, tableLabel, externalRef });
-  live.current = { ctx, cart, orderType, guestName, tableLabel, externalRef };
+  const live = useRef({ ctx, cart, orderType, guestName, tableLabel, externalRef, pay });
+  live.current = { ctx, cart, orderType, guestName, tableLabel, externalRef, pay };
 
   const showToast = useCallback((text: string, bad = false) => {
     const next = { text, bad };
@@ -335,19 +347,13 @@ export function SellScreen({
     setCart([]);
     setSentLines([]);
     setCtx({ kind: "new" });
+    setNewOrder(newRef());
     setOrderType("");
     setGuestName("");
     setTableLabel("");
     setExternalRef("");
     setPanelError(null);
     setSyncNote(null);
-    setBillDiscount("");
-    setVoucherCode("");
-    setManagerPin("");
-    setCustomer(null);
-    setUsePoints(false);
-    setDeliveryAddress("");
-    setDeliveryPhone("");
     holdRef.current = newRef();
     payRef.current = newRef();
     firstPaid.current = null;
@@ -403,9 +409,6 @@ export function SellScreen({
   }
 
   // ── Server pricing (M7-T4b): the panel never adds tax itself ──────────────
-  const [billDiscount, setBillDiscount] = useState("");
-  const [voucherCode, setVoucherCode] = useState("");
-  const [managerPin, setManagerPin] = useState("");
   const managerPinRef = useRef<HTMLInputElement>(null);
   const pricing = useQuote<Quote>(
     cart.length === 0 && sentLines.length === 0
@@ -418,7 +421,7 @@ export function SellScreen({
           // An open bill keeps the promos its items were ordered with.
           order_id: ctx.kind === "open" ? ctx.id : null,
         },
-    ctx.kind === "open" ? ctx.id : "new",
+    orderKey,
     token,
     () => setPanelError(null)
   );
@@ -612,6 +615,7 @@ export function SellScreen({
         });
       }
       setUnsure(null);
+      nowSaved(saved);
       if (await movedOn(saved, typed)) return false;
       void loadActive();
       if (keepRest(saved, typed, again)) return false;
@@ -1088,6 +1092,7 @@ export function SellScreen({
             });
       setUnsure(null);
       setPinAsk(null);
+      nowSaved(saved);
       if (await movedOn(saved, typed)) return;
       void loadActive();
       void printQueue.load();
@@ -1252,23 +1257,14 @@ export function SellScreen({
   const [paying, setPaying] = useState(false);
   const payingNow = useRef(paying);
   payingNow.current = paying;
-  const [payMode, setPayMode] = useState<PayMode>("cash");
-  const [cashPart, setCashPart] = useState("");
-  // till-5a: what the customer handed over, so the receipt and the cashier see the change.
-  const [tendered, setTendered] = useState("");
-  const [deliveryAddress, setDeliveryAddress] = useState("");
-  const [deliveryPhone, setDeliveryPhone] = useState("");
+  const payMode = payWay(pay.way, orderType === "pickup");
   const deliveryPhoneRef = useRef<HTMLInputElement>(null);
   const deliveryAddressRef = useRef<HTMLInputElement>(null);
-  const [customer, setCustomer] = useState<CustomerLite | null>(null);
-  const [customerQuery, setCustomerQuery] = useState("");
   const [customerMatches, setCustomerMatches] = useState<CustomerLite[]>([]);
-  const [customerNew, setCustomerNew] = useState<{ name: string; phone: string } | null>(null);
   const [customerAttempted, setCustomerAttempted] = useState(false);
   const customerNameRef = useRef<HTMLInputElement>(null);
   const [customerError, setCustomerError] = useState<string | null>(null);
   const [loyalty, setLoyalty] = useState<Loyalty | null>(null);
-  const [usePoints, setUsePoints] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
   // A refused manager PIN is said at the PIN field, not above the pay button.
   const [pinError, setPinError] = useState<string | null>(null);
@@ -1299,18 +1295,24 @@ export function SellScreen({
       setCustomerMatches([]);
       return;
     }
+    let gone = false; // a late answer is not for the next order's search
     const handle = setTimeout(() => {
       api<CustomerLite[]>(`/pos/customers?q=${encodeURIComponent(customerQuery.trim())}`, { token })
         .then((found) => {
+          if (gone) return;
           setCustomerMatches(found);
           setSearchLost(false);
         })
         .catch(() => {
+          if (gone) return;
           setCustomerMatches([]);
           setSearchLost(true); // not the same as "nobody by that name"
         });
     }, 200);
-    return () => clearTimeout(handle);
+    return () => {
+      gone = true;
+      clearTimeout(handle);
+    };
   }, [customerQuery, paying, customer, token]);
 
   async function quickAddCustomer() {
@@ -1326,10 +1328,8 @@ export function SellScreen({
         token,
         body: { name: customerNew.name.trim(), phone: customerNew.phone.trim() || null },
       });
-      setCustomer(row);
-      setCustomerNew(null);
+      typePay({ customer: row, customerNew: null, customerQuery: "" });
       setCustomerAttempted(false);
-      setCustomerQuery("");
     } catch (e: unknown) {
       setCustomerError(sayFailure(e, t("Gagal menyimpan pelanggan.", "Could not save customer.")));
     }
@@ -1412,10 +1412,9 @@ export function SellScreen({
     setPinError(null);
     setBlockedPay(null);
     setWasDue(null);
-    setManagerPin("");
-    // An ojol order is normally paid inside the app; anything else never is.
-    if (type === "pickup") setPayMode("app");
-    else if (payMode === "app") setPayMode("cash");
+    setCustomerError(null);
+    setCustomerAttempted(false);
+    typePay({ managerPin: "" }, opened?.id);
     setDrawer(false);
     setPaying(true);
     pricing.recheck();
@@ -1441,6 +1440,7 @@ export function SellScreen({
           external_ref: orderType === "pickup" ? externalRef.trim() || null : null,
         },
       });
+      nowSaved(saved);
       if (await movedOn(saved, typed)) return;
       void loadActive();
       if (!keepRest(saved, typed, true)) loadIntoPanel(saved);
@@ -1680,11 +1680,7 @@ export function SellScreen({
       }
       setPaying(false);
       setBlockedPay(null);
-      setPayMode("cash");
-      setCashPart("");
-      setTendered("");
-      setCustomerQuery("");
-      setCustomerNew(null);
+      typePay(NOTHING_TYPED); // paid: its PIN and customer are not kept
       resetOrder();
       if (unpaid.length) {
         setCart(unpaid);
@@ -1909,8 +1905,9 @@ export function SellScreen({
     if (kept) return;
     const at = live.current;
     const open = at.ctx.kind === "open" ? at.ctx : null;
-    // A bill whose payment got no answer is unfinished too, also with nothing new on it.
-    const cut = open !== null && unsure.current === "pay";
+    // A bill whose payment got no answer, or was half typed, is unfinished too, also with nothing new on it.
+    const half = keepPay(at.pay);
+    const cut = open !== null && (unsure.current === "pay" || half !== null);
     if (!cut && (at.cart.length === 0 || (open && fingerprint(at.cart, at.orderType, at.guestName, at.tableLabel) === open.baseline))) return writeDraft(null);
     writeDraft({
       v: 1,
@@ -1934,8 +1931,9 @@ export function SellScreen({
       guestName: at.guestName,
       tableLabel: at.tableLabel,
       externalRef: at.externalRef,
-      billDiscount,
-      voucherCode,
+      billDiscount: at.pay.billDiscount,
+      voucherCode: at.pay.voucherCode,
+      pay: half ?? undefined,
       seen: open?.seen ?? null,
       holdRef: holdRef.current,
       payRef: payRef.current,
@@ -1948,10 +1946,11 @@ export function SellScreen({
       // An emptied order is over: the next one is a submission of its own.
       holdRef.current = newRef();
       payRef.current = newRef();
+      if (pay !== NOTHING_TYPED) setNewOrder(newRef());
     }
     saveDraft();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kept, cart, ctx, orderType, guestName, tableLabel, externalRef, billDiscount, voucherCode, shiftId, doubt]);
+  }, [kept, cart, ctx, orderType, guestName, tableLabel, externalRef, pay, shiftId, doubt]);
 
   // An open order may have moved on while this till was away: look once it is back on the panel.
   const [resumed, setResumed] = useState(false);
@@ -1961,6 +1960,15 @@ export function SellScreen({
     void catchUp("auto");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resumed]);
+
+  /** The member of an order that came back after a reload, unless somebody was picked meanwhile. */
+  async function findAgain(id: string, order: string) {
+    const back = await api<CustomerLite[]>(`/pos/customers?id=${id}`, { token })
+      .then((found) => found.find((c) => c.id === id)) // a server from before `id` sends others
+      .catch(() => undefined);
+    if (back) setByOrder((all) => (payOf(all, order).customer ? all : typeFor(all, order, { customer: back })));
+    else showToast(t("Pelanggan pesanan ini belum bisa dimuat. Pilih lagi saat bayar.", "Could not load this order's customer. Pick them again when paying."), true);
+  }
 
   function restoreKept(d: TillDraft) {
     const missing: string[] = [];
@@ -1981,8 +1989,10 @@ export function SellScreen({
       setTableLabel(d.tableLabel);
       setExternalRef(d.externalRef);
     }
-    setBillDiscount(d.billDiscount);
-    setVoucherCode(d.voucherCode);
+    const order = d.seen?.id ?? newOrder;
+    const { customerId, ...money } = d.pay ?? { customerId: null };
+    typePay({ ...money, billDiscount: d.billDiscount, voucherCode: d.voucherCode }, order);
+    if (customerId) void findAgain(customerId, order);
     holdRef.current = d.holdRef;
     payRef.current = d.payRef;
     setUnsure(d.unsure);
@@ -2003,6 +2013,7 @@ export function SellScreen({
     // No shift yet: wait for the till's own "Buka shift dulu" to be answered.
     if (shift === null && (!configDone || config?.require_shift)) return;
     if (kept.staffId === staffId && kept.shiftId === shiftId) restoreKept(kept);
+    else if (!kept.cart.length && !kept.unsure) setKept(null); // only a payment somebody else was typing; the bill is on the server
     else setAskKept(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kept, askKept, items, shift, config, configDone]);
@@ -3023,7 +3034,7 @@ export function SellScreen({
                       ...(orderType === "pickup" ? [] : [["split", t("Tunai + QRIS", "Cash + QRIS")]]),
                     ] as [PayMode, string][]
                   ).map(([mode, text]) => (
-                    <button key={mode} type="button" onClick={() => setPayMode(mode)} aria-pressed={payMode === mode} className="till-opt !text-[18px]">
+                    <button key={mode} type="button" onClick={() => typePay({ way: { mode, ojol: orderType === "pickup" } })} aria-pressed={payMode === mode} className="till-opt !text-[18px]">
                       {text}
                       {payMode === mode && <Tick />}
                     </button>
@@ -3043,13 +3054,13 @@ export function SellScreen({
                         <MoneyField
                           id="tendered"
                           value={tendered}
-                          onValue={setTendered}
+                          onValue={(v) => typePay({ tendered: v })}
                           placeholder={totalKnown ? formatRupiah(cashAmount).replace(/^-?Rp\s*/, "") : "0"}
                           className="!min-h-[3.875rem] !text-[22px] !font-bold tracking-[-0.02em]"
                           invalid={showCashError}
                         />
                         {tendered && (
-                          <button type="button" onClick={() => setTendered("")} aria-label={t("Hapus", "Clear")} className="absolute right-0 top-0 flex h-[3.875rem] w-11 items-center justify-center rounded-xl">
+                          <button type="button" onClick={() => typePay({ tendered: "" })} aria-label={t("Hapus", "Clear")} className="absolute right-0 top-0 flex h-[3.875rem] w-11 items-center justify-center rounded-xl">
                             <IconClose className="h-[18px] w-[18px]" />
                           </button>
                         )}
@@ -3059,7 +3070,7 @@ export function SellScreen({
                       {cashOptions.map((v) => {
                         const on = tendered === "" ? v === cashAmount : tenderedValue === v;
                         return (
-                          <button key={v} type="button" onClick={() => setTendered(String(v))} aria-pressed={on} className="till-opt !justify-center whitespace-nowrap !px-1.5 !text-[15px] tabular-nums">
+                          <button key={v} type="button" onClick={() => typePay({ tendered: String(v) })} aria-pressed={on} className="till-opt !justify-center whitespace-nowrap !px-1.5 !text-[15px] tabular-nums">
                             {v === cashAmount ? t("Uang pas", "Exact") : formatRupiah(v, lang)}
                           </button>
                         );
@@ -3081,14 +3092,14 @@ export function SellScreen({
                         <MoneyField
                           id="cash-part"
                           value={cashPart}
-                          onValue={setCashPart}
+                          onValue={(v) => typePay({ cashPart: v })}
                           aria-required="true"
                           invalid={showSplitError}
                           className="!min-h-[3.875rem] !text-[22px] !font-bold tracking-[-0.02em]"
                         />
                       </div>
                       {moneyDue >= 2000 && (
-                        <button type="button" onClick={() => setCashPart(String(Math.round(moneyDue / 2 / 1000) * 1000))} className="till-btn !min-h-[3.875rem] shrink-0 !px-5 !text-[16px]">
+                        <button type="button" onClick={() => typePay({ cashPart: String(Math.round(moneyDue / 2 / 1000) * 1000) })} className="till-btn !min-h-[3.875rem] shrink-0 !px-5 !text-[16px]">
                           {t("Bagi 50 / 50", "Split 50 / 50")}
                         </button>
                       )}
@@ -3172,7 +3183,7 @@ export function SellScreen({
                       ref={deliveryPhoneRef}
                       inputMode="tel"
                       value={deliveryPhone}
-                      onChange={(e) => setDeliveryPhone(e.target.value.slice(0, 32))}
+                      onChange={(e) => typePay({ deliveryPhone: e.target.value.slice(0, 32) })}
                       className="till-field tabular-nums"
                       placeholder={customer?.phone ? `${t("HP", "Phone")}: ${customer.phone}` : t("Nomor HP penerima", "Recipient phone number")}
                       aria-required={!customer?.phone || undefined}
@@ -3181,7 +3192,7 @@ export function SellScreen({
                     <input
                       ref={deliveryAddressRef}
                       value={deliveryAddress}
-                      onChange={(e) => setDeliveryAddress(e.target.value.slice(0, 300))}
+                      onChange={(e) => typePay({ deliveryAddress: e.target.value.slice(0, 300) })}
                       className="till-field"
                       placeholder={t("Alamat pengantaran", "Delivery address")}
                       aria-required="true"
@@ -3199,7 +3210,7 @@ export function SellScreen({
                         autoFocus
                         value={customerNew.name}
                         onChange={(e) => {
-                          setCustomerNew({ ...customerNew, name: e.target.value });
+                          typePay({ customerNew: { ...customerNew, name: e.target.value } });
                           setCustomerAttempted(false);
                         }}
                         className="till-field"
@@ -3207,11 +3218,11 @@ export function SellScreen({
                         aria-required="true"
                         aria-invalid={(customerAttempted && !customerNew.name.trim()) || undefined}
                       />
-                      <input inputMode="tel" value={customerNew.phone} onChange={(e) => setCustomerNew({ ...customerNew, phone: e.target.value })} className="till-field tabular-nums" placeholder={t("Nomor HP", "Phone number")} />
+                      <input inputMode="tel" value={customerNew.phone} onChange={(e) => typePay({ customerNew: { ...customerNew, phone: e.target.value } })} className="till-field tabular-nums" placeholder={t("Nomor HP", "Phone number")} />
                       <button
                         type="button"
                         onClick={() => {
-                          setCustomerNew(null);
+                          typePay({ customerNew: null });
                           setCustomerAttempted(false);
                         }}
                         className="till-btn"
@@ -3243,10 +3254,7 @@ export function SellScreen({
                         </span>
                         <button
                           type="button"
-                          onClick={() => {
-                            setCustomer(null);
-                            setUsePoints(false);
-                          }}
+                          onClick={() => typePay({ customer: null, usePoints: false })}
                           className="till-text"
                         >
                           {t("Ganti", "Change")}
@@ -3254,17 +3262,14 @@ export function SellScreen({
                       </div>
                     ) : (
                       <>
-                        <input value={customerQuery} onChange={(e) => setCustomerQuery(e.target.value)} className="till-field" placeholder={t("Nama atau nomor HP", "Name or phone")} aria-label={t("Cari nama atau nomor HP", "Search name or phone")} />
+                        <input value={customerQuery} onChange={(e) => typePay({ customerQuery: e.target.value })} className="till-field" placeholder={t("Nama atau nomor HP", "Name or phone")} aria-label={t("Cari nama atau nomor HP", "Search name or phone")} />
                         {!customerNew && (customerMatches.length > 0 || customerQuery.trim().length >= 2) && (
                           <ul className="absolute inset-x-0 bottom-full z-10 mb-2 max-h-[18rem] overflow-y-auto overscroll-contain rounded-2xl bg-[color:var(--till-front)] p-1.5" style={{ boxShadow: "var(--till-front-shadow)" }}>
                             {customerMatches.map((m) => (
                               <li key={m.id}>
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    setCustomer(m);
-                                    setCustomerQuery("");
-                                  }}
+                                  onClick={() => typePay({ customer: m, customerQuery: "" })}
                                   className="till-text !min-h-[3.25rem] w-full !justify-between gap-4 text-left leading-snug"
                                 >
                                   <span className="min-w-0 [overflow-wrap:anywhere]">{m.name}</span>
@@ -3282,7 +3287,7 @@ export function SellScreen({
                                 type="button"
                                 onClick={() => {
                                   const q = customerQuery.trim();
-                                  setCustomerNew(/^[\d+\s-]+$/.test(q) ? { name: "", phone: q } : { name: q, phone: "" });
+                                  typePay({ customerNew: /^[\d+\s-]+$/.test(q) ? { name: "", phone: q } : { name: q, phone: "" } });
                                 }}
                                 className="till-text !min-h-[3rem] w-full gap-2 text-left !text-[color:var(--accent)]"
                               >
@@ -3302,7 +3307,7 @@ export function SellScreen({
                       <span className={`${label} truncate`}>{t("Kode voucher", "Voucher code")}</span>
                       <input
                         value={voucherCode}
-                        onChange={(e) => setVoucherCode(e.target.value.toUpperCase())}
+                        onChange={(e) => typePay({ voucherCode: e.target.value.toUpperCase() })}
                         className="till-field"
                         placeholder={t("HEMAT5", "SAVE5")}
                         aria-invalid={Boolean(quote?.voucher_error && voucherCode.trim()) || undefined}
@@ -3317,12 +3322,12 @@ export function SellScreen({
                   </div>
                   <label className="block min-w-0">
                     <span className={`${label} truncate`}>{t("Diskon struk (Rp)", "Bill discount (Rp)")}</span>
-                    <MoneyField value={billDiscount} onValue={setBillDiscount} />
+                    <MoneyField value={billDiscount} onValue={(v) => typePay({ billDiscount: v })} />
                   </label>
                 </div>
                 {loyalty?.is_active && customer && customer.points_balance >= (loyalty.min_redeem_points || 1) && (
                   <label className="mt-3 flex min-h-[3.125rem] cursor-pointer items-center gap-3 text-[16px] font-semibold">
-                    <input type="checkbox" checked={usePoints} onChange={(e) => setUsePoints(e.target.checked)} />
+                    <input type="checkbox" checked={usePoints} onChange={(e) => typePay({ usePoints: e.target.checked })} />
                     <span className="flex-1">
                       {t("Pakai poin", "Use points")} <span className="ink-soft font-medium">({formatQty(customer.points_balance, lang)} {t("poin", "pts")})</span>
                     </span>
@@ -3395,7 +3400,7 @@ export function SellScreen({
                         autoComplete="off"
                         value={managerPin}
                         onChange={(e) => {
-                          setManagerPin(e.target.value.replace(/[^0-9]/g, "").slice(0, 6));
+                          typePay({ managerPin: e.target.value.replace(/[^0-9]/g, "").slice(0, 6) });
                           setPinError(null);
                         }}
                         className="till-field !min-h-[3.625rem] !text-[20px] !font-bold tracking-[0.3em] placeholder:!text-[16px] placeholder:tracking-normal"
