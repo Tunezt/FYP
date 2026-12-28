@@ -327,6 +327,26 @@ function Board({
     });
   }
 
+  function arrived(added: KitchenTicket[]) {
+    setFreshIds((prev) => {
+      const copy = { ...prev };
+      for (const tk of added) copy[tk.order_id] = true;
+      return copy;
+    });
+    const addedIds = added.map((tk) => tk.order_id);
+    window.setTimeout(() => {
+      setFreshIds((prev) => {
+        const copy = { ...prev };
+        for (const id of addedIds) delete copy[id];
+        return copy;
+      });
+    }, 18000);
+    setRecentNewCount((c) => c + added.length);
+    window.clearTimeout(recentNewTimer.current);
+    recentNewTimer.current = window.setTimeout(() => setRecentNewCount(0), 6000);
+    if (soundOnRef.current) playNewOrderChime();
+  }
+
   const load = useCallback(async () => {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -335,8 +355,16 @@ function Board({
       const asked = taps.current.count;
       const data = await api<KitchenBoard>("/pos/kitchen/board", { token });
       if (taps.current.count !== asked || taps.current.open > 0) {
-        // Shown, it would put the ticket back in the column it just left.
+        // Shown, it would put the ticket back in the column it just left. Orders
+        // this screen never had come on at once: a tick without an answer takes 30 s.
         outdated = true;
+        const seen = seenTicketIds.current;
+        const unseen = seen ? data.tickets.filter((tk) => !seen.has(tk.order_id)) : [];
+        if (seen && unseen.length > 0) {
+          unseen.forEach((tk) => seen.add(tk.order_id));
+          setBoard((b) => b && { ...b, tickets: [...b.tickets, ...unseen] });
+          arrived(unseen);
+        }
         return;
       }
       syncLang(data.language_preference);
@@ -346,25 +374,7 @@ function Board({
       const nextCancelIds = new Set(data.cancellations.map((tk) => tk.order_id));
       if (seenTicketIds.current !== null) {
         const added = data.tickets.filter((tk) => !seenTicketIds.current!.has(tk.order_id));
-        if (added.length > 0) {
-          setFreshIds((prev) => {
-            const copy = { ...prev };
-            for (const tk of added) copy[tk.order_id] = true;
-            return copy;
-          });
-          const addedIds = added.map((tk) => tk.order_id);
-          window.setTimeout(() => {
-            setFreshIds((prev) => {
-              const copy = { ...prev };
-              for (const id of addedIds) delete copy[id];
-              return copy;
-            });
-          }, 18000);
-          setRecentNewCount((c) => c + added.length);
-          window.clearTimeout(recentNewTimer.current);
-          recentNewTimer.current = window.setTimeout(() => setRecentNewCount(0), 6000);
-          if (soundOnRef.current) playNewOrderChime();
-        }
+        if (added.length > 0) arrived(added);
       }
       if (seenCancelIds.current !== null) {
         const addedCancels = data.cancellations.filter((tk) => !seenCancelIds.current!.has(tk.order_id));
