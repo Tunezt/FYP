@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { IconDownload, IconUpload } from "@/components/icons";
 import { SaveError, usePressSave, useSaveErrorText } from "@/components/SaveError";
+import { holdTaps } from "@/components/taps";
 import { Plate } from "@/components/ui";
 import { api, ApiError, getOwnerToken } from "@/lib/api";
 import { showDecimal } from "@/lib/decimal";
@@ -48,6 +49,9 @@ export function CatalogImport({ download, downloadError }: { download: (name: "c
     const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     el.scrollIntoView({ block: el.offsetHeight > window.innerHeight - 252 ? "start" : "nearest", behavior: calm ? "auto" : "smooth" });
   }, [question, result]);
+
+  // The second half of a double tap is no answer to a list that nobody has read yet.
+  useLayoutEffect(() => (question && answer.current ? holdTaps(answer.current, undefined, 1000) : undefined), [question]);
 
   async function send(file: File, numbers: "ask" | "keep" | "file", seen = "") {
     setBusy(numbers === "ask" ? "read" : numbers);
