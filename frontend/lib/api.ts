@@ -1,5 +1,8 @@
 import { getActiveLang, translateApiError } from "@/lib/i18n";
-import { type Ask, type Mark, personOf, press, type Sent } from "@/lib/once";
+import { type Ask, Held, look, type Mark, openOn, personOf, press, seeOthers, type Sent } from "@/lib/once";
+import { nameOf, silent, whatOf, whenAt } from "@/lib/saves";
+
+export { whenAt };
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
@@ -99,37 +102,50 @@ const answers = new WeakMap<object, string>();
 /** When this answer was stored, if that was by an earlier press; otherwise null. */
 export const already = (answer: unknown): string | null => (typeof answer === "object" && answer !== null ? answers.get(answer) ?? null : null);
 
-/** "14.32", with the date in front when that was another day. */
-export function whenAt(iso: string): string {
-  const [at, en] = [new Date(iso), getActiveLang() === "en"];
-  const time = at.toLocaleTimeString(en ? "en-GB" : "id-ID", { hour: "2-digit", minute: "2-digit", hour12: false });
-  if (at.toDateString() === new Date().toDateString()) return time;
-  return `${time} (${at.toLocaleDateString(en ? "en-GB" : "id-ID", { day: "numeric", month: "short" })})`;
-}
-
-const STORED = "Yang tadi ternyata sudah tersimpan. Isian yang sekarang belum. Kalau ini memang catatan baru, tekan sekali lagi.";
 const withTime = (words: string, iso: string) =>
   words.replace(/sudah tersimpan/, `sudah tersimpan pukul ${whenAt(iso)}`).replace(/saved after all/, `saved after all, at ${whenAt(iso)}`);
 
-/** The same thing is typed again while the first one is there, or may be. */
-function thereAlready(m: Mark): ApiError {
-  const at = m.saved ?? new Date(m.at).toISOString();
+/** The first one is there, or may be. `same`: with the very same content as
+ *  what is typed now, which was not sent. */
+function thereAlready(m: Mark, same: boolean): ApiError {
+  const en = getActiveLang() === "en";
+  const [name, at] = [nameOf(m, en), whenAt(m.saved ?? new Date(m.at).toISOString())];
   const words =
-    m.end === "stored"
-      ? withTime(translateApiError(STORED), at)
-      : getActiveLang() === "en"
-        ? `It is not certain that the earlier one, at ${whenAt(at)}, was saved. Check the list first. If it is not there, tap once more.`
-        : `Yang tadi pukul ${whenAt(at)} belum pasti tersimpan. Cek dulu daftarnya. Kalau belum ada, tekan sekali lagi.`;
+    m.end !== "stored"
+      ? en
+        ? `${name} at ${at} may not have been saved. Check the list first. If it is not there, tap once more.`
+        : `${name} pukul ${at} belum pasti tersimpan. Cek dulu daftarnya. Kalau belum ada, tekan sekali lagi.`
+      : (en ? `${name} was saved after all, at ${at}. ` : `${name} ternyata sudah tersimpan pukul ${at}. `) +
+        (!m.adds
+          ? en ? "What is typed now is not recorded." : "Isian yang sekarang tidak dicatat."
+          : same
+            ? en ? "What is typed now was not. If this is a new entry, tap once more." : "Isian yang sekarang belum. Kalau ini memang catatan baru, tekan sekali lagi."
+            : en ? "What is typed now was not. To record this too, tap once more: that makes two entries." : "Isian yang sekarang belum. Kalau mau dicatat juga, tekan sekali lagi: jadi dua catatan.");
   return new ApiError(409, words, null, words, true, null, "conflict");
 }
 
-/** Ask what became of a save whose form is gone, and end its reference: the
- *  server will not store a copy that still arrives after this. Fails while the
+/** Nobody could be asked about the first one, so this one was not sent. */
+function notSent(e: Held): NoAnswer {
+  if (e.same) return new NoAnswer(lostText(true, true, !e.mark.blind));
+  const en = getActiveLang() === "en";
+  const [name, at] = [nameOf(e.mark, en), whenAt(new Date(e.mark.at).toISOString())];
+  return new NoAnswer(
+    en
+      ? `This is not saved yet. ${name} at ${at} may or may not have been saved, and the server cannot be asked right now. Check the internet, then tap once more.`
+      : `Isian ini belum disimpan. ${name} pukul ${at} belum pasti tersimpan, dan server belum bisa ditanya. Periksa internet, lalu tekan sekali lagi.`
+  );
+}
+
+/** Ask what became of a save without an answer, and end its reference: nothing
+ *  that still arrives with it changes anything after this. Fails while the
  *  server cannot be asked. null: an older server, which cannot say. */
 export const askEnd: Ask = async (m) => {
-  const till = m.key.includes(" /pos/");
-  const token = till ? getPosToken() : getOwnerToken();
+  const token = m.key.includes(" /pos/") ? getPosToken() : getOwnerToken();
   if (!token || personOf(token) !== m.who) throw new NoAnswer(lostText(true, true, true));
+  return askWith(token)(m);
+};
+const askWith = (token: string): Ask => async (m) => {
+  const till = m.key.includes(" /pos/");
   let end: { at: string | null; adds: boolean; busy: boolean };
   try {
     end = await api(`${till ? "/pos" : "/api"}/once/${m.ref}/end`, { method: "POST", token });
@@ -142,6 +158,13 @@ export const askEnd: Ask = async (m) => {
   if (end.at) tell(LOOK_AGAIN);
   return end;
 };
+
+/** End every save on this button that got no answer, before the screen says or
+ *  does anything that takes them for over. Fails while the server cannot be asked. */
+export async function endSaves(method: string, path: string, token: string): Promise<void> {
+  await seeOthers();
+  for (const m of openOn(`${method} ${path}`, personOf(token))) await look(m, askWith(token));
+}
 
 /** The server no longer takes this login: it ended, or the person was switched
  *  off. Whoever drew the screen decides what happens to what is on it. */
@@ -168,13 +191,17 @@ export async function api<T>(
   const method = opts.method ?? (opts.body !== undefined || opts.file ? "POST" : "GET");
   const text = opts.body !== undefined ? JSON.stringify(opts.body) : undefined;
   const own = ownRef(path, opts.body);
-  const save = method !== "GET" && !/\/quote$|\/once\/[\w-]+\/end$/.test(path) && (own || !!opts.token);
+  const save = method !== "GET" && !/\/quote$|\/(once|by-ref)\/[\w-]+\/end$/.test(path) && (own || !!opts.token);
   let once: Sent | null = null;
   if (save && opts.token && !own) {
     const typed = text ?? (opts.file ? `file ${opts.file.size}` : "");
-    const go = await press(method, path, typed, askEnd, { who: personOf(opts.token), blind: !knowsRepeats, ref: opts.ref });
-    tell(EARLIER);
-    if ("stop" in go) throw thereAlready(go.stop);
+    const about = { who: personOf(opts.token), blind: !knowsRepeats, ref: opts.ref, what: whatOf(opts.body), quiet: silent(`${method} ${path}`) };
+    const go = await press(method, path, typed, askEnd, about)
+      .catch((e: unknown) => {
+        throw e instanceof Held ? notSent(e) : e;
+      })
+      .finally(() => tell(EARLIER));
+    if ("stop" in go) throw thereAlready(go.stop, go.same);
     once = go;
   }
   /** Pressing again cannot store it twice. */

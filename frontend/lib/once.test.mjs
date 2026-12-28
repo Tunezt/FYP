@@ -3,19 +3,24 @@ import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 
 const box = new Map();
-globalThis.sessionStorage = {
+globalThis.localStorage = {
   getItem: (k) => box.get(k) ?? null,
   setItem: (k, v) => void box.set(k, v),
 };
-const { drop, goneMarks, look, news, personOf, press, sameAs, takeRef, told, unanswered } = await import("./once.ts");
+const { drop, goneMarks, Held, look, news, personOf, press, sameAs, seeOthers, takeRef, told, unanswered, waiting } = await import("./once.ts");
 
 beforeEach(() => box.clear());
 
-test("pressed again after a lost answer: the same reference, also when something was changed", () => {
+test("pressed again after a lost answer: the same reference; something else gets its own, after the first was asked about", async () => {
   const a = takeRef("POST", "/api/expenses", "50000");
   a.over(false);
-  const b = takeRef("POST", "/api/expenses", "60000");
-  assert.equal(b.ref, a.ref);
+  const again = takeRef("POST", "/api/expenses", "50000");
+  assert.equal(again.ref, a.ref);
+  again.over(false);
+  const asked = [];
+  const b = await press("POST", "/api/expenses", "60000", async (m) => (asked.push(m.ref), { at: null, adds: false }));
+  assert.deepEqual(asked, [a.ref], "asked before the changed one is sent");
+  assert.notEqual(b.ref, a.ref);
   b.over(true);
 });
 
@@ -141,14 +146,14 @@ const asks = (srv, who = SARI) => async (m) => {
   return was && was !== "ended" ? { at: was.at, adds: true } : { at: null, adds: false };
 };
 /** What a press does. `net`: "ok", "before" (never arrives), "after" (stored, answer lost), "no" (refused). */
-async function save(srv, body, { net = "ok", who = SARI, ref, page = { press }, method = "POST", path = K } = {}) {
+async function save(srv, body, { net = "ok", who = SARI, ref, page = { press }, method = "POST", path = K, ask = asks(srv, who) } = {}) {
   let p;
   try {
-    p = await page.press(method, path, body, asks(srv, who), { who, blind: !srv.knows, ref });
+    p = await page.press(method, path, body, ask, { who, blind: !srv.knows, ref, what: { name: body } });
   } catch {
     return { says: "try again" };
   }
-  if ("stop" in p) return { says: p.stop.end };
+  if ("stop" in p) return { says: p.stop.end, stop: p.stop };
   if (net === "before" || !srv.line) return p.over(false), { says: p.blind ? "check the list" : "press again", p };
   if (net === "no") return p.over("refused"), { says: "refused", p };
   const got = store(srv, p.ref, body);
@@ -199,8 +204,13 @@ for (const [net, end] of [["after", "stored"], ["before", "lost"]]) {
     const srv = newServer();
     await lost(srv, net);
     const first = await save(srv, GAS);
-    assert.equal(first.says, end === "stored" ? "changed" : "stored");
-    if (end === "stored") await save(srv, GAS);
+    assert.equal(first.says, "stored");
+    if (end === "stored") {
+      assert.equal(sameAs(first.stop, ICE), true, "stopped, and the first one is named");
+      assert.deepEqual(srv.rows, [ICE]);
+      later(1500);
+      await save(srv, GAS);
+    }
     assert.deepEqual(srv.rows, end === "stored" ? [ICE, GAS] : [GAS]);
   });
 
@@ -414,6 +424,16 @@ test("used, its answer lost, then typed again in the form: asked first, no third
   assert.deepEqual(told_(), []);
 });
 
+test("used, its answer lost, then something else typed: that is stored at once, and the first is told by its own name", async () => {
+  const srv = newServer();
+  const offer = await offered(srv);
+  await save(srv, ICE, { ref: offer.ref, net: "after" });
+  open();
+  assert.equal((await save(srv, GAS)).says, "stored");
+  assert.deepEqual(srv.rows, [ICE, ICE, GAS]);
+  assert.deepEqual(news(SARI).map((n) => [n.kind, n.what.name]), [["stored", ICE]]);
+});
+
 test("used, refused: nothing was stored, so the offer stays", async () => {
   const srv = newServer();
   const offer = await offered(srv);
@@ -580,4 +600,341 @@ test("a PIN leaves no trace: two different ones are written down the same", asyn
     return JSON.parse(box.get("wp_once"))[0].print;
   });
   assert.equal(seen[0], seen[1]);
+});
+
+// ── After the third review: one reference, one content (siap-putus-12) ──────
+// The table stands in units/putus.md, "After the third review".
+
+const said = (who = SARI, page = { news }) => page.news(who).map((n) => `${n.kind} ${n.what?.name}`);
+
+test("corrected, and that press gets no answer either: each is told by its own name (finding 1)", async () => {
+  for (const net of ["after", "before"]) {
+    const srv = newServer();
+    await lost(srv);
+    assert.equal((await save(srv, GAS)).stop.what.name, ICE, "the first is there, this one is not sent");
+    later(1500);
+    await save(srv, GAS, { net });
+    Date.now = real;
+    shut();
+    await tick(srv);
+    assert.deepEqual(said(), [`${net === "after" ? "stored" : "lost"} ${GAS}`], "the first was told in the form");
+    assert.deepEqual(srv.rows, net === "after" ? [ICE, GAS] : [ICE]);
+    news(SARI).forEach((n) => told(n.ref));
+    box.clear();
+  }
+});
+
+test("corrected while the line is gone: not sent, and both are named afterwards (findings 1 and 3)", async () => {
+  for (const [net, end] of [["after", "stored"], ["before", "lost"]]) {
+    const srv = newServer();
+    await lost(srv, net);
+    srv.line = false;
+    await assert.rejects(press("POST", K, GAS, asks(srv), { who: SARI, what: { name: GAS } }), (e) => e instanceof Held && !e.same && e.mark.what.name === ICE);
+    assert.deepEqual(said(), [], "the form itself says it");
+    assert.deepEqual(waiting(SARI).map((m) => [m.what.name, m.here]), [[ICE, true]]);
+    shut();
+    srv.line = true;
+    await tick(srv);
+    assert.deepEqual(said().sort(), [`${end} ${ICE}`, `lost ${GAS}`].sort());
+    assert.deepEqual(srv.rows, end === "stored" ? [ICE] : []);
+    news(SARI).forEach((n) => told(n.ref));
+    box.clear();
+  }
+});
+
+test("something else after the form was closed, the line still gone: it is not lost without a word (finding 3)", async () => {
+  const srv = newServer();
+  await lost(srv);
+  shut();
+  srv.line = false;
+  await tick(srv);
+  open();
+  assert.equal((await save(srv, GAS)).says, "try again");
+  shut();
+  srv.line = true;
+  await tick(srv);
+  assert.deepEqual(said().sort(), [`lost ${GAS}`, `stored ${ICE}`].sort());
+  // Typed again: "tidak masuk, ulangi" goes, because that is what is happening.
+  open();
+  assert.equal((await save(srv, GAS)).says, "stored");
+  assert.deepEqual(said(), [`stored ${ICE}`]);
+  assert.deepEqual(srv.rows, [ICE, GAS]);
+});
+
+test("corrected twice while the line is gone: only the last one was meant", async () => {
+  const srv = newServer();
+  await lost(srv);
+  srv.line = false;
+  await save(srv, GAS);
+  await save(srv, '{"amount":1}');
+  srv.line = true;
+  shut();
+  await tick(srv);
+  assert.deepEqual(said().sort(), ['lost {"amount":1}', `stored ${ICE}`].sort());
+});
+
+test("corrected and changed back: that is the first one again", async () => {
+  const srv = newServer();
+  const a = await lost(srv);
+  srv.line = false;
+  await save(srv, GAS);
+  srv.line = true;
+  const back = await save(srv, ICE);
+  assert.equal(back.p.ref, a.ref);
+  assert.deepEqual(srv.rows, [ICE]);
+  shut();
+  await tick(srv);
+  assert.deepEqual(told_(), ["again"], "nothing is said about what was only typed on the way");
+});
+
+test("the same typed again while the line is gone: the close question knows it may be stored (finding 6)", async () => {
+  const srv = newServer();
+  await lost(srv);
+  shut();
+  srv.line = false;
+  await tick(srv);
+  open();
+  assert.equal((await save(srv, ICE)).says, "try again");
+  assert.deepEqual(waiting(SARI).map((m) => [m.what.name, m.here]), [[ICE, false]]);
+  shut();
+  srv.line = true;
+  await tick(srv);
+  assert.deepEqual(said(), [`stored ${ICE}`], "once, and not also as lost");
+});
+
+test("the same is stored already, and about another one nobody can be asked: the page says what it does know", async () => {
+  const srv = newServer();
+  await lost(srv);
+  shut();
+  await tick(srv);
+  const other = await import("./once.ts?elsewhere");
+  open();
+  await save(srv, GAS, { net: "before", page: other }); // without an answer, from a tab that is closed since
+  srv.line = false;
+  assert.equal((await save(srv, ICE)).stop?.what.name, ICE, "not: this is not saved yet");
+  assert.deepEqual(srv.rows, [ICE]);
+});
+
+test("the shift counted again: the first count is named, and nothing asks to repeat the second (finding 1)", async () => {
+  const srv = newServer();
+  const close = { path: "/pos/shift/close", ask: async () => ({ at: "2026-12-28T00:17:00Z", adds: false }) };
+  await lost(srv, "after", close);
+  assert.equal((await save(srv, GAS, close)).stop.what.name, ICE);
+  shut();
+  await tick(srv);
+  assert.deepEqual(said(), []);
+  assert.deepEqual(srv.rows, [ICE]);
+});
+
+test("a changed setting: the first one is ended before the next is sent, so it cannot come late over it", async () => {
+  const srv = newServer();
+  const patch = { method: "PATCH", path: "/api/items/1" };
+  const a = await lost(srv, "before", patch);
+  assert.equal((await save(srv, GAS, patch)).says, "stored");
+  assert.equal(store(srv, a.ref, ICE).over, "ended");
+  assert.deepEqual(srv.rows, [GAS]);
+});
+
+test("two requests from one press: a no to one says nothing about the other", async () => {
+  open();
+  const [a, twin] = [1, 2].map(() => takeRef("POST", K, ICE, Date.now(), { who: SARI }));
+  assert.equal(twin.ref, a.ref);
+  a.over("refused");
+  twin.over(false);
+  assert.equal(unanswered(SARI), true, "the other one got no answer");
+  drop(a.ref);
+  const [b, second] = [1, 2].map(() => takeRef("POST", K, ICE, Date.now(), { who: SARI }));
+  b.over("refused");
+  second.over("refused");
+  assert.equal(unanswered(SARI), false, "both refused: nothing left to ask");
+});
+
+test("closed and opened again before the page looked: that is another form, and the first is still told", async () => {
+  const sheet = () => {
+    const el = { isConnected: true };
+    globalThis.document = { querySelector: () => (el.isConnected ? el : null) };
+    return el;
+  };
+  const srv = newServer();
+  const first = sheet();
+  await save(srv, ICE, { net: "before" });
+  first.isConnected = false;
+  sheet();
+  assert.equal((await save(srv, GAS)).says, "stored");
+  assert.deepEqual(said(), [`lost ${ICE}`]);
+  // The very same typed again that fast: asked about first, not stored twice.
+  const again = newServer();
+  const second = sheet();
+  await save(again, ICE, { net: "after" });
+  second.isConnected = false;
+  sheet();
+  assert.equal((await save(again, ICE)).stop?.end, "stored");
+  assert.deepEqual(again.rows, [ICE]);
+});
+
+// ── A closed browser and a second tab (finding 4) ───────────────────────────
+
+/** The browser: tabs hold a lock for as long as they are open. */
+let locks = [];
+const browser = { request: (name) => (locks.push(name), new Promise(() => {})), query: async () => ({ held: locks.map((name) => ({ name })), pending: [] }) };
+let tabs = 0;
+async function newTab() {
+  const before = locks.length;
+  const page = await import(`./once.ts?tab${++tabs}`);
+  await page.seeOthers();
+  const lock = locks[before];
+  return { ...page, close: () => (locks = locks.filter((l) => l !== lock)) };
+}
+const withTabs = (name, run) =>
+  test(name, async () => {
+    locks = [];
+    Object.defineProperty(globalThis, "navigator", { value: { locks: browser }, configurable: true });
+    try {
+      await run();
+    } finally {
+      locks = [];
+      Object.defineProperty(globalThis, "navigator", { value: {}, configurable: true });
+    }
+  });
+/** What the page does every two seconds, in this tab. */
+const look2 = async (srv, page, who = SARI) => (await page.seeOthers(), tick(srv, who, page));
+
+withTabs("the browser is closed instead of the form: opened anew, the page asks and tells", async () => {
+  for (const [net, end] of [["after", "stored"], ["before", "lost"]]) {
+    const srv = newServer();
+    const old = await newTab();
+    open();
+    await save(srv, ICE, { net, page: old });
+    old.close();
+    const page = await newTab();
+    shut();
+    await look2(srv, page);
+    assert.deepEqual(said(SARI, page), [`${end} ${ICE}`]);
+    box.clear();
+  }
+});
+
+withTabs("closed while the save was on its way: nobody waits for that answer any more, so it is asked about", async () => {
+  const srv = newServer();
+  const old = await newTab();
+  open();
+  const p = await old.press("POST", K, ICE, asks(srv), { who: SARI, what: { name: ICE } });
+  old.close();
+  const page = await newTab();
+  await look2(srv, page);
+  assert.deepEqual(said(SARI, page), [`lost ${ICE}`]);
+  assert.equal(store(srv, p.ref, ICE).over, "ended", "a late copy is not stored behind that sentence");
+});
+
+withTabs("closed, and typed again in the new browser before the page asked: that press asks first", async () => {
+  const srv = newServer();
+  const old = await newTab();
+  open();
+  await save(srv, ICE, { net: "after", page: old });
+  old.close();
+  const page = await newTab();
+  assert.equal((await save(srv, ICE, { page })).stop?.end, "stored");
+  assert.deepEqual(srv.rows, [ICE]);
+});
+
+withTabs("closed with something typed that was not sent: that is named too", async () => {
+  const srv = newServer();
+  const old = await newTab();
+  open();
+  await save(srv, ICE, { net: "after", page: old });
+  srv.line = false;
+  await save(srv, GAS, { page: old });
+  old.close();
+  srv.line = true;
+  const page = await newTab();
+  await look2(srv, page);
+  assert.deepEqual(said(SARI, page).sort(), [`lost ${GAS}`, `stored ${ICE}`].sort());
+});
+
+withTabs("closed while the question about the first one was still out: the second one is named as well", async () => {
+  const srv = newServer();
+  const old = await newTab();
+  open();
+  await save(srv, ICE, { net: "after", page: old });
+  const answered = asks(srv);
+  let go;
+  srv.slowAsk = new Promise((done) => (go = done));
+  const pressed = save(srv, GAS, { page: old });
+  await new Promise(setImmediate);
+  shut();
+  assert.deepEqual(said(SARI, old), [], "it may still be sent, so it is not called lost");
+  old.close();
+  const page = await newTab();
+  for (const m of page.goneMarks(undefined, { who: SARI })) {
+    srv.slowAsk = null;
+    await page.look(m, answered);
+  }
+  assert.deepEqual(said(SARI, page).sort(), [`lost ${GAS}`, `stored ${ICE}`].sort());
+  go();
+  await pressed;
+});
+
+withTabs("closed, and the login gone too: the message waits for the same person", async () => {
+  const srv = newServer();
+  const old = await newTab();
+  open();
+  await save(srv, ICE, { net: "after", page: old });
+  old.close();
+  const page = await newTab();
+  shut();
+  await look2(srv, page, "cafe1:budi");
+  assert.deepEqual(said("cafe1:budi", page), []);
+  await look2(srv, page);
+  assert.deepEqual(said(SARI, page), [`stored ${ICE}`]);
+});
+
+withTabs("two tabs open: neither ends the other's save, on its way or with its form still open", async () => {
+  const srv = newServer();
+  const [one, two] = [await newTab(), await newTab()];
+  open();
+  const p = await one.press("POST", K, ICE, asks(srv), { who: SARI, what: { name: ICE } });
+  await look2(srv, two);
+  assert.equal((await save(srv, GAS, { page: two })).says, "stored", "another note does not wait for it");
+  p.over(false);
+  await look2(srv, two);
+  assert.equal(srv.kept.has(p.ref), false, "nobody asked under the first tab's feet");
+  assert.deepEqual(said(SARI, two), []);
+  assert.deepEqual(two.waiting(SARI).map((m) => [m.what.name, m.here]), [[ICE, false]], "but the close question there knows about it");
+  assert.equal((await save(srv, ICE, { page: one })).says, "stored");
+  assert.deepEqual(srv.rows, [GAS, ICE]);
+});
+
+withTabs("two tabs open, the very same typed in both: never twice without a word", async () => {
+  const srv = newServer();
+  const [one, two] = [await newTab(), await newTab()];
+  open();
+  const p = await one.press("POST", K, ICE, asks(srv), { who: SARI, what: { name: ICE } });
+  assert.equal((await save(srv, ICE, { page: two })).says, "try again", "still on its way in the other tab");
+  store(srv, p.ref, ICE);
+  p.over(false);
+  assert.equal((await save(srv, ICE, { page: two })).stop?.end, "stored");
+  assert.deepEqual(srv.rows, [ICE]);
+});
+
+withTabs("one of two tabs is closed: the other one tells", async () => {
+  const srv = newServer();
+  const [one, two] = [await newTab(), await newTab()];
+  open();
+  await save(srv, ICE, { net: "after", page: one });
+  await look2(srv, two);
+  assert.deepEqual(said(SARI, two), []);
+  one.close();
+  await look2(srv, two);
+  assert.deepEqual(said(SARI, two), [`stored ${ICE}`]);
+});
+
+test("a browser that cannot tell which tabs are open asks early: refused, not stored behind anybody's back", async () => {
+  const srv = newServer();
+  const [one, two] = [await import("./once.ts?nolock1"), await import("./once.ts?nolock2")];
+  open();
+  const p = await one.press("POST", K, ICE, asks(srv), { who: SARI, what: { name: ICE } });
+  await look2(srv, two);
+  assert.deepEqual(said(SARI, two), [`lost ${ICE}`]);
+  assert.equal(store(srv, p.ref, ICE).over, "ended");
+  assert.deepEqual(srv.rows, []);
 });

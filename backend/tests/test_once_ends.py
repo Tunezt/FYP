@@ -492,3 +492,107 @@ async def test_the_guest_is_told_when_the_order_was_paid_or_cancelled(client, se
         age = datetime.now(timezone.utc) - datetime.fromisoformat(now["closed_at"])
         assert age < timedelta(minutes=1), (now["stage"], now["closed_at"])
         assert datetime.now(timezone.utc) - datetime.fromisoformat(now["placed_at"]) > timedelta(hours=4)
+
+
+# ── After the third review: asking is the end, whatever the answer was ───────
+
+
+async def test_a_copy_of_a_middle_press_opens_no_new_shift(client, session_factory, cafe):
+    """Press 1 is stored, press 2 hangs. Press 3 is answered, or the page asks;
+    the day ends; then press 2 arrives."""
+    pos = cafe["pos"]
+    for how in ("third press", "asked"):
+        opened, body = _ref(), {"opening_float": "200000"}
+        assert (await _press(client, pos, "/pos/shift/open", body, opened, 1)).status_code == 201
+        if how == "asked":
+            assert (await client.post(f"/pos/once/{opened}/end", headers=_auth(pos))).json()["at"]
+        else:
+            assert (await _press(client, pos, "/pos/shift/open", body, opened, 3)).headers["X-Once"] == "replayed"
+        await _save(client, pos, "/pos/shift/close", {"counted_cash": "200000"}, _ref())
+        await _press(client, pos, "/pos/shift/open", body, opened, 2)
+        assert await _all(session_factory, cafe, Shift, Shift.closed_at.is_(None)) == [], how
+
+
+async def test_a_copy_after_the_question_switches_nobody_off(client, session_factory, cafe):
+    owner, off, path = _owner(cafe), _ref(), f"/auth/staff/{cafe['sari']}"
+    await _press(client, owner, f"{path}/deactivate", None, off, 1)
+    first = (await client.post(f"/api/once/{off}/end", headers=_auth(owner))).json()
+    await _press(client, owner, f"{path}/activate", None, _ref(), 1)
+    late = await _press(client, owner, f"{path}/deactivate", None, off, 2)
+    assert late.status_code == 409 and late.headers["X-Once"] == "ended"
+    [sari] = await _all(session_factory, cafe, Staff, Staff.id == cafe["sari"])
+    assert sari.is_active is True
+    # Asked once more: still the same answer, with the same time.
+    assert (await client.post(f"/api/once/{off}/end", headers=_auth(owner))).json() == first
+
+
+async def _end_order(client, c, ref):
+    r = await client.post(f"/pos/orders/by-ref/{ref}/end", headers=_auth(c["pos"]))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def test_a_payment_called_not_arrived_is_not_stored_afterwards(client, session_factory, cafe):
+    """The till says "tidak masuk" and empties the order; the guest pays again."""
+    ref = _ref()
+    body = {"lines": [_line(cafe, item="roti")], "payments": [{"method": "cash", "amount": "15000"}], "order_type": "takeaway", "client_ref": ref}
+    [before] = await _all(session_factory, cafe, Item, Item.id == cafe["roti"])
+    for _ in range(2):
+        assert await _end_order(client, cafe, ref) is None
+    late = await client.post("/pos/orders", headers=_auth(cafe["pos"]), json=body)
+    assert late.status_code == 409 and late.headers["X-Once"] == "ended", late.text
+    assert await _all(session_factory, cafe, Order) == [] and await _all(session_factory, cafe, PrintJob) == []
+    [roti] = await _all(session_factory, cafe, Item, Item.id == cafe["roti"])
+    assert roti.current_stock == before.current_stock
+    assert (await _sale(client, cafe, client_ref=_ref()))["id"]
+
+
+async def test_a_payment_that_did_arrive_is_told_and_stays_one(client, session_factory, cafe):
+    ref = _ref()
+    paid = await _sale(client, cafe, client_ref=ref)
+    said = await _end_order(client, cafe, ref)
+    assert said["id"] == paid["id"] and said["status"] == "completed"
+    again = await _sale(client, cafe, client_ref=ref)
+    assert again["id"] == paid["id"] and len(await _all(session_factory, cafe, Order)) == 1
+
+
+async def test_a_table_is_not_paid_by_a_copy_that_was_called_not_arrived(client, session_factory, cafe):
+    held = (await _save(client, cafe["pos"], "/pos/drafts", {
+        "lines": [{"item_id": str(cafe["roti"]), "quantity": "1"}], "order_type": "dine_in", "table_label": "7"})).json()
+    pay = {"payments": [{"method": "cash", "amount": "15000"}], "rev": held["rev"], "client_ref": _ref()}
+    path = f"/pos/tickets/{held['id']}/settle"
+    assert await _end_order(client, cafe, pay["client_ref"]) is None
+    late = await client.post(path, headers=_auth(cafe["pos"]), json=pay)
+    assert late.status_code == 409 and late.headers["X-Once"] == "ended", late.text
+    assert await _all(session_factory, cafe, Payment) == []
+    assert (await client.post(path, headers=_auth(cafe["pos"]), json=pay | {"client_ref": _ref()})).status_code == 200
+
+
+async def test_a_held_order_that_was_asked_about_is_not_held_or_sent_afterwards(client, session_factory, cafe):
+    pos, ref = cafe["pos"], _ref()
+    body = {"lines": [{"item_id": str(cafe["roti"]), "quantity": "1"}], "order_type": "dine_in", "table_label": "7", "client_ref": ref}
+    assert await _end_order(client, cafe, ref) is None
+    late = await client.post("/pos/drafts", headers=_auth(pos), json=body)
+    assert late.status_code == 409 and late.headers["X-Once"] == "ended", late.text
+    assert await _all(session_factory, cafe, Order) == []
+    # Held by the first press, then sent by a second one that hangs; the till
+    # has asked meanwhile, so the kitchen gets nothing any more.
+    body["client_ref"] = _ref()
+    held = (await client.post("/pos/drafts", headers=_auth(pos), json=body)).json()
+    assert (await _end_order(client, cafe, body["client_ref"]))["id"] == held["id"]
+    await client.post("/pos/drafts", headers=_auth(pos), json=body | {"send": True})
+    assert await _all(session_factory, cafe, PrintJob) == []
+    now = (await client.get(f"/pos/open-orders/{held['id']}", headers=_auth(pos))).json()
+    assert now["unsent_count"] == 1 and now["sent_batches"] == 0
+
+
+async def test_another_cafe_cannot_end_this_ones_payment(client, session_factory, cafe):
+    from app.models import Business
+
+    other, ref = await _make_cafe(session_factory, "Kedai Lain"), _ref()
+    assert await _end_order(client, other, ref) is None
+    assert (await _sale(client, cafe, client_ref=ref))["id"]
+    assert (await client.post(f"/pos/orders/by-ref/{ref}/end")).status_code == 401
+    async with session_factory() as s:
+        await s.delete(await s.get(Business, other["bid"]))
+        await s.commit()

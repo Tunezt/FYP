@@ -4,9 +4,10 @@ import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { freeTaps } from "@/components/taps";
 import { Sheet } from "@/components/ui";
-import { getOwnerToken } from "@/lib/api";
+import { getOwnerToken, whenAt } from "@/lib/api";
 import { useLang } from "@/lib/i18n";
-import { personOf, unanswered } from "@/lib/once";
+import { personOf, waiting } from "@/lib/once";
+import { nameOf, silent } from "@/lib/saves";
 import { hasUnsaved, onUnsavedChange, setGate } from "@/lib/unsaved";
 
 /** The one question before something typed is thrown away. It hears the ways
@@ -17,7 +18,8 @@ export function UnsavedGate() {
   const router = useRouter();
   const [leave, setLeave] = useState<{ then: () => void } | null>(null);
   // Pressed, but no answer came: it may be stored, so "not saved" would be a guess.
-  const unsure = leave !== null && unanswered(personOf(getOwnerToken() ?? ""));
+  const unsure = leave !== null ? waiting(personOf(getOwnerToken() ?? "")).filter((m) => !silent(m.key)) : [];
+  const names = (en: boolean) => unsure.map((m) => `${nameOf(m, en)} ${en ? "at" : "pukul"} ${whenAt(new Date(m.at).toISOString())}`).join(en ? " and " : " dan ");
   const asking = useRef(false);
   asking.current = leave !== null;
   /** Is this step of the history the spare one? Is a step back our own? */
@@ -99,7 +101,7 @@ export function UnsavedGate() {
     <Sheet
       open={leave !== null}
       onClose={() => setLeave(null)}
-      title={unsure ? t("Tutup formulir ini?", "Close this form?") : t("Tutup tanpa menyimpan?", "Close without saving?")}
+      title={unsure.length ? t("Tutup formulir ini?", "Close this form?") : t("Tutup tanpa menyimpan?", "Close without saving?")}
       footer={
         <div className="flex flex-col gap-2 sm:flex-row-reverse">
           <button type="button" autoFocus onClick={() => setLeave(null)} className="btn-accent flex-1 py-3">
@@ -114,17 +116,19 @@ export function UnsavedGate() {
             }}
             className="btn-quiet flex-1 px-4 py-3 hover:!text-[color:var(--bad)]"
           >
-            {t("Tutup saja", unsure ? "Close anyway" : "Discard")}
+            {t("Tutup saja", unsure.length ? "Close anyway" : "Discard")}
           </button>
         </div>
       }
     >
       <p className="ink-soft pb-1 text-sm leading-relaxed">
-        {unsure
-          ? t(
-              "Belum pasti tersimpan. Kalau ditutup, halaman ini mengecek sendiri dan memberi tahu hasilnya.",
-              "It may not have been saved. If you close it, this page checks by itself and tells you."
-            )
+        {unsure.length > 0 &&
+          t(
+            `${names(false)} belum pasti tersimpan. Kalau ditutup, halaman ini mengecek sendiri dan memberi tahu hasilnya. `,
+            `${names(true)} may not have been saved. If you close this, the page checks by itself and tells you. `
+          )}
+        {unsure.some((m) => m.here)
+          ? t("Yang diubah sesudah itu akan hilang.", "Anything changed after that will be lost.")
           : t("Yang baru kamu isi belum disimpan, jadi akan hilang.", "What you just filled in has not been saved and will be lost.")}
       </p>
     </Sheet>
