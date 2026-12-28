@@ -409,6 +409,15 @@ log in again afterwards and re-pair any till on it.
    An older server does not know which saves it has already stored, so a button pressed again at that
    moment can record it twice.
 
+`scripts\kafe-live.cmd` helps on that day, from the owner's laptop. It uses the same address as the backup
+below.
+
+| | |
+|---|---|
+| `scripts\kafe-live.cmd periksa` | Only reads: printers and when they last reported, open bills and shifts, time zone, example PINs, odd prices, recipe ingredients without stock |
+| `scripts\kafe-live.cmd zona <owner phone> WITA` | Sets the café's clock (WIB, WITA or WIT) |
+| `scripts\kafe-live.cmd kosongkan <owner phone>` | Counts the invented sales of a café that has not opened yet. With `--hapus` it removes them, after a proven backup of the last hour and the café's name typed in. Menu, recipes, staff, PINs, tablets, printers and other cafés stay. All stock becomes 0 and has to be counted |
+
 ## Backups
 
 ### From the owner's laptop: one command
