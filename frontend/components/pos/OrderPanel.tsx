@@ -614,7 +614,7 @@ export function OrderPanel({
           <div role="status" className={`till-notice mt-2 ${onNoteRead ? "flex items-start gap-1 !pr-1" : ""}`} data-tone="warn">
             <span className="min-w-0 flex-1">{note}</span>
             {onNoteRead && (
-              <button type="button" onClick={onNoteRead} aria-label={t("Tutup pesan", "Dismiss message")} className="till-text -my-2.5 shrink-0 !px-3 !text-[color:var(--warn)]">
+              <button type="button" onClick={onNoteRead} aria-label={t("Tutup pesan", "Dismiss message")} className="till-text -my-2.5 shrink-0 !px-[13px] !text-[color:var(--warn)]">
                 <IconClose className="h-[18px] w-[18px]" />
               </button>
             )}
@@ -678,7 +678,7 @@ export function OrderPanel({
         {/* What is missing sits under the button it blocks; a plain remark spans the panel. */}
         {sendFirst
           ? !sendMissing && <Hint missing={null}>{t("Dibayar saat meja selesai.", "Pay when the table finishes.")}</Hint>
-          : holdMissing ? <Hint missing={holdMissing} blocked={attempted} /> : !payMissing && <Hint missing={null}>{bill && sentLines.length > 0 ? t("Ketuk menu di kiri untuk menambah", "Tap the menu on the left to add more") : null}</Hint>}
+          : holdMissing ? <Hint missing={holdMissing} blocked={attempted} /> : !payMissing && <Hint missing={null}>{!bill || sentLines.length === 0 ? null : onClose ? t("Tutup ringkasan ini untuk menambah menu", "Close this summary to add more") : t("Ketuk menu di kiri untuk menambah", "Tap the menu on the left to add more")}</Hint>}
       </footer>
     </section>
   );

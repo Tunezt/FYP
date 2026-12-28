@@ -2270,7 +2270,7 @@ export function SellScreen({
       <button type="button" onClick={() => void printReceiptOf(flash.id)} className="till-text shrink-0 !text-[color:var(--good)]">
         {t("Struk", "Receipt")}
       </button>
-      <button type="button" onClick={() => setFlash(null)} className="till-text shrink-0 !px-3 !text-[color:var(--good)]" aria-label={t("Tutup", "Close")}>
+      <button type="button" onClick={() => setFlash(null)} className="till-text shrink-0 !px-[13px] !text-[color:var(--good)]" aria-label={t("Tutup", "Close")}>
         <IconClose className="h-[18px] w-[18px]" />
       </button>
     </div>
@@ -2280,7 +2280,7 @@ export function SellScreen({
         {toast.bad ? <IconClose className="h-4 w-4" /> : <IconCheck className="h-[18px] w-[18px]" />}
       </span>
       <p className="min-w-0 flex-1 py-1.5 text-[15px] font-semibold leading-snug">{toast.text}</p>
-      <button type="button" onClick={() => setToast(null)} className="till-text shrink-0 !px-3" style={{ color: "inherit" }} aria-label={t("Tutup", "Close")}>
+      <button type="button" onClick={() => setToast(null)} className="till-text shrink-0 !px-[13px]" style={{ color: "inherit" }} aria-label={t("Tutup", "Close")}>
         <IconClose className="h-[18px] w-[18px]" />
       </button>
     </div>
@@ -2584,7 +2584,7 @@ export function SellScreen({
               <div role="status" className={`till-notice mb-3 ${cutOff ? "" : "flex items-start gap-1 !pr-1"}`} data-tone="warn">
                 <span className="min-w-0 flex-1">{panelNote}</span>
                 {!cutOff && (
-                  <button type="button" onClick={() => setSyncNote(null)} aria-label={t("Tutup pesan", "Dismiss message")} className="till-text -my-2.5 shrink-0 !px-3 !text-[color:var(--warn)]">
+                  <button type="button" onClick={() => setSyncNote(null)} aria-label={t("Tutup pesan", "Dismiss message")} className="till-text -my-2.5 shrink-0 !px-[13px] !text-[color:var(--warn)]">
                     <IconClose className="h-[18px] w-[18px]" />
                   </button>
                 )}
@@ -2595,10 +2595,12 @@ export function SellScreen({
                 {panelError}
               </p>
             )}
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 max-[439px]:gap-2">
               <button type="button" onClick={() => setDrawer(true)} className="min-w-0 flex-1 text-left" aria-label={t("Lihat pesanan", "View order")}>
-                <span className="ink-soft block truncate text-[14px] font-medium">
-                  {panelTitle} ·{" "}
+                {/* On a phone it takes a second line: what blocks Bayar has to be readable. */}
+                <span className="ink-soft block truncate text-[14px] font-medium max-[439px]:line-clamp-2 max-[439px]:whitespace-normal max-[439px]:leading-tight">
+                  {ctx.kind === "open" ? panelTitle : <span className="max-[439px]:hidden">{panelTitle}</span>}
+                  <span className={ctx.kind === "open" ? "" : "max-[439px]:hidden"}> · </span>
                   {count > 0
                     ? isEn
                       ? `${count} ${sentLines.length ? "new " : ""}${count === 1 ? "item" : "items"} · view`
@@ -2611,20 +2613,20 @@ export function SellScreen({
                   {quoteError && <span className="text-[color:var(--bad)]">{t(" · total belum bisa dihitung", " · could not calculate total")}</span>}
                 </span>
                 {totalKnown || pricing.state === "ok" || pricing.state === "brief" ? (
-                  <span className="block text-[28px] font-bold leading-tight tabular-nums tracking-[-0.03em]">{formatRupiah(cartTotal)}</span>
+                  <span className="block whitespace-nowrap text-[28px] font-bold leading-tight tabular-nums tracking-[-0.03em] max-[439px]:text-[22px]">{formatRupiah(cartTotal)}</span>
                 ) : (
                   <span className="ink-soft block text-[22px] font-semibold leading-[35px]">{waiting}</span>
                 )}
               </button>
-              <button type="button" onClick={() => setDrawer(true)} className="till-btn till-btn-lg">
+              <button type="button" onClick={() => setDrawer(true)} className="till-btn till-btn-lg max-[439px]:!px-3.5">
                 {t("Pesanan", "Order")}
               </button>
               {tableBill && cart.length > 0 ? (
-                <button type="button" onClick={() => void sendCurrent()} disabled={busy || !tableLabel.trim()} className="till-btn till-btn-lg" data-tone="primary">
+                <button type="button" onClick={() => void sendCurrent()} disabled={busy || !tableLabel.trim()} className="till-btn till-btn-lg max-[439px]:!px-3.5" data-tone="primary">
                   {t("Kirim", "Send")}
                 </button>
               ) : (
-                <button type="button" onClick={() => openPay()} disabled={(!totalKnown && !cutOff) || busy || !orderType} className="till-btn till-btn-lg" data-tone="primary">
+                <button type="button" onClick={() => openPay()} disabled={(!totalKnown && !cutOff) || busy || !orderType} className="till-btn till-btn-lg max-[439px]:!px-3.5" data-tone="primary">
                   {t("Bayar", "Pay")}
                 </button>
               )}
@@ -2632,7 +2634,7 @@ export function SellScreen({
           </div>
           {drawer && (
             <Arriving className="till-scrim lg:!hidden" onClick={() => setDrawer(false)}>
-              <div className="till-drawer" onClick={(e) => e.stopPropagation()}>
+              <div role="dialog" aria-modal="true" aria-label={t("Ringkasan pesanan", "Order summary")} className="till-drawer" onClick={(e) => e.stopPropagation()}>
                 {panel(() => setDrawer(false))}
               </div>
             </Arriving>
@@ -3172,7 +3174,7 @@ export function SellScreen({
                       <div className="flex min-h-[3.125rem] items-center gap-1 rounded-[0.875rem] bg-[color:var(--accent-soft)] pl-3.5 shadow-[inset_0_0_0_2px_var(--accent)]">
                         <span className="min-w-0 flex-1 truncate text-[15px] font-semibold">
                           {customer.name}
-                          {loyalty?.is_active ? <span className="ink-soft font-medium"> · {customer.points_balance} {t("poin", "pts")}</span> : customer.phone ? <span className="ink-soft font-medium"> · {customer.phone}</span> : null}
+                          {loyalty?.is_active ? <span className="ink-soft font-medium"> · {formatQty(customer.points_balance, lang)} {t("poin", "pts")}</span> : customer.phone ? <span className="ink-soft font-medium"> · {customer.phone}</span> : null}
                         </span>
                         <button
                           type="button"
@@ -3257,7 +3259,7 @@ export function SellScreen({
                   <label className="mt-3 flex min-h-[3.125rem] cursor-pointer items-center gap-3 text-[16px] font-semibold">
                     <input type="checkbox" checked={usePoints} onChange={(e) => setUsePoints(e.target.checked)} />
                     <span className="flex-1">
-                      {t("Pakai poin", "Use points")} <span className="ink-soft font-medium">({customer.points_balance} {t("poin", "pts")})</span>
+                      {t("Pakai poin", "Use points")} <span className="ink-soft font-medium">({formatQty(customer.points_balance, lang)} {t("poin", "pts")})</span>
                     </span>
                     {pointsAmount > 0 && <span className="tabular-nums text-[color:var(--good)]">−{formatRupiah(pointsAmount)}</span>}
                   </label>
@@ -3510,8 +3512,8 @@ export function SellScreen({
                       {IDR_NOTES.map((d) => {
                         const qty = noteCounts[d.value] ?? 0;
                         return (
-                          <li key={d.value} className="flex items-center gap-3 border-b border-[color:var(--border)] py-2">
-                            <span className="w-14 shrink-0 text-[17px] font-bold tabular-nums">{isEn ? d.enLabel : d.idLabel}</span>
+                          <li key={d.value} className="flex items-center gap-2 border-b border-[color:var(--border)] py-2 min-[400px]:gap-3">
+                            <span className="w-12 shrink-0 min-[400px]:w-14 text-[17px] font-bold tabular-nums">{isEn ? d.enLabel : d.idLabel}</span>
                             <div className="till-stepper">
                               <button type="button" onClick={() => updateNoteCount(d.value, qty - 1)} disabled={qty <= 0} aria-label={t(`Kurangi lembar ${d.idLabel}`, `Decrease ${d.enLabel} notes`)}>
                                 <IconMinus className="h-5 w-5" />
@@ -3529,7 +3531,7 @@ export function SellScreen({
                                 <IconPlus className="h-5 w-5" />
                               </button>
                             </div>
-                            <span className="ink-soft ml-auto text-right text-[15px] font-semibold tabular-nums">{qty > 0 ? formatRupiah(qty * d.value) : "—"}</span>
+                            <span className="ink-soft ml-auto whitespace-nowrap text-right text-[14px] font-semibold tabular-nums min-[400px]:text-[15px]">{qty > 0 ? formatRupiah(qty * d.value) : "—"}</span>
                           </li>
                         );
                       })}
@@ -4045,7 +4047,7 @@ function ItemList({ title, rows }: { title: string; rows: { uid: string; qty: nu
 function FloatPresets({ value, onPick, raised = false }: { value: string; onPick: (v: number) => void; raised?: boolean }) {
   const { lang, t } = useLang();
   return (
-    <div className="mt-3 grid grid-cols-4 gap-2" role="group" aria-label={t("Pilihan cepat modal awal", "Quick opening float")}>
+    <div className="mt-3 grid grid-cols-2 gap-2 min-[420px]:grid-cols-4" role="group" aria-label={t("Pilihan cepat modal awal", "Quick opening float")}>
       {[0, 100000, 300000, 500000].map((v) => (
         <button key={v} type="button" aria-pressed={value === String(v)} onClick={() => onPick(v)} className={`till-btn whitespace-nowrap !px-1 !text-[14px] tabular-nums ${raised ? "[&:not([aria-pressed=true])]:!bg-[color:var(--till-raise)]" : ""}`}>
           {v === 0 ? "Rp 0" : formatRupiah(v, lang)}
