@@ -18,6 +18,8 @@ export type PosItem = {
   modifier_groups: ModifierGroup[];
   made_to_order: boolean;
   menu_category?: string | null; // till-10: the section it is listed under
+  available?: boolean; // can still be ordered; not sent by an older server (lib/still-there.ts)
+  left?: string | null; // counted: what is left after what open tables were already sent
 };
 
 /* till-10: menu sections. The owner names them; these are offered first and

@@ -118,6 +118,9 @@ export type ExpenseRow = {
 
 export type PnlMonth = { month: string; revenue: number; expenses: number; net: number };
 
+/** `AlertRow.metric`: what the kitchen had was paid while the stock did not cover it (backend services/short_served.py). */
+export const SERVED_SHORT = "served_short";
+
 export type AlertRow = {
   id: string;
   type: "anomaly" | "low_stock" | "margin_drop" | "stockout_risk" | "void_rate" | "supplier_price" | "backup_failed";

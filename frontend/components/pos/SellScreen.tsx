@@ -17,6 +17,7 @@ import { formatQty, formatRupiah, initials } from "@/lib/format";
 import { setCafeClock } from "@/lib/cafe-clock";
 import { useOpening, useStayAwake, useTryAgain } from "@/lib/hooks";
 import { translateApiError, useLang, type Lang } from "@/lib/i18n";
+import { isOut, keepSame, leftOf, roomFor, stepQty } from "@/lib/still-there";
 import {
   displayName,
   freshSelection,
@@ -114,6 +115,8 @@ type Quote = {
   priced_at?: string | null;
   bonus_out?: FreeOut[];
   promos_short?: PromoShort[];
+  /** What the payment would refuse for want of stock, in words. Not sent by an older server. */
+  short?: string[];
   /** The lines asked for, in the same order, then the free items a promo adds. */
   lines?: { item_id: string; unit_price: string; quantity: string; gross: string; is_bonus: boolean; promo_name: string | null }[];
 };
@@ -213,6 +216,12 @@ const shownVariance = (v: number) => (Math.abs(v) < 1 ? 0 : v);
 // app's driver collects it); the café's own delivery is not offered here.
 const NEW_TYPES = ["dine_in", "takeaway", "pickup"];
 const HELD_TYPES = NEW_TYPES;
+
+/** What the owner changes and what other tills sell shows on a till that stands
+ *  idle too. An answer never lands under a finger: the rows would move between
+ *  the press and the tap. */
+const MENU_EVERY_MS = 20_000;
+const HAND_AWAY_MS = 700;
 const heldType = (type: string) => (HELD_TYPES.includes(type) ? type : "takeaway");
 
 /** One product on the till's menu, in a section or in search results. There are
@@ -220,8 +229,8 @@ const heldType = (type: string) => (HELD_TYPES.includes(type) ? type : "takeaway
  *  whose own things changed is drawn again. */
 const ProductRow = memo(function ProductRow({ item, inCart, onOpen }: { item: PosItem; inCart: number; onOpen: (item: PosItem) => void }) {
   const { t } = useLang();
-  const stock = Number(item.current_stock);
-  const out = !item.made_to_order && stock <= 0;
+  const stock = leftOf(item);
+  const out = isOut(item);
   const low = !item.made_to_order && !out && stock <= Number(item.reorder_threshold);
   const asks = !isQuickAdd(item);
   const minPrice = item.variants.length > 1 ? Math.min(...item.variants.map((v) => Number(v.sell_price))) : Number(item.sell_price);
@@ -287,15 +296,43 @@ export function SellScreen({
   const [items, setItems] = useState<Item[] | null>(null);
   const [itemsError, setItemsError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
-  const loadItems = useCallback(() => {
-    api<Item[]>("/pos/items", { token })
-      .then((rows) => {
-        setItems(rows);
-        setItemsError(null);
-      })
-      .catch((e: unknown) => setItemsError(sayFailure(e, t("Menu tidak bisa dimuat — periksa koneksi.", "Could not load menu — check connection."))));
+  const itemsSeen = useRef<Seen>(null);
+  const itemsAsked = useRef(0);
+  const itemsShown = useRef(0); // the request whose answer is on the screen: an older one that comes later is dropped
+  const touched = useRef(0); // when the screen was last pressed; ahead of the clock while a finger is on it
+  const readItems = useCallback(async (quiet: boolean) => {
+    const seq = ++itemsAsked.current;
+    try {
+      const rows = await api<Item[]>("/pos/items", { token, seen: itemsSeen });
+      while (quiet && Date.now() - touched.current < HAND_AWAY_MS) await new Promise((go) => window.setTimeout(go, HAND_AWAY_MS));
+      if (seq < itemsShown.current) return;
+      itemsShown.current = seq;
+      setItems((before) => keepSame(before, rows));
+      setItemsError(null);
+    } catch (e: unknown) {
+      // The menu on the screen still sells; the line under it says that the connection is gone.
+      if (!quiet && seq > itemsShown.current) setItemsError(sayFailure(e, t("Menu tidak bisa dimuat — periksa koneksi.", "Could not load menu — check connection.")));
+    }
   }, [token, t]);
+  const loadItems = useCallback(() => void readItems(false), [readItems]);
   useEffect(loadItems, [loadItems]);
+  useEffect(() => {
+    const look = () => document.visibilityState === "visible" && void readItems(true);
+    const down = () => (touched.current = Date.now() + 5_000);
+    const up = () => (touched.current = Date.now());
+    const id = window.setInterval(look, MENU_EVERY_MS);
+    document.addEventListener("visibilitychange", look);
+    window.addEventListener("pointerdown", down, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", look);
+      window.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
+    };
+  }, [readItems]);
   const sellable = useMemo(() => (items ?? []).filter((i) => Number(i.sell_price) > 0), [items]);
   const visible = useMemo(() => {
     const q = search.trim().toLocaleLowerCase(locale);
@@ -372,8 +409,14 @@ export function SellScreen({
   // What was on the panel at the first payment that got no answer.
   const firstPaid = useRef<string | null>(null);
 
-  const stockCap = (item: Item) =>
-    item.made_to_order ? 999 : Number(item.current_stock) - sentLines.filter((l) => l.item_id === item.id).reduce((n, l) => n + Number(l.quantity), 0);
+  /** How many a line of this item and size can hold next to `others`, the lines of the order without it. */
+  const room = (item: Item, sizeId: string | null, others: CartLine[]) =>
+    roomFor(
+      item,
+      sizeId,
+      others.filter((l) => l.item.id === item.id).map((l) => ({ sizeId: l.variant?.id ?? null, qty: l.qty })),
+      sentLines.filter((l) => l.item_id === item.id).reduce((n, l) => n + Number(l.quantity), 0)
+    );
   const dirty = ctx.kind === "open" && fingerprint(cart, orderType, guestName, tableLabel) !== ctx.baseline;
   // A bill whose items are all sent can still get another table or name.
   const hasWork = (cart.length > 0 || sentLines.length > 0) && (ctx.kind !== "open" || dirty);
@@ -430,12 +473,11 @@ export function SellScreen({
         notes: sel.notes.trim(),
       };
       const key = lineKey(draft);
-      const others = base.filter((l) => l.item.id === item.id && lineKey(l) !== key).reduce((s, l) => s + l.qty, 0);
-      const room = Math.max(0, stockCap(item) - others);
+      const most = room(item, draft.variant?.id ?? null, base.filter((l) => lineKey(l) !== key));
       const existing = base.find((l) => lineKey(l) === key);
-      if (existing) return base.map((l) => (l === existing ? { ...l, qty: Math.min(room, l.qty + draft.qty) } : l));
+      if (existing) return base.map((l) => (l === existing ? { ...l, qty: stepQty(l.qty, draft.qty, most) } : l));
       const at = replaceUid ? c.findIndex((l) => l.uid === replaceUid) : -1;
-      const next = withinPrice({ ...draft, qty: Math.min(room, draft.qty) });
+      const next = withinPrice({ ...draft, qty: Math.min(most, draft.qty) });
       if (next.qty <= 0) return unsure.current ? c : base; // never emptied without asking the server
       return at >= 0 ? [...base.slice(0, at), next, ...base.slice(at)] : [...base, next];
     });
@@ -460,8 +502,7 @@ export function SellScreen({
       c
         .map((l) => {
           if (l.uid !== uid) return l;
-          const others = c.filter((o) => o.item.id === l.item.id && o.uid !== uid).reduce((s, o) => s + o.qty, 0);
-          return withinPrice({ ...l, qty: Math.min(Math.max(0, stockCap(l.item) - others), l.qty + delta) });
+          return withinPrice({ ...l, qty: stepQty(l.qty, delta, room(l.item, l.variant?.id ?? null, c.filter((o) => o.uid !== uid))) });
         })
         .filter((l) => l.qty > 0)
     );
@@ -513,20 +554,34 @@ export function SellScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pricing.fresh]);
   useEffect(() => {
+    const asNow = (l: CartLine) => {
+      const item = itemById.get(l.item.id);
+      if (!item || item === l.item) return l;
+      const mods = item.modifier_groups.flatMap((g) => g.modifiers);
+      return {
+        ...l,
+        item,
+        variant: l.variant && (item.variants.find((v) => v.id === l.variant!.id) ?? l.variant),
+        modifiers: l.modifiers.map((m) => mods.find((x) => x.id === m.id) ?? m),
+      };
+    };
     setCart((c) => {
-      const next = c.map((l) => {
-        const item = itemById.get(l.item.id);
-        if (!item || item === l.item) return l;
-        const mods = item.modifier_groups.flatMap((g) => g.modifiers);
-        return {
-          ...l,
-          item,
-          variant: l.variant && (item.variants.find((v) => v.id === l.variant!.id) ?? l.variant),
-          modifiers: l.modifiers.map((m) => mods.find((x) => x.id === m.id) ?? m),
-        };
-      });
+      const next = c.map(asNow);
       return next.some((l, i) => l !== c[i]) ? next : c;
     });
+    // The menu came in by itself and a dish on this order is not what it was:
+    // the total, and whether there is still enough of it, are asked again.
+    const changed = cart.map((l) => ({ l, now: asNow(l) })).filter(({ l, now }) => l !== now);
+    if (!changed.length) return;
+    const moved = changed.filter(({ l, now }) => linePrice(l) !== linePrice(now));
+    const key = moved.map(({ l, now }) => `${l.uid}:${linePrice(now)}`).join();
+    if (key && key !== movedKey.current) {
+      movedKey.current = key;
+      const list = moved.map(({ l, now }) => `${lineName(l)} ${formatRupiah(linePrice(l))} → ${formatRupiah(linePrice(now))}`).join(", ");
+      tell(t(`Harga berubah: ${list}.`, `Price changed: ${list}.`));
+    }
+    pricing.recheck();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [itemById]);
   const cartTotal = Number(quote?.total ?? 0);
   // Refused with a reason (discount too large, wrong voucher): nothing is being worked out any more.
@@ -534,6 +589,12 @@ export function SellScreen({
   const quoteError =
     pricing.failed &&
     (pricing.failed.detail ?? t("Total belum bisa dihitung — periksa koneksi. Dicoba lagi otomatis.", "Could not calculate total — check connection. Trying again automatically."));
+
+  // Too little in stock for what is not sent yet: said in the cart, and no money
+  // is asked for it. An order whose payment or send had no answer may still be
+  // pressed: that press is how the till finds out what became of it.
+  const shortText = quote?.short?.length ? quote.short.map((s) => translateApiError(s, lang)).join(" · ") : null;
+  const stockBlocks = shortText !== null && doubt === null;
 
   // ── Active orders: polled, never pushed (café wifi) ──────────────────────
   const [active, setActive] = useState<ActiveOrder[] | null>(null);
@@ -1155,6 +1216,7 @@ export function SellScreen({
       nowSaved(saved);
       if (await movedOn(saved, typed)) return;
       void loadActive();
+      loadItems();
       void printQueue.load();
       if (keepRest(saved, typed, again)) return;
       const at = already(saved);
@@ -1259,6 +1321,7 @@ export function SellScreen({
       );
       setVoiding(null);
       loadIntoPanel(updated);
+      loadItems();
       void loadActive();
       void printQueue.load();
     } catch (e: unknown) {
@@ -1467,7 +1530,8 @@ export function SellScreen({
       });
     }
     if (!opened && ctx.kind === "new" && (unsure.current === "send" || unsure.current === "hold")) return void payAfterSave();
-    if (!opened && unsure.current === "pay" && (!totalKnown || cart.some((l) => !itemById.has(l.item.id)))) return void finishCut();
+    if (!opened && stockBlocks) return;
+    if (!opened && unsure.current === "pay" && (!totalKnown || shortText !== null || cart.some((l) => !itemById.has(l.item.id)))) return void finishCut();
     if (opened ? opened.lines.some((l) => !l.sent_batch && !(l.item_id && itemById.has(l.item_id))) : cart.some((l) => !itemById.has(l.item.id))) {
       setPanelError(t("Ada item yang sudah tidak ada di menu — hapus dulu.", "Some items are no longer on the menu — remove them first."));
       return;
@@ -1574,12 +1638,13 @@ export function SellScreen({
   const seenDue = useRef(0);
   async function confirmPay() {
     if ((cart.length === 0 && sentLines.length === 0) || busy) return;
-    if (unsure.current === "pay" && (!totalKnown || payMissing)) return finishCut();
+    if (unsure.current === "pay" && (!totalKnown || payMissing || shortText !== null)) return finishCut();
     if (!pricing.fresh) {
       // The order or a discount changed a moment ago: never charge the old figure.
       pricing.recheck();
       return;
     }
+    if (shortText !== null) return;
     if (dueMoved) {
       seenDue.current = Date.now();
       setWasDue(null);
@@ -2295,7 +2360,7 @@ export function SellScreen({
     qty: l.qty,
     unitPrice: linePrice(l),
     discount: l.discount,
-    maxQty: Math.max(0, stockCap(l.item) - cart.filter((o) => o.item.id === l.item.id && o.uid !== l.uid).reduce((n, o) => n + o.qty, 0)),
+    maxQty: room(l.item, l.variant?.id ?? null, cart.filter((o) => o.uid !== l.uid)),
     guest: l.guest ?? null,
     hasOptions: !isQuickAdd(l.item),
   }));
@@ -2435,7 +2500,8 @@ export function SellScreen({
       notice={strip}
       note={panelNote}
       onNoteRead={cutOff ? null : () => setSyncNote(null)}
-      error={panelError ?? quoteError}
+      error={panelError ?? quoteError ?? shortText}
+      blocked={stockBlocks}
       busy={busy}
     />
   );
@@ -2694,9 +2760,9 @@ export function SellScreen({
                 )}
               </div>
             )}
-            {!drawer && panelError && (
+            {!drawer && (panelError ?? shortText) && (
               <p role="alert" className="till-notice mb-3" data-tone="bad">
-                {panelError}
+                {panelError ?? shortText}
               </p>
             )}
             <div className="flex items-center gap-3 max-[439px]:gap-2">
@@ -2726,11 +2792,11 @@ export function SellScreen({
                 {t("Pesanan", "Order")}
               </button>
               {tableBill && cart.length > 0 ? (
-                <button type="button" onClick={() => void sendCurrent()} disabled={busy || !tableLabel.trim()} className="till-btn till-btn-lg max-[439px]:!px-3.5" data-tone="primary">
+                <button type="button" onClick={() => void sendCurrent()} disabled={busy || stockBlocks || !tableLabel.trim()} className="till-btn till-btn-lg max-[439px]:!px-3.5" data-tone="primary">
                   {t("Kirim", "Send")}
                 </button>
               ) : (
-                <button type="button" onClick={() => openPay()} disabled={(!totalKnown && !cutOff) || busy || !orderType} className="till-btn till-btn-lg max-[439px]:!px-3.5" data-tone="primary">
+                <button type="button" onClick={() => openPay()} disabled={(!totalKnown && !cutOff) || stockBlocks || busy || !orderType} className="till-btn till-btn-lg max-[439px]:!px-3.5" data-tone="primary">
                   {t("Bayar", "Pay")}
                 </button>
               )}
@@ -2815,21 +2881,18 @@ export function SellScreen({
       {picker && (
         <PosProductPicker
           key={`${picker.item.id}:${picker.editUid ?? "new"}`}
-          product={picker.item}
+          product={itemById.get(picker.item.id) ?? picker.item}
           category={picker.item.menu_category}
           initial={picker.initial}
           editing={picker.editUid !== null}
-          maxQty={Math.max(
-            0,
-            stockCap(picker.item) - cart.filter((l) => l.item.id === picker.item.id && l.uid !== picker.editUid).reduce((n, l) => n + l.qty, 0)
-          )}
+          roomOf={(sizeId) => room(itemById.get(picker.item.id) ?? picker.item, sizeId, cart.filter((l) => l.uid !== picker.editUid))}
           meta={
             picker.item.made_to_order
               ? t("dibuat saat dipesan", "made to order")
-              : t(`sisa ${formatQty(picker.item.current_stock)} ${picker.item.unit}`, `${formatQty(picker.item.current_stock)} ${picker.item.unit} left`)
+              : t(`sisa ${formatQty(leftOf(itemById.get(picker.item.id) ?? picker.item))} ${picker.item.unit}`, `${formatQty(leftOf(itemById.get(picker.item.id) ?? picker.item))} ${picker.item.unit} left`)
           }
           onSubmit={(sel) => {
-            putInCart(picker.item, sel, picker.editUid);
+            putInCart(itemById.get(picker.item.id) ?? picker.item, sel, picker.editUid);
             setPicker(null);
           }}
           onRemove={() => {
@@ -3137,7 +3200,14 @@ export function SellScreen({
 
                 {/* The one number that matters now, readable from an arm's length. */}
                 <div className="flex min-h-[8.5rem] shrink-0 grow basis-auto flex-col justify-center py-4" role="status">
-                  {payMode === "split" ? (
+                  {shortText ? (
+                    // No amount: the server will refuse this payment, so nobody is asked for it.
+                    <>
+                      <p className="text-[24px] font-bold leading-snug tracking-[-0.02em] text-[color:var(--bad)] min-[1200px]:text-[28px]">{t("Jangan terima uangnya dulu", "Do not take the money yet")}</p>
+                      <p className="mt-3 max-w-[36rem] text-[18px] font-semibold leading-snug">{shortText}</p>
+                      <p className="ink-soft mt-2 max-w-[36rem] text-[16px] font-medium leading-snug">{t("Tutup, lalu hapus atau ganti menunya.", "Close this, then remove or change the item.")}</p>
+                    </>
+                  ) : payMode === "split" ? (
                     <>
                       <div className="grid grid-cols-2 gap-6">
                         {(
@@ -3491,8 +3561,8 @@ export function SellScreen({
                       {payError ?? quoteError}
                     </p>
                   )}
-                  <button type="button" onClick={confirmPay} disabled={busy || (!totalKnown && !cutOff)} aria-disabled={!!payMissing || undefined} className="till-btn till-btn-lg mt-2.5 w-full" data-tone="primary">
-                    {busy ? t("Memproses…", "Processing…") : totalKnown ? `${t("Terima", "Charge")} ${formatRupiah(moneyDue)}` : t("Terima", "Charge")}
+                  <button type="button" onClick={confirmPay} disabled={busy || stockBlocks || (!totalKnown && !cutOff)} aria-disabled={!!payMissing || undefined} className="till-btn till-btn-lg mt-2.5 w-full" data-tone="primary">
+                    {busy ? t("Memproses…", "Processing…") : totalKnown && !shortText ? `${t("Terima", "Charge")} ${formatRupiah(moneyDue)}` : t("Terima", "Charge")}
                   </button>
                   <Hint missing={payMissing} blocked={showPayHintError} />
                 </div>

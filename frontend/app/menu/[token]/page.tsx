@@ -39,6 +39,7 @@ import {
   selectedVariant,
   type Selection,
 } from "@/lib/choices";
+import { sizeOut } from "@/lib/still-there";
 import { groupByCategory, newRef } from "@/lib/pos";
 import { takeOut } from "@/components/pos/orderSync";
 
@@ -218,8 +219,9 @@ export default function MenuPage() {
       const item = byId.get(s.item_id);
       const variant = item && s.variant_id ? item.variants.find((v) => v.id === s.variant_id) ?? null : item ? selectedVariant(item, freshSelection(item)) : null;
       const mods = item ? item.modifier_groups.flatMap((g) => g.modifiers).filter((x) => s.modifier_ids.includes(x.id)) : [];
-      if (!item || !item.available || (s.variant_id && !variant) || mods.length !== s.modifier_ids.length) {
-        dropped.push(item?.name ?? t("Satu menu", "An item"));
+      const sizeGone = item?.available && variant ? sizeOut(variant) : false;
+      if (!item || !item.available || sizeGone || (s.variant_id && !variant) || mods.length !== s.modifier_ids.length) {
+        dropped.push(item ? (sizeGone ? displayName(item, variant) : item.name) : t("Satu menu", "An item"));
         continue;
       }
       kept.push({ uid: `m${++lineSeq}`, item, variant, modifiers: mods, qty: s.qty, notes: s.notes });

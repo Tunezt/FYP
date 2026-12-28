@@ -182,6 +182,7 @@ export function OrderPanel({
   note,
   onNoteRead,
   error,
+  blocked = false,
   busy,
 }: {
   context: PanelContext;
@@ -217,6 +218,8 @@ export function OrderPanel({
   /** Null for a note that may not be put away yet. */
   onNoteRead: (() => void) | null;
   error: string | null;
+  /** The server would refuse this order as it stands (`error` says why): it is neither sent nor charged. */
+  blocked?: boolean;
   busy: boolean;
 }) {
   const { lang, isEn, t } = useLang();
@@ -265,7 +268,7 @@ export function OrderPanel({
   const showOjolError = attempted && ojol && !externalRef.trim();
 
   function handlePayClick() {
-    if (busy || !total) return;
+    if (busy || !total || blocked) return;
     if (payMissing) {
       if (!empty) setAttempted(true);
       if (ojol && !externalRef.trim()) ojolRef.current?.focus();
@@ -275,7 +278,7 @@ export function OrderPanel({
   }
 
   function handleSendClick() {
-    if (busy || !onSend) return;
+    if (busy || !onSend || blocked) return;
     if (sendMissing) {
       setAttempted(true);
       tableRef.current?.focus();
@@ -628,14 +631,14 @@ export function OrderPanel({
         <div className="mt-2.5 flex items-start gap-2.5">
           {sendFirst ? (
             <>
-              <button type="button" onClick={handlePayClick} disabled={busy || !total} className="till-btn till-btn-lg shrink-0 !px-3 !text-[15px] min-[1200px]:!px-3.5 min-[1200px]:!text-[16px]">
+              <button type="button" onClick={handlePayClick} disabled={busy || !total || blocked} className="till-btn till-btn-lg shrink-0 !px-3 !text-[15px] min-[1200px]:!px-3.5 min-[1200px]:!text-[16px]">
                 {t("Bayar sekarang", "Pay now")}
               </button>
               <div className="min-w-0 flex-1">
                 <button
                   type="button"
                   onClick={handleSendClick}
-                  disabled={busy}
+                  disabled={busy || blocked}
                   aria-disabled={!!sendMissing || undefined}
                   data-tone="primary"
                   className="till-btn till-btn-lg w-full whitespace-nowrap !px-1.5 !text-[15px] min-[1200px]:!px-3 min-[1200px]:!text-[17px]"
@@ -662,7 +665,7 @@ export function OrderPanel({
                 <button
                   type="button"
                   onClick={handlePayClick}
-                  disabled={busy || !total}
+                  disabled={busy || !total || blocked}
                   aria-disabled={!!payMissing || undefined}
                   data-tone="primary"
                   className="till-btn till-btn-lg w-full !px-3"
