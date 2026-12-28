@@ -13,7 +13,7 @@ const STEPS_ID: Step[] = [
   {
     target: "today",
     title: "Angka hari ini",
-    text: "Penjualan hari ini, langsung dari layar kasir. Grafiknya menunjukkan 14 hari terakhir — sekali lirik langsung kelihatan tren.",
+    text: "Penjualan hari ini, langsung dari layar kasir. Grafik di bawahnya menunjukkan 7 hari terakhir, jadi trennya langsung kelihatan.",
   },
   {
     target: "month",
@@ -35,7 +35,7 @@ const STEPS_EN: Step[] = [
   {
     target: "today",
     title: "Today's numbers",
-    text: "Today's sales straight from the POS till. The sparkline shows the last 14 days so the trend is visible at a glance.",
+    text: "Today's sales straight from the POS till. The chart below shows the last 7 days, so the trend is visible at a glance.",
   },
   {
     target: "month",

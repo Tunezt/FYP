@@ -65,6 +65,7 @@ export default function RegisterPage() {
   const [step, setStep] = useState<Step>(1);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [taken, setTaken] = useState(false); // this number has its café already: signing in is the way on
   const [attemptedStep1, setAttemptedStep1] = useState(false);
 
   // Step 1 — business profile
@@ -159,11 +160,11 @@ export default function RegisterPage() {
               aria-label={t("Informasi legal", "Legal links")}
               className="ink-faint mt-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs"
             >
-              <Link href="/privasi" className="underline-offset-4 hover:text-[color:var(--ink)] hover:underline">
+              <Link href="/privasi" className="link-room underline-offset-4 hover:text-[color:var(--ink)] hover:underline">
                 {t("Kebijakan privasi", "Privacy policy")}
               </Link>
               <span aria-hidden>·</span>
-              <Link href="/hapus-data" className="underline-offset-4 hover:text-[color:var(--ink)] hover:underline">
+              <Link href="/hapus-data" className="link-room underline-offset-4 hover:text-[color:var(--ink)] hover:underline">
                 {t("Penghapusan data", "Data deletion")}
               </Link>
             </nav>
@@ -214,6 +215,7 @@ export default function RegisterPage() {
       sessionStorage.removeItem("wp_registration_token");
       setStep(2);
     } catch (e) {
+      setTaken(e instanceof ApiError && e.status === 409);
       setError(refusal(e, t("Pendaftaran gagal — periksa koneksi lalu coba lagi.", "Registration failed — check your connection and try again.")));
     } finally {
       setBusy(false);
@@ -413,6 +415,11 @@ export default function RegisterPage() {
             </div>
 
             {error && <ErrorNote>{error}</ErrorNote>}
+            {error && taken && (
+              <Link href="/login" className="btn-quiet flex w-full justify-center py-3.5">
+                {t("Ke halaman masuk", "Go to sign in")}
+              </Link>
+            )}
 
             <button
               type="button"

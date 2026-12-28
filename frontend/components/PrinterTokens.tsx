@@ -190,8 +190,8 @@ export function PrinterTokens() {
                 <CopyField value={tokens[p.id]!.token} />
                 <p className="ink-faint text-xs">
                   {t(
-                    `Pasang di perangkat ${p.name.toLowerCase()} saja. Tidak ada masa berlaku: token ini terus dipakai sampai kamu menekan “Putuskan perangkat lama” di bagian perangkat kasir.`,
-                    `Install on the ${p.name.toLowerCase()} bridge only. This token stays valid until you disconnect devices under POS till settings.`
+                    `Pasang di perangkat ${p.name.toLowerCase()} saja. Tidak ada masa berlaku: token ini terus dipakai sampai kamu menekan “Tablet hilang?” di bagian Layar kasir.`,
+                    `Install on the ${p.name.toLowerCase()} bridge only. This token stays valid until you use “Lost tablet?” under POS terminal.`
                   )}
                 </p>
               </div>
@@ -236,6 +236,7 @@ const latestTest = (devices: PrintDevice[] | null, printer: PrinterToken["printe
 
 function TestResult({ latest }: { latest: PrintDevice | undefined }) {
   const { isEn, t } = useLang();
+  useCafeClock();
   const testText = isEn ? TEST_TEXT_EN : TEST_TEXT_ID;
   if (!latest || !latest.test_state) return null;
   const shown = testText[latest.test_state] ?? { text: latest.test_state, tone: "quiet" as const };
@@ -243,7 +244,7 @@ function TestResult({ latest }: { latest: PrintDevice | undefined }) {
   return (
     <p className="text-xs" style={{ color }}>
       {t("Tes cetak", "Test print")}
-      {latest.test_at && ` ${new Date(latest.test_at).toLocaleString(isEn ? "en-GB" : "id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false })}`}: {shown.text}
+      {latest.test_at && ` ${new Date(latest.test_at).toLocaleString(isEn ? "en-GB" : "id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: cafeZone() })}`}: {shown.text}
       {latest.test_detail && latest.test_state !== "printed" ? ` — ${latest.test_detail}` : ""}
     </p>
   );

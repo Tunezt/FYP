@@ -491,6 +491,19 @@ async def test_a_row_left_out_stands_among_the_counts(session_factory, empty_sho
     assert re.findall(r"Baris \d: \w+ (?:jual )?'\w+'", said) == ["Baris 3: jumlah 'Teh'", "Baris 4: jumlah 'Susu'", "Baris 2: harga jual 'Kopi'"], said
 
 
+@pytest.mark.parametrize("lang, says", [("id", "Sheet 'Barang' baris 3: dilewati, nama barangnya kosong"), ("en", "Sheet 'Barang' row 3: skipped, the item name is empty")])
+async def test_a_row_without_a_name_is_told(session_factory, empty_shop, lang, says):
+    """A dish whose name was forgotten used to vanish: the import said it went well."""
+    async with session_factory() as s:
+        (await s.get(Business, empty_shop)).language_preference = lang
+        await s.commit()
+    r = await _import_over_http(empty_shop, {"Barang": pd.DataFrame(
+        {"Nama Barang": ["Kopi", None, "  ", "Teh"], "Jumlah": [3, 5, None, 2], "Satuan": ["pcs"] * 4, "Harga Jual": [12000, 15000, None, 9000]})})
+    assert r.status_code == 200, r.text
+    assert r.json()["items_created"] == 2
+    assert r.json()["warnings"] == [says]                                    # an empty line is nothing to tell
+
+
 async def test_a_small_jar_is_not_doubted_and_a_part_of_a_gram_is(empty_shop):
     """45 gram of pepper is a jar. 9 gram or 12,5 gram is 9.000 or 12.500 that went through Excel."""
     grams = [45, 10, 20, 9, 1, 12.5, 750.25, 0.5]

@@ -90,18 +90,18 @@ export function LegalPage({
           <Link
             href="/privasi"
             aria-current={current === "privasi" ? "page" : undefined}
-            className={current === "privasi" ? "font-semibold text-[color:var(--ink)]" : "underline-offset-4 hover:text-[color:var(--ink)] hover:underline"}
+            className={current === "privasi" ? "link-room font-semibold text-[color:var(--ink)]" : "link-room underline-offset-4 hover:text-[color:var(--ink)] hover:underline"}
           >
             Kebijakan privasi
           </Link>
           <Link
             href="/hapus-data"
             aria-current={current === "hapus-data" ? "page" : undefined}
-            className={current === "hapus-data" ? "font-semibold text-[color:var(--ink)]" : "underline-offset-4 hover:text-[color:var(--ink)] hover:underline"}
+            className={current === "hapus-data" ? "link-room font-semibold text-[color:var(--ink)]" : "link-room underline-offset-4 hover:text-[color:var(--ink)] hover:underline"}
           >
             Penghapusan data
           </Link>
-          <Link href="/login" className="underline-offset-4 hover:text-[color:var(--ink)] hover:underline">
+          <Link href="/login" className="link-room underline-offset-4 hover:text-[color:var(--ink)] hover:underline">
             Masuk
           </Link>
         </nav>

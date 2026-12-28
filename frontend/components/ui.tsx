@@ -3,6 +3,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { DishPhoto } from "@/components/DishPhoto";
+import { copyText } from "@/lib/copy";
 import { pasteRupiah } from "@/lib/decimal";
 import { useLang } from "@/lib/i18n";
 import { askFirst, useUnsaved } from "@/lib/unsaved";
@@ -545,17 +546,21 @@ export function Sheet({
 export function CopyField({ value }: { value: string }) {
   const { t } = useLang();
   const [copied, setCopied] = useState(false);
+  const [refused, setRefused] = useState(false);
   return (
+    <div className="w-full">
     <button
       type="button"
-      onClick={() => {
-        void navigator.clipboard.writeText(value);
-        setCopied(true);
+      onClick={async () => {
+        const done = await copyText(value);
+        setRefused(!done);
+        setCopied(done);
         setTimeout(() => setCopied(false), 1600);
       }}
       className="field flex min-h-[48px] w-full items-center justify-between gap-2.5 py-1.5 pl-4 pr-1.5 text-left"
     >
-      <span className="truncate font-mono text-[13px] tabular-nums">{value}</span>
+      {/* w-0: the long text may never decide how wide the page is */}
+      <span className="w-0 flex-1 truncate font-mono text-[13px] tabular-nums">{value}</span>
       <span className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full bg-[color:var(--surface)] px-3 py-1.5 text-xs font-semibold text-[color:var(--ink)] shadow-[0_0_0_1px_var(--border)]">
         {copied ? (
           <>
@@ -568,6 +573,13 @@ export function CopyField({ value }: { value: string }) {
         )}
       </span>
     </button>
+    {refused && (
+      <p role="alert" className="mt-2 text-[13px] leading-snug">
+        {t("Browser ini tidak bisa menyalin. Tekan lama teks ini, lalu salin sendiri:", "This browser cannot copy. Press and hold this text, then copy it yourself:")}{" "}
+        <span className="select-all break-all font-mono">{value}</span>
+      </p>
+    )}
+    </div>
   );
 }
 

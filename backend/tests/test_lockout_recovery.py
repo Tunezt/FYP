@@ -306,3 +306,27 @@ async def test_a_deactivated_cashier_can_be_switched_back_on(client, cafe):
     assert (r.json()["name"], r.json()["role"]) == ("Sari", "staff")
     # Same PIN as before, straight back on the till.
     assert (await client.post("/pos/login", json=login)).status_code == 200
+
+
+async def test_the_staff_list_keeps_its_order_when_someone_changes(session_factory, client, cafe):
+    """People added in one go share one moment. Every change to one of them used
+    to move that row down the list, under the owner's finger."""
+    async with session_factory() as s:
+        await _set_tenant(s, cafe["bid"])
+        s.add_all([Staff(business_id=cafe["bid"], name=f"Kasir {i}", role="staff", pin_hash="x") for i in reversed(range(6))])
+        await s.commit()
+    owner = _auth(cafe["ownertok"])
+
+    async def seen():
+        mine = [m["id"] for m in (await client.get("/auth/staff", headers=owner)).json()]
+        till = [m["id"] for m in (await client.get(f"/pos/business/{cafe['pairing']}")).json()["staff"]]
+        return mine, till
+
+    first = await seen()
+    assert first[0] == first[1] and len(first[0]) == 8
+    names = [m["name"] for m in (await client.get("/auth/staff", headers=owner)).json()]
+    assert names[2:] == [f"Kasir {i}" for i in range(6)]
+    for one in first[0][:3]:
+        r = await client.post(f"/auth/staff/{one}/pin", json={"pin": "4455"}, headers=owner)
+        assert r.status_code == 200
+        assert await seen() == first

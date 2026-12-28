@@ -19,6 +19,7 @@ import jwt as pyjwt
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 
 from app.core import otp_fallback
 from app.core.config import get_settings, runs_on_this_machine
@@ -360,15 +361,14 @@ async def register(payload: RegisterIn):
             status_code=401, detail="Sesi pendaftaran tidak dikenali — mulai lagi dari halaman masuk"
         )
     phone = claims["phone"]
+    taken = HTTPException(status_code=409, detail="Nomor ini sudah punya usaha terdaftar — silakan masuk saja")
 
     async with plain_session() as session:
         exists = (
             await session.execute(select(Business.id).where(Business.owner_phone == phone))
         ).scalar_one_or_none()
         if exists:
-            raise HTTPException(
-                status_code=409, detail="Nomor ini sudah punya usaha terdaftar — silakan masuk saja"
-            )
+            raise taken
         business = Business(
             name=payload.business_name,
             business_type=payload.business_type,
@@ -379,7 +379,10 @@ async def register(payload: RegisterIn):
             receipt_mode="ask",   # till-5b: the customer's receipt only when asked
         )
         session.add(business)
-        await session.flush()
+        try:
+            await session.flush()
+        except IntegrityError:  # the same number, a moment ago: a double tap
+            raise taken from None
         business_id = business.id
 
     # Owner's own staff row (role='owner') so they can use the POS too and so
@@ -423,7 +426,7 @@ async def register(payload: RegisterIn):
 @router.get("/staff", response_model=list[StaffOut])
 async def list_staff(ctx: OwnerCtx):
     rows = (
-        (await ctx.session.execute(select(Staff).order_by(Staff.created_at))).scalars().all()
+        (await ctx.session.execute(select(Staff).order_by(Staff.created_at, Staff.name, Staff.id))).scalars().all()
     )
     return rows
 

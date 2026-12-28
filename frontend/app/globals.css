@@ -1266,6 +1266,30 @@ table {
     font-weight: var(--w-bold);
   }
 
+  /* A small text link standing alone: 44px to the finger, looks the same. */
+  .link-room {
+    position: relative;
+  }
+
+  .link-room::after {
+    content: "";
+    position: absolute;
+    inset: -14px -4px;
+  }
+
+  /* Light/dark and sign out on a tablet in landscape: 32px drawn, 44px to the finger. */
+  @media (pointer: coarse) {
+    .rail-account .icon-btn {
+      position: relative;
+    }
+
+    .rail-account .icon-btn::after {
+      content: "";
+      position: absolute;
+      inset: -5px -6px;
+    }
+  }
+
   .icon-btn {
     @apply flex h-8 w-8 items-center justify-center rounded-full;
     color: var(--ink-soft);
@@ -1609,6 +1633,21 @@ table {
   }
 
   @media (max-width: 1279px) {
+    /* The same for the ordinary buttons and the fields: 44px to the finger. */
+    :where(:root:not([data-surface], [data-theme="pos-light"]) :is(.btn-accent, .btn-quiet)) {
+      position: relative;
+    }
+
+    :root:not([data-surface], [data-theme="pos-light"]) :is(.btn-accent, .btn-quiet)::after {
+      content: "";
+      position: absolute;
+      inset: min(0px, (100% - 44px) / 2) 0;
+    }
+
+    :root:not([data-surface], [data-theme="pos-light"]) .field {
+      min-height: 44px;
+    }
+
     :root:not([data-surface], [data-theme="pos-light"]) .segmented-item {
       position: relative;
       min-height: 34px;
@@ -1633,7 +1672,11 @@ table {
   :root:not([data-surface], [data-theme="pos-light"]) .segmented-item.lang-pick::after {
     content: "";
     position: absolute;
-    inset: -7px 0;
+    inset: -7px 0 -7px -15px;
+  }
+
+  :root:not([data-surface], [data-theme="pos-light"]) .segmented-item.lang-pick:last-child::after {
+    inset: -7px -15px -7px 0;
   }
 
   :root:not([data-surface], [data-theme="pos-light"]) .index-chip {

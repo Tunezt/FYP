@@ -187,7 +187,7 @@ async def pos_business(pairing_token: str, x_till_device: str | None = Header(de
         staff = (
             (
                 await session.execute(
-                    select(Staff).where(Staff.is_active.is_(True)).order_by(Staff.created_at)
+                    select(Staff).where(Staff.is_active.is_(True)).order_by(Staff.created_at, Staff.name, Staff.id)
                 )
             )
             .scalars()
