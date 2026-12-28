@@ -714,7 +714,7 @@ function ItemRows({
               <div className="shrink-0 text-right">
                 {item.made_to_order ? (
                   <p className="mb-0.5 text-sm font-semibold tabular-nums">
-                    {item.servings_left === null || item.servings_left === undefined ? "–" : `${lang === "en" ? "~" : "±"}${item.servings_left}`}{" "}
+                    {item.servings_left === null || item.servings_left === undefined ? "–" : `${lang === "en" ? "~" : "±"}${formatQty(item.servings_left, lang)}`}{" "}
                     <span className="ink-faint text-xs font-normal">{t("porsi", "servings")}</span>
                   </p>
                 ) : (
