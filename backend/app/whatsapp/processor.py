@@ -561,15 +561,18 @@ async def _waiting(session, business_id, phone: str | None, *, lock: bool = Fals
     return photos, change, change if newer and not too_late(change) else photos[0]
 
 
-def _question_name(pending, lang: str) -> str:
-    from app.ai.reply_format.ask import change_name
-    from app.services.pending_changes import KIND
+async def _question_name(session, pending, lang: str) -> str:
+    from app.ai.reply_format.ask import change_name, wish_name
+    from app.services.pending_changes import KIND, refresh
 
-    return change_name(pending.payload["changes"], lang) if pending.kind == KIND else _photo_name(pending, lang)
+    if pending.kind != KIND:
+        return _photo_name(pending, lang)
+    changes, gone = await refresh(session, pending)
+    return ", ".join(x for x in (change_name(changes, lang), wish_name(gone, lang)) if x)
 
 
-def _reminder(pending, lang: str) -> str:
-    name = _question_name(pending, lang)
+async def _reminder(session, pending, lang: str) -> str:
+    name = await _question_name(session, pending, lang)
     name = name[0].upper() + name[1:]
     return (f"{name} is not saved yet: reply *YES* to save it, or *NO*." if lang == "en" else
             f"{name} belum disimpan: balas *YA* untuk menyimpan, atau *BATAL*.")
@@ -584,7 +587,7 @@ async def _handle_text(
 
     No model is ever asked while a transaction is open: what the owner confirmed is
     saved first, and a slow or dead AI holds nothing a sale needs."""
-    from app.ai.reply_format.ask import change_question, not_on_the_list
+    from app.ai.reply_format.ask import change_question, not_on_the_list, off_the_list
     from app.ai.router import handle_text as route_text
     from app.ai.vision import revise_parse
     from app.services.pending_changes import KIND, park_change
@@ -599,14 +602,15 @@ async def _handle_text(
 
     said_lang = _reply_lang(business, text)
     async with tenant_session(business.id) as session:
-        *_, asked = await _waiting(session, business.id, phone)
+        _, open_list, asked = await _waiting(session, business.id, phone)
+        listed = open_list.payload["changes"] if open_list is not None else []
         if asked is not None and (too_late(asked) or read_out_after(asked, arrived)):
             asked = None
         if is_thanks(text):
             en = said_lang == "en"
             if asked is not None:
                 asked_again(asked)
-                return "thanks", ("You're welcome! " if en else "Sama-sama! ") + _reminder(asked, said_lang)
+                return "thanks", ("You're welcome! " if en else "Sama-sama! ") + await _reminder(session, asked, said_lang)
             return "thanks", "You're welcome! Ask me anything, anytime." if en else "Sama-sama! Kabari aja kalau mau cek yang lain."
 
     async with _ai_slots:
@@ -628,19 +632,21 @@ async def _handle_text(
 
         key = memory.chat_key(phone, business.id) if phone else None
         async with tenant_session(business.id) as session:
-            routed = await route_text(session, business, text, history=memory.recent(key) if key else None, **({"sent": late} if late else {}))
+            routed = await route_text(session, business, text, history=memory.recent(key) if key else None, **({"sent": late} if late else {}), **({"waiting": listed} if listed else {}))
             if routed.changes:
                 parked = await park_change(session, business.id, phone, routed.changes, said_lang, late)
                 notes = not_on_the_list(said_lang, same=parked.same, gone=parked.gone, full=parked.full, old=parked.old)
-                if notes or len(parked.changes) > len(routed.changes):       # more than what the answer already asks
+                heads = off_the_list(said_lang, fixed=parked.fixed, off=parked.off)
+                figures = [[(c.get("old"), c.get("new")) for c in cs] for cs in (parked.changes, routed.changes)]
+                if heads or notes or figures[0] != figures[1]:               # not just what the answer already asks
                     zone = getattr(business, "timezone", None) or "Asia/Jakarta"
-                    question = change_question(parked.changes, said_lang, zone, late, notes) if parked.changes else "\n\n".join(notes)
-                    routed.reply = routed.reply.removesuffix(routed.question) + question
+                    question = [change_question(parked.changes, said_lang, zone, late, notes)] if parked.changes else notes
+                    routed.reply = routed.reply.removesuffix(routed.question) + "\n\n".join([*heads, *question])
             else:
                 *_, still = await _waiting(session, business.id, phone)
                 if still is not None and not too_late(still) and not read_out_after(still, arrived):
                     asked_again(still, "reminded")
-                    routed.reply += f"\n\n_{_reminder(still, said_lang)}_"
+                    routed.reply += f"\n\n_{await _reminder(session, still, said_lang)}_"
     if key and routed.tool:
         memory.remember(key, text, routed.tool, routed.args, routed.reply, asked=routed.asked)
     return routed.intent, routed.reply
@@ -650,37 +656,46 @@ async def _edit_list(business: Business, text: str, verdict: str, phone: str | N
     """"Yang telur jangan", "gula aren 6 kg": an answer to one line of the open question. The list
     is shown again; only a YA to that writes anything."""
     from app.ai.answer_edit import read_edit
+    from app.ai.chat_writes import not_that_much
     from app.ai.reply_format.ask import change_question, not_on_the_list, wish_name
-    from app.services.pending_changes import KIND, with_figures_of_now
-    from app.services.receipts import asked_again, read_out, read_out_after, too_late
+    from app.services.pending_changes import KIND, OF_THE_AMOUNT, with_figures_of_now
+    from app.services.receipts import read_out, read_out_after, too_late
 
     async with tenant_session(business.id) as session:
         *_, asked = await _waiting(session, business.id, phone, lock=True)
         if asked is None or asked.kind != KIND or too_late(asked) or read_out_after(asked, arrived):
             return None
-        changes = asked.payload["changes"]
-        edit = read_edit(text, changes, plain_answer=verdict != "other", just_asked=not asked.payload.get("aside"))
+        changes, off = asked.payload["changes"], asked.payload.get("off", [])
+        edit = read_edit(text, changes, plain_answer=verdict != "other", just_asked=not asked.payload.get("aside"), off=off)
         if edit is None:
             return None
         lang = asked.payload.get("lang") or _lang(business)
         en = lang == "en"
         zone = getattr(business, "timezone", None) or "Asia/Jakarta"
-        if edit.unsure:
-            asked_again(asked)
-            head = ("Which one do you mean? I changed nothing on the list." if en else "Yang mana maksudnya? Daftarnya belum kuubah.")
-            return f"{head}\n\n{change_question(changes, lang, zone)}"
         dropped = [c for i, c in enumerate(changes) if i in edit.drop]
         kept, fixed = [], []
         for i, c in enumerate(changes):
             if i in edit.drop:
                 continue
             if i in edit.amounts:
-                # The sum and the "already recorded" were about the old figure; the YA looks again.
-                c = {**{k: v for k, v in c.items() if k not in ("sum", "repeats", "repeat_ids", "unclear")}, "amount": str(edit.amounts[i])}
+                # The sum and the "already recorded" were about the old figure, and so was what is sold since.
+                c = {**{k: v for k, v in c.items() if k not in (*OF_THE_AMOUNT, "shelf")}, "amount": str(edit.amounts[i])}
+                if c["type"] == "stock":
+                    c.update(mode="total" if i in edit.totals else c["mode"], unclear=False)
                 fixed.append(c)
             kept.append(c)
         fresh, gone = await with_figures_of_now(session, kept)
         heads = []
+        if edit.not_there:
+            heads.append("That is not on the list, so I changed nothing." if en else "Itu tidak ada di daftar, jadi tidak ada yang kuubah.")
+        elif edit.unsure:
+            heads.append("Which one do you mean? I changed nothing on the list." if en else "Yang mana maksudnya? Daftarnya belum kuubah.")
+        elif too_much := [c for c in fixed if any(c is g for g in gone)]:
+            heads.append(await not_that_much(session, too_much[0], lang))
+            dropped, fixed = [], []
+            fresh, gone = await with_figures_of_now(session, changes)
+        if heads:
+            heads.append(_how_to_answer(changes, lang))
         if dropped:
             heads.append(f"Okay, taken off the list: {wish_name(dropped, lang)}." if en else f"Oke, kucoret: {wish_name(dropped, lang)}.")
         if fixed:
@@ -689,8 +704,17 @@ async def _edit_list(business: Business, text: str, verdict: str, phone: str | N
         if not fresh:
             await session.delete(asked)
             return "\n\n".join([*heads, *notes, "Nothing was changed." if en else "Tidak ada yang berubah."])
-        read_out(asked, changes=fresh)
+        read_out(asked, changes=fresh, off=off + [c.get("description") or c["item"] for c in dropped])
         return "\n\n".join([" ".join(heads), change_question(fresh, lang, zone, notes=notes)])
+
+
+def _how_to_answer(changes: list[dict], lang: str) -> str:
+    """One short example of an answer that is understood."""
+    if len(changes) > 1:
+        return "One at a time please, for example *2 no*." if lang == "en" else "Satu-satu ya, misalnya *2 jangan*."
+    c = changes[0]
+    example = f"{c['item'].lower()} 5 {c['unit']}" if c["type"] == "stock" else f"{c.get('description') or 'gas'} 60 {'k' if lang == 'en' else 'ribu'}"
+    return f"Write for example *{example}*." if lang == "en" else f"Tulis misalnya *{example}*."
 
 
 async def _answer_question(
@@ -727,7 +751,7 @@ async def _answer_question(
             asked_again(pending)
             if of_chat:
                 return "vision_unseen", (
-                    "Your reply came in before this question. " if en else "Balasanmu masuk sebelum pertanyaan ini. ") + _reminder(pending, lang)
+                    "Your reply came in before this question. " if en else "Balasanmu masuk sebelum pertanyaan ini. ") + await _reminder(session, pending, lang)
             return "vision_unseen", (
                 "Your reply came in before I finished reading this photo. Check what I read above, then reply *YES* again."
                 if en else "Balasanmu masuk sebelum foto ini selesai kubaca. Cek dulu yang kubaca di atas, lalu balas *YA* sekali lagi."
@@ -749,7 +773,7 @@ async def _answer_question(
             aside = pending.payload.get("aside")
             if aside == "silent" or aside and weak:
                 asked_again(pending)
-                return "vision_remind", _reminder(pending, lang)
+                return "vision_remind", await _reminder(session, pending, lang)
         if of_chat:
             intent, reply = await _answer_change(session, business, text, verdict, pending, lang)
             facts, saved = None, intent == "change_confirm"
@@ -818,7 +842,7 @@ async def _answer_change(session, business: Business, text: str, verdict: str, p
     done = ""
     if len(written) > 3:
         lines = "\n".join(f"{n}. {name[0].upper()}{name[1:]}" for n, name in enumerate(
-            (change_name([{**c, "old": facts.get("old_stock"), "new": facts.get("new_stock")}], lang) for c, _, facts in written), 1))
+            (change_name([{**c, "old": str(facts.get("old_stock")), "new": str(facts.get("new_stock"))}], lang) for c, _, facts in written), 1))
         done = (f"✅ *All recorded ({len(written)}):*\n" if en else f"✅ *Sudah dicatat ({len(written)}):*\n") + lines
     elif written:
         done = "\n\n".join([await compose_reply(business, text, tool, facts, fixed=True) for _, tool, facts in written])
@@ -975,15 +999,16 @@ async def _park(business: Business, parsed: dict, image_path: str, phone: str | 
             waiting.append(again)
         if waiting[0] is again:
             return await _read_out(session, business, again, lang=lang) + note
-        asked_again(waiting[0])
-        first = _photo_name(waiting[0], lang)
+        *_, asked = await _waiting(session, business.id, phone, lock=True)       # a YA now is about this one
+        asked_again(asked)
+        first = await _question_name(session, asked, lang)
         mine = _photo_name(again, lang)
         return (
             f"📷 {mine} is read and *waiting its turn*. Nothing is saved yet.\n\n"
-            f"First answer {first}: reply *YES*, *CANCEL*, or type a correction. Then I'll show this one."
+            f"First answer {first}: reply *YES*, *CANCEL*, or type a correction. After that I'll show {'this one' if asked is waiting[0] and len(waiting) == 2 else 'the photos one by one'}."
             if en else
             f"📷 {mine} sudah kubaca dan *menunggu giliran*. Belum ada yang disimpan.\n\n"
-            f"Jawab dulu {first}: balas *YA*, *BATAL*, atau tulis koreksinya. Setelah itu yang ini kutampilkan."
+            f"Jawab dulu {first}: balas *YA*, *BATAL*, atau tulis koreksinya. Setelah itu {'yang ini kutampilkan' if asked is waiting[0] and len(waiting) == 2 else 'fotonya kutampilkan satu-satu'}."
         ) + note
 
 

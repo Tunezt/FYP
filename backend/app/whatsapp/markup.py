@@ -36,7 +36,7 @@ _FENCE_TAG = re.compile(r"^```(?:text|txt|plaintext|plain|md|markdown)[ \t]*\n",
 # "·", "…" and "—" are not emoji and never match.
 _E = "[\U0001F000-\U0001FAFF☀-➿⭐⭕⌚⌛⏩-⏺]"
 _EMOJI = re.compile(f"{_E}[\U0001F3FB-\U0001F3FF]?️?(?:‍{_E}[\U0001F3FB-\U0001F3FF]?️?)*")
-_MARKER = re.compile(r"^\s*(?:[-*>] )?" + _EMOJI.pattern)
+_MARKER = re.compile(r"^\s*(?:(?:[-*>]|\d{1,3}\.) )?" + _EMOJI.pattern)
 # A title or nickname used to address the owner ("Siap Boss!", "Halo Kak, ...",
 # "oke bos."): only after a greeting or reply word, a comma or at a line start, and
 # only when it closes the phrase, so an item named "Roti Gan" or "Kopi Bos Besar" stays.

@@ -67,8 +67,16 @@ def change_question(changes: list[dict], lang: str, tz_name: str, sent: datetime
         (f"{n}. " if several else "") + _line(c, lang, tz_name) + _written(c, lang, tz_name, sent) for n, c in enumerate(changes, 1)))
     if sent is not None and any(c.get("mode") == "total" for c in changes):
         parts.append("_If it is different by now, write today's number._" if en else "_Kalau sekarang sudah beda lagi, tulis angka yang sekarang._")
-    if any(c.get("unclear") for c in changes):
-        item = next(c["item"] for c in changes if c.get("unclear")).lower()
+    if any(c.get("unclear") for c in changes if c["type"] == "expense"):
+        n = next(n for n, c in enumerate(changes, 1) if c["type"] == "expense" and c.get("unclear"))
+        if several:
+            parts.append(f"_An expense is money going *out*. If number {n} came *in*, write *{n} no*._" if en else
+                         f"_Pengeluaran = uang *keluar*. Kalau nomor {n} itu uang *masuk*, tulis *{n} jangan*._")
+        else:
+            parts.append("_An expense is money going *out*. If this came *in*, reply *NO*._" if en else
+                         "_Pengeluaran = uang *keluar*. Kalau ini uang *masuk*, balas *BATAL*._")
+    if any(c.get("unclear") for c in changes if c["type"] == "stock"):
+        item = next(c["item"] for c in changes if c["type"] == "stock" and c.get("unclear")).lower()
         parts.append(f"_If it came in on top, write: {item} add 5._" if en else f"_Kalau maksudnya bertambah, tulis: {item} tambah 5._")
     parts += notes
     if several:
@@ -97,6 +105,20 @@ def wish_name(changes: list[dict], lang: str) -> str:
     return ", ".join(
         _expense(c, lang) if c["type"] == "expense" else
         f"{c['item']} {sign.get(c['mode'], '= ')}{fmt_qty(Decimal(c['amount']), c['unit'], lang)}" for c in changes)
+
+
+def off_the_list(lang: str, *, fixed=(), off=()) -> list[str]:
+    """What a new message did to the lines that were there."""
+    en = lang == "en"
+    heads = []
+    if fixed:
+        heads.append(f"Okay, changed: {wish_name(fixed, lang)}." if en else f"Oke, kuganti: {wish_name(fixed, lang)}.")
+    if off:
+        c = off[0]
+        now = fmt_qty(Decimal(c["shelf"]), c["unit"], lang)
+        heads.append(f"Okay, taken off the list: {wish_name(off, lang)}. *{c['item']}* stays *{now}*." if en else
+                     f"Oke, kucoret: {wish_name(off, lang)}. Stok *{c['item']}* tetap *{now}*.")
+    return heads
 
 
 def not_on_the_list(lang: str, *, same=(), gone=(), full=(), old=()) -> list[str]:

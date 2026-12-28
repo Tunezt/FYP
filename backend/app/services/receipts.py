@@ -55,11 +55,13 @@ AFFIRMATIVE_ALL = {"ya semua", "ya semuanya", "semua", "semuanya", "ya tambah se
 _AROUND = {"deh", "dong", "aja", "saja", "kak", "min", "nih", "lah", "tolong", "please", "makasih", "terima", "kasih",
            "terimakasih", "thanks", "thank", "you", "sudah", "udah"}
 # A no whatever stands next to it ("ok batal", "simpan jangan", "ga jadi ya").
-_STOP = {"batal", "batalin", "batalkan", "dibatalkan", "dibatalin", "cancel", "hapus", "hapusin", "hapuskan", "dihapus", "stop", "skip", "tolak", "gajadi", "gakjadi", "gausah"}
+_STOP = {"batal", "batalin", "batalkan", "dibatalkan", "dibatalin", "cancel", "hapus", "hapusin", "hapuskan", "dihapus", "stop", "skip", "tolak", "gajadi", "gakjadi", "gausah",
+         "lewati", "lewatin", "abaikan", "ignore"}
 _DONT = {"jangan", "jgn", "jngn", "jgan", "jangn", "dont"}
 _NOT_WORD = r"(?:ga|gak|gk|g|ngga|nggak|enggak|engga|tidak|tdk|tak|ndak)"
 _NOT_GOING = re.compile(rf"\b{_NOT_WORD} (?:jadi|usah|perlu|payah|mau|nak|disimpan|dicatat|simpan)\b|\bnever mind\b|\bdo not\b|\bbukan (?:nota|foto)\b")
-_AROUND_STOP = _AROUND | AFFIRMATIVE | {
+# "gas jangan" is about the gas: next to a no it is a thing, not a yes.
+_AROUND_STOP = _AROUND | AFFIRMATIVE - {"gas"} | {
     "jadi", "usah", "perlu", "payah", "mau", "nak", "disimpan", "dicatat", "yaudah", "yah", "eh", "ini", "itu", "tadi", "dulu", "yang", "yg",
     "nota", "notanya", "foto", "fotonya", "never", "mind", "do", "not", "it", "this", "that", "the", "then", "semua", "semuanya"}
 _NO_SIGNS, _YES_SIGNS = {"👎", "❌", "🙅", "🚫"}, {"👍", "👌", "✅", "🆗"}

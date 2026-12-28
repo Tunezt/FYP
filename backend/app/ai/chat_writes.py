@@ -7,6 +7,7 @@ old and the new figure (services/pending_changes.py keeps it until the YA)."""
 from __future__ import annotations
 
 import re
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -16,8 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.composer import resolve_reply_language
 from app.ai.reply_format.core import fmt_date, fmt_qty, fmt_rp
-from app.ai.write_check import Read, asks, each_said, part_about, part_with, read_expense, read_stock, says_no, small_talk, words_of
-from app.models import Business, Expense, Item
+from app.ai.write_check import Read, asks, corrects, each_said, part_about, part_with, read_expense, read_stock, says_no, small_talk, words_of
+from app.models import Business, Expense, Item, Staff
 
 WRITES = {"correct_stock": "new_quantity", "record_expense": "amount"}
 
@@ -42,15 +43,15 @@ def nothing(lang: str, more: str) -> str:
 
 async def plan_write(
     session: AsyncSession, business: Business, text: str, call, *, many: bool = False,
-    last: dict | None = None, sent: datetime | None = None, others: str = "",
+    last: dict | None = None, sent: datetime | None = None, others: str = "", waiting: list[dict] = (),
 ) -> Plan:
     """`many`: one of several things in the message, `others`: the names of the rest. `last`: the turn before (app/ai/memory.py).
-    `sent`: when the message was written, if it reached us late."""
+    `sent`: when the message was written, if it reached us late. `waiting`: the open list of this number."""
     lang, args = lang_of(business, text), dict(call.args or {})
     if call.name == "correct_stock":
-        return await _plan_stock(session, business, text, args, lang, many, last, sent, others)
+        return await _plan_stock(session, business, text, args, lang, many, last, sent, others, waiting)
     if call.name == "record_expense":
-        return await _plan_expense(session, business, text, args, lang, many, last, sent, others)
+        return await _plan_expense(session, business, text, args, lang, many, last, sent, others, waiting)
     if call.name == "draft_purchase_order":
         return _plan_order(text, args, lang, last, sent)
     return Plan(run=True)
@@ -65,9 +66,9 @@ def _completes(last: dict | None) -> str:
 # ── stock ────────────────────────────────────────────────────────────────────
 
 
-async def _plan_stock(session, business, text, args, lang, many, last, sent, others) -> Plan:
+async def _plan_stock(session, business, text, args, lang, many, last, sent, others, waiting=()) -> Plan:
     from app.ai.tools import _kept_in_stock, _match_items, _same_name
-    from app.services.pending_changes import stock_lines
+    from app.services.pending_changes import line_named, stock_lines
 
     query, number, kind = str(args.get("item_name") or "").strip(), args.get("new_quantity"), str(args.get("kind") or "")
     matches = await _match_items(session, query)
@@ -90,21 +91,28 @@ async def _plan_stock(session, business, text, args, lang, many, last, sent, oth
             read.verdict = "ask"
     if read.verdict == "nothing":
         return Plan(text=_stock_text(item, read.why, lang), asked=read.why in ("figure", "unit"))
-    if read.verdict == "sure" and part != "" and sent is None and (not many or small_talk(text, others)) and not await _could_be_another(session, item, text):
-        return Plan(run=True, item_id=str(item.id))
     line = (await stock_lines(session, [(item, read.mode, read.amount)], unclear=read.unclear))[0]
+    listed = line_named(waiting, line) is not None        # then the list is what the owner reads next, so it goes there
+    if read.verdict == "sure" and part != "" and sent is None and not listed and (not many or small_talk(text, others)) and not await _could_be_another(session, item, text):
+        return Plan(run=True, item_id=str(item.id))
+    if listed and corrects(part or text):
+        line["fixes"] = True
     now = fmt_qty(item.current_stock, item.unit, lang)
     if Decimal(line["new"]) < 0:
-        short = fmt_qty(read.amount, item.unit, lang)
-        return Plan(asked=True, text=nothing(lang, (
-            f"*{item.name}* stock is only {now}, so {short} can't come off it.\n" if lang == "en" else
-            f"Stok *{item.name}* di catatan cuma {now}, jadi tidak bisa dikurangi {short}.\n") + _example(item.name, item.unit, lang)))
-    if line["new"] == line["old"] or Decimal(line["new"]) == Decimal(line["old"]):
+        return Plan(asked=True, text=nothing(lang, f"{await not_that_much(session, line, lang)}\n{_example(item.name, item.unit, lang)}"))
+    if Decimal(line["new"]) == Decimal(line["old"]) and not listed:
         name = item.name.lower()
         return Plan(asked=True, text=(
             f"*{item.name}* is already at *{now}*, nothing to change.\n\n_If it came in on top, write: {name} add 5._" if lang == "en" else
             f"Stok *{item.name}* memang sudah *{now}*, tidak ada yang kuubah.\n\n_Kalau maksudnya bertambah, tulis: {name} tambah 5._"))
     return Plan(change=line, item_id=str(item.id))
+
+
+async def not_that_much(session: AsyncSession, line: dict, lang: str) -> str:
+    item = await session.get(Item, uuid.UUID(line["item_id"]))
+    now, short = fmt_qty(item.current_stock, item.unit, lang), fmt_qty(Decimal(line["amount"]), item.unit, lang)
+    return (f"*{item.name}* stock is only {now}, so {short} can't come off it." if lang == "en" else
+            f"Stok *{item.name}* di catatan cuma {now}, jadi tidak bisa dikurangi {short}.")
 
 
 async def _could_be_another(session, item: Item, text: str) -> bool:
@@ -148,13 +156,14 @@ def _stock_text(item: Item, why: str, lang: str) -> str:
 # ── expenses ─────────────────────────────────────────────────────────────────
 
 
-async def _plan_expense(session, business, text, args, lang, many, last, sent, others) -> Plan:
-    from app.services.pending_changes import cafe_lock, same_expenses
+async def _plan_expense(session, business, text, args, lang, many, last, sent, others, waiting=()) -> Plan:
+    from app.services.pending_changes import cafe_lock, line_named, same_expenses
 
     amount, what = args.get("amount"), str(args.get("description") or "").strip()
     part = part_about(text, what, amount) if many else None
     scope = (part or part_with(text, amount) or text) if many else text
-    read = read_expense(scope, amount, whole=text if many else "", what=what)
+    goods, staff = await _cafe_words(session)
+    read = read_expense(scope, amount, whole=text if many else "", what=what, goods=goods, staff=staff)
     if many and says_no(text):
         read = Read("nothing", "no", amount=read.amount)
     if read.why == "figure" and _completes(last):
@@ -162,12 +171,17 @@ async def _plan_expense(session, business, text, args, lang, many, last, sent, o
         if again.verdict != "nothing":
             read = again
             read.verdict = "ask"
+    listed = line_named(waiting, {"type": "expense", "description": what}) is not None
+    if read.why == "repair" and listed and corrects(scope) and part_with(scope, amount):
+        read = Read("ask", amount=Decimal(str(amount)), unclear=True)       # not in the books yet: the list is put right
     if read.verdict == "nothing":
         return Plan(text=await _expense_text(session, business, read, lang), asked=read.why == "figure")
     if many and not small_talk(text, others):
         read.verdict = "ask"
     if session is None:
         return Plan(run=read.verdict == "sure")
+    if read.verdict == "sure" and await _on_our_menu(session, scope):
+        read.verdict = "ask"
     await cafe_lock(session, business.id)         # nobody saves the same purchase between this look and the booking
     already = await same_expenses(session, business, read.amount, what)
     if read.verdict == "sure" and part != "" and sent is None and not already:
@@ -177,11 +191,37 @@ async def _plan_expense(session, business, text, args, lang, many, last, sent, o
         at = (sent or datetime.now(timezone.utc)) - timedelta(days=1)
     change = {"type": "expense", "amount": str(read.amount), "category": args.get("category"), "description": what,
               "occurred_at": at.isoformat() if at else None, "day": read.day}
+    if read.unclear:
+        change["unclear"] = True
+    if listed and (read.unclear or corrects(scope)):
+        change["fixes"] = True
     if read.sum:
         change["sum"] = f" {read.sum[0]} ".join(fmt_qty(n, "", lang) for n in read.sum[1])
     if already:
         change.update(repeats=expense_name(already[0], business, lang), repeat_ids=[str(e.id) for e in already])
     return Plan(change=change)
+
+
+async def _cafe_words(session) -> tuple[frozenset, frozenset]:
+    """(words of what this café keeps in stock, names of its staff)."""
+    from app.services.catalog import made_to_order_item_ids
+
+    if session is None:
+        return frozenset(), frozenset()
+    made = await made_to_order_item_ids(session)
+    items = (await session.execute(select(Item.id, Item.name))).all()
+    people = (await session.execute(select(Staff.name))).scalars().all()
+    return (frozenset(w for i, name in items if i not in made for w in words_of(name) if len(w) > 1 and not w[0].isdigit()),
+            frozenset(w for name in people for w in words_of(name) if len(w) > 2))
+
+
+async def _on_our_menu(session, text: str) -> bool:
+    """"Beli es kopi susu 36rb": what the café makes itself, a guest buys."""
+    from app.services.catalog import made_to_order_item_ids
+
+    said = set(words_of(text))
+    names = (await session.execute(select(Item.name).where(Item.id.in_(await made_to_order_item_ids(session))))).scalars().all()
+    return any(name and set(words_of(name)) <= said for name in names)
 
 
 def expense_name(e: Expense, business: Business, lang: str) -> str:
@@ -195,6 +235,11 @@ async def _expense_text(session, business, read: Read, lang: str) -> str:
 
     en = lang == "en"
     example = "To record it, write for example: *bought gas 88,000*" if en else "Kalau mau dicatat, tulis misalnya: *beli gas 88 ribu*"
+    if read.why == "income":
+        return nothing(lang, "Money coming in can't be recorded from this chat. Sales are recorded at the *POS*. For one that was missed, open *Sales* on the "
+                       "dashboard and tap *Record sale from paper slip*." if en else
+                       "Uang masuk tidak bisa dicatat dari chat ini. Penjualan dicatat lewat *kasir*. Kalau ada yang terlewat, buka *Penjualan* di dasbor, "
+                       "lalu *Catat penjualan dari nota kertas*.")
     if read.why not in ("no", "asks", "repair") or not read.amount or session is None:
         return nothing(lang, example)
     found = await recorded_lately(session, read.amount)

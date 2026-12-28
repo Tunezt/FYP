@@ -168,11 +168,12 @@ def _classifier_system(business: Business, text: str = "", history: list[dict] |
 
 
 async def handle_text(
-    session: AsyncSession, business: Business, text: str, history: list[dict] | None = None, sent: datetime | None = None
+    session: AsyncSession, business: Business, text: str, history: list[dict] | None = None, sent: datetime | None = None,
+    waiting: list[dict] = (),
 ) -> RoutedReply:
     """`history`: the chat's last turns (app/ai/memory.py), for follow-ups. `sent`: when the
     message was written, if it reached us late; then nothing is written without asking and
-    "hari ini" is that day."""
+    "hari ini" is that day. `waiting`: the changes this number was asked about and has not answered."""
     system = _classifier_system(business, text, history)
     await _let_go(session, business)
     picked = await force_tool_call(
@@ -181,7 +182,7 @@ async def handle_text(
     calls, left = _separate(picked)
     another_day = sent is not None and _day(business, sent) != _day(business, datetime.now(timezone.utc))
     with as_asked_at(sent if another_day else None):
-        routed = await _answer_all(session, business, text, calls, left, (history or [None])[-1], sent, another_day)
+        routed = await _answer_all(session, business, text, calls, left, (history or [None])[-1], sent, another_day, waiting)
     if calls:
         routed.tool, routed.args = calls[0].name, dict(calls[0].args or {})
     return routed
@@ -211,7 +212,7 @@ class _ToolFailed(Exception):
 
 async def _answer_all(
     session: AsyncSession, business: Business, text: str, calls: list, left: list, last: dict | None,
-    sent: datetime | None, another_day: bool,
+    sent: datetime | None, another_day: bool, waiting: list[dict] = (),
 ) -> RoutedReply:
     """An answer to each thing in the message, in one reply. What may be written is decided for
     all of them before the first one is: a question about a change stands at the end."""
@@ -227,7 +228,7 @@ async def _answer_all(
         if c is None or c.name not in _CHECKED:
             return None
         rest = [o for o in calls if o is not c and o.name not in WRITES]
-        return await plan_write(session, business, text, c, many=many, last=last, sent=sent, others=_names(rest))
+        return await plan_write(session, business, text, c, many=many, last=last, sent=sent, others=_names(rest), waiting=waiting)
 
     plans = [await plan_for(c) for c in calls]
     if calls and not (calls[0].name in WRITES and plans[0].run):

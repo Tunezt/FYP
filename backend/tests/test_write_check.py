@@ -8,6 +8,8 @@ import pytest
 
 from app.ai.write_check import each_said, part_about, read_expense, read_stock
 
+STAFF = frozenset({"sari", "budi"})
+
 
 def stock(words, number, unit="kg", item="Gula Aren", said_kind=""):
     r = read_stock(words, item, unit, number, said_kind)
@@ -104,24 +106,46 @@ def test_figures_are_counted_in_the_unit_of_the_item():
 @pytest.mark.parametrize(("words", "amount"), [
     ("tadi beli gas 88 ribu", 88000), ("beli gas 2 tabung 88rb", 88000), ("bayar listrik 1,5 juta", 1500000),
     ("bayar listrik Rp 850.000", 850000), ("udah bayar listrik 850rb", 850000), ("beli susu uht 10 liter 200rb", 200000),
-    ("bayar gaji Sari dua juta lima ratus ribu", 2500000), ("paid 88k for gas", 88000), ("jangan lupa catat gas 88rb", 88000), ("mau catat gas 88rb", 88000),
-    ("beli jajan 20rb", 20000), ("barusan bayar listrik 850rb pake transfer", 850000), ("gajian Sari 1,5jt", 1500000), ("spent 50k on parking", 50000),
+    ("bayar gaji Sari dua juta lima ratus ribu", 2500000), ("paid 88k for gas", 88000),
+    ("beli jajan 20rb", 20000), ("barusan bayar listrik 850rb pake transfer", 850000), ("spent 50k on parking", 50000),
     ("beli gas seharga 88rb", 88000), ("pengeluaran parkir 5rb", 5000), ("belanja 1 juta 500 ribu", 1500000),
 ])
 def test_a_purchase_that_was_said_is_booked(words, amount):
-    assert read_expense(words, amount).verdict == "sure"
+    assert read_expense(words, amount, staff=STAFF).verdict == "sure"
 
 
 @pytest.mark.parametrize(("words", "amount"), [
-    ("gas 88rb", 88000), ("gas 88", 88000), ("kemarin beli gas 88rb", 88000), ("dapat 500rb dari katering", 500000), ("jgann catat gas 88rb", 88000),
-    ("hutang beli gas 88rb", 88000), ("beli gas 88rb belum bayar", 88000), ("refund beli gas 88rb", 88000), ("pelanggan bayar 88rb", 88000),
-    ("meja 5 bayar 88rb", 88000), ("ada yang bayar 500rb", 500000), ("harga beli gas 88rb", 88000), ("omzet keluar 500rb", 500000),
-    ("biaya gas naik 88rb", 88000), ("customer paid 88k", 88000), ("beli gas 88rb diskon 10rb", 88000), ("beli gas 88rb pake uang pribadi", 88000),
+    ("jangan lupa catat gas 88rb", 88000), ("mau catat gas 88rb", 88000), ("gajian Sari 1,5jt", 1500000),
+    ("gas 88rb", 88000), ("gas 88", 88000), ("kemarin beli gas 88rb", 88000), ("jgann catat gas 88rb", 88000),
+    ("hutang beli gas 88rb", 88000), ("beli gas 88rb belum bayar", 88000), ("refund beli gas 88rb", 88000),
+    ("ada yang bayar 500rb", 500000), ("harga beli gas 88rb", 88000),
+    ("biaya gas naik 88rb", 88000), ("beli gas 88rb diskon 10rb", 88000), ("beli gas 88rb pake uang pribadi", 88000),
     ("beli gas 88rb pakai uang 100rb", 88000), ("tanggal 12 bayar listrik 850rb", 850000), ("gas 88rb belum dicatat", 88000),
     ("beli gas 2 tabung 88rb", 176000), ("beli sayur 15rb sama tempe 10rb", 25000), ("beli es batu 20rb sama Budi", 20000),
 ])
 def test_a_purchase_that_is_not_certain_is_asked(words, amount):
-    assert read_expense(words, amount).verdict == "ask"
+    assert read_expense(words, amount, staff=STAFF).verdict == "ask"
+
+
+@pytest.mark.parametrize(("words", "amount"), [
+    ("catat gas 88rb", 88000), ("input listrik 300rb", 300000), ("record gas 88k", 88000), ("tambah 50rb gas", 50000), ("masukin gas 88rb", 88000), ("tulis katering 500rb", 500000),
+    ("budi beli gas 88rb", 88000), ("bu ani bayar 200rb", 200000), ("kopi dibayar 88rb", 88000), ("ada yang beli kopi 88rb", 88000), ("beli baju 150rb", 150000),
+    ("bayar cicilan motor 700rb", 700000), ("beli 3 kopi 75rb", 75000), ("bayar kopi 25rb", 25000), ("beli gas 88jt", 88000000), ("beli gas 88rb atau 90rb", 88000),
+    ("beli gas 88rb telur 60rb", 88000), ("beli gas 88rb buat rumah", 88000), ("bayar dp katering 500rb", 500000), ("biasanya beli gas 88rb", 88000), ("modal 1jt", 1000000),
+])
+def test_only_a_word_for_paying_with_nothing_else_beside_it_books(words, amount):
+    assert read_expense(words, amount, staff=STAFF, goods=frozenset({"kopi", "telur"})).verdict == "ask"
+
+
+@pytest.mark.parametrize(("words", "amount"), [
+    ("dapat 500rb dari katering", 500000), ("pelanggan bayar 88rb", 88000), ("meja 5 bayar 88rb", 88000), ("bayar meja 5 88rb", 88000), ("omzet keluar 500rb", 500000),
+    ("customer paid 88k", 88000), ("table 4 paid 88k", 88000), ("terima dp 500rb", 500000), ("jual minyak jelantah 50rb", 50000), ("uang masuk 300rb", 300000), ("income 200k", 200000),
+    ("gofood bayar 215rb td", 215000), ("bayar gofood cair 410rb", 410000), ("bayar dari shopeefood masuk 340rb", 340000), ("catat omzet hari ini 2jt", 2000000),
+    ("paid by customer 75k", 75000), ("dibayar pelanggan 75rb", 75000), ("pembayaran dari tamu 75rb", 75000), ("transfer dari pelanggan 75rb", 75000),
+])
+def test_income_is_never_offered_as_a_cost(words, amount):
+    read = read_expense(words, amount)
+    assert (read.verdict, read.why) == ("nothing", "income")
 
 
 @pytest.mark.parametrize(("words", "amount"), [
@@ -133,6 +157,11 @@ def test_a_purchase_that_is_not_certain_is_asked(words, amount):
 ])
 def test_an_expense_nobody_asked_for(words, amount):
     assert read_expense(words, amount).verdict == "nothing"
+
+
+def test_who_paid_is_known_only_when_the_words_say_it():
+    assert not read_expense("kemarin beli gas 88rb", 88000).unclear
+    assert read_expense("paid by bu ani 75k", 75000).unclear and read_expense("catat gas 88rb", 88000).unclear
 
 
 def test_yesterday_is_heard():
@@ -161,7 +190,7 @@ def test_a_figure_belongs_to_the_thing_it_stands_with():
 
 
 def cost(words, amount, what, whole=""):
-    return read_expense(words, amount, what=what, whole=whole)
+    return read_expense(words, amount, what=what, whole=whole, staff=STAFF)
 
 
 @pytest.mark.parametrize(("words", "amount", "how"), [
@@ -183,8 +212,8 @@ def test_a_short_order_is_booked(words, amount, what):
 
 
 @pytest.mark.parametrize(("words", "amount", "what"), [
-    ("mama transfer 500rb buat belanja", 500000, "belanja"), ("gofood bayar 215rb td", 215000, "gofood"), ("bayar gofood cair 410rb", 410000, "gofood cair"),
-    ("bayar dari shopeefood masuk 340rb", 340000, "shopeefood"), ("sewa ruko 25jt setahun mahal bgt", 25000000, "sewa ruko"), ("gaji umr banjar 3,3jt", 3300000, "gaji umr banjar"),
+    ("mama transfer 500rb buat belanja", 500000, "belanja"),
+    ("sewa ruko 25jt setahun mahal bgt", 25000000, "sewa ruko"), ("gaji umr banjar 3,3jt", 3300000, "gaji umr banjar"),
     ("sari beli makan siang 25rb pake uang sendiri", 25000, "makan siang"), ("biasanya beli gas 88rb", 88000, "gas"), ("beli gas 88rb ya", 88000, "gas"),
     ("lupa bayar parkir 5rb", 5000, "parkir"), ("tiap bulan bayar wifi 385rb", 385000, "wifi"), ("beli gas 88rb per tabung", 88000, "gas"), ("beli sabun 3 @15rb", 15000, "sabun"),
     ("beli gas 88rb wkwk", 88000, "gas"), ("beli lambo 88rb 😂", 88000, "lambo"), ("beli gas 88rb", 88000, ""), ("beli gas 88rb", 88000, "listrik"), ("bayar kos 900rb", 900000, "kos"),

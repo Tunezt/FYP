@@ -10,17 +10,20 @@ words decide, and there are three outcomes:
   nothing  a question, a no, a plan, or a figure that is not in the message
 
 Only `sure` writes, and `sure` is a closed form: every word of the message must be known. For
-stock it must state a total. For an expense it must be a short order, "[tadi] beli <what> <amount>
-[transfer]", with nothing left over but the thing the model wrote down. A word nobody thought of
-therefore leads to a question, never to a booking."""
+stock it must state a total. For an expense the owner must say with a word of their own that the café
+paid ("[tadi] beli <thing> <amount> [cash]"), and the thing must be something a café pays for
+(app/ai/cost_words.py). "Catat 500rb" says nothing about the direction of the money. A word nobody
+thought of therefore leads to a question, never to a booking."""
 import re
 from dataclasses import dataclass
 from decimal import Decimal
 from itertools import combinations, product
 
+from app.ai.cost_words import BESIDE, BILLS, FOOD, MARKETS, PAY, PLACES, SUPPLIES, WORKERS
+
 # ── figures ──────────────────────────────────────────────────────────────────
 
-_TIMES = {"rb": 1000, "rbu": 1000, "ribu": 1000, "k": 1000, "thousand": 1000, "jt": 1_000_000, "juta": 1_000_000,
+_TIMES = {"rb": 1000, "rbu": 1000, "ribu": 1000, "rebu": 1000, "k": 1000, "thousand": 1000, "jt": 1_000_000, "juta": 1_000_000,
           "million": 1_000_000, "lusin": 12, "dozen": 12, "kodi": 20}
 _WORD_VALUES = {
     "nol": 0, "zero": 0, "satu": 1, "one": 1, "dua": 2, "two": 2, "tiga": 3, "three": 3, "empat": 4, "four": 4,
@@ -182,26 +185,60 @@ _QUESTION_END = _set("ga gak gk nggak ngga enggak engga belum blm blom kan kah t
 _PLAN = _set("""mau mo akan bakal bakalan besok bsk besoknya lusa nanti ntar rencana rencananya harus perlu butuh pengen pengin pingin
     ingin kalau kalo klo seandainya misal misalnya will would tomorrow need want going if plan later""")
 _RECORD = _set("catat catet nyatat nyatet catatkan catetin catatin input inputin masukin masukkan lapor laporan update ubah koreksi record log note")
+# "Telur salah, harusnya 60rb": about something that was said before.
+_FIX = _set("""salah keliru harusnya seharusnya mestinya semestinya maaf sori sorry ralat koreksi revisi maksud maksudku maksudnya ganti diganti ubah
+    diubah bukan bukannya change changed correction corrected wrong meant should actually instead""")
 # About a cost that is already written down. A second one would not repair it.
 _REPAIR = _set("ubah koreksi salah keliru harusnya seharusnya mestinya dobel kedobelan kecatat tercatat wrong twice duplicate duplicated")
-# Money of somebody else, money coming in, money still owed, a price, a comparison: a "beli" or "bayar" next
-# to these need not be a cost of the café.
-_DOUBTFUL = _set("""hutang utang ngutang bon kasbon pinjam pinjaman pinjem cicil belum blm balikin kembali kembalian balik refund retur pelanggan
-    customer customers tamu konsumen meja table omzet omset untung laba modal harga lebih kurang naik turun bilang katanya kata pribadi rumah
-    kos cair bukan tapi diskon potongan dapat dapet dpt terima nerima diterima setor ambil diambil tarik kas ganti double debt owe owes borrowed price
-    but not said personal home""")
-# The short order that is booked without a question: lead, a word for paying, the thing, the amount, tail.
-_WHEN = _set("tadi td tdi barusan brusan baru pagi siang sore hari ini today just now this morning bulan month")
-_LEAD = _WHEN | _set("udah sudah udh sdh dah tolong tlg please pls bos boss kak min halo hai hi ok oke aku saya gw gue kita kami i we mau")
-_VERB = _set("""beli bli beliin belikan dibeli kebeli belanja blanja belanjain bayar byr bayarin bayarkan dibayarin pengeluaran keluar kluar
-    ngeluarin keluarin habis abis ngabisin ongkir jajan isi topup gajian servis service catat catet catatkan catetin catatin input inputin
-    bought paid spent record log""")
-_NAMES_ITSELF = _set("belanja blanja ongkir jajan gajian topup")      # "belanja 300rb" needs no thing
-_COST_NOUN = _set("gaji gajian sewa servis service biaya ongkos ongkir belanja jajan tagihan token")
-_GLUE = _set("seharga sebesar senilai total totalnya habis abis sama dan and the a an some")
-_AT = _set("pasar toko warung supermarket indomaret alfamart")
+# ── a cost: the one form that is booked without a question ──
+_BOUGHT = _set("beli bli membeli belanja blanja bought spent")
+_PAID = _BOUGHT | _set("bayar byr membayar paid")
+_COST = _set("pengeluaran expense")                       # names the direction as well: "pengeluaran parkir 5rb"
+_WRITE = _set("catat catet catatkan catetin catatin input inputin record log")
+_WE = _set("aku ak saya gw gua gue kita kami i we")
+_POLITE = _set("tolong tlg please pls dong ya yah yaa")   # "tolong catat beli gas"; "tolong beli gas" is an errand
+_CALL = _set("kak bos boss min")                          # "kak, aku beli gas"; "kak beli 2 kopi" is a guest
+_DONE = _set("tadi udah sudah udh sdh dah baru barusan brusan")
+_GLUE = _set("sama dan and the a an some of seharga sebesar senilai total totalnya habis abis")
 _FOR = _set("buat untuk utk for on")
-_TAIL = _WHEN | _set("pake pakai via lewat by in with cash tunai transfer tf qris debit kartu card kak bos boss min please pls dong makasih thanks thx")
+_PAY_WITH = _set("cash tunai transfer tf qris debit kartu card")
+_SERVED = _set("cup cups gelas porsi piring mangkok slice")
+_ONE = re.compile(r"se(?:kilo|liter|lusin|" + "|".join(sorted(_PACKS)) + ")")
+_MOST_RUPIAH = 20_000_000                                 # more than this in one line: a joke, a slip, or worth a YA
+
+
+def _or(words) -> str:
+    return "(?:" + "|".join(sorted(words, key=len, reverse=True)) + ")"
+
+
+_SAME = [(re.compile(rf"\b{a}\b"), b) for a, b in (
+    (r"(?:baru|barusan|brusan) (?:aja|saja)|(?:tadi|td|tdi)(?: (?:pagi|siang|sore))?|this morning|just now|just", "tadi"),
+    (r"hari ini|today", "today"), (r"bulan ini|this month", "month"), (r"terima kasih|makasih|thanks|thx", "thanks"),
+    (rf"(?:abis|habis) (?={_or(_PAID)} )", ""),            # "abis beli gas": just bought
+    (rf"(?:di|at) (?:the )?{_or(MARKETS)}", ""), (rf"(?:buat|untuk|utk|for|di) (?:the )?{_or(PLACES)}", ""),
+)]
+_TAIL_FORM = (rf"(?P<tail>(?: (?:tadi|today|month|thanks|{_or(_POLITE | _CALL)}|(?:(?:pake|pakai|via|lewat|by|in|with) )?{_or(_PAY_WITH)}))*)")
+_LEAD_FORM = rf"(?P<lead>(?:{_or(_DONE | _WRITE | _WE | _POLITE | _CALL)} )*)"
+_BUY = rf"(?:{_or(_COST)} )?(?P<verb>{_or(_PAID)})|{_or(_COST)}"
+_FORMS = [re.compile(f) for f in (
+    rf"{_LEAD_FORM}(?:{_BUY}) (?:(?P<thing>\S.*?) )?={_TAIL_FORM}",                                       # beli gas 88rb
+    rf"{_LEAD_FORM}(?:{_BUY}) = {_or(_FOR)} (?P<thing>\S.*?){_TAIL_FORM}",                                # paid 88k for gas
+    rf"{_LEAD_FORM}(?:keluar|kluar|abis|habis) (?:(?:uang|duit) )?= {_or(_FOR)} (?:(?P<verb>{_or(_PAID)}) )?(?P<thing>\S.*?){_TAIL_FORM}",
+)]
+_PART_FORM = re.compile(rf"(?P<lead>)(?P<verb>)(?P<thing>\S.*?) ={_TAIL_FORM}")                            # ..., telur 50rb
+
+# Money that comes in. The chat has nowhere to book it, so it is not offered as a cost either.
+_INCOME = _set("""pemasukan pemasukkan pendapatan penghasilan penjualan jualan omzet omset laba untung keuntungan revenue income sales profit
+    terima nerima diterima dapat dapet dpt received earned""")
+_GUEST = _set("pelanggan customer customers cust tamu konsumen pembeli guest guests")
+_APPS = _set("gofood grabfood shopeefood goresto shopee grab gojek maxim tokopedia qris")
+
+_FROM_THEM = re.compile(r"\b(?:(?:paid|payment|received) (?:by|from)|dibayar\w*|bayaran|pembayaran|(?:bayar|transfer|transferan|uang|duit|dp) dari)\b")
+
+# Greetings and small words in the rest of a message with several things.
+_CHAT = _set("""tadi td tdi barusan brusan baru pagi siang sore hari ini today just now this morning bulan month udah sudah udh sdh dah tolong tlg please
+    pls bos boss kak min halo hai hi ok oke aku saya gw gue kita kami i we mau pake pakai via lewat by in with cash tunai transfer tf qris debit kartu
+    card dong makasih thanks thx""")
 _ODD_SIGN = re.compile(r"[^\w\s,.;:!?'\"()&½¼]")          # "3 @15rb", "2 x", "~88rb", a laughing face
 _SHOULD = _set("harusnya seharusnya mestinya semestinya should")
 _YESTERDAY = _set("kemarin kmrn kmren kemaren kemarennya yesterday semalam")
@@ -225,6 +262,10 @@ def says_no(text: str) -> bool:
 def asks(text: str) -> bool:
     words = words_of(text)
     return bool(set(words) & _QUESTION) or bool(words) and (words[0] in _QUESTION_START or words[-1] in _QUESTION_END)
+
+
+def corrects(text: str) -> bool:
+    return bool(set(words_of(text)) & _FIX)
 
 
 def _plans(words: list[str]) -> bool:
@@ -272,12 +313,12 @@ def _dec(number) -> Decimal | None:
 @dataclass
 class Read:
     """What a message says about one change. `why` when nothing may be written:
-    no | asks | plan | repair | sold | unit | figure."""
+    no | asks | plan | repair | sold | unit | figure | income."""
     verdict: str                     # sure | ask | nothing
     why: str = ""
     mode: str = "total"              # stock: total | added | used
     amount: Decimal | None = None    # in the item's own unit; rupiah for an expense
-    unclear: bool = False            # stock: the words did not say whether it is a total or a change
+    unclear: bool = False            # stock: the words did not say whether it is a total or a change; expense: nor who paid
     day: str = ""                    # expense: "yesterday" | "other"
     sum: tuple = ()                  # expense: ("x" | "+", the figures) when the amount was worked out
 
@@ -393,47 +434,74 @@ def may_change(text: str) -> bool:
 def small_talk(text: str, others: str = "") -> bool:
     """Of a message with several things: is every part without a figure a greeting, a question of its
     own, or about `others`, what the model made of the rest?"""
-    chat = _LEAD | _TAIL | _FILLER | set(words_of(others))
+    chat = _CHAT | _FILLER | set(words_of(others))
     return all(figures(w) or set(w) & _GONE or asks(s) or set(w) <= chat for s in segments(text) for w in (words_of(s),))
 
 
-def _short_order(words: list[str], what: str | None, verb: bool = True) -> bool:
-    """Every word has its place in "[tadi] beli <what> <amount> [transfer]" or "keluar <amount> buat <what>".
-    `what`: the model's description, the only words that may be unknown. None: nobody wrote one down."""
-    if set(words) & (_DOUBTFUL | _YESTERDAY | _OTHER_DAY | _SOLD) or _tag_question(words):
-        return False
+def _order(words: list[str], verb: str | None = None) -> re.Match | None:
+    """The words of a cost in the closed form, with "=" for its amount. `verb`: this part has none of
+    its own and leans on this one."""
     figs = figures(words)
     amounts = [f for f in figs if (not f.unit or f.big) and (f.big or max(f.values) >= _LEAST_RUPIAH)]
     if len(amounts) != 1:
-        return False
-    marks = ["" if any(f.at <= i <= f.end for f in figs) else w for i, w in enumerate(words)]
-    marks[amounts[0].at] = "="
-    marks = [w for w in marks if w and w != "rp"]
-    i, last = 0, ""
-    while i < len(marks) and (marks[i] in _LEAD or marks[i] in _VERB):
-        last = marks[i] if marks[i] in _VERB else last
-        i += 1
-    if verb and not last:
-        return False
-    at = marks.index("=")
-    before, after = marks[i:at], marks[at + 1:]
-    if after and after[0] in _FOR and not before:
-        after = after[1:]
-        while after and after[0] in _VERB:
-            after = after[1:]
-        n = next((k for k, w in enumerate(after) if w in _TAIL), len(after))
-        before, after = after[:n], after[n:]
-    if not set(after) <= _TAIL | (_YA if set(words) & _ORDER else set()):
-        return False
-    thing = [w for k, w in enumerate(before) if w not in _GLUE | _WHEN and not (w == "di" and before[k + 1:k + 2] and before[k + 1] in _AT)
-             and not (w in _AT and k and before[k - 1] == "di")]
+        return None
+    text = " ".join("=" if i == amounts[0].at else w for i, w in enumerate(words)
+                    if w != "rp" and (i == amounts[0].at or not any(f.at <= i <= f.end for f in figs)))
+    for said, short in _SAME:
+        text = said.sub(short, text)
+    text = " ".join(text.split())
+    forms = _FORMS if verb is None else [_PART_FORM]
+    m = next((m for f in forms if (m := f.fullmatch(text))), None)
+    if m is None:
+        return None
+    lead, tail = set(m["lead"].split()), set(m["tail"].split())
+    if (lead | tail) & _POLITE and not lead & _WRITE or lead & _CALL and not lead & (_WRITE | _WE):
+        return None
+    return m
+
+
+def _cafe_pays(m: re.Match, words: list[str], verb: str, what: str | None, goods: frozenset, staff: frozenset) -> bool:
+    """Is it something a café pays for, and what the model wrote down?"""
+    text = re.sub(r"\b(?:tadi|month)\b", " ", m["thing"] or "")
+    thing = [w for w in text.split() if w not in _GLUE]
     if not thing:
-        return last in _NAMES_ITSELF
-    if what is None:
-        strange = len(thing) > 4
-    else:
-        strange = not set(thing) <= set(words_of(what)) | _COST_NOUN
-    return not strange and not set(thing) & ((_COMES_IN | _GOES_OUT | _FROM) - _COST_NOUN)
+        return verb in ("belanja", "blanja") and "month" not in m[0].split()       # "belanja bulan ini 5jt" is a sum of many
+    if verb in ("belanja", "blanja"):
+        thing = [w for w in thing if w not in MARKETS | PLACES] or ["belanja"]
+    paid = bool(verb) and verb not in _BOUGHT                                       # "bayar kopi": the guest does that
+    buys = BILLS | PAY | WORKERS | SUPPLIES | (frozenset() if paid else FOOD | goods)
+    nouns = [w for w in thing if w in buys or w == "belanja"]
+    names = staff if set(thing) & PAY else frozenset()
+    if not nouns or any(w not in buys | names | BESIDE | _PACKS | {"belanja"} | set(_UNITS) and not _ONE.fullmatch(w) for w in thing):
+        return False
+    after = dict(zip(thing, [*thing[1:], ""]))
+    if "es" in after and after["es"] not in ("batu", "krim", "cream") or "goreng" in after and "minyak" not in after or {"kopi", "susu"} <= set(thing):
+        return False                                                                # "es teh", "nasi goreng", "kopi susu": from our own menu
+    if set(nouns) & FOOD and any((not f.unit or f.unit in _SERVED) and max(f.values) < _LEAST_RUPIAH for f in figures(words)):
+        return False                                                                # "beli 3 kopi", "teh 2 gelas": a guest's order
+    return what is None or set(nouns) | set(thing) & names <= set(words_of(what)) | {"belanja"}
+
+
+def _income(words: list[str]) -> bool:
+    said = set(words)
+    at = next((i for i, w in enumerate(words) if w in _PAID | {"transfer"}), None)
+    first = set(words[:at]) if at is not None else set()
+    if first & _GUEST or re.search(r"\b(?:meja|table) \d+ (?:\w+ )?(?:bayar|paid)\b|\b(?:bayar|paid) (?:meja|table) \d", " ".join(words)):
+        return True
+    if said & _GUEST and _FROM_THEM.search(" ".join(words)):
+        return True
+    if said & _APPS and (said & {"cair", "masuk", "dibayar", "dibayarin"} or first & _APPS):
+        return True
+    if said & (_PAID | _COST | {"pajak", "komisi", "refund", "diskon"}):
+        return False
+    return bool(said & (_INCOME | _SOLD)) or bool(said & _APPS and said & {"order", "orderan", "pesanan"}) or bool(
+        re.search(r"\b(?:uang|duit|dana) masuk\b|\bmasuk rekening\b", " ".join(words)))
+
+
+def _owner_paid(words: list[str]) -> bool:
+    """Do the words say that the money went out, and that nobody else paid it?"""
+    at = next((i for i, w in enumerate(words) if w in _PAID | _COST), None)
+    return at is not None and words[at + 1:at + 2] != ["by"] and set(words[:at]) <= _CHAT | _WRITE | _WE | _YESTERDAY | _OTHER_DAY
 
 
 def _worked_out(want: Decimal, figs: list[Figure], money: list[Figure]) -> tuple:
@@ -448,9 +516,11 @@ def _worked_out(want: Decimal, figs: list[Figure], money: list[Figure]) -> tuple
     return ("+", most) if len(most) > 1 and want == sum(most) else ()
 
 
-def read_expense(text: str, number, *, whole: str = "", what: str | None = None) -> Read:
+def read_expense(text: str, number, *, whole: str = "", what: str | None = None,
+                 goods: frozenset = frozenset(), staff: frozenset = frozenset()) -> Read:
     """`whole`: the full message when `text` is one part of it: in "beli gas 88rb sama telur
-    50rb" the "beli" counts for the eggs too. `what`: the description the model wrote."""
+    50rb" the "beli" counts for the eggs too. `what`: the description the model wrote.
+    `goods`, `staff`: words of the café's own items, names of the people it pays."""
     want = _dec(number)
     plain = _plain(text)
     words = words_of(plain)
@@ -461,6 +531,8 @@ def read_expense(text: str, number, *, whole: str = "", what: str | None = None)
         return Read("nothing", "asks", amount=want)
     if asks(plain) and not _NOT_RECORDED.search(plain) or "kok" in known:
         return Read("nothing", "asks", amount=want)
+    if _income(words_of(part_with(plain, number) or plain) if not re.search(r"\bterima ?kasih\b", plain, re.I) else []):
+        return Read("nothing", "income", amount=want)
     if known & _REPAIR:
         return Read("nothing", "repair", amount=want)
     if _plans(words):
@@ -482,15 +554,24 @@ def read_expense(text: str, number, *, whole: str = "", what: str | None = None)
     parts = segments(_plain(whole)) if whole else []
     before = parts[:parts.index(plain.strip())] if plain.strip() in parts else []
     chain = [words]
-    while whole and before and not known & _VERB and not set(chain[-1]) & _VERB:
+    while whole and before and not set(chain[-1]) & (_PAID | _COST):
         chain.append(words_of(before.pop()))
     said = set().union(*chain)
+    leads = _order(chain[-1])
+    verb = (leads["verb"] or "") if leads else ""
+    orders = [leads, *(_order(c, verb) for c in chain[:-1])]
     sure = (
-        single and not _ODD_SIGN.search(whole or text) and bool(said & _VERB) and _short_order(words, what, verb=len(chain) == 1)
-        and not any(_plans(c) for c in chain) and all(_short_order(c, None, verb=c is chain[-1]) for c in chain[1:])
+        single and not _ODD_SIGN.search(whole or text) and want <= _MOST_RUPIAH and all(orders) and not any(_plans(c) for c in chain)
+        and not _errand(whole or text)
+        and all(_cafe_pays(m, c, verb, what if c is words else None, goods, staff) for m, c in zip(orders, [chain[-1], *chain[:-1]]))
     )
     day = "yesterday" if said & _YESTERDAY else "other" if said & _OTHER_DAY else ""
-    return Read("sure" if sure else "ask", amount=want, day=day, sum=how)
+    return Read("sure" if sure else "ask", amount=want, day=day, sum=how, unclear=not _owner_paid(chain[-1]) or _errand(whole or text))
+
+
+def _errand(text: str) -> bool:
+    """"Jangan lupa bayar listrik" is still to be done; "jangan lupa catat ..." is not."""
+    return any((words_of(text[m.end():]) or [""])[0] not in _RECORD | _WRITE for m in _REMIND.finditer(text or ""))
 
 
 def each_said(numbers: list, text: str) -> bool:
