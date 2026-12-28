@@ -613,6 +613,8 @@ export function SellScreen({
   // pressed: that press is how the till finds out what became of it.
   const shortText = quote?.short?.length ? quote.short.map((s) => translateApiError(s, lang)).join(" · ") : null;
   const stockBlocks = shortText !== null && doubt === null;
+  // Nor is it said then: what is gone may have been taken by this very order.
+  const shownShort = doubt === null ? shortText : null;
 
   // ── Active orders: polled, never pushed (café wifi) ──────────────────────
   const [active, setActive] = useState<ActiveOrder[] | null>(null);
@@ -2549,7 +2551,7 @@ export function SellScreen({
       notice={strip}
       note={panelNote}
       onNoteRead={cutOff ? null : () => setSyncNote(null)}
-      error={panelError ?? quoteError ?? shortText}
+      error={panelError ?? quoteError ?? shownShort}
       blocked={stockBlocks}
       busy={busy}
     />
@@ -2815,9 +2817,9 @@ export function SellScreen({
                 )}
               </div>
             )}
-            {!drawer && (panelError ?? shortText) && (
+            {!drawer && (panelError ?? shownShort) && (
               <p role="alert" className="till-notice mb-3" data-tone="bad">
-                {panelError ?? shortText}
+                {panelError ?? shownShort}
               </p>
             )}
             <div className="flex items-center gap-3 max-[439px]:gap-2">
@@ -3255,12 +3257,12 @@ export function SellScreen({
 
                 {/* The one number that matters now, readable from an arm's length. */}
                 <div className="flex min-h-[8.5rem] shrink-0 grow basis-auto flex-col justify-center py-4" role="status">
-                  {shortText ? (
+                  {shownShort ? (
                     // No amount: the server will refuse this payment, so nobody is asked for it.
                     <>
                       <p className="text-[24px] font-bold leading-snug tracking-[-0.02em] text-[color:var(--bad)] min-[1200px]:text-[28px]">{t("Jangan terima uangnya dulu", "Do not take the money yet")}</p>
-                      <p className="mt-3 max-w-[36rem] text-[18px] font-semibold leading-snug">{shortText}</p>
-                      <p className="ink-soft mt-2 max-w-[36rem] text-[16px] font-medium leading-snug">{t("Tutup, lalu hapus atau ganti menunya.", "Close this, then remove or change the item.")}</p>
+                      <p className="mt-3 max-w-[36rem] text-[18px] font-semibold leading-snug">{shownShort}</p>
+                      <p className="ink-soft mt-2 max-w-[36rem] text-[16px] font-medium leading-snug">{t("Tekan Ubah pesanan, lalu hapus atau ganti menunya. Sudah telanjur dibayar? Kembalikan uangnya.", "Press Edit order, then remove or change the item. Paid already? Give the money back.")}</p>
                     </>
                   ) : payMode === "split" ? (
                     <>
@@ -3617,7 +3619,7 @@ export function SellScreen({
                     </p>
                   )}
                   <button type="button" onClick={confirmPay} disabled={busy || stockBlocks || (!totalKnown && !cutOff)} aria-disabled={!!payMissing || undefined} className="till-btn till-btn-lg mt-2.5 w-full" data-tone="primary">
-                    {busy ? t("Memproses…", "Processing…") : totalKnown && !shortText ? `${t("Terima", "Charge")} ${formatRupiah(moneyDue)}` : t("Terima", "Charge")}
+                    {busy ? t("Memproses…", "Processing…") : totalKnown && !shownShort ? `${t("Terima", "Charge")} ${formatRupiah(moneyDue)}` : t("Terima", "Charge")}
                   </button>
                   <Hint missing={payMissing} blocked={showPayHintError} />
                 </div>

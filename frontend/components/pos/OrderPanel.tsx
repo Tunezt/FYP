@@ -490,7 +490,7 @@ export function OrderPanel({
                         )}
                         {l.qty >= l.maxQty && (
                           <span className="font-semibold text-[color:var(--warn)]" title={t("Stok tidak cukup untuk menambah lagi", "Not enough stock to add more")}>
-                            {t("Stok tidak cukup", "No more stock")}
+                            {l.qty > l.maxQty ? t("Stok tidak cukup", "Not enough stock") : t("Sisa stok terakhir", "Last in stock")}
                           </span>
                         )}
                       </>

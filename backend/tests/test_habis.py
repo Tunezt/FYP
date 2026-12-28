@@ -335,6 +335,65 @@ async def test_what_was_not_sent_yet_is_refused_before_the_money(client, session
     assert await _left(session_factory, c, stock) == 0 and await _warnings(session_factory, c) == []
 
 
+async def _add(client, c, bill, line):  # noqa: F811
+    more = await client.put(f"/pos/open-orders/{bill['id']}", headers=_auth(c["pos"]), json={"rev": bill["rev"], "lines": [line]})
+    assert more.status_code == 200, more.text
+    return more.json()
+
+
+async def _free_sop(client, c):  # noqa: F811
+    """With every Nasi Kuning a small Sop for free: 100 g of the same fish."""
+    r = await client.post("/api/promos", headers=_auth(c["owner"]), json={
+        "name": "Nasi gratis Sop", "kind": "bonus_item", "item_id": str(c["nasi"]), "bonus_item_id": str(c["sop"]), "conditions": [{"kind": "multiples", "quantity": "1"}]})
+    assert r.status_code in (200, 201), r.text
+
+
+async def test_a_guest_does_not_order_the_plate_of_another_table(client, session_factory, c):  # noqa: F811
+    await _stock(session_factory, c, "ikan", "0.13")
+    assert (await _bill(client, c, L(c, "nasi"))).status_code == 201
+    asked = {"lines": [L(c, "nasi")], "order_type": "dine_in", "table_label": "5"}
+    assert (await client.post(f"/menu/{c['menu']}/orders", json=asked)).status_code == 409
+    await _stock(session_factory, c, "ikan", "0.26")
+    assert (await client.post(f"/menu/{c['menu']}/orders", json=asked)).status_code == 201
+
+
+async def test_a_new_line_on_a_bill_leaves_what_other_tables_were_sent(client, session_factory, c):  # noqa: F811
+    await _stock(session_factory, c, "ikan", "0.30")
+    other = (await _bill(client, c, L(c, "nasi"))).json()
+    tea = await _add(client, c, (await _bill(client, c, L(c, "teh"), table="2")).json(), L(c, "nasi", 2))
+    refused = await _pay(client, c, tea, TEH + 2 * NASI)         # 260 g, and 130 of the 300 are on table 1
+    assert refused.status_code == 409 and "Stok tidak cukup" in refused.json()["detail"]
+    assert await _left(session_factory, c, "ikan") == D("0.300")
+    assert (await _pay(client, c, other)).status_code == 200 and await _warnings(session_factory, c) == []
+
+
+async def test_a_new_line_leaves_the_plates_of_its_own_table_and_of_the_others(client, session_factory, c):  # noqa: F811
+    await _stock(session_factory, c, "ikan", "0.30")
+    other = (await _bill(client, c, L(c, "nasi"))).json()
+    bill = await _add(client, c, (await _bill(client, c, L(c, "nasi"), table="2")).json(), L(c, "nasi"))
+    assert (await _pay(client, c, bill, 2 * NASI)).status_code == 409        # three plates are 390 g
+    assert await _left(session_factory, c, "ikan") == D("0.300")
+    assert (await _pay(client, c, other)).status_code == 200 and await _warnings(session_factory, c) == []
+
+
+async def test_a_new_line_leaves_the_free_dish_of_its_own_bill(client, session_factory, c):  # noqa: F811
+    await _free_sop(client, c)
+    bill = (await _bill(client, c, L(c, "nasi"))).json()
+    bill = await _add(client, c, bill, L(c, "sop", size="kecil"))
+    await _stock(session_factory, c, "ikan", "0.24")                         # the plate and its free Sop are 230 g
+    assert (await _pay(client, c, bill, NASI + KECIL)).status_code == 409
+    assert await _left(session_factory, c, "ikan") == D("0.240") and await _warnings(session_factory, c) == []
+
+
+async def test_a_free_dish_that_was_served_short_is_told_too(client, session_factory, c):  # noqa: F811
+    await _free_sop(client, c)
+    bill = (await _bill(client, c, L(c, "nasi"))).json()
+    await _stock(session_factory, c, "ikan", "0.13")
+    assert (await _pay(client, c, bill)).status_code == 200
+    [warning] = await _warnings(session_factory, c)
+    assert "Ikan Haruan kurang 0,1 kg" in warning.message and await _left(session_factory, c, "ikan") == 0
+
+
 async def test_a_sale_at_the_counter_is_not_sent_food(client, session_factory, c):  # noqa: F811
     await _stock(session_factory, c, "ikan", "0.05")
     assert (await _sell(client, c, NASI, L(c, "nasi"))).status_code == 409

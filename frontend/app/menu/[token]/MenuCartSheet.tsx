@@ -164,7 +164,7 @@ export function MenuCartSheet({
             <Figure value={Math.abs(total)} quick />
           ) : (
             // Only the server's total, tax and all, is ever written here.
-            <span className="text-[17px] font-medium tracking-normal text-[#555860]">{t("Menghitung…", "Calculating…")}</span>
+            <span className="text-[17px] font-medium tracking-normal text-[#555860]">{quoteError && !quoting ? "–" : t("Menghitung…", "Calculating…")}</span>
           )}
         </span>
       </div>
