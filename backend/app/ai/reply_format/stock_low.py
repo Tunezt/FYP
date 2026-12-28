@@ -9,6 +9,7 @@ from app.ai.reply_format.core import (
     _t,
     fmt_num,
     fmt_qty,
+    fmt_stock,
     register,
 )
 
@@ -42,7 +43,7 @@ def format_low_stock(facts: dict, _user_message: str, lang: str, _tz_name: str) 
         r = risky[0]
         mark = "🔴" if r.get("urgent") else "⚠️"
         unit = str(r.get("unit") or "")
-        qty_s = fmt_qty(r.get("current_stock"), unit, lang)
+        qty_s = fmt_stock(r.get("current_stock"), unit, lang)
         th = _dec(r.get("reorder_threshold"))
         days = r.get("days_remaining")
         th_tag = f" (min. {fmt_qty(th, unit, lang)})" if th is not None and th > 0 else ""
@@ -87,12 +88,14 @@ def format_low_stock(facts: dict, _user_message: str, lang: str, _tz_name: str) 
                 "_Below reorder threshold · only item running low._",
                 "_Di bawah paras minimum · satu-satunya yang rendah._",
             )
+        if (_dec(r.get("current_stock")) or 0) <= 0:
+            lead = _t(lang, f"{mark} *{r['name']}* habis.", f"{mark} *{r['name']}* is out of stock.", f"{mark} *{r['name']}* habis.")
         return ReplySpec(fallback_lead=lead, subline=sub, allow_warning=True, lock_lead=True)
 
     lines: list[str] = []
     for r in risky[:10]:
         unit = str(r.get("unit") or "")
-        qty_s = fmt_qty(r.get("current_stock"), unit, lang)
+        qty_s = fmt_stock(r.get("current_stock"), unit, lang)
         th = _dec(r.get("reorder_threshold"))
         days = r.get("days_remaining")
         if days is not None:
@@ -103,7 +106,7 @@ def format_low_stock(facts: dict, _user_message: str, lang: str, _tz_name: str) 
             tag = "min"
         mark = "🔴" if r.get("urgent") else "⚠️"
         lines.append(f"{mark} {r['name']}")
-        lines.append(f"_{qty_s} · {tag}_")
+        lines.append(f"_{qty_s} · {tag}_" if (_dec(r.get("current_stock")) or 0) > 0 else f"_{qty_s}_")
 
     n = len(risky)
     lead = _t(
