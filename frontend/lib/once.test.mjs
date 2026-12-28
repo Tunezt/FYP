@@ -7,7 +7,7 @@ globalThis.localStorage = {
   getItem: (k) => box.get(k) ?? null,
   setItem: (k, v) => void box.set(k, v),
 };
-const { drop, goneMarks, Held, look, news, personOf, press, sameAs, seeOthers, takeRef, told, unanswered, waiting } = await import("./once.ts");
+const { drop, goneMarks, Held, look, news, openOn, personOf, press, sameAs, seeOthers, takeRef, told, unanswered, waiting } = await import("./once.ts");
 
 beforeEach(() => box.clear());
 
@@ -937,4 +937,53 @@ test("a browser that cannot tell which tabs are open asks early: refused, not st
   assert.deepEqual(said(SARI, two), [`lost ${ICE}`]);
   assert.equal(store(srv, p.ref, ICE).over, "ended");
   assert.deepEqual(srv.rows, []);
+});
+
+// ── After the fourth review (siap-putus-16) ─────────────────────────────────
+
+test("a phone number in the address is not written down, and two numbers are two requests", () => {
+  place("/settings");
+  const off = (n) => takeRef("DELETE", `/api/business/owner-numbers/${n}`, "");
+  const [a, b] = [off("6281255500077"), off("6281255500078")];
+  a.over(false);
+  b.over(false);
+  assert.doesNotMatch(box.get("wp_once"), /6281255/);
+  assert.notEqual(a.ref, b.ref);
+  assert.equal(off("6281255500077").ref, a.ref, "pressed again: the same one");
+  assert.equal(off("6281255500078").ref, b.ref);
+  assert.equal(openOn("DELETE /api/business/owner-numbers/6281255500077", "").length, 1);
+});
+
+test("a mark of the version before, with the number still in it, is recognised and cleaned", () => {
+  place("/settings");
+  const a = takeRef("DELETE", "/api/business/owner-numbers/6281255500077", "");
+  a.over(false);
+  const [mark] = JSON.parse(box.get("wp_once"));
+  box.set("wp_once", JSON.stringify([{ ...mark, key: "DELETE /api/business/owner-numbers/6281255500077" }]));
+  assert.equal(waiting("").length, 1);
+  assert.doesNotMatch(box.get("wp_once"), /6281255/, "gone the first time the page looks");
+  assert.equal(takeRef("DELETE", "/api/business/owner-numbers/6281255500077", "").ref, a.ref);
+});
+
+test("a mark older than a day is taken out the next time the page looks, not only skipped", async () => {
+  const srv = newServer();
+  await lost(srv);
+  shut();
+  later(25 * 3600 * 1000);
+  await tick(srv);
+  assert.equal(box.get("wp_once"), "[]");
+});
+
+test("the storage was full for a moment: what was written down after that counts", () => {
+  open();
+  const set = localStorage.setItem;
+  localStorage.setItem = () => {
+    throw new Error("full");
+  };
+  const a = takeRef("POST", K, ICE);
+  localStorage.setItem = set;
+  a.over(false);
+  assert.equal(JSON.parse(box.get("wp_once")).length, 1);
+  box.set("wp_once", "[]"); // another tab settled it
+  assert.equal(openOn(`POST ${K}`, "").length, 0);
 });

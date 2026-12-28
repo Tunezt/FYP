@@ -30,7 +30,7 @@ export type End = "stored" | "unsure" | "lost";
 /** What a save is about, enough to say it (lib/saves.ts). */
 export type What = { kind?: string; amount?: number; points?: number; name?: string };
 export type Mark = {
-  key: string; // "POST /api/expenses"
+  key: string; // "POST /api/expenses", never with a phone number in it (keyOf)
   ref: string;
   who: string;
   /** Enough to see later whether the same thing is typed again. */
@@ -130,12 +130,15 @@ function readAll(now: number): Mark[] {
     } catch {
       all = [];
     }
-  return all.filter((m) => now - m.at < DAY);
+  const kept = all.filter((m) => now - m.at < DAY).map((m) => (keyOf(m.key) === m.key ? m : { ...m, key: keyOf(m.key) }));
+  if (kept.length < all.length || kept.some((m, i) => m !== all[i])) writeAll(kept);
+  return kept;
 }
 // shortcut: two tabs that write within the same millisecond can undo each other's change; one entry per mark if tills ever run in several tabs.
 function writeAll(all: Mark[]) {
   try {
     localStorage.setItem(KEY, JSON.stringify(all.slice(-MOST)));
+    memory = null;
   } catch {
     /* storage blocked: a reload forgets, a second press on this page does not */
     memory = all.slice(-MOST);
@@ -149,6 +152,9 @@ function hash(text: string) {
   for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
   return `${text.length}.${h}`;
 }
+/** The button of a save. A phone number in the address is only told apart from
+ *  another one, not written down; doing this twice changes nothing. */
+const keyOf = (button: string) => button.replace(/\d{9,}/g, (n) => `~${Number(hash(n).split(".")[1]).toString(36)}`);
 /** A PIN never counts, so nothing about it is written down either. */
 const printOf = (body: string) => hash(body.replace(/("\w*pin"\s*:\s*)"[^"]*"/gi, '$1""'));
 /** Is this the very same thing as that save? */
@@ -183,7 +189,7 @@ export const unanswered = (who: string, now = Date.now()) => waiting(who, now).l
 
 /** The saves on one button that nobody knows the end of, whoever in this café pressed it. */
 export const openOn = (key: string, who: string, now = Date.now()) =>
-  readAll(now).filter((m) => m.key === key && m.who.split(":")[0] === who.split(":")[0] && !m.end);
+  readAll(now).filter((m) => m.key === keyOf(key) && m.who.split(":")[0] === who.split(":")[0] && !m.end);
 
 /** This reference is over. */
 export function drop(ref: string, now = Date.now()) {
@@ -253,7 +259,7 @@ const pressedHere = (all: Mark[], who: string, key: string, print: string) =>
 
 /** The reference for this save, and what to call when it is over. */
 export function takeRef(method: string, path: string, body: string, now = Date.now(), { who = "", blind = false, ref: fixed, what }: Extra = {}) {
-  const key = `${method} ${path}`;
+  const key = keyOf(`${method} ${path}`);
   const print = printOf(body);
   const all = current(who, now);
   const old = fixed ? all.find((m) => m.ref === fixed) : pressedHere(all, who, key, print);
@@ -309,7 +315,7 @@ export class Held extends Error {
  *  person knows whether this is a new one, so they are asked; one more press
  *  stores it. Fails with `Held` while nobody can be asked. */
 export async function press(method: string, path: string, body: string, ask: Ask, extra: Extra = {}): Promise<{ stop: Mark; same: boolean } | Sent> {
-  const [who, key, print] = [extra.who ?? "", `${method} ${path}`, printOf(body)];
+  const [who, key, print] = [extra.who ?? "", keyOf(`${method} ${path}`), printOf(body)];
   const take = () => takeRef(method, path, body, Date.now(), extra);
   await seeOthers();
   if (extra.ref) return take();
