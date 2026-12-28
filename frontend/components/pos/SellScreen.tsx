@@ -122,7 +122,7 @@ type Quote = {
 };
 
 // till-9: "app" — an ojol order the customer already paid in GoFood/Grab/Shopee.
-type PosConfig = { require_shift: boolean; receipt_mode: "always" | "ask"; whatsapp_receipts: boolean; language_preference?: string; timezone?: string | null };
+type PosConfig = { require_shift: boolean; receipt_mode: "always" | "ask"; whatsapp_receipts: boolean; language_preference?: string; timezone?: string | null; day_start_hour?: number };
 type Shift = {
   id: string;
   staff_name: string;
@@ -4178,7 +4178,7 @@ export function SellScreen({
       )}
 
       {printSheet && (
-        <PrintQueueSheet token={token} queue={printQueue} onClose={() => setPrintSheet(false)} onBrowserPrint={setBrowserJob} onPreview={setPreviewJob} />
+        <PrintQueueSheet token={token} queue={printQueue} dayStart={config?.day_start_hour} onClose={() => setPrintSheet(false)} onBrowserPrint={setBrowserJob} onPreview={setPreviewJob} />
       )}
       {previewJob && <BrowserPrintSheet jobId={previewJob} token={token} previewOnly onDone={() => setPreviewJob(null)} />}
       {browserJob && (

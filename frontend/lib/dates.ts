@@ -100,6 +100,27 @@ export function longDayLabel(date: Date, tz?: string, lang: Lang = getActiveLang
   return fmt(tz, { weekday: "long", day: "numeric", month: "long" }, lang).format(date);
 }
 
+/** "Kamis, 24 Des": the day on the wall, for a moment that is said with its time. */
+export function weekdayLabel(date: Date, tz?: string, lang: Lang = getActiveLang()): string {
+  return fmt(tz, { weekday: "long", day: "numeric", month: "short" }, lang).format(date);
+}
+
+/** When a shift ran: "Hari ini · 07.30–15.10". One that ended on another
+ *  business day names that day too: "24 Des · 11.44 – Hari ini · 07.30". */
+export function shiftSpan(
+  opened: Date,
+  closed: Date | null,
+  tz?: string,
+  dayStartHour = 0,
+  now = new Date(),
+  lang: Lang = getActiveLang(),
+): string {
+  const from = `${dayLabel(opened, tz, dayStartHour, now, lang)} · ${timeLabel(opened, tz, lang)}`;
+  if (!closed) return from;
+  const until = timeLabel(closed, tz, lang);
+  return dayKey(opened, tz, dayStartHour) === dayKey(closed, tz, dayStartHour) ? `${from}–${until}` : `${from} – ${dayLabel(closed, tz, dayStartHour, now, lang)} · ${until}`;
+}
+
 export type DayGroup<T> = { key: string; date: Date; label: string; rows: T[] };
 
 /** Groups pre-sorted (desc) rows into business-day buckets, preserving order. */

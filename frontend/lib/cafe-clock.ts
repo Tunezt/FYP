@@ -60,6 +60,15 @@ export const cafeDay = (at: Date = new Date()): string => wall(at).slice(0, 10);
 export const cafeBusinessDay = (at: Date = new Date()): string =>
   cafeDay(new Date(at.getTime() - dayStart * 3_600_000));
 
+/** Is this of a business day before the one of `now`? `startsAt`: the hour the
+ *  café's day starts. An older server does not tell the till, and then no is
+ *  the answer: a café that is open past midnight must not be told it forgot. */
+export const isEarlierDay = (iso: string, startsAt: number | null | undefined, now: Date = new Date()): boolean => {
+  if (startsAt == null) return false;
+  const day = (at: Date) => cafeDay(new Date(at.getTime() - startsAt * 3_600_000));
+  return day(new Date(iso)) < day(now);
+};
+
 export const cafeHour = (at: Date = new Date()): number => Number(wall(at).slice(11, 13));
 
 /** The moment it is "YYYY-MM-DDTHH:MM" in the café. */

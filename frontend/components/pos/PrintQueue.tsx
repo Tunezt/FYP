@@ -1,8 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { api, sayFailure, type Seen } from "@/lib/api";
-import { IconDots, Sheet, tableName } from "@/components/pos/parts";
+import { api, ApiError, sayFailure, type Seen } from "@/lib/api";
+import { isEarlierDay } from "@/lib/cafe-clock";
+import { shortDateLabel, weekdayLabel } from "@/lib/dates";
+import { eachSlip, oldSlips } from "@/lib/old-slips";
+import { IconDots, Sheet, SheetBody, tableName } from "@/components/pos/parts";
 import { getActiveLang, translateApiError, useLang, type Lang } from "@/lib/i18n";
 import { clockTime, printKindLabel } from "@/lib/pos";
 import { bridgeAlert, DEVICE_STATE, DEVICE_STATE_EN, deviceTrouble, moreThanState, printerLabel, type PrintDevice } from "@/lib/printer";
@@ -232,21 +235,93 @@ export function PrintJobRow({
   );
 }
 
+/** One question for all slips of earlier days: how many, and from when. */
+function OldSlipsSheet({ slips, token, onChanged, onClose }: { slips: PrintJob[]; token: string | null; onChanged: () => Promise<void>; onClose: () => void }) {
+  const { lang, isEn, t } = useLang();
+  // As they were when it was asked: the list behind it goes on being refreshed.
+  const [ids, setIds] = useState(() => slips.map((s) => s.id));
+  const [days] = useState(() => [...new Set([slips[0], slips[slips.length - 1]].map((s) => weekdayLabel(new Date(s.created_at), undefined, lang)))]);
+  const [done, setDone] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const busy = done !== null;
+  const count = ids.length;
+  const many = isEn ? `${count} old ${count === 1 ? "slip" : "slips"}` : `${count} slip lama`;
+  async function putAway() {
+    if (busy) return;
+    setDone(0);
+    setError(null);
+    const { left, error: why } = await eachSlip(
+      ids,
+      (id) =>
+        api(`/pos/print-jobs/${id}/withdraw`, { token, body: {} }).then(
+          () => undefined,
+          (e: unknown) => {
+            // Settled meanwhile on another screen: nothing left to do for this one.
+            if (!(e instanceof ApiError && e.decided && (e.status === 409 || e.status === 404))) throw e;
+          }
+        ),
+      setDone
+    );
+    await onChanged();
+    if (!left.length) return onClose();
+    setIds(left);
+    setDone(null);
+    setError(sayFailure(why, t("Belum tersimpan — coba lagi.", "Not saved — try again.")));
+  }
+  return (
+    <Sheet
+      z={60}
+      title={t(`Singkirkan ${many}?`, `Put away ${many}?`)}
+      sub={days.length > 1 ? t(`Dari ${days[0]} sampai ${days[1]}.`, `From ${days[0]} to ${days[1]}.`) : t(`Dari ${days[0]}.`, `From ${days[0]}.`)}
+      onClose={() => !busy && onClose()}
+      footer={
+        <div className="flex gap-3 pb-7">
+          <button type="button" onClick={onClose} disabled={busy} className="till-btn till-btn-lg min-w-[7.5rem]">
+            {t("Kembali", "Back")}
+          </button>
+          <button type="button" onClick={() => void putAway()} disabled={busy} className="till-btn till-btn-lg flex-1 tabular-nums" data-tone="primary">
+            {busy ? t(`Menyimpan ${done} dari ${count}…`, `Saving ${done} of ${count}…`) : t("Ya, singkirkan", "Yes, put away")}
+          </button>
+        </div>
+      }
+    >
+      <SheetBody className="!pt-5">
+        <p className="text-[17px] font-medium leading-relaxed">
+          {t(
+            "Slip ini hilang dari antrean dan tidak dicetak. Pesanan dan uangnya tidak berubah. Slip hari ini tetap di antrean.",
+            "These slips leave the queue and are not printed. Their orders and money do not change. Today's slips stay in the queue."
+          )}
+        </p>
+        {error && (
+          <p role="alert" className="till-notice mt-4" data-tone="bad">
+            {error}
+          </p>
+        )}
+      </SheetBody>
+    </Sheet>
+  );
+}
+
 export function PrintQueueSheet({
   token,
   queue,
+  dayStart,
   onClose,
   onBrowserPrint,
   onPreview,
 }: {
   token: string | null;
   queue: ReturnType<typeof usePrintQueue>;
+  /** The hour the café's day starts; an older server does not say. */
+  dayStart?: number;
   onClose: () => void;
   onBrowserPrint: (jobId: string) => void;
   onPreview?: (jobId: string) => void;
 }) {
   const { lang, t } = useLang();
   const [tab, setTab] = useState<"open" | "recent">("open");
+  const old = oldSlips(queue.open ?? [], dayStart);
+  const [putAway, setPutAway] = useState<PrintJob[] | null>(null);
   const [recent, setRecent] = useState<PrintJob[] | null>(null);
   const [recentFailed, setRecentFailed] = useState(false);
   useEffect(() => {
@@ -296,6 +371,7 @@ export function PrintQueueSheet({
     ] as ({ status: PrintStatus; text: string } | false)[]
   ).filter((m): m is { status: PrintStatus; text: string } => Boolean(m));
 
+  if (putAway) return <OldSlipsSheet slips={putAway} token={token} onChanged={queue.load} onClose={() => setPutAway(null)} />;
   return (
     <Sheet
       z={56}
@@ -364,6 +440,11 @@ export function PrintQueueSheet({
                   ))}
                 </div>
               )}
+              {tab === "open" && old.length > 1 && (
+                <button type="button" onClick={() => setPutAway(old)} className="till-btn mt-4 w-full tabular-nums">
+                  {t(`Singkirkan ${old.length} slip dari hari sebelumnya`, `Put away ${old.length} slips from earlier days`)}
+                </button>
+              )}
               {groups.map((g) => (
                 <section key={g.key} className="pt-5">
                   <h3 className="text-[18px] font-bold leading-snug tracking-[-0.01em]">{g.heading}</h3>
@@ -382,7 +463,8 @@ export function PrintQueueSheet({
                           }
                           meta={
                             <>
-                              {printerLabel(j.printer, lang)} · {clockTime(j.created_at, lang)}
+                              {printerLabel(j.printer, lang)} · {isEarlierDay(j.created_at, dayStart) ? `${shortDateLabel(new Date(j.created_at), undefined, lang)}, ` : ""}
+                              {clockTime(j.created_at, lang)}
                               {j.attempts > 1 ? t(` · percobaan ke-${j.attempts}`, ` · attempt #${j.attempts}`) : ""}
                             </>
                           }
