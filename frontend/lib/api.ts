@@ -187,8 +187,9 @@ const ownRef = (path: string, body: unknown) =>
  *  recognised by the server (lib/once.ts). */
 export async function api<T>(
   path: string,
-  /** `ref`: "once more" (lib/once.ts), with the reference it was offered with. */
-  opts: { method?: string; body?: unknown; file?: Blob; token?: string | null; ref?: string } = {}
+  /** `ref`: "once more" (lib/once.ts), with the reference it was offered with.
+   *  `giveUpMs`: only for a page that asks again by itself. */
+  opts: { method?: string; body?: unknown; file?: Blob; token?: string | null; ref?: string; giveUpMs?: number } = {}
 ): Promise<T> {
   const device = path.startsWith("/pos/") ? tillDeviceKey() : null;
   const method = opts.method ?? (opts.body !== undefined || opts.file ? "POST" : "GET");
@@ -210,7 +211,7 @@ export async function api<T>(
   /** Pressing again cannot store it twice. */
   const safe = own || once?.blind === false;
   const stop = new AbortController();
-  const timer = setTimeout(() => stop.abort(), SLOW_ROUTES.test(path) ? 4 * GIVE_UP_MS : GIVE_UP_MS);
+  const timer = setTimeout(() => stop.abort(), opts.giveUpMs ?? (SLOW_ROUTES.test(path) ? 4 * GIVE_UP_MS : GIVE_UP_MS));
   let answered: Parameters<Sent["over"]>[0] = false;
   let stored: string | undefined;
   try {

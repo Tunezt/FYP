@@ -257,6 +257,8 @@ function Board({
   const seenTicketIds = useRef<Set<string> | null>(null);
   const seenCancelIds = useRef<Set<string> | null>(null);
   const inFlight = useRef(false);
+  /** Boards in a row that did not come. One lost question must not hide new orders for 30 s; a slow line gets more time. */
+  const missed = useRef(0);
   // kasir-5: taps on their way, and a count that moves with each one's start and
   // end. A board asked for before that count moved does not know about the tap.
   const taps = useRef({ open: 0, count: 0 });
@@ -353,7 +355,8 @@ function Board({
     let outdated = false;
     try {
       const asked = taps.current.count;
-      const data = await api<KitchenBoard>("/pos/kitchen/board", { token });
+      const data = await api<KitchenBoard>("/pos/kitchen/board", { token, giveUpMs: Math.min(30_000, 8_000 * 2 ** missed.current) });
+      missed.current = 0;
       if (taps.current.count !== asked || taps.current.open > 0) {
         // Shown, it would put the ticket back in the column it just left. Orders
         // this screen never had come on at once: a tick without an answer takes 30 s.
@@ -391,6 +394,7 @@ function Board({
       setLastOk(Date.now());
       setFetchError(null);
     } catch (e: unknown) {
+      missed.current++;
       if (e instanceof ApiError && e.status === 401) return onExpired(e.detail);
       // Keep the last board on screen: a failed refresh must never look like an empty kitchen.
       setFetchError(sayFailure(e, t("Tidak bisa terhubung ke server", "Could not connect to the server")));
