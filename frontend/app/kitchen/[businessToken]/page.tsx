@@ -521,6 +521,8 @@ function Board({
   const [ticking, setTicking] = useState<Record<string, number>>({});
   const tickQueue = useRef<Record<string, Promise<void>>>({});
   const lastTick = useRef({ lineId: "", at: -Infinity });
+  /** Of each dish with ticks on their way: how many, and what the server last said of it. */
+  const told = useRef<Record<string, { open: number; done: boolean }>>({});
   function tick(orderId: string, lineId: string, done: boolean) {
     setBoard((b) => b && { ...b, tickets: b.tickets.map((tk) => (tk.order_id === orderId ? { ...tk, lines: tk.lines.map((l) => (l.line_id === lineId ? { ...l, done } : l)) } : tk)) });
   }
@@ -533,6 +535,8 @@ function Board({
     if (last.lineId === lineId && performance.now() - last.at < SETTLE_MS) return; // the second half of a double tap
     lastTick.current = { lineId, at: performance.now() };
     const done = !line.done;
+    const server = (told.current[lineId] ??= { open: 0, done: line.done });
+    server.open++;
     unlockAudio();
     tick(id, lineId, done);
     setTicking((n) => ({ ...n, [id]: (n[id] ?? 0) + 1 }));
@@ -542,13 +546,15 @@ function Board({
     const save = async () => {
       try {
         const updated = await api<KitchenTicket>(`/pos/kitchen/${id}/lines/${lineId}`, { token, body: { done } });
+        server.done = done;
         if (tickQueue.current[id] === mine) replaceTicket(updated); // an earlier answer does not know the later ticks
       } catch (e: unknown) {
-        tick(id, lineId, !done);
+        if (server.open === 1) tick(id, lineId, server.done); // a later tap on this dish is still to be saved
         const message = sayFailure(e, t("Belum tersimpan — coba lagi.", "Not saved — try again."));
         notify(id, message);
         announce(id, `${orderLabel(ticket, lang)}: ${message}`);
       } finally {
+        if (--server.open === 0) delete told.current[lineId];
         tapEnds();
         setTicking((n) => ({ ...n, [id]: (n[id] ?? 1) - 1 }));
       }
