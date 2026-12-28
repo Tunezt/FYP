@@ -124,6 +124,54 @@ export function useTryAgain(on: boolean, again: () => void) {
   }, [on]);
 }
 
+/** While `on`, the tablet does not go dark by itself: an order that comes in
+ *  while nobody touches the screen has to be seen. The browser lets go of it
+ *  whenever the page is out of sight, so it is asked for again on the way back.
+ *  A browser without it, or a battery saver that refuses, changes nothing. */
+export function useStayAwake(on: boolean) {
+  useEffect(() => {
+    if (!on || !("wakeLock" in navigator)) return;
+    let lock: WakeLockSentinel | null = null;
+    let left = false;
+    const ask = async () => {
+      if (document.visibilityState !== "visible" || (lock && !lock.released)) return;
+      try {
+        const got = await navigator.wakeLock.request("screen");
+        if (left) void got.release();
+        else lock = got;
+      } catch {
+        /* refused: asked again at the next touch or return */
+      }
+    };
+    void ask();
+    document.addEventListener("visibilitychange", ask);
+    window.addEventListener("pointerdown", ask);
+    return () => {
+      left = true;
+      document.removeEventListener("visibilitychange", ask);
+      window.removeEventListener("pointerdown", ask);
+      void lock?.release();
+    };
+  }, [on]);
+}
+
+/** Escape leaves what is open, but only when it lies on top: `box` is its dialog.
+ *  Without a `box` it is known to be the top one. */
+export function useEscape(on: boolean, leave: () => void, box?: React.RefObject<HTMLElement | null>) {
+  const now = useRef(leave);
+  now.current = leave;
+  useEffect(() => {
+    if (!on) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (box && [...document.querySelectorAll("[role=dialog]")].at(-1) !== box.current) return;
+      now.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [on, box]);
+}
+
 /** True once the viewport is at least `px` wide. For the few layouts CSS
  * alone cannot express (splitting one list into two cards); everything else
  * is a breakpoint class. Starts false, so the phone layout is the first paint. */

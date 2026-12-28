@@ -6,6 +6,7 @@ import { Figure, FreeOutNote, Hint, orderTitle, Sheet, SheetBody } from "@/compo
 import { Arriving } from "@/components/taps";
 import { PosPhoto } from "@/components/pos/PosPhoto";
 import { formatRupiah } from "@/lib/format";
+import { useEscape } from "@/lib/hooks";
 import { useLang } from "@/lib/i18n";
 import {
   isTableBill,
@@ -99,6 +100,8 @@ export function ActiveOrders({
   }, [open]);
   const shown = open.filter((o) => matches(o, filter));
   const current = open.find((o) => o.id === selected) ?? null;
+  const drawerRef = useRef<HTMLDivElement>(null);
+  useEscape(!isWide && !!current, () => setSelected(null), drawerRef);
 
   return (
     <main className="till-body">
@@ -191,7 +194,7 @@ export function ActiveOrders({
         </aside>
       ) : current ? (
         <Arriving className="till-scrim lg:!hidden" onClick={() => setSelected(null)}>
-          <div role="dialog" aria-modal="true" aria-label={t("Rincian pesanan", "Order details")} className="till-drawer" onClick={(e) => e.stopPropagation()}>
+          <div ref={drawerRef} role="dialog" aria-modal="true" aria-label={t("Rincian pesanan", "Order details")} className="till-drawer" onClick={(e) => e.stopPropagation()}>
             <OrderDetail key={current.id} order={current} busy={busyId === current.id} actions={actions} onClose={() => setSelected(null)} printSlot={printSlot} notice={notice} />
           </div>
         </Arriving>
@@ -383,6 +386,7 @@ function OrderDetail({
   const [attemptedCancel, setAttemptedCancel] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
   const reasonRef = useRef<HTMLInputElement>(null);
+  useEscape(cancelling && !busy, () => setCancelling(false));
 
   const head = orderHeading(o, lang);
   const title = orderTitle(o, lang);

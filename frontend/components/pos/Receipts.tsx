@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, sayFailure } from "@/lib/api";
 import { dateTimeLabel } from "@/lib/dates";
 import { formatQty, formatRupiah } from "@/lib/format";
+import { useEscape } from "@/lib/hooks";
 import { useLang } from "@/lib/i18n";
 import { orderTypeLabel, type OrderType } from "@/lib/types";
 import { clockTime, lineSummary, orderHeading, orderLabel, paymentLabel, serviceDateLabel, taxLineLabel, withSize } from "@/lib/pos";
@@ -173,6 +174,13 @@ export function TransactionsView({
       clearTimeout(id);
     };
   }, [token, t, query, revision]);
+
+  const drawerRef = useRef<HTMLDivElement>(null);
+  function leaveDetail() {
+    setOpen(null);
+    setDone(null);
+  }
+  useEscape(!isWide && !!(open || done) && !busy, leaveDetail, drawerRef);
 
   function selectMode(next: "void" | "refund") {
     if (mode === next || busy) return;
@@ -663,12 +671,9 @@ export function TransactionsView({
       ) : open || done ? (
         <Arriving
           className="till-scrim lg:!hidden"
-          onClick={() => {
-            setOpen(null);
-            setDone(null);
-          }}
+          onClick={leaveDetail}
         >
-          <div role="dialog" aria-modal="true" aria-label={t("Rincian transaksi", "Transaction details")} className="till-drawer" onClick={(e) => e.stopPropagation()}>
+          <div ref={drawerRef} role="dialog" aria-modal="true" aria-label={t("Rincian transaksi", "Transaction details")} className="till-drawer" onClick={(e) => e.stopPropagation()}>
             {detailContent}
           </div>
         </Arriving>

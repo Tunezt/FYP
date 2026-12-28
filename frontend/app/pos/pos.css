@@ -581,6 +581,20 @@
   color: #ffffff;
 }
 
+/* On a phone the tick sits on the corner, or it breaks a short word in two. */
+@media (max-width: 439px) {
+  .till-opt {
+    position: relative;
+  }
+  .till-opt > .till-tick {
+    position: absolute;
+    top: -0.25rem;
+    right: -0.25rem;
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+}
+
 /* ── Fields ────────────────────────────────────────────────────────────── */
 :root[data-surface="pos"] .till-field,
 :root[data-surface="pos"] .field {

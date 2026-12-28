@@ -253,8 +253,8 @@ export function PrintJobRow({
   const rest = steps.filter((s) => s !== main);
   return (
     <li className={`border-b border-[color:var(--border)] last:border-b-0 ${compact ? "py-1.5" : "py-3"}`}>
-      <div className={`flex items-center gap-2 ${compact ? "min-h-[2.75rem]" : "min-h-[4rem]"}`}>
-        <div className="min-w-0 flex-1 pr-1">
+      <div className={`flex items-center gap-2 ${compact ? "min-h-[2.75rem]" : "min-h-[4rem] flex-wrap"}`}>
+        <div className={`min-w-0 pr-1 ${compact ? "flex-1" : "grow basis-36"}`}>
           <p className={`font-semibold leading-snug ${compact ? "text-[15px]" : "text-[16px]"}`}>{title}</p>
           <p className="ink-soft text-[14px] font-medium leading-snug tabular-nums">{meta}</p>
           {!compact && <p className="mt-1 leading-none">{pill}</p>}
