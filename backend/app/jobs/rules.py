@@ -44,8 +44,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.periods import business_day, period_range
 from app.metrics import compute, local_day_windows, series
-from app.models import Alert, Business, GoodsReceipt, GoodsReceiptLine, Order, Staff
-from app.services.velocity import REORDER, stock_severity
+from app.models import Alert, Business, GoodsReceipt, GoodsReceiptLine, Item, Order, Staff
+from app.services.velocity import REORDER, STOCK_ALERTS, stock_severity, stock_text
 
 MARGIN_DROP_POINTS = Decimal(10)      # percentage points
 MARGIN_MIN_REVENUE = Decimal(500000)  # per window, or the margin is noise
@@ -182,7 +182,7 @@ async def rule_stockout_risk(session: AsyncSession, business: Business, now: dat
         if days >= horizon:
             continue
         days_s = _num(days, lang)
-        stock_s = _num(r["stock"], lang)
+        stock_s = stock_text(r["stock"], lang)
         usage_s = _num(r["daily_usage"], lang)
         day_word = "day" if days_s == "1" else "days"
         severity = stock_severity(days)
@@ -348,5 +348,14 @@ async def run_rules(session: AsyncSession, business: Business, now: datetime | N
     """Every rule, one pass, through the alert policy; returns what was written."""
     from app.jobs.alert_policy import apply_policy
 
-    result = await apply_policy(session, business, await collect_findings(session, business, now), now=now)
+    found = await collect_findings(session, business, now)
+    # As a till does: write about an item only while holding it. The night holds nearly all of these
+    # already (velocity.sweep_stock) and does not wait for the rest: a till that is selling one now
+    # tells about it itself, and the next night looks again.
+    items = {f.related_item_id for f in found if f.type in STOCK_ALERTS and f.related_item_id}
+    if items:
+        held = set((await session.execute(
+            select(Item.id).where(Item.id.in_(items)).order_by(Item.id).with_for_update(key_share=True, skip_locked=True))).scalars())
+        found = [f for f in found if f.type not in STOCK_ALERTS or f.related_item_id not in items - held]
+    result = await apply_policy(session, business, found, now=now)
     return result.written

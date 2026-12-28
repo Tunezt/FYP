@@ -94,7 +94,7 @@ async def record_movement(session: AsyncSession, *, item_id: uuid.UUID, **about)
 
         item = await session.get(Item, item_id)
         await session.refresh(item, ["current_stock"])       # a refund raises it in the database only
-        await close_what_is_over(session, item, datetime.now(timezone.utc), restocked=True)
+        await close_what_is_over(session, [item], datetime.now(timezone.utc), restocked=True)
     return row
 
 
@@ -268,11 +268,10 @@ async def write_stock(
     if movements:
         await insert_rows(session, StockMovement, movements)
         # Stock came in, by whatever way: the warnings it answers are over (as in record_movement).
-        from app.services.velocity import close_what_is_over, warned_about
+        from app.services.velocity import close_what_is_over
 
-        came_in = [m["item_id"] for m in movements if m["qty_delta"] > 0]
-        for item_id in await warned_about(session, came_in) if came_in else ():
-            await close_what_is_over(session, held[item_id], datetime.now(timezone.utc), restocked=True)
+        came_in = {m["item_id"] for m in movements if m["qty_delta"] > 0}
+        await close_what_is_over(session, [held[i] for i in came_in], datetime.now(timezone.utc), restocked=True)
     from app.services.posting import post_events
 
     await post_events(session, business_id, "StockCounted", counted)

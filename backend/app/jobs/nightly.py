@@ -4,7 +4,7 @@ Per business (explicit loop, tenant-scoped transactions, never a cross-tenant
 query). What the night found is saved before anything is sent, so WhatsApp being
 down costs nothing but the message; unsent alerts go out the next night:
   1. refresh 30-day metric baselines (the cached rolling mean/stddev)
-  2. stock-velocity sweep over every item (the same check a sale triggers)
+  2. stock-velocity sweep over every item, ingredients too (the same check a sale triggers)
   3. the exception rules over the registry (M10-T1): margin drop, stock-out
      before the next likely delivery, a cashier's void rate, a supplier price
      move, takings and expense anomalies (the z-score rule) — written through
@@ -42,12 +42,12 @@ from sqlalchemy import func, select
 
 from app.ai.periods import business_day, day_bounds, period_range
 from app.core.db import engine, plain_session, tenant_session
-from app.models import Alert, Business, Item, RequestLog
+from app.models import Alert, Business, RequestLog
 from app.jobs.delivery import deliver_unsent, surely_not_out
 from app.jobs.rules import run_rules
 from app.jobs.summary import send_summary
 from app.services.anomaly import refresh_baselines
-from app.services.velocity import check_low_stock_for_item
+from app.services.velocity import sweep_stock
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("jobs.nightly")
@@ -80,9 +80,7 @@ async def nightly_pass(session, business: Business, now=None) -> list[Alert]:
     the rules through the policy. Returns the alerts written tonight. Kept
     separate so a test can run a simulated week of it."""
     await refresh_baselines(session, business, now)
-    item_ids = (await session.execute(select(Item.id))).scalars().all()
-    for item_id in item_ids:
-        await check_low_stock_for_item(session, business.id, item_id, now)
+    await sweep_stock(session, business.id, now)
     written = await run_rules(session, business, now)
     if written:
         logger.info("business=%s rules fired: %s", business.id, [a.type for a in written])
