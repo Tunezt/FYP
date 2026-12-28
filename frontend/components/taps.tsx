@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, type HTMLAttributes } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type RefObject } from "react";
 
 // Quick second taps. Shared by every screen: a tap meant for what was just there
 // must never press what took its place.
@@ -51,6 +51,51 @@ export function holdTaps(on: HTMLElement | Window, spot?: Spot, ms = SETTLE_MS):
   };
 }
 
+const REACHABLE = "button, input, select, textarea, a[href], [tabindex]";
+const seen = (el: Element) => el.getClientRects().length > 0;
+
+/** The keyboard stays in the window that lies on top: Tab goes round inside it,
+ *  and once it is closed from the keyboard the button that opened it has the
+ *  focus again. After a tap nothing is given back: no ring, no on-screen keyboard. */
+function useKeepFocus(ref: RefObject<HTMLDivElement | null>) {
+  // Asked while rendering: a field with autoFocus takes the focus right after.
+  const [opener] = useState(() => (typeof document === "undefined" ? null : document.activeElement));
+  useEffect(() => {
+    const box = ref.current;
+    const win = box?.matches("[aria-modal=true]") ? box : box?.querySelector<HTMLElement>("[aria-modal=true]");
+    if (!win) return;
+    let byKey = false;
+    if (seen(win) && !win.contains(document.activeElement)) {
+      win.tabIndex = -1;
+      win.style.outline = "none";
+      win.focus({ preventScroll: true });
+    }
+    const onKey = (e: KeyboardEvent) => {
+      byKey = true;
+      if (e.key !== "Tab" || [...document.querySelectorAll("[aria-modal=true]")].filter(seen).at(-1) !== win) return;
+      const at = document.activeElement;
+      if (at?.closest(".popover-panel")) return; // an open list has its own order
+      const all = [...win.querySelectorAll<HTMLElement>(REACHABLE)].filter((el) => el.tabIndex >= 0 && !el.matches(":disabled") && seen(el));
+      const [first, last] = [all[0], all.at(-1)];
+      const inside = at !== win && win.contains(at);
+      if (!first || !last || (inside && at !== (e.shiftKey ? first : last))) return;
+      e.preventDefault();
+      (e.shiftKey ? last : first).focus();
+    };
+    const onPress = () => {
+      byKey = false;
+    };
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("pointerdown", onPress, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("pointerdown", onPress, true);
+      // Only when nothing took the focus: the next window may have it already.
+      if (byKey && document.activeElement === document.body && opener instanceof HTMLButtonElement) opener.focus({ preventScroll: true });
+    };
+  }, [ref, opener]);
+}
+
 /** Anything that comes up over the till. It takes no taps for its first half
  *  second, and when a tap closes it, the till underneath takes none on that
  *  same spot for as long. A tap anywhere else goes through at once.
@@ -58,6 +103,7 @@ export function holdTaps(on: HTMLElement | Window, spot?: Spot, ms = SETTLE_MS):
  *  part, for the PIN pad, where digits follow each other quickly. */
 export function Arriving({ step, wait = true, ...props }: HTMLAttributes<HTMLDivElement> & { step?: string; wait?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
+  useKeepFocus(ref);
   useLayoutEffect(() => (wait && ref.current ? holdTaps(ref.current) : undefined), [step, wait]);
 
   useLayoutEffect(() => {
