@@ -808,7 +808,7 @@ async def test_the_owner_asks_a_printer_for_a_test_ticket_and_is_told_what_happe
     front = await _worker(client, c, sim, tmp_path, "front")
     # Nobody is running a bridge yet: there is no one to print it, and it says so.
     nobody = await client.post("/api/printers/front/test", headers=owner)
-    assert nobody.status_code == 409 and "bridge" in nobody.json()["detail"]
+    assert nobody.status_code == 409 and nobody.json()["detail"] == "Printer ini belum melapor. Jalankan dulu program printer di tablet."
     assert await _drain(front) == ["idle"]                       # the bridge reports in
 
     asked = await client.post("/api/printers/front/test", headers=owner)
