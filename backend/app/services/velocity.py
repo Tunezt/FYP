@@ -15,8 +15,9 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
+from functools import lru_cache
 
-from sqlalchemy import Numeric, Text, and_, any_, case, cast, func, literal, or_, select, text, tuple_, union_all, update
+from sqlalchemy import BindParameter, Numeric, Text, and_, any_, bindparam, case, cast, func, literal, or_, select, text, tuple_, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -50,7 +51,7 @@ def _array(stmt):
     return any_(func.array(stmt.scalar_subquery()))
 
 
-def used_since(since: datetime, item_ids: list[uuid.UUID] | None = None):
+def used_since(since: datetime | BindParameter, item_ids: list[uuid.UUID] | BindParameter | None = None):
     """(item_id, used): what sales used up of each item, sold itself or taken by a
     recipe. A cancelled or refunded sale does not count, whether the goods came back
     or not. Counts, waste and corrections are not usage."""
@@ -59,8 +60,12 @@ def used_since(since: datetime, item_ids: list[uuid.UUID] | None = None):
 
     orders = select(Order.id).where(Order.sold_at >= since)
     ingredients = select(RecipeLine.component_item_id).where(*these(RecipeLine.component_item_id))
-    # Every line: a cancelled one stands there twice, once with a minus.
-    sold = select(OrderLine.item_id, OrderLine.quantity.label("used")).where(OrderLine.order_id == _array(orders), *these(OrderLine.item_id))
+    # Every line: a cancelled one stands there twice, once with a minus. For a few items by item, for all of them by order.
+    sold = select(OrderLine.item_id, OrderLine.quantity.label("used"))
+    if item_ids is None:
+        sold = sold.where(OrderLine.order_id == _array(orders))
+    else:
+        sold = sold.join(Order, Order.id == OrderLine.order_id).where(Order.sold_at >= since, *these(OrderLine.item_id))
     # The books say what a recipe took. An item's own line is in `sold` already.
     taken = select(StockMovement.item_id, -StockMovement.qty_delta).where(
         StockMovement.item_id == _array(ingredients), StockMovement.created_at >= since,
@@ -72,10 +77,10 @@ def used_since(since: datetime, item_ids: list[uuid.UUID] | None = None):
     return select(both.c.item_id, func.sum(both.c.used).label("used")).group_by(both.c.item_id).subquery()
 
 
-def first_sale(since: datetime):
-    """The first sale of the whole cafe that the days are counted from."""
+def first_sale(opened: datetime | BindParameter):
+    """The first sale of the whole cafe that the days are counted from, `opened` being CLOSED_DAYS before the window."""
     return (
-        select(Order.sold_at).where(Order.sold_at >= since - timedelta(days=CLOSED_DAYS), Order.status == "completed")
+        select(Order.sold_at).where(Order.sold_at >= opened, Order.status == "completed")
         .order_by(Order.sold_at).limit(1).scalar_subquery()
     )
 
@@ -95,7 +100,7 @@ async def usage_by_item(session: AsyncSession, moment: datetime, item_ids: list[
     """({item: used in the window}, over how many days), in one question."""
     since = moment - timedelta(days=VELOCITY_WINDOW_DAYS)
     used = used_since(since, item_ids)
-    rows = (await session.execute(select(used.c.item_id, used.c.used, first_sale(since)))).all()
+    rows = (await session.execute(select(used.c.item_id, used.c.used, first_sale(since - timedelta(days=CLOSED_DAYS))))).all()
     return {i: Decimal(n) for i, n, _ in rows}, window_days(rows[0][2] if rows else None, moment)
 
 
@@ -304,16 +309,35 @@ class Pace:
     delivery: int | None = None # days until goods usually come, looked up when that can matter
 
 
-def _said(item_ids: list[uuid.UUID], moment: datetime, today: str):
-    """(item_id, warned, told, lately): what was said about these items, for `Pace`."""
+def _said():
+    """(item_id, warned, told, lately): what was said about :ids, for `Pace`."""
     open_ = Alert.is_acknowledged.is_(False)
-    recent = Alert.created_at >= moment - timedelta(days=TOLD_DAYS)
-    speaks = and_(_closed.is_(None), or_(and_(open_, recent), Alert.rule_key == literal("stock:") + cast(Alert.related_item_id, Text) + f":{today}"))
+    speaks = and_(_closed.is_(None), or_(
+        and_(open_, Alert.created_at >= bindparam("told", type_=Alert.created_at.type)),
+        Alert.rule_key == literal("stock:") + cast(Alert.related_item_id, Text) + bindparam("today", type_=Text)))
     return (
         select(Alert.related_item_id.label("item_id"), func.bool_or(and_(open_, _closed.is_(None))).label("warned"), func.min(_rank()).filter(speaks).label("told"),
-               func.bool_or(or_(open_, Alert.created_at >= moment - timedelta(days=TOLD_DAYS + 1))).label("lately"))
-        .where(Alert.related_item_id.in_(item_ids), Alert.type.in_(STOCK_ALERTS)).group_by(Alert.related_item_id)
+               func.bool_or(or_(open_, Alert.created_at >= bindparam("lately", type_=Alert.created_at.type))).label("lately"))
+        .where(Alert.related_item_id.in_(bindparam("ids", expanding=True)), Alert.type.in_(STOCK_ALERTS)).group_by(Alert.related_item_id)
     )
+
+
+@lru_cache
+def _questions() -> tuple:
+    """How items stand before a sale, and what was said about them: every sale asks
+    this, so it is put into words once and only the figures change."""
+    used = used_since(bindparam("since", type_=Order.sold_at.type), bindparam("ids", expanding=True))
+    said = _said().subquery()
+    return (
+        select(Item.id, Item.current_stock, used.c.used, first_sale(bindparam("opened", type_=Order.sold_at.type)), said.c.warned, said.c.told, said.c.lately)
+        .outerjoin(used, used.c.item_id == Item.id).outerjoin(said, said.c.item_id == Item.id).where(Item.id.in_(bindparam("ids", expanding=True))),
+        _said(),
+    )
+
+
+async def _figures(session: AsyncSession, business_id: uuid.UUID, moment: datetime, item_ids: list[uuid.UUID]) -> dict:
+    return {"ids": item_ids, "told": moment - timedelta(days=TOLD_DAYS), "lately": moment - timedelta(days=TOLD_DAYS + 1),
+            "today": f":{await _today(session, business_id, moment)}"}
 
 
 async def pace_before(session: AsyncSession, business_id: uuid.UUID, item_ids: list[uuid.UUID]) -> dict[uuid.UUID, Pace]:
@@ -324,12 +348,8 @@ async def pace_before(session: AsyncSession, business_id: uuid.UUID, item_ids: l
         return {}
     moment = datetime.now(timezone.utc)
     since = moment - timedelta(days=VELOCITY_WINDOW_DAYS)
-    used = used_since(since, item_ids)
-    said = _said(item_ids, moment, await _today(session, business_id, moment)).subquery()
-    rows = (await session.execute(
-        select(Item.id, Item.current_stock, used.c.used, first_sale(since), said.c.warned, said.c.told, said.c.lately)
-        .outerjoin(used, used.c.item_id == Item.id).outerjoin(said, said.c.item_id == Item.id).where(Item.id.in_(item_ids))
-    )).all()
+    rows = (await session.execute(_questions()[0], {
+        "since": since, "opened": since - timedelta(days=CLOSED_DAYS), **await _figures(session, business_id, moment, item_ids)})).all()
     pace = {i: Pace(Decimal(n or 0), window_days(first, moment), Decimal(stock), bool(warned), told, not lately)
             for i, stock, n, first, warned, told, lately in rows}
     await _deliveries(session, pace, [i for i, p in pace.items() if p.warned])
@@ -352,7 +372,7 @@ async def check_low_stock_after(
     itself or taken by a recipe). It holds these items, so others wait for it: it asks
     nothing while there is nothing new to say, and else once for all of them, for what
     `before` says may be old by now. `held` is the stock when the sale got hold of an
-    item: less than in `before` means that others sold some meanwhile."""
+    item: less than in `before` means that others sold some meanwhile, more that goods came in."""
     moment = datetime.now(timezone.utc)
     pace = {i: before[i] for i in sorted(took) if i in before}
     items = {i: await session.get_one(Item, i) for i in pace}
@@ -367,7 +387,8 @@ async def check_low_stock_after(
             return not p.warned or days is not None and p.delivery is not None and days < p.delivery
         return p.told is not None and p.told <= urgency(severity, {"stock": items[item_id].current_stock})
 
-    ask = [i for i, p in pace.items() if not (settled(i) and (p.stock == held[i] or stand[i][2] is None and not p.warned))]
+    # Another sale does not take back what was said; goods that came in may have.
+    ask = [i for i, p in pace.items() if not settled(i) or stand[i][2] is not None and p.stock < held[i]]
     if not ask:
         return
     if back := [i for i in ask if pace[i].stock < held[i]]:     # goods came in: what was sold meanwhile does not show in the stock
@@ -376,7 +397,7 @@ async def check_low_stock_after(
             usage[i] = Usage(used.get(i, Decimal(0)), days)
             stand[i] = await _state(session, items[i], moment, usage[i])
     said = {i: (bool(warned), told, not lately) for i, warned, told, lately in
-            (await session.execute(_said(ask, moment, await _today(session, business_id, moment)))).all()}
+            (await session.execute(_questions()[1], await _figures(session, business_id, moment, ask))).all()}
     for i in ask:
         pace[i].warned, pace[i].told, pace[i].news = said.get(i, (False, None, True))
     await _deliveries(session, pace, [i for i in ask if pace[i].warned and stand[i][2] is None and pace[i].delivery is None])
