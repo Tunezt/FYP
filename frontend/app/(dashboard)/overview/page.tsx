@@ -220,7 +220,7 @@ export default function OverviewPage() {
             stockOut={atRisk.some((i) => stockLevel(i) === "high")}
             openAlerts={unacked.length}
             alertSeverity={alertSeverity}
-            alertsCapped={(alerts.data?.length ?? 0) >= 100}
+            alertsCapped={unacked.length >= 100}
             stockKnown={items.data !== null}
             alertsKnown={alerts.data !== null}
           />
@@ -471,7 +471,7 @@ export default function OverviewPage() {
             {unacked.length > 0 && (
               <Link href="/alerts" className="ov-action !self-center">
                 {t("Lihat semua", "View all")} ({unacked.length}
-                {(alerts.data?.length ?? 0) >= 100 ? "+" : ""})
+                {unacked.length >= 100 ? "+" : ""})
               </Link>
             )}
           </div>
@@ -543,7 +543,7 @@ export default function OverviewPage() {
             label={t("Peringatan", "Alerts")}
             hint={
               unacked.length > 0
-                ? t(`${unacked.length} perlu ditindak`, `${unacked.length} unread`)
+                ? t(`${unacked.length}${unacked.length >= 100 ? "+" : ""} perlu ditindak`, `${unacked.length}${unacked.length >= 100 ? "+" : ""} unread`)
                 : alerts.data
                   ? t("Semua aman", "All clear")
                   : "…"

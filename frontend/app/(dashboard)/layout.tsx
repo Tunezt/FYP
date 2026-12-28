@@ -410,8 +410,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                   : href === "/alerts"
                     ? openAlerts > 0
                       ? t(
-                          `${openAlerts} peringatan perlu ditindak`,
-                          `${openAlerts} ${openAlerts === 1 ? "alert needs" : "alerts need"} attention`
+                          `${openAlerts > 99 ? "99+" : openAlerts} peringatan perlu ditindak`,
+                          `${openAlerts > 99 ? "99+" : openAlerts} ${openAlerts === 1 ? "alert needs" : "alerts need"} attention`
                         )
                       : alerts.data
                         ? t("Semua aman, tidak ada yang baru", "All clear, no open alerts")

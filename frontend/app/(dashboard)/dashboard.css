@@ -378,6 +378,13 @@
   padding: 0 0 0 16px;
 }
 
+/* Folded, the two switches stand under each other: a finger gets the width of the bar. */
+@media (pointer: coarse) {
+  .owner[data-folded="true"] .rail-account .icon-btn::after {
+    inset-inline: -6px !important;
+  }
+}
+
 .owner[data-folded="true"] .rail-count {
   position: absolute;
   top: 5px;

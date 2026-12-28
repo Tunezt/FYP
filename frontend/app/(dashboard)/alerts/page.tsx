@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { lookAgain } from "@/lib/api";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { daySubLabel, groupByDay, shortDateLabel } from "@/lib/dates";
 import { formatAlertText } from "@/lib/format";
@@ -60,6 +61,10 @@ const SEVERITIES_EN = [
   { value: "low", label: "Info" },
 ];
 
+/** As many as the server gives in one go. */
+const MOST = 200;
+const DONE_FIRST = 20;
+
 export default function AlertsPage() {
   const { lang, isEn, t } = useLang();
   const alertLabels = isEn ? ALERT_LABEL_EN : ALERT_LABEL_ID;
@@ -75,13 +80,14 @@ export default function AlertsPage() {
     (until ? `&until=${until}` : "");
   const filtered = filterQuery !== "";
   const [openDays, setOpenDays] = useState<Record<string, boolean>>({});
-  const alerts = useOwnerData<AlertRow[]>(`/api/alerts?limit=100${filterQuery}`);
+  const alerts = useOwnerData<AlertRow[]>(`/api/alerts?limit=${MOST}${filterQuery}`);
   const business = useOwnerData<Business>("/api/business");
   const tz = business.data?.timezone;
   const dayStart = business.data?.day_start_hour ?? 0;
   const mutate = useOwnerMutation();
   const [leaving, setLeaving] = useState<Set<string>>(new Set());
   const [expandedDone, setExpandedDone] = useState<Set<string>>(new Set());
+  const [showAllDone, setShowAllDone] = useState(false);
   const [ackError, setAckError] = useState<{ id: string; text: string } | null>(null);
 
   async function acknowledge(id: string) {
@@ -90,7 +96,7 @@ export default function AlertsPage() {
     const folded = new Promise((r) => window.setTimeout(r, 340));
     try {
       await Promise.all([mutate(`/api/alerts/${id}/ack`), folded]);
-      alerts.reload();
+      lookAgain(); // the number in the menu counts these too
     } catch {
       setLeaving((s) => {
         const next = new Set(s);
@@ -209,7 +215,7 @@ export default function AlertsPage() {
             <section className="group-card min-w-0 lg:col-span-7">
               <PaneHead className="!justify-start !gap-x-2">
                 <h2 className="section-title">{t("Perlu ditindak", "Needs attention")}</h2>
-                <span className={`tabular-nums ${hasHigh ? "pill-bad" : "pill-warn"}`}>{open.length}</span>
+                <span className={`tabular-nums ${hasHigh ? "pill-bad" : "pill-warn"}`}>{open.length}{open.length >= MOST ? "+" : ""}</span>
                 {sevCounts.length > 1 && (
                   <span className="ink-soft text-[13px] font-medium tabular-nums">
                     {sevCounts.map((s) => `${s.count} ${s.label}`).join(" · ")}
@@ -246,7 +252,7 @@ export default function AlertsPage() {
                                 <span aria-hidden>·</span>
                                 <Link
                                   href={action.href}
-                                  className="inline-flex min-h-[44px] -my-[13px] -mx-1.5 items-center gap-0.5 px-1.5 font-semibold text-[color:var(--accent)] hover:underline xl:my-0 xl:mx-0 xl:min-h-0 xl:px-0"
+                                  className="inline-flex min-h-[44px] -my-[13px] -mx-1.5 items-center gap-0.5 px-1.5 font-semibold text-[color:var(--accent)] hover:underline xl:relative xl:my-0 xl:mx-0 xl:min-h-0 xl:px-0 xl:after:absolute xl:after:-inset-x-1.5 xl:after:-inset-y-3 xl:after:content-['']"
                                 >
                                   {action.label}
                                   <IconChevronRight className="h-3 w-3" aria-hidden />
@@ -284,10 +290,10 @@ export default function AlertsPage() {
             <section className="group-card !mt-0 min-w-0 lg:col-span-5">
               <PaneHead className="!justify-start !gap-x-2">
                 <h2 className="section-title">{t("Sudah dibaca", "Acknowledged")}</h2>
-                <span className="pill-quiet tabular-nums">{done.length}</span>
+                <span className="pill-quiet tabular-nums">{done.length}{(alerts.data?.length ?? 0) >= MOST ? "+" : ""}</span>
               </PaneHead>
               <ul className="group-body pb-1.5">
-                {done.slice(0, 20).map((alert) => {
+                {(showAllDone ? done : done.slice(0, DONE_FIRST)).map((alert) => {
                   const expanded = expandedDone.has(alert.id);
                   return (
                     <li key={alert.id}>
@@ -322,6 +328,13 @@ export default function AlertsPage() {
                   );
                 })}
               </ul>
+              {done.length > DONE_FIRST && (
+                <div className="list-foot">
+                  <button type="button" className="chip-btn" onClick={() => setShowAllDone((v) => !v)}>
+                    {showAllDone ? t("Tampilkan lebih sedikit", "Show fewer") : t(`Lihat semua (${done.length})`, `Show all (${done.length})`)}
+                  </button>
+                </div>
+              )}
             </section>
           )}
         </div>
