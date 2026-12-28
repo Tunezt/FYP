@@ -24,7 +24,8 @@ Three phases, deliberately separate:
 A file is as old as the day it was made. Meanwhile dishes were sold and prices
 changed, so a number of something that exists is never replaced without asking.
 What is left out of the file stays as it is; a recipe quantity of 0 takes that
-ingredient out.
+ingredient out. A downloaded file says itself how old it is and what it said then
+(`catalog_download`): there only what the owner typed counts.
 """
 from __future__ import annotations
 
@@ -43,8 +44,9 @@ from app.core.db import as_rows, insert_rows
 from app.core.stale import ChangedElsewhere
 from app.models import Business, Item, ItemVariant, Modifier, ModifierGroup, RecipeLine, StockMovement, Uom, UomConversion
 from app.models.models import _tick, in_entry_order, keep_entry_order
-from app.services import catalog, units
+from app.services import catalog, catalog_download, units
 from app.services.at_hand import convert
+from app.services.catalog_download import Download
 from app.services.ledger import one_at_a_time
 from app.services.number_text import Kind, UnclearNumber, lost_thousands, read_number, suspiciously_low, unclear_text
 from app.services.stock import MONEY, QTY, StockChange
@@ -131,6 +133,7 @@ class Workbook:
     warnings: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)  # good to know, nothing to do about it
     sheet_names: dict[str, str] = field(default_factory=dict)  # kind -> actual sheet name
+    download: Download | None = None        # what the file said when it was downloaded
 
     def row_count(self) -> int:
         return sum(len(getattr(self, k)) for k in SHEETS)
@@ -228,6 +231,7 @@ def parse_catalog_workbook(data: bytes, *, lang: str = "id") -> Workbook:
             continue
         wb.sheet_names[kind] = name
         df = book[name]
+        wb.download = wb.download or catalog_download.unpack(df.columns)
         if kind == "items":
             mapping = _map_headers(list(df.columns))
             if "name" not in mapping or "quantity" not in mapping:
@@ -279,6 +283,7 @@ class Existing:
     factors: dict[tuple[uuid.UUID, uuid.UUID], UomConversion] = field(default_factory=dict)
     modifiers: dict[tuple[str, str, str], Modifier] = field(default_factory=dict)   # (item, group, choice)
     lines: dict[uuid.UUID, dict[uuid.UUID, RecipeLine]] = field(default_factory=dict)   # by size, then ingredient, in their order; also those taken out
+    twins: dict[str, list[Item]] = field(default_factory=dict)      # the later items with a name that was taken already: no file can mean them
 
     def uom(self, code) -> Uom | None:
         return self.uoms.get(_unit(code)) or self.uoms.get(_key(code))
@@ -294,8 +299,10 @@ DEFAULT_NAMES = {catalog.DEFAULT_VARIANT_NAME.lower(), "regular"}
 
 async def load_existing(session: AsyncSession) -> Existing:
     items: dict[str, Item] = {}
+    twins: dict[str, list[Item]] = {}
     for i in (await session.execute(select(Item).order_by(Item.created_at, Item.id))).scalars():
-        items.setdefault(_key(i.name), i)       # of two with one name the first, as in `plan_stock_template`
+        if items.setdefault(_key(i.name), i) is not i:       # of two with one name the first, as in `plan_stock_template`
+            twins.setdefault(_key(i.name), []).append(i)
     by_id = {i.id: k for k, i in items.items()}
     variants, defaults = {}, {}
     for v in (await session.execute(select(ItemVariant).order_by(ItemVariant.created_at, ItemVariant.id))).scalars():
@@ -317,7 +324,32 @@ async def load_existing(session: AsyncSession) -> Existing:
     lines: dict[uuid.UUID, dict[uuid.UUID, RecipeLine]] = {}
     for l in (await session.execute(select(RecipeLine).order_by(*in_entry_order(RecipeLine)))).scalars():
         lines.setdefault(l.variant_id, {})[l.component_item_id] = l
-    return Existing(items=items, variants=variants, defaults=defaults, uoms=uoms, factors=factors, groups=groups, modifiers=modifiers, lines=lines)
+    return Existing(items=items, variants=variants, defaults=defaults, uoms=uoms, factors=factors, groups=groups, modifiers=modifiers, lines=lines, twins=twins)
+
+
+def twins_told(existing: Existing, lang: str, wb: Workbook | None = None) -> dict[str, list[str]]:
+    """Items that share a name: a file only knows the first, so it is said which lines are
+    not in it. By sheet. With `wb` only what that file is about."""
+    en = lang == "en"
+    names = {i.id: i.name for i in (*existing.items.values(), *(t for more in existing.twins.values() for t in more))}
+    in_file = {_key(r["name"]) for r in wb.items} | {_key(r["component"]) for r in wb.recipes} if wb else existing.twins.keys()
+    told: dict[str, list[str]] = {"items": [], "recipes": []}
+    for k, more in existing.twins.items():
+        if k in in_file:
+            n, name = len(more) + 1, existing.items[k].name
+            told["items"].append(f"There are {n} items called '{name}'. A file only means the one made first. Rename the other{'' if n == 2 else 's'} on the Stock page" if en else
+                                 f"Ada {n} barang bernama '{name}'. Berkas hanya memakai yang dibuat paling dulu. Ganti nama yang lain di halaman Stok")
+    later = {t.id for more in existing.twins.values() for t in more}
+    dishes = {_key(r["item"]) for r in wb.recipes} if wb else existing.items.keys()
+    several = {v.item_id for v in existing.variants.values() if v.is_active and not v.is_default}
+    for v in existing.variants.values():
+        if v.is_active and v.item_id in names and _key(names[v.item_id]) in dishes:
+            for component, line in existing.lines.get(v.id, {}).items():
+                if line.is_active and component in later:
+                    dish = names[v.item_id] + (f" ({v.name})" if v.item_id in several else "")
+                    told["recipes"].append(f"'{dish}' also uses the other '{names[component]}'. That line is not in the file and stays in the recipe" if en else
+                                           f"'{dish}' juga memakai '{names[component]}' yang lain. Baris itu tidak ada di berkas dan tetap di resep")
+    return told
 
 
 def validate_catalog_workbook(wb: Workbook, existing: Existing, *, lang: str = "id", keep: bool = False) -> list[str]:
@@ -333,7 +365,8 @@ def validate_catalog_workbook(wb: Workbook, existing: Existing, *, lang: str = "
         errors.append(f"{at(kind, row)}: {message}")
 
     def low(kind: str, row: int, field_name: str, name: str, value: Decimal | None, unit: str = "", there=None) -> None:
-        if there is not None and (keep or getattr(there, field_name) == value):
+        if there is not None and (keep or getattr(there, field_name) == value
+                                  or wb.download and value is not None and wb.download.untouched(there.id, field_name, _stored(value, field_name))):
             return      # not a number this file brings
         if suspiciously_low(value, field_name, unit):
             wb.warnings.append(Remark(f"{at(kind, row)}: {low_price_text(field_name, name, value, lang)}", _place(1, kind, row),
@@ -361,6 +394,8 @@ def validate_catalog_workbook(wb: Workbook, existing: Existing, *, lang: str = "
         for f, label in item_fields:
             if why := _unclear(r["raw"][f], ITEM_NUMBERS[f], lang):
                 err("items", r["row"], f"{label} for '{r['name']}' {why}" if en else f"{label} '{r['name']}' {why}")
+            elif r[f] is None and key in existing.items:
+                pass        # left empty: stays as it is
             elif r[f] is None or r[f] < 0:
                 err("items", r["row"], f"{label} for '{r['name']}' must be zero or more" if en else f"{label} '{r['name']}' harus angka nol atau lebih")
             elif ITEM_NUMBERS[f] == "price":
@@ -498,11 +533,13 @@ class Difference:
     item: str
     part: str | None = None     # the size or the choice it belongs to
     unit: str | None = None
+    becomes: Decimal | None = None      # a stock that moved since the download: the file's count with that reckoned in
+    typed: bool = False         # certainly by the owner: the café still has what the file said when it was downloaded
 
     def shown(self) -> dict:
         def plain(v):
             return f"{v.normalize():f}" if isinstance(v, Decimal) else v
-        return {"item": self.item, "part": self.part, "field": self.column, "now": plain(self.now), "file": plain(self.file), "unit": self.unit}
+        return {"item": self.item, "part": self.part, "field": self.column, "now": plain(self.now), "file": plain(self.file), "unit": self.unit, "becomes": plain(self.becomes)}
 
 
 class NumbersDiffer(ChangedElsewhere):
@@ -519,7 +556,8 @@ class NumbersDiffer(ChangedElsewhere):
                 if lang == "en" else
                 f"{n} angka di berkas beda dengan yang sekarang. Muat ulang halaman ini, lalu impor lagi untuk memilih. Belum ada yang disimpan. ")
         super().__init__(head + " | ".join(lines), {
-            "differences": shown, "recipes": recipes, "again": again, "seen": f"{at.isoformat()}~{_mark(differences)}"})
+            "differences": shown, "recipes": recipes, "again": again, "seen": f"{at.isoformat()}~{_mark(differences)}",
+            "typed": all(d.typed for d in differences)})
 
 
 def _mark(differences: list[Difference]) -> str:
@@ -552,7 +590,8 @@ def difference_text(d: Difference, lang: str = "id") -> str:
         yes, no = ("the default choice", "not the default choice") if en else ("pilihan bawaan", "bukan pilihan bawaan")
         return f"{name}: {yes if d.now else no}, {'in the file' if en else 'di berkas'} {yes if d.file else no}"
     now, file = (_said(d.column, v, lang, d.unit) for v in (d.now, d.file))
-    return f"{name}: {FIELDS[lang][d.column]} {now}, {'in the file' if en else 'di berkas'} {file}"
+    after = "" if d.becomes is None else f", {'becomes' if en else 'jadi'} {_said(d.column, d.becomes, lang, d.unit)}"
+    return f"{name}: {FIELDS[lang][d.column]} {now}, {'in the file' if en else 'di berkas'} {file}{after}"
 
 
 _FACTOR = Decimal("0.000001")
@@ -572,9 +611,12 @@ def _factor_there(existing: Existing, f: str, t: str) -> Decimal | None:
 
 def compare_numbers(wb: Workbook, existing: Existing, stock: dict[uuid.UUID, Decimal] | None = None, *, lang: str = "id") -> list[Difference]:
     """Everything the file would change on what is there already, in the order of the file.
-    `stock`: what an item had when the owner looked, if that is not what it has now."""
+    `stock`: what an item had when the owner looked, if that is not what it has now.
+    Of a downloaded file only what was typed since; a sale, a delivery, a count or a new
+    price in the app after the download is no difference."""
     en = lang == "en"
     out: list[Difference] = []
+    down = wb.download
 
     # The default size and its item have one price. Said in both sheets, the Varian sheet wins.
     default_rows: dict[uuid.UUID, dict] = {}
@@ -588,8 +630,18 @@ def compare_numbers(wb: Workbook, existing: Existing, stock: dict[uuid.UUID, Dec
         now = getattr(row, column) if now is None else now
         if isinstance(file, Decimal):
             now, file = _stored(now, column), _stored(file, column)
-        if now != file:
-            out.append(Difference(row, column, now, file, item, part, unit))
+        if now != file and not (down and down.untouched(row.id, column, file)):
+            out.append(Difference(row, column, now, file, item, part, unit, typed=bool(down) and down.untouched(row.id, column, now)))
+
+    def add_stock(item, file):
+        now, file = _stored((stock or {}).get(item.id, item.current_stock), "current_stock"), _stored(file, "current_stock")
+        if down is None or down.said(item.id, "current_stock") is None:
+            return add(item, "current_stock", file, item.name, unit=item.unit, now=now)
+        becomes = max(file + _moved_by_trade(down, item.id, now, item.id in (stock or {})), Decimal(0))
+        if file == now or becomes == now or down.untouched(item.id, "current_stock", file):
+            return
+        out.append(Difference(item, "current_stock", now, file, item.name, None, item.unit, becomes if becomes != file else None,
+                              typed=down.untouched(item.id, "current_stock", now)))
 
     in_items = {_key(r["name"]): r for r in wb.items if _key(r["name"]) in existing.items}
     for key in dict.fromkeys([*in_items, *(_key(r["item"]) for r in default_rows.values())]):
@@ -604,9 +656,11 @@ def compare_numbers(wb: Workbook, existing: Existing, stock: dict[uuid.UUID, Dec
             if r["quantity"] is not None:
                 wanted["current_stock"] = Decimal(r["quantity"])
             for f in ("sell_price", "cost_price", "reorder_threshold"):
+                if r[f] is None:        # left empty: stays
+                    continue
                 if r[f] > 0:
                     wanted[f] = r[f]
-                elif _norm(r["raw"].get(f)) and getattr(item, f) > 0:
+                elif _norm(r["raw"].get(f)) and getattr(item, f) > 0 and not (down and down.untouched(item.id, f, r[f])):
                     if f == "reorder_threshold":
                         wanted[f] = r[f]
                     else:       # the template itself puts 0 where there is no price
@@ -617,9 +671,10 @@ def compare_numbers(wb: Workbook, existing: Existing, stock: dict[uuid.UUID, Dec
                 if (v := _num(default_rows[item.id][f], "price")) is not None:
                     wanted[f] = v
         for f in ("sell_price", "cost_price", "current_stock", "reorder_threshold"):
-            if f in wanted:
-                add(item, f, wanted[f], item.name, unit=item.unit if f in ("current_stock", "reorder_threshold") else None,
-                    now=(stock or {}).get(item.id) if f == "current_stock" else None)
+            if f == "current_stock" and f in wanted:
+                add_stock(item, wanted[f])
+            elif f in wanted:
+                add(item, f, wanted[f], item.name, unit=item.unit if f == "reorder_threshold" else None)
 
     for r in wb.variants:
         item = existing.items.get(_key(r["item"]))
@@ -633,7 +688,10 @@ def compare_numbers(wb: Workbook, existing: Existing, stock: dict[uuid.UUID, Dec
             if _norm(r.get("sku")):
                 add(v, "sku", _norm(r["sku"]), item.name, v.name, now=v.sku or "")
         if _yes(r.get("is_default")) and default is not None and v is not default:
-            out.append(Difference(item, "default_size", default.name, _norm(r["name"]), item.name))
+            name = v.name if v is not None else _norm(r["name"])
+            if not (down and down.untouched(item.id, "default_size", name)):
+                out.append(Difference(item, "default_size", default.name, _norm(r["name"]), item.name,
+                                      typed=bool(down) and down.untouched(item.id, "default_size", default.name)))
 
     for r in wb.modifiers:
         m = existing.modifiers.get((_key(r["item"]), _key(r["group"]), _key(r["name"])))
@@ -656,6 +714,15 @@ def compare_numbers(wb: Workbook, existing: Existing, stock: dict[uuid.UUID, Dec
         if there is not None:
             add(there, "factor", _num(r["factor"], "quantity"), f"1 {f.code}", unit=t.code)
     return out
+
+
+def _moved_by_trade(down: Download, item_id: uuid.UUID, now: Decimal, looked: bool) -> Decimal:
+    """What was sold, thrown away or received between the download and `now`. A count is
+    none of these: it says what there is, not what went. `looked`: `now` is what the owner saw."""
+    _, counted, trade = down.moved.get(item_id, (0, False, Decimal(0)))
+    if not counted and str(item_id) in down.stock:
+        return now - Decimal(down.stock[str(item_id)])
+    return trade - (down.later[item_id][2] if looked and item_id in down.later else 0)
 
 
 @dataclass
@@ -699,6 +766,10 @@ def compare_recipes(wb: Workbook, existing: Existing, *, lang: str = "id", notes
         same_unit = there and (uom.id if uom else own) == (line.uom_id or own)
         if there and line.quantity == quantity and same_unit:
             continue
+        if wb.download and variant is not None and component is not None:
+            said = wb.download.recipes.get(str(variant.id), {}).get(str(component.id))
+            if said and Decimal(said[0]) == quantity and (not _norm(r["uom"]) or uom is not None and uom is existing.uom(said[1])):
+                continue        # nobody touched this line since the download, so the recipe in the café is the newer one
         name = item.name if item is not None else _norm(r["item"])
         ingredient = component.name if component is not None else _norm(r["component"])
         shown_size = (variant.name if variant is not None else size) if item is not None and sizes.get(item.id, 0) > 1 else None
@@ -728,7 +799,8 @@ def _still_in(wb: Workbook, existing: Existing, added: set[uuid.UUID], lang: str
         variant = existing.variant(existing.items[_key(r["item"])], _norm(r["variant"]) or catalog.DEFAULT_VARIANT_NAME)
         said.setdefault(variant.id, (variant, r["row"], set()))[2].add(existing.items[_key(r["component"])].id)
     for variant, row, in_file in said.values():
-        left = [names[i] for i, l in existing.lines.get(variant.id, {}).items() if l.is_active and i not in in_file and i in names]
+        left = [names[i] for i, l in existing.lines.get(variant.id, {}).items() if l.is_active and i not in in_file and i in names
+                and (wb.download is None or str(i) in wb.download.recipes.get(str(variant.id), {}))]      # added in the app after the download: nobody left it out
         if not left:
             continue
         dish = names[variant.item_id] + (f" ({variant.name})" if sizes[variant.item_id] > 1 else "")
@@ -773,6 +845,10 @@ async def apply_catalog_workbook(
     for d in take:
         fields.setdefault(d.row.id, {})[d.column] = d.file
     recipes_before = _worth_showing(compare_recipes(wb, existing, lang=lang), existing)
+    brought: dict[str, object] = {}         # what is new, as the file says it
+
+    def bring(row_id, **said) -> None:
+        brought.update({catalog_download.key(row_id, column): catalog_download.plain(v) for column, v in said.items() if v is not None})
 
     # 1. Units, then conversions.
     for r in wb.uoms:
@@ -789,6 +865,7 @@ async def apply_catalog_workbook(
             there = await units.create_conversion(session, business.id, from_uom=f, to_uom=t, factor=_num(r["factor"], "quantity"))
             existing.factors[f.id, t.id] = there
             existing.factors.setdefault((t.id, f.id), there)
+            bring(there.id, factor=_stored(_num(r["factor"], "quantity"), "factor"))
             counts["conversions"] += 1
         elif there.id in fields:
             there.factor = fields[there.id]["factor"]
@@ -811,8 +888,8 @@ async def apply_catalog_workbook(
         if cells:
             uom = existing.uom(r["unit"])
             recounted.append({
-                "name": r["name"] if k in new else existing.items[k].name, "quantity": r["quantity"], "unit": r["unit"], "cost_price": r["cost_price"],
-                "sell_price": r["sell_price"], "reorder_threshold": r["reorder_threshold"], "uom_id": uom.id if uom else None,
+                "name": r["name"] if k in new else existing.items[k].name, "quantity": r["quantity"], "unit": r["unit"], "cost_price": r["cost_price"] or Decimal(0),
+                "sell_price": r["sell_price"] or Decimal(0), "reorder_threshold": r["reorder_threshold"] or Decimal(0), "uom_id": uom.id if uom else None,
                 "row": r["row"], "at": r["at"], "counts": cells})
     if recounted:
         _, result = await plan_stock_template(session, business, recounted)
@@ -828,6 +905,9 @@ async def apply_catalog_workbook(
         for k in new:
             v = existing.defaults[existing.items[k].id]
             existing.variants[k, _key(v.name)] = v
+            r = new[k]
+            bring(existing.items[k].id, current_stock=_stored(r["quantity"], "current_stock"),
+                  **{f: _stored(r[f], f) for f in ("sell_price", "cost_price", "reorder_threshold")})
     counts["items_created"], counts["items_updated"] = len(new), len(file_rows) - len(new)
     made["items"] = len(new)
 
@@ -851,13 +931,16 @@ async def apply_catalog_workbook(
                 sell_price=sell if sell is not None else fields.get(item.id, {}).get("sell_price", item.sell_price),
                 cost_price=cost if cost is not None else Decimal(0), sku=_norm(r.get("sku")) or None, is_default=False, is_active=True)
             sizes.append(variant)
+            bring(variant.id, sell_price=_stored(variant.sell_price, "sell_price"), cost_price=_stored(variant.cost_price, "cost_price"), sku=variant.sku or "")
             existing.variants[_key(r["item"]), _key(name)] = variant
             made["variants"] += 1
         elif item.id in fresh:                      # the size every new item starts with
-            fields.setdefault(item.id, {}).update({k: v for k, v in (("sell_price", sell), ("cost_price", cost)) if v is not None})
+            own = {k: v for k, v in (("sell_price", sell), ("cost_price", cost)) if v is not None}
+            fields.setdefault(item.id, {}).update(own)
+            bring(item.id, **{k: _stored(v, k) for k, v in own.items()})
             if _norm(r.get("sku")):
                 fields.setdefault(variant.id, {})["sku"] = _norm(r["sku"])
-        if _yes(r.get("is_default")) and variant is not existing.defaults[item.id] and (item.id in fresh or not keep):
+        if _yes(r.get("is_default")) and variant is not existing.defaults[item.id] and (item.id in fresh or "default_size" in fields.get(item.id, {})):
             switched[item.id] = variant
         counts["variants"] += 1
 
@@ -891,6 +974,7 @@ async def apply_catalog_workbook(
                 id=uuid.uuid4(), business_id=business.id, group_id=group.id, name=_norm(r["name"]),
                 price_delta=_num(r["price_delta"], "price") or Decimal(0), is_default=default, is_active=True)
             choices.append(there)
+            bring(there.id, price_delta=_stored(there.price_delta, "price_delta"), is_default=_yes(r["is_default"]), is_active=True)
             added.add(there.id)
             made["modifiers"] += 1
         elif group.selection == "single" and fields.get(there.id, {}).get("is_default"):
@@ -947,13 +1031,23 @@ async def apply_catalog_workbook(
 
     # 6. Last: from here on the tills wait.
     await _write_numbers(session, existing, file_rows, take, fields, switched, linked, recipes_before, since, lang)
+    if wb.download:
+        bring_lines: dict[str, dict] = {}
+        for c in changes:
+            bring_lines.setdefault(str(c.variant.id), {})[str(c.component.id)] = [f"{c.quantity:f}", c.uom.code if c.uom else c.component.unit]
+        for d in take:
+            bring(d.row.id, **{d.column: d.file})
+        catalog_download.remember(session, business.id, wb.download, brought, bring_lines)
+    told = twins_told(existing, lang, wb)
+    wb.notes += told["items"] + told["recipes"]
     changed = {**{f"{k}_new": n for k, n in made.items()},
                "items": len({d.row.id for d in take if isinstance(d.row, Item)}),
                "variants": len({d.row.id for d in take if isinstance(d.row, ItemVariant)}),
                "modifiers": len({d.row.id for d in take if isinstance(d.row, Modifier)}),
                "uoms": counts["uoms"], "conversions": counts["conversions"] + sum(isinstance(d.row, UomConversion) for d in take), "recipe_lines": len(changes)}
     return {"saved": True, **counts, "rows": wb.row_count(), "warnings": in_order(wb.warnings, lang), "notes": wb.notes,
-            "changed": changed, "recipes": recipes_before, "kept": len(differences) if keep else 0}
+            "changed": changed, "recipes": recipes_before, "kept": len(differences) if keep else 0,
+            "new_items": [r["name"] for r in new.values()][:4], "numbers": [d.shown() for d in take]}
 
 
 async def _insert(session: AsyncSession, model, new: list, *columns: str) -> None:
@@ -966,7 +1060,7 @@ async def _write_numbers(session, existing, file_rows, take, fields, switched, l
     a price that somebody changed since the owner looked is asked about once more,
     and what was sold since comes off the new count."""
     items = {i.id: i for i in existing.items.values()}
-    moves = {d.row.id: d.file - d.now for d in take if d.column == "current_stock"}
+    moves = {d.row.id: (d.file if d.becomes is None else d.becomes) - d.now for d in take if d.column == "current_stock"}
     ids = {i for i in (*fields, *linked, *switched) if i in items}
 
     async def hold(model, wanted) -> dict:
@@ -986,7 +1080,7 @@ async def _write_numbers(session, existing, file_rows, take, fields, switched, l
             counted.get(d.row.id, (0, False))[1] if d.column == "current_stock" else (getattr(rows[d.row.id], d.column) or "") != (d.now or ""))]
         if gone:
             for d in gone:
-                d.now = getattr(rows[d.row.id], d.column) or d.now
+                d.now, d.typed = getattr(rows[d.row.id], d.column) or d.now, False
             raise NumbersDiffer([d for d in take if d.now != d.file], recipes, await _clock(session), lang, again=True)
 
     def new_sizes(which: list[dict]):
@@ -1023,19 +1117,38 @@ async def _write_numbers(session, existing, file_rows, take, fields, switched, l
         move = moves.get(item_id)
         changes.append(StockChange(
             item, count=max(item.current_stock + move, Decimal(0)) if move is not None else None,
-            unit_cost=r["cost_price"] if r is not None and move is not None and r["cost_price"] > 0 else None, fields=write))
+            unit_cost=r["cost_price"] if r is not None and move is not None and (r["cost_price"] or 0) > 0 and _stored(r["cost_price"], "cost_price") == write.get("cost_price", item.cost_price) else None,
+            fields=write))
     await write_counts(session, changes)
+    done = {c.item.id: c for c in changes}
+    for d in take:
+        if d.column == "current_stock":         # as it went: a sale while the owner looked is in both
+            d.now, d.becomes = done[d.row.id].old, done[d.row.id].new
 
 
 async def _clock(session: AsyncSession) -> datetime:
     return (await session.execute(text("select clock_timestamp()"))).scalar_one()
 
 
-async def _moved_since(session: AsyncSession, item_ids: list[uuid.UUID], since: datetime) -> dict[uuid.UUID, tuple[Decimal, bool]]:
-    """By item: how much its stock moved after `since`, and whether somebody counted it."""
-    return {i: (moved, counted) for i, moved, counted in (await session.execute(
-        select(StockMovement.item_id, func.sum(StockMovement.qty_delta), func.bool_or(StockMovement.reason.in_(("opname", "correction"))))
+async def _moved_since(session: AsyncSession, item_ids: list[uuid.UUID], since: datetime) -> dict[uuid.UUID, tuple[Decimal, bool, Decimal]]:
+    """By item: how much its stock moved after `since`, whether somebody counted it, and how much of it was no count."""
+    count = StockMovement.reason.in_(("opname", "correction"))
+    return {i: (moved, counted, trade) for i, moved, counted, trade in (await session.execute(
+        select(StockMovement.item_id, func.sum(StockMovement.qty_delta), func.bool_or(count), func.coalesce(func.sum(StockMovement.qty_delta).filter(~count), 0))
         .where(StockMovement.item_id.in_(item_ids), StockMovement.created_at > since).group_by(StockMovement.item_id))).all()}
+
+
+async def _use_download(session: AsyncSession, business: Business, wb: Workbook, existing: Existing, now: datetime) -> None:
+    """Of this café and from a time that can be right, or it is as if there were none."""
+    down = wb.download
+    if down is None or down.cafe != str(business.id) or not business.created_at <= down.at <= now:
+        wb.download = None
+        return
+    await catalog_download.add_earlier(session, business.id, down)
+    typed = [i.id for r in wb.items if (i := existing.items.get(_key(r["name"]))) is not None and r["quantity"] is not None
+             and not down.untouched(i.id, "current_stock", _stored(r["quantity"], "current_stock"))]
+    if typed:
+        down.moved = await _moved_since(session, typed, down.at)
 
 
 async def import_catalog(session: AsyncSession, business: Business, data: bytes, *, numbers: str = "file", seen: str = "") -> dict:
@@ -1050,6 +1163,7 @@ async def import_catalog(session: AsyncSession, business: Business, data: bytes,
     await one_at_a_time(session, "import", business.id)     # a second one checks against what the first one made
     existing = await load_existing(session)
     now = await _clock(session)
+    await _use_download(session, business, wb, existing, now)
     errors = validate_catalog_workbook(wb, existing, lang=lang, keep=numbers == "keep")
     if errors:
         raise CatalogImportInvalid(errors)
@@ -1062,7 +1176,10 @@ async def import_catalog(session: AsyncSession, business: Business, data: bytes,
             since = now
         ids = {existing.items[_key(r["name"])].id: existing.items[_key(r["name"])] for r in wb.items if _key(r["name"]) in existing.items}
         # The stock the owner saw: what was sold after that is no difference.
-        stock = {i: ids[i].current_stock - moved for i, (moved, counted) in (await _moved_since(session, list(ids), since)).items() if not counted}
+        later = await _moved_since(session, list(ids), since)
+        stock = {i: ids[i].current_stock - moved for i, (moved, counted, _) in later.items() if not counted}
+        if wb.download:
+            wb.download.later = later
     differences = compare_numbers(wb, existing, stock, lang=lang)
     if differences and numbers != "keep" and not agreed and seen.split("~")[-1] != _mark(differences):
         if stock:

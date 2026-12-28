@@ -1985,10 +1985,11 @@ async def catalog_export(ctx: OwnerCtx):
     """What is in the café now, in the workbook the import reads: download it,
     change something, import it again."""
     from app.services.catalog_export import catalog_workbook
-    from app.services.catalog_import import load_existing
+    from app.services.catalog_import import _clock, load_existing
 
     en = (await _business(ctx)).language_preference == "en"
-    book = await asyncio.to_thread(catalog_workbook, await load_existing(ctx.session), lang="en" if en else "id")
+    have = await load_existing(ctx.session)
+    book = await asyncio.to_thread(catalog_workbook, have, lang="en" if en else "id", cafe=ctx.business_id, at=await _clock(ctx.session))
     return Response(
         content=book,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

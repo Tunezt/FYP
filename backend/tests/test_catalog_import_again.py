@@ -431,10 +431,23 @@ async def test_one_recipe_changed_in_the_download_changes_that_and_nothing_else(
     assert await cafe.recipe() == [("Susu", D(120), "ml"), ("Gula Aren", D(20), "g"), ("Es Batu", D(150), "g")]
 
 
-async def test_a_sale_between_download_and_import_asks_only_about_that(cafe):
+async def test_a_sale_between_download_and_import_is_no_question(cafe):
     data = await _download(cafe)
     await cafe.count("Susu", "20", "sale")
-    assert _named(await cafe.bring(data, "ask")) == {("Susu", None, "current_stock", "20", "24")}
+    before = await cafe.everything()
+    r = await cafe.bring(data, "ask")
+    assert r.status_code == 200 and not any(r.json()["changed"].values()), r.text
+    assert await cafe.everything() == before and (await cafe.item("Susu"))[2] == 20
+
+
+async def test_without_the_time_in_the_file_a_sale_since_is_asked_about_and_only_that(cafe):
+    book = openpyxl.load_workbook(io.BytesIO(await _download(cafe)))
+    for c in book["Satuan"][1][2:]:
+        c.value = None
+    out = io.BytesIO()
+    book.save(out)
+    await cafe.count("Susu", "20", "sale")
+    assert _named(await cafe.bring(out.getvalue(), "ask")) == {("Susu", None, "current_stock", "20", "24")}
 
 
 # ── 5. what needs a look and what does not ───────────────────────────────────
