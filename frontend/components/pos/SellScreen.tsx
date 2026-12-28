@@ -1212,7 +1212,7 @@ export function SellScreen({
   /** Empty the panel. An order whose request got no answer may be on the server,
    *  even paid: then the server is asked first, and what it says is shown
    *  (kasir-5). Nothing is cleared while it cannot be asked. */
-  async function closePanelWork() {
+  async function closePanelWork(sure = false) {
     if (busy) return;
     if (ctx.kind === "open") {
       if (unsure.current) {
@@ -1224,6 +1224,7 @@ export function SellScreen({
       if (dirty) return setDiscarding(true);
       return resetOrder();
     }
+    if (cart.length > 1 && !sure) return setDiscarding(true);
     const typed = cart;
     let found: string | null = null;
     const kind = unsure.current;
@@ -3872,11 +3873,11 @@ export function SellScreen({
         </Sheet>
       )}
 
-      {discarding && ctx.kind === "open" && (
+      {discarding && (
         <Sheet
           z={60}
-          title={t("Tutup tanpa menyimpan?", "Close without saving?")}
-          sub={t(`Perubahan di ${ctx.title} belum disimpan.`, `Changes to ${ctx.title} are not saved.`)}
+          title={ctx.kind === "open" ? t("Tutup tanpa menyimpan?", "Close without saving?") : t("Kosongkan pesanan?", "Clear this order?")}
+          sub={ctx.kind === "open" ? t(`Perubahan di ${ctx.title} belum disimpan.`, `Changes to ${ctx.title} are not saved.`) : t("Semua item ini hilang dari layar kasir.", "All these items go off the till.")}
           onClose={() => setDiscarding(false)}
           footer={
             <div className="flex gap-3 pb-7">
@@ -3887,12 +3888,13 @@ export function SellScreen({
                 type="button"
                 onClick={() => {
                   setDiscarding(false);
-                  resetOrder();
+                  if (ctx.kind === "open") resetOrder();
+                  else void closePanelWork(true);
                 }}
                 className="till-btn till-btn-lg flex-1"
                 data-tone="danger"
               >
-                {t("Tutup tanpa menyimpan", "Close without saving")}
+                {ctx.kind === "open" ? t("Tutup tanpa menyimpan", "Close without saving") : t("Kosongkan", "Clear")}
               </button>
             </div>
           }
