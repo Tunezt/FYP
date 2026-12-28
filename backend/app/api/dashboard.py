@@ -9,6 +9,7 @@ endpoints here shape the result for a widget; they do not compute it.
 import asyncio
 import io
 import uuid
+from contextlib import contextmanager
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Literal
@@ -2168,6 +2169,17 @@ async def owner_receipt(order_id: uuid.UUID, ctx: OwnerCtx):
     return await receipt_view(ctx.session, ctx.business_id, order_id)
 
 
+@contextmanager
+def _wrong_pin_said_to_the_owner():
+    """The till tells a cashier to fetch the owner. Here the owner is the one typing."""
+    try:
+        yield
+    except HTTPException as exc:
+        if exc.status_code == 403:
+            raise HTTPException(status_code=403, detail="PIN salah — ketik lagi PIN pemilik atau manajer") from exc
+        raise
+
+
 @router.post("/orders/{order_id}/void", response_model=ReversalOut)
 @sets
 async def owner_void_order(order_id: uuid.UUID, payload: ReversalIn, ctx: OwnerCtx):
@@ -2180,10 +2192,11 @@ async def owner_void_order(order_id: uuid.UUID, payload: ReversalIn, ctx: OwnerC
     from app.api.pos import run_reversal
     from app.services.orders import void_order
 
-    return await run_reversal(
-        ctx, order_id, void_order, "/api/orders/{id}/void", channel="dashboard",
-        manager_pin=payload.manager_pin, note=payload.note,
-    )
+    with _wrong_pin_said_to_the_owner():
+        return await run_reversal(
+            ctx, order_id, void_order, "/api/orders/{id}/void", channel="dashboard",
+            manager_pin=payload.manager_pin, note=payload.note,
+        )
 
 
 @router.post("/orders/{order_id}/refund", response_model=ReversalOut)
@@ -2194,10 +2207,11 @@ async def owner_refund_order(order_id: uuid.UUID, payload: RefundIn, ctx: OwnerC
     from app.api.pos import run_reversal
     from app.services.orders import refund_order
 
-    return await run_reversal(
-        ctx, order_id, refund_order, "/api/orders/{id}/refund", channel="dashboard",
-        manager_pin=payload.manager_pin, note=payload.note, restock=payload.restock,
-    )
+    with _wrong_pin_said_to_the_owner():
+        return await run_reversal(
+            ctx, order_id, refund_order, "/api/orders/{id}/refund", channel="dashboard",
+            manager_pin=payload.manager_pin, note=payload.note, restock=payload.restock,
+        )
 
 
 # ── PIN brute-force protection (M15-T12) ────────────────────────────────────

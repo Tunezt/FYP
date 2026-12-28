@@ -157,3 +157,16 @@ async def test_only_what_is_alike_is_suggested(read, alike, shelf_):
         assert item is None and near == []
     else:
         assert alike in [*near, *([item.name] if item else [])], near
+
+
+# ── a wrong PIN ──────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("what", ["void", "refund"])
+async def test_the_owner_with_a_wrong_pin_hears_that_it_is_wrong(client, shop, what):  # noqa: F811
+    path, wrong = f"orders/{shop['evening']}/{what}", {"manager_pin": "9999"}
+    r = await client.post(f"/api/{path}", json=wrong, headers=_auth(shop["ownertok"]))
+    assert r.status_code == 403 and r.json()["detail"].startswith("PIN salah") and "minta" not in r.json()["detail"]
+    r = await client.post(f"/pos/{path}", json=wrong, headers=_auth(shop["postok"]))
+    assert r.status_code == 403 and "minta pemilik atau manajer" in r.json()["detail"]       # a cashier does have to ask
+    assert (await client.post(f"/api/{path}", json={"manager_pin": "1234"}, headers=_auth(shop["ownertok"]))).status_code == 200

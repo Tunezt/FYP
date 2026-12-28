@@ -114,6 +114,7 @@ const EXACT_API_ERRORS: Record<string, string> = {
   "PIN salah": "Incorrect PIN.",
   "PIN salah — coba lagi": "Incorrect PIN — try again.",
   "PIN pemilik atau manajer salah": "Incorrect owner or manager PIN.",
+  "PIN salah — ketik lagi PIN pemilik atau manajer": "Incorrect PIN — type the owner or manager PIN again.",
   "PIN manajer salah — minta pemilik atau manajer untuk memasukkan PIN-nya":
     "Incorrect manager PIN — ask the owner or manager to enter their PIN.",
   "PIN yang tadi masih dicek — coba sekali lagi": "Still checking the previous PIN — please try once more.",
