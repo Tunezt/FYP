@@ -19,7 +19,7 @@ const NUMBER = WA_NUMBER.replace(/\D/g, '')
 const MAX_MEDIA = 15 * 1024 * 1024
 
 if (GATEWAY_TOKEN.length < 24 || !BACKEND_WEBHOOK_URL.startsWith('http') || NUMBER.length < 8) {
-  console.error('Set GATEWAY_TOKEN (24+ characters), BACKEND_WEBHOOK_URL and WA_NUMBER (e.g. 6285128056588).')
+  console.error('Set GATEWAY_TOKEN (24+ characters), BACKEND_WEBHOOK_URL and WA_NUMBER (e.g. 6281234567890).')
   process.exit(1)
 }
 

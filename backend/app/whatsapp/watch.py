@@ -97,9 +97,8 @@ async def unknown_names() -> set[str]:
 
 
 async def wrong_setting() -> str | None:
-    """The setting, when something is filled in and none of it is a cafe: then nobody can link."""
-    named = _named() if _on_gateway() and _set_up() else set()
-    return LINK_SETTING if named and named == await unknown_names() else None
+    """The setting, when something in it is no cafe: for an owner who cannot link, that entry may be the one meant for them."""
+    return LINK_SETTING if _on_gateway() and _set_up() and await unknown_names() else None
 
 
 async def check_setting() -> None:

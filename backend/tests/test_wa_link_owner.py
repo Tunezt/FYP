@@ -1,11 +1,13 @@
 """Who may link the assistant's WhatsApp (siap-wa2, review finding 4). Every cafe shares one
 gateway, so only the cafes named in WHATSAPP_LINK_BUSINESS_IDS get a code or may drop the link."""
 import logging
+import uuid
 
 import pytest
 
 from app.core.config import get_settings
 from app.core.security import create_token
+from app.models import Business
 from app.whatsapp import watch
 from tests.test_wa_down import cafe, gateway, session_factory, web  # noqa: F401  (fixtures)
 
@@ -111,6 +113,22 @@ async def test_one_wrong_entry_beside_a_right_one_is_only_logged(web, gateway, c
     with caplog.at_level(logging.WARNING):
         await watch.check_setting()
     assert "0111" in caplog.text
+
+
+async def test_a_wrong_entry_beside_another_cafe_is_told_to_who_cannot_link(web, gateway, cafe, session_factory, monkeypatch):  # noqa: F811
+    async with session_factory() as s:
+        other = Business(name="Kafe Lain", owner_phone=f"62895{uuid.uuid4().int % 10**8:08d}")
+        s.add(other)
+        await s.commit()
+    _name(monkeypatch, f"{other.id}, 628111000111")
+    seen = (await web.get("/api/whatsapp/status", headers=_owner(cafe))).json()
+    assert seen["can_link"] is False and seen["link_setting_wrong"] == "WHATSAPP_LINK_BUSINESS_IDS"
+    r = await web.post("/api/whatsapp/pair", headers=_owner(cafe), json={})
+    assert r.status_code == 403 and "WHATSAPP_LINK_BUSINESS_IDS" in r.json()["detail"] and "0111" not in r.text
+    assert (await web.get("/api/whatsapp/status", headers=_owner(other))).json()["link_setting_wrong"] is None
+    async with session_factory() as s:
+        await s.delete(await s.get(Business, other.id))
+        await s.commit()
 
 
 async def test_no_start_fails_because_of_it(gateway, monkeypatch, caplog):  # noqa: F811

@@ -27,7 +27,7 @@ Variables:
 | Gateway | Backend |
 |---|---|
 | `PORT=8080` | `WHATSAPP_PROVIDER=gateway` |
-| `WA_NUMBER=6285128056588` | `WHATSAPP_GATEWAY_URL=https://<gateway domain>` |
+| `WA_NUMBER=6281234567890` | `WHATSAPP_GATEWAY_URL=https://<gateway domain>` |
 | `BACKEND_WEBHOOK_URL=https://<backend>/webhooks/gateway` | `WHATSAPP_GATEWAY_TOKEN=<same token>` |
 | `GATEWAY_TOKEN=<64 random characters>` | `WHATSAPP_LINK_BUSINESS_IDS=<owner phone or business id>`: who may link the number again from the dashboard. Empty = nobody |
 

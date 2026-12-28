@@ -72,7 +72,7 @@ async def whatsapp_pair(payload: PairIn, ctx: OwnerCtx):
                        f"{missing} is not set" if missing else f"{watch.LINK_SETTING} does not name it")
         raise HTTPException(status_code=403, detail=(
             f"Belum bisa disambungkan dari sini: setelan {missing} di server belum diisi" if missing
-            else f"Belum bisa disambungkan dari sini: isi setelan {wrong} di server tidak cocok dengan kafe mana pun" if wrong
+            else f"Belum bisa disambungkan dari sini: ada isi setelan {wrong} di server yang tidak cocok dengan kafe mana pun" if wrong
             else "Asisten WhatsApp ini hanya bisa disambungkan oleh pengelolanya"
         ))
     try:

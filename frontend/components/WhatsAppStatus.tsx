@@ -163,8 +163,8 @@ export function WhatsAppLink() {
           {w.link_setting_wrong && (
             <p className="ink-soft mt-0.5 max-w-[62ch] text-[13px]">
               {t(
-                `Belum bisa disambungkan dari halaman ini: isi setelan ${w.link_setting_wrong} di server (Railway) tidak cocok dengan kafe mana pun. Isi dengan nomor HP pemilik yang dipakai masuk.`,
-                `It cannot be linked from this page yet: the setting ${w.link_setting_wrong} on the server (Railway) matches no cafe. Fill in the owner's login phone number.`
+                `Belum bisa disambungkan dari halaman ini: ada isi setelan ${w.link_setting_wrong} di server (Railway) yang tidak cocok dengan kafe mana pun. Isi dengan nomor HP pemilik yang dipakai masuk.`,
+                `It cannot be linked from this page yet: the setting ${w.link_setting_wrong} on the server (Railway) holds something that matches no cafe. Fill in the owner's login phone number.`
               )}
             </p>
           )}
