@@ -8,7 +8,7 @@ import type { PosBusiness, StaffLite } from "@/components/pos/StaffDoor";
 import { KitchenBootError, KitchenLoading, KitchenPinPad, KitchenStaffPicker } from "./KitchenDoor";
 import { IconAlert, IconChevronRight, IconLock, IconPlugOff } from "@/components/icons";
 import { SlideIndicator } from "@/components/motion";
-import { useSteadyTaps } from "@/components/taps";
+import { SETTLE_MS, useSteadyTaps } from "@/components/taps";
 import { BrandMark } from "@/components/ui";
 import { setCafeClock } from "@/lib/cafe-clock";
 import { formatQty } from "@/lib/format";
@@ -516,24 +516,45 @@ function Board({
     }
   }
 
-  async function toggleLine(ticket: KitchenTicket, line: KitchenLine) {
-    if (!line.line_id || busy[ticket.order_id] || ticket.state === "ready") return;
+  /** Shown at once: a cook ticks three dishes in a row, faster than the server
+   *  answers. They are saved one after the other, in the order they were tapped. */
+  const [ticking, setTicking] = useState<Record<string, number>>({});
+  const tickQueue = useRef<Record<string, Promise<void>>>({});
+  const lastTick = useRef({ lineId: "", at: -Infinity });
+  function tick(orderId: string, lineId: string, done: boolean) {
+    setBoard((b) => b && { ...b, tickets: b.tickets.map((tk) => (tk.order_id === orderId ? { ...tk, lines: tk.lines.map((l) => (l.line_id === lineId ? { ...l, done } : l)) } : tk)) });
+  }
+
+  function toggleLine(ticket: KitchenTicket, line: KitchenLine) {
+    const id = ticket.order_id;
+    const lineId = line.line_id;
+    if (!lineId || busy[id] || ticket.state === "ready") return;
+    const last = lastTick.current;
+    if (last.lineId === lineId && performance.now() - last.at < SETTLE_MS) return; // the second half of a double tap
+    lastTick.current = { lineId, at: performance.now() };
+    const done = !line.done;
     unlockAudio();
-    setBusy((b) => ({ ...b, [ticket.order_id]: true }));
-    notify(ticket.order_id, null);
-    setBanner((cur) => (cur?.orderId === ticket.order_id ? null : cur));
+    tick(id, lineId, done);
+    setTicking((n) => ({ ...n, [id]: (n[id] ?? 0) + 1 }));
+    notify(id, null);
+    setBanner((cur) => (cur?.orderId === id ? null : cur));
     tapStarts();
-    try {
-      const updated = await api<KitchenTicket>(`/pos/kitchen/${ticket.order_id}/lines/${line.line_id}`, { token, body: { done: !line.done } });
-      replaceTicket(updated);
-    } catch (e: unknown) {
-      const message = sayFailure(e, t("Belum tersimpan — coba lagi.", "Not saved — try again."));
-      notify(ticket.order_id, message);
-      announce(ticket.order_id, `${orderLabel(ticket, lang)}: ${message}`);
-    } finally {
-      tapEnds();
-      setBusy((b) => ({ ...b, [ticket.order_id]: false }));
-    }
+    const save = async () => {
+      try {
+        const updated = await api<KitchenTicket>(`/pos/kitchen/${id}/lines/${lineId}`, { token, body: { done } });
+        if (tickQueue.current[id] === mine) replaceTicket(updated); // an earlier answer does not know the later ticks
+      } catch (e: unknown) {
+        tick(id, lineId, !done);
+        const message = sayFailure(e, t("Belum tersimpan — coba lagi.", "Not saved — try again."));
+        notify(id, message);
+        announce(id, `${orderLabel(ticket, lang)}: ${message}`);
+      } finally {
+        tapEnds();
+        setTicking((n) => ({ ...n, [id]: (n[id] ?? 1) - 1 }));
+      }
+    };
+    const mine: Promise<void> = (tickQueue.current[id] ?? Promise.resolve()).then(save);
+    tickQueue.current[id] = mine;
   }
 
   const columns: { state: PrepState; title: string; hint: string; empty: string }[] = [
@@ -871,7 +892,7 @@ function Board({
                 </div>
               </div>
             ) : (
-              <div ref={lanesRef} className={`${styles.lanes} grid flex-1 grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:gap-4`}>
+              <div ref={lanesRef} className={`${styles.lanes} grid flex-1 grid-cols-1 gap-3 md:grid-cols-2 md:grid-rows-[auto_1fr] lg:grid-cols-3 lg:grid-rows-none xl:gap-4`}>
                 {columns.map((col) => {
                   const inCol = pickedFirst(byOldest(tickets.filter((tk) => tk.state === col.state)));
                   const portions = portionCount(inCol, col.state === "ready");
@@ -890,7 +911,7 @@ function Board({
                           ? styles.laneCountReady
                           : "";
                   return (
-                    <section key={col.state} aria-label={col.title} className={styles.lane}>
+                    <section key={col.state} aria-label={col.title} className={`${styles.lane} ${col.state === "new" ? "md:row-span-2 lg:row-span-1" : ""}`}>
                       <div className={styles.laneHead}>
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
@@ -917,6 +938,7 @@ function Board({
                                   ticket={tk}
                                   now={now}
                                   busy={!!busy[tk.order_id]}
+                                  ticking={!!ticking[tk.order_id]}
                                   notice={notices[tk.order_id]}
                                   isFresh={Boolean(freshIds[tk.order_id])}
                                   focusItemKey={activeFocusKey}

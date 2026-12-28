@@ -58,6 +58,7 @@ export function TicketCard({
   ticket: tk,
   now,
   busy,
+  ticking = false,
   notice,
   isFresh = false,
   focusItemKey = null,
@@ -67,6 +68,8 @@ export function TicketCard({
   ticket: CodedTicket;
   now: number;
   busy: boolean;
+  /** Item ticks still being saved: more may be tapped, the card itself waits. */
+  ticking?: boolean;
   notice?: string;
   isFresh?: boolean;
   focusItemKey?: string | null;
@@ -74,6 +77,7 @@ export function TicketCard({
   onToggle: (t: KitchenTicket, l: KitchenLine) => void;
 }) {
   const { lang, isEn, t } = useLang();
+  const saving = busy || ticking;
   const waited = minutesSince(tk.sold_at, now);
   const isReady = tk.state === "ready";
   const level = isReady ? "ready" : waited >= 20 ? "long" : waited >= 10 ? "warm" : "fresh";
@@ -334,10 +338,10 @@ export function TicketCard({
           <button
             type="button"
             onClick={() => onMove(tk, "preparing")}
-            disabled={busy}
+            disabled={saving}
             className={styles.ctaPrimary}
           >
-            {busy ? t("Menyimpan…", "Saving…") : t("Mulai siapkan", "Start preparing")}
+            {saving ? t("Menyimpan…", "Saving…") : t("Mulai siapkan", "Start preparing")}
           </button>
         ) : null}
 
@@ -372,10 +376,10 @@ export function TicketCard({
             <button
               type="button"
               onClick={() => onMove(tk, "ready")}
-              disabled={busy}
+              disabled={saving}
               className={styles.ctaPrimary}
             >
-              {busy ? (
+              {saving ? (
                 t("Menyimpan…", "Saving…")
               ) : (
                 <>
