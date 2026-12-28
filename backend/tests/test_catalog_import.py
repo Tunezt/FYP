@@ -498,10 +498,10 @@ async def test_a_row_without_a_name_is_told(session_factory, empty_shop, lang, s
         (await s.get(Business, empty_shop)).language_preference = lang
         await s.commit()
     r = await _import_over_http(empty_shop, {"Barang": pd.DataFrame(
-        {"Nama Barang": ["Kopi", None, "  ", "Teh"], "Jumlah": [3, 5, None, 2], "Satuan": ["pcs"] * 4, "Harga Jual": [12000, 15000, None, 9000]})})
+        {"Nama Barang": ["Kopi", None, "  ", "Teh", None], "Jumlah": [3, 5, None, 2, 0], "Satuan": ["pcs"] * 5, "Harga Jual": [12000, 15000, None, 9000, 0]})})
     assert r.status_code == 200, r.text
     assert r.json()["items_created"] == 2
-    assert r.json()["warnings"] == [says]                                    # an empty line is nothing to tell
+    assert r.json()["warnings"] == [says]                                    # an empty line, or a formula pulled down, is nothing to tell
 
 
 async def test_a_small_jar_is_not_doubted_and_a_part_of_a_gram_is(empty_shop):

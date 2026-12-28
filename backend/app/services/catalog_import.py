@@ -212,7 +212,7 @@ def parse_catalog_workbook(data: bytes, *, lang: str = "id") -> Workbook:
                 item_name = _norm(r[mapping["name"]])
                 raw = {f: _cell(r, mapping, f) for f in ITEM_NUMBERS}
                 if not item_name or item_name.lower() == "nan":
-                    if any(_norm(v) for v in raw.values()):  # a dish whose name was forgotten, not an empty line
+                    if any(_norm(v).strip("0., ") for v in raw.values()):  # a dish whose name was forgotten, not an empty line or a formula pulled down
                         wb.warnings.append(Remark(
                             f"Sheet '{name}' row {idx + 2}: skipped, the item name is empty" if lang == "en"
                             else f"Sheet '{name}' baris {idx + 2}: dilewati, nama barangnya kosong", _place(0, kind, idx + 2)))

@@ -254,7 +254,10 @@ Do this from any phone or laptop you can sign in on. It takes one button.
 1. **Pengaturan → Layar kasir (POS) → "Tablet hilang? Putuskan perangkat lama & buat tautan
    baru"** → confirm. Every old kiosk link stops working, and every till that is currently open —
    including a good tablet still on the counter — is signed out on its next tap. That bluntness is
-   the point: you press this because a device is out of your hands.
+   the point: you press this because a device is out of your hands. **Both printers stop too**, until
+   new printer keys are installed on the café tablet (Pengaturan → Printer). Changing to another
+   tablet while nothing is lost? Do not press it: turn "Kasir hanya di satu perangkat" off and on,
+   then sign in on the new tablet.
 2. **Copy the new link** it gives you and open it once on the replacement device.
 3. The cashier picks their name and types their PIN. If they have forgotten it too, reset it
    first (above).

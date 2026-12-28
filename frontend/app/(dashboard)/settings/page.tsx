@@ -1250,8 +1250,8 @@ export default function SettingsPage() {
                           ? `Locked to the tablet that signed in on ${new Date(b.till_device_bound_at).toLocaleString("en-US", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: b.timezone })}. Other devices are blocked even with the link and PIN.`
                           : `Terkunci ke tablet yang masuk pada ${new Date(b.till_device_bound_at).toLocaleString("id-ID", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: b.timezone })}. Perangkat lain ditolak, walaupun tahu tautan dan PIN.`
                         : t(
-                            "Aktif. Perangkat pertama yang masuk dengan PIN yang benar menjadi kasir; setelah itu perangkat lain ditolak.",
-                            "Enabled. The first device to sign in with a valid PIN becomes the till; other devices will be blocked."
+                            "Aktif. Perangkat pertama yang masuk dengan PIN yang benar menjadi kasir; setelah itu perangkat lain ditolak. Jadi masuk dulu di tablet kafe.",
+                            "Enabled. The first device to sign in with a valid PIN becomes the till; other devices will be blocked. So sign in on the café's tablet first."
                           )
                       : t(
                           "Kalau dinyalakan, kasir hanya bisa dibuka di satu tablet. Staf yang tahu tautan dan PIN tidak bisa membukanya di HP sendiri.",
@@ -1261,8 +1261,8 @@ export default function SettingsPage() {
                   {b.till_device_lock && (
                     <span className="ink-faint mt-0.5 block text-xs">
                       {t(
-                        'Ganti tablet? Pakai "Tablet hilang?" di bawah, lalu buka tautan baru di tablet pengganti.',
-                        'Switching tablets? Use "Lost tablet?" below, then open the new link on the replacement tablet.'
+                        'Ganti tablet? Matikan pilihan ini, nyalakan lagi, lalu masuk di tablet yang baru. "Tablet hilang?" di bawah hanya untuk tablet yang hilang atau dicuri: printer ikut berhenti.',
+                        'Switching tablets? Turn this off and on again, then sign in on the new tablet. "Lost tablet?" below is only for a lost or stolen one: the printers stop too.'
                       )}
                     </span>
                   )}

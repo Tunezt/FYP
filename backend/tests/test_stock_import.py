@@ -52,6 +52,14 @@ def test_blank_rows_skipped_and_negative_warned():
     assert any("Rusak" in w for w in warnings)
 
 
+@pytest.mark.parametrize("lang, says", [("id", "baris 3: dilewati, nama barangnya kosong"), ("en", "row 3: skipped, the item name is empty")])
+def test_a_row_without_a_name_is_told(lang, says):
+    """Its name was forgotten: it used to vanish. An empty line, or one with a formula pulled down, is nothing to tell."""
+    data = _xlsx(pd.DataFrame({"nama": ["Susu UHT", None, "  ", None], "stok": [24, 10, None, 0], "satuan": ["liter", "pcs", "pcs", "pcs"], "harga jual": [0, 15000, None, 0]}))
+    rows, warnings = parse_stock_template(data, lang=lang)
+    assert [r["name"] for r in rows] == ["Susu UHT"] and warnings == [says]
+
+
 def test_missing_required_columns_raises():
     data = _xlsx(pd.DataFrame({"kolom_aneh": ["a"], "lain": [1]}))
     with pytest.raises(StockTemplateError):

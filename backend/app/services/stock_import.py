@@ -214,6 +214,10 @@ def parse_stock_template(data: bytes, *, lang: str = "id") -> tuple[list[dict], 
     for idx, record in df.iterrows():
         name = str(record[mapping["name"]]).strip() if not pd.isna(record[mapping["name"]]) else ""
         if not name or name.lower() == "nan":
+            cells = [record[mapping[f]] for f in FIELD_KINDS if f in mapping]
+            if any(not pd.isna(v) and str(v).strip("0., ") for v in cells):  # its name was forgotten; not an empty line
+                warnings.append(Remark(f"row {idx + 2}: skipped, the item name is empty" if lang == "en" else
+                                       f"baris {idx + 2}: dilewati, nama barangnya kosong", (0, 0, idx + 2)))
             continue
         read: dict[str, Decimal | None] = {}
         problem = None

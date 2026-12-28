@@ -289,7 +289,8 @@ function Routing({
             {routing.unmapped.map((item) => (
               <li key={item.id} className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-sm">{item.name}</span>
-                <span className="flex gap-1">
+                {/* as high as the finger's area of its buttons, or that lies on the product below */}
+                <span className="flex min-h-[44px] items-center gap-1 xl:min-h-0 xl:[@media(pointer:coarse)]:min-h-[44px]">
                   {(["bar", "kitchen", "none"] as const).map((station) => (
                     <button key={station} onClick={() => onAssign(item.id, station)} className="btn-quiet px-2.5 py-1 text-xs">
                       {station === "bar" ? "Bar" : station === "kitchen" ? t("Dapur", "Kitchen") : t("Tanpa persiapan", "No prep")}
