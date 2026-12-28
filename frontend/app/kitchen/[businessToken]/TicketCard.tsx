@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import { IconAlert, IconCheck, IconClock, IconNote } from "@/components/icons";
 import { tableName } from "@/components/pos/parts";
 import { formatQty } from "@/lib/format";
@@ -54,16 +55,7 @@ export function ServiceBadge({ orderType }: { orderType: string }) {
   );
 }
 
-export function TicketCard({
-  ticket: tk,
-  now,
-  busy,
-  notice,
-  isFresh = false,
-  focusItemKey = null,
-  onMove,
-  onToggle,
-}: {
+type CardProps = {
   ticket: CodedTicket;
   now: number;
   busy: boolean;
@@ -72,7 +64,25 @@ export function TicketCard({
   focusItemKey?: string | null;
   onMove: (t: KitchenTicket, s: PrepState) => void;
   onToggle: (t: KitchenTicket, l: KitchenLine) => void;
-}) {
+};
+
+/** The clock only counts for a card when it changes a minute written on it. */
+function sameCard(a: CardProps, b: CardProps): boolean {
+  const minutes = (p: CardProps) => `${minutesSince(p.ticket.sold_at, p.now)} ${p.ticket.state_since ? minutesSince(p.ticket.state_since, p.now) : ""}`;
+  return (Object.keys({ ...a, ...b }) as (keyof CardProps)[]).every((k) => k === "now" || a[k] === b[k]) && minutes(a) === minutes(b);
+}
+
+/** With sixty tickets on the board a tap or a new order draws its own card again, not all of them. */
+export const TicketCard = memo(function TicketCard({
+  ticket: tk,
+  now,
+  busy,
+  notice,
+  isFresh = false,
+  focusItemKey = null,
+  onMove,
+  onToggle,
+}: CardProps) {
   const { lang, isEn, t } = useLang();
   const waited = minutesSince(tk.sold_at, now);
   const isReady = tk.state === "ready";
@@ -424,4 +434,4 @@ export function TicketCard({
       </div>
     </article>
   );
-}
+});

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, askEarly } from "@/lib/api";
 import { setCafeClock } from "@/lib/cafe-clock";
 import { formatRupiah } from "@/lib/format";
 import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
@@ -106,6 +106,7 @@ export default function MenuPage() {
   const locale = isEn ? "en-US" : "id-ID";
   const params = useParams<{ token: string }>();
   const token = params.token;
+  askEarly(`/menu/${token}`);
   const suffix = token.slice(-16);
   const ORDER_KEY = `wp_menu_order:${suffix}`;
   const CART_KEY = `wp_menu_cart:${suffix}`;

@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { already, api, ApiError, endSaves, LOOK_AGAIN, POS_TOKEN_KEY, sayFailure, whenAt } from "@/lib/api";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { already, api, ApiError, endSaves, LOOK_AGAIN, POS_TOKEN_KEY, sayFailure, type Seen, whenAt } from "@/lib/api";
 import { Select } from "@/components/Select";
 import { missingText } from "@/components/FormHint";
 import { BigFigure, Figure, FreeOutNote, Hint, IconMinus, MoneyField, orderTitle, Sheet, SheetBody, StepHeader, Stepper, tableName, Tick, TillBrand } from "@/components/pos/parts";
@@ -214,6 +214,54 @@ const NEW_TYPES = ["dine_in", "takeaway", "pickup"];
 const HELD_TYPES = NEW_TYPES;
 const heldType = (type: string) => (HELD_TYPES.includes(type) ? type : "takeaway");
 
+/** One product on the till's menu, in a section or in search results. There are
+ *  dozens of them, and every tap and letter draws the screen: only a product
+ *  whose own things changed is drawn again. */
+const ProductRow = memo(function ProductRow({ item, inCart, onOpen }: { item: PosItem; inCart: number; onOpen: (item: PosItem) => void }) {
+  const { t } = useLang();
+  const stock = Number(item.current_stock);
+  const out = !item.made_to_order && stock <= 0;
+  const low = !item.made_to_order && !out && stock <= Number(item.reorder_threshold);
+  const asks = !isQuickAdd(item);
+  const minPrice = item.variants.length > 1 ? Math.min(...item.variants.map((v) => Number(v.sell_price))) : Number(item.sell_price);
+  return (
+    <button
+      type="button"
+      disabled={out}
+      title={item.name}
+      data-selected={inCart > 0 || undefined}
+      data-soldout={out || undefined}
+      onClick={() => onOpen(item)}
+      className="till-prod"
+    >
+      <PosPhoto name={item.name} dim={out} />
+      <span className="min-w-0 flex-1">
+        <span className="line-clamp-2 text-[17px] font-semibold leading-snug tracking-[-0.01em]">{item.name}</span>
+        <span className="mt-0.5 block text-[15px] font-semibold tabular-nums">
+          {item.variants.length > 1 ? t("dari ", "from ") : ""}
+          {formatRupiah(item.variants.length > 1 ? minPrice : item.sell_price)}
+        </span>
+        {low ? (
+          <span className="-ml-0.5 mt-1 inline-block rounded-full bg-[color:var(--warn-bg)] px-2 py-px text-[14px] font-semibold tabular-nums text-[color:var(--warn)]">{t(`Sisa ${formatQty(stock)}`, `${formatQty(stock)} left`)}</span>
+        ) : asks && !out ? (
+          <span className="ink-soft mt-0.5 block text-[14px] font-medium">{t("Ada pilihan", "Has options")}</span>
+        ) : null}
+      </span>
+      {out ? (
+        <span className="till-pill" data-tone="bad">{t("Habis", "Out")}</span>
+      ) : inCart > 0 ? (
+        <span key={inCart} className="till-count tabular-nums">
+          {inCart}
+        </span>
+      ) : (
+        <span className="till-add" aria-hidden>
+          <IconPlus className="h-5 w-5" />
+        </span>
+      )}
+    </button>
+  );
+});
+
 export function SellScreen({
   posToken,
   pairingToken,
@@ -257,6 +305,12 @@ export function SellScreen({
   const groups = useMemo(() => groupByCategory(sellable, lang), [sellable, lang]);
   const [category, setCategory] = useState<string | null>(null);
   const activeCategory = category && groups.some((g) => g.name === category) ? category : null;
+  const menu = useMemo(
+    () => (search.trim() ? visible : groups.filter((g) => activeCategory === null || g.name === activeCategory).flatMap((g) => g.items)),
+    [search, visible, groups, activeCategory]
+  );
+  // The pressed section and the typed letter show at once; dozens of dishes follow a moment later.
+  const shown = useDeferredValue(menu);
 
   // ── The order being built ───────────────────────────────────────────────
   const [ctx, setCtx] = useState<Ctx>({ kind: "new" });
@@ -387,6 +441,9 @@ export function SellScreen({
     }
     setPicker({ item, editUid: null, initial: freshSelection(item) });
   }
+  const openNow = useRef(openProduct);
+  openNow.current = openProduct;
+  const onOpen = useCallback((item: Item) => openNow.current(item), []);
 
   function changeQty(uid: string, delta: number) {
     // Taking the last item off empties the order too: the same question first.
@@ -475,7 +532,6 @@ export function SellScreen({
   // ── Active orders: polled, never pushed (café wifi) ──────────────────────
   const [active, setActive] = useState<ActiveOrder[] | null>(null);
   const [activeError, setActiveError] = useState<string | null>(null);
-  const [activeLoading, setActiveLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   // till-8: a slow, older poll must not overwrite the list fetched right after
   // a save (the held order would vanish until the next poll). Only the answer
@@ -485,17 +541,17 @@ export function SellScreen({
   // the first one without an answer counts, not the last.
   const askedSince = useRef<number | null>(null);
   const [lineDead, setLineDead] = useState(false);
-  const [lastGood, setLastGood] = useState<string | null>(null);
+  const lastGood = useRef<string | null>(null); // read only while `lineDead`, whose change draws the screen
+  const activeSeen = useRef<Seen>(null);
   const loadActive = useCallback(async () => {
     const seq = ++activeSeq.current;
-    setActiveLoading(true);
     if (askedSince.current === null) askedSince.current = Date.now();
     else if (Date.now() - askedSince.current > 12_000) setLineDead(true);
     try {
-      const rows = await api<ActiveOrder[]>("/pos/active-orders", { token });
+      const rows = await api<ActiveOrder[]>("/pos/active-orders", { token, seen: activeSeen });
       askedSince.current = null;
       setLineDead(false);
-      setLastGood(new Date().toISOString());
+      lastGood.current = new Date().toISOString();
       if (seq !== activeSeq.current) return rows;
       setActive(rows);
       setActiveError(null);
@@ -505,8 +561,6 @@ export function SellScreen({
       setLineDead(true);
       if (seq === activeSeq.current) setActiveError(sayFailure(e, t("Tidak bisa terhubung ke server", "Could not connect to the server")));
       return null;
-    } finally {
-      if (seq === activeSeq.current) setActiveLoading(false);
     }
   }, [token, t]);
   useEffect(() => {
@@ -2261,53 +2315,6 @@ export function SellScreen({
     return () => window.removeEventListener("keydown", onKey);
   }, [askKept, busy, browserJob, cashSheet, conflict, discarding, drawer, lineDiscountFor, moving, noteFor, paying, picker, pinAsk, previewJob, printSheet, receiptAsk, shiftResult, shiftSheet, voiding]);
 
-  /** One product on the till's menu, in a section or in search results. */
-  const productRow = (item: PosItem) => {
-    const stock = Number(item.current_stock);
-    const out = !item.made_to_order && stock <= 0;
-    const low = !item.made_to_order && !out && stock <= Number(item.reorder_threshold);
-    const inCart = cart.filter((l) => l.item.id === item.id).reduce((n, l) => n + l.qty, 0);
-    const asks = !isQuickAdd(item);
-    const minPrice = item.variants.length > 1 ? Math.min(...item.variants.map((v) => Number(v.sell_price))) : Number(item.sell_price);
-    return (
-      <button
-        key={item.id}
-        type="button"
-        disabled={out}
-        title={item.name}
-        data-selected={inCart > 0 || undefined}
-        data-soldout={out || undefined}
-        onClick={() => openProduct(item)}
-        className="till-prod"
-      >
-        <PosPhoto name={item.name} dim={out} />
-        <span className="min-w-0 flex-1">
-          <span className="line-clamp-2 text-[17px] font-semibold leading-snug tracking-[-0.01em]">{item.name}</span>
-          <span className="mt-0.5 block text-[15px] font-semibold tabular-nums">
-            {item.variants.length > 1 ? t("dari ", "from ") : ""}
-            {formatRupiah(item.variants.length > 1 ? minPrice : item.sell_price)}
-          </span>
-          {low ? (
-            <span className="-ml-0.5 mt-1 inline-block rounded-full bg-[color:var(--warn-bg)] px-2 py-px text-[14px] font-semibold tabular-nums text-[color:var(--warn)]">{t(`Sisa ${formatQty(stock)}`, `${formatQty(stock)} left`)}</span>
-          ) : asks && !out ? (
-            <span className="ink-soft mt-0.5 block text-[14px] font-medium">{t("Ada pilihan", "Has options")}</span>
-          ) : null}
-        </span>
-        {out ? (
-          <span className="till-pill" data-tone="bad">{t("Habis", "Out")}</span>
-        ) : inCart > 0 ? (
-          <span key={inCart} className="till-count tabular-nums">
-            {inCart}
-          </span>
-        ) : (
-          <span className="till-add" aria-hidden>
-            <IconPlus className="h-5 w-5" />
-          </span>
-        )}
-      </button>
-    );
-  };
-
   /** What just happened, in the till's own words. Never covers a button. */
   const flashChange = flash
     ? flash.payments.reduce((n, p) => n + (p.tendered && Number(p.tendered) > Number(p.amount) ? Number(p.tendered) - Number(p.amount) : 0), 0)
@@ -2508,8 +2515,8 @@ export function SellScreen({
       {lineDead && view !== "active" && (
         <p className="till-notice till-pad flex-none !rounded-none !py-2.5" data-tone="warn" data-line-dead role="status">
           <b className="font-bold">{t("Terputus", "Offline")}</b>
-          {lastGood
-            ? t(` · data di layar ini dari pukul ${whenAt(lastGood)}`, ` · what is on this screen is from ${whenAt(lastGood)}`)
+          {lastGood.current
+            ? t(` · data di layar ini dari pukul ${whenAt(lastGood.current)}`, ` · what is on this screen is from ${whenAt(lastGood.current)}`)
             : t(" · data belum bisa dimuat", " · nothing could be loaded yet")}
         </p>
       )}
@@ -2630,10 +2637,9 @@ export function SellScreen({
                 </p>
               )}
               <div className="till-menu pb-6 max-lg:pb-32">
-                {(search.trim()
-                  ? visible
-                  : groups.filter((g) => activeCategory === null || g.name === activeCategory).flatMap((g) => g.items)
-                ).map(productRow)}
+                {shown.map((item) => (
+                    <ProductRow key={item.id} item={item} inCart={cart.reduce((n, l) => (l.item.id === item.id ? n + l.qty : n), 0)} onOpen={onOpen} />
+                  ))}
               </div>
               </>
             )}
@@ -2708,7 +2714,7 @@ export function SellScreen({
       {view === "active" && (
         <ActiveOrders
           orders={active}
-          stale={activeLoading && active === null}
+          stale={active === null}
           error={activeError}
           busyId={busyId}
           actions={actions}

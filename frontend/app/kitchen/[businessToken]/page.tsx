@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
-import { api, ApiError, sayFailure } from "@/lib/api";
+import { api, ApiError, sayFailure, type Seen } from "@/lib/api";
 import { useTryAgain } from "@/lib/hooks";
 import type { PosBusiness, StaffLite } from "@/components/pos/StaffDoor";
 import { KitchenBootError, KitchenLoading, KitchenPinPad, KitchenStaffPicker } from "./KitchenDoor";
@@ -244,7 +244,7 @@ function Board({
   const [banner, setBanner] = useState<{ orderId: string; message: string } | null>(null);
   const bannerTimer = useRef<number | undefined>(undefined);
   const [fetchError, setFetchError] = useState<string | null>(null);
-  const [lastOk, setLastOk] = useState<number | null>(null);
+  const lastOk = useRef<number | null>(null);
   const [offset, setOffset] = useState(0); // server clock − this tablet's clock
   const [, setTick] = useState(0);
   const [mounted, setMounted] = useState(false);
@@ -326,13 +326,20 @@ function Board({
     });
   }
 
+  const boardSeen = useRef<Seen>(null);
   const load = useCallback(async () => {
     if (inFlight.current) return;
     inFlight.current = true;
     let outdated = false;
     try {
       const asked = taps.current.count;
-      const data = await api<KitchenBoard>("/pos/kitchen/board", { token });
+      const before = boardSeen.current?.data as KitchenBoard | undefined;
+      const data = await api<KitchenBoard>("/pos/kitchen/board", { token, seen: boardSeen });
+      if (before && data !== before) {
+        // A ticket that says the same stays the same object: its card is not drawn again.
+        const had = new Map(before.tickets.map((tk) => [JSON.stringify(tk), tk]));
+        data.tickets = data.tickets.map((tk) => had.get(JSON.stringify(tk)) ?? tk);
+      }
       if (taps.current.count !== asked || taps.current.open > 0) {
         // Shown, it would put the ticket back in the column it just left.
         outdated = true;
@@ -376,8 +383,11 @@ function Board({
 
       setCafeClock(data);
       setBoard(data);
-      setOffset(new Date(data.server_time).getTime() - Date.now());
-      setLastOk(Date.now());
+      // An unchanged board still carries the time of the answer it came with.
+      if (data !== before) setOffset(new Date(data.server_time).getTime() - Date.now());
+      // An unchanged board draws nothing, unless this ends a silence the screen may be telling about.
+      if (lastOk.current === null || Date.now() - lastOk.current > 15_000) setTick((n) => n + 1);
+      lastOk.current = Date.now();
       setFetchError(null);
     } catch (e: unknown) {
       if (e instanceof ApiError && e.status === 401) return onExpired(e.detail);
@@ -433,7 +443,7 @@ function Board({
   const withCode = (list: KitchenTicket[]): CodedTicket[] => list.map((tk) => (ojolCodes[tk.order_id] ? { ...tk, external_ref: ojolCodes[tk.order_id] } : tk));
 
   const now = Date.now() + offset;
-  const staleSeconds = lastOk ? Math.floor((Date.now() - lastOk) / 1000) : null;
+  const staleSeconds = lastOk.current ? Math.floor((Date.now() - lastOk.current) / 1000) : null;
   const stale = fetchError !== null || (staleSeconds !== null && staleSeconds > 20);
 
   function notify(id: string, message: string | null) {
@@ -534,6 +544,12 @@ function Board({
       setBusy((b) => ({ ...b, [ticket.order_id]: false }));
     }
   }
+
+  // The same two functions for every drawing, so that a card can tell nothing changed for it.
+  const acts = useRef({ move, toggleLine });
+  acts.current = { move, toggleLine };
+  const onMove = useCallback((tk: KitchenTicket, state: PrepState) => void acts.current.move(tk, state), []);
+  const onToggle = useCallback((tk: KitchenTicket, line: KitchenLine) => void acts.current.toggleLine(tk, line), []);
 
   const columns: { state: PrepState; title: string; hint: string; empty: string }[] = [
     { state: "new", title: t("Baru", "New"), hint: t("Belum dimulai", "Not started yet"), empty: t("Tidak ada pesanan baru", "No new orders") },
@@ -737,10 +753,10 @@ function Board({
                 {t("Koneksi terputus — pesanan baru mungkin belum masuk", "Connection lost — new orders may not appear")}
               </p>
               <p className={`${styles.offlineSub} tabular-nums`}>
-                {lastOk
+                {lastOk.current
                   ? t(
-                      `Menampilkan data terakhir pukul ${clockTime(new Date(lastOk + offset).toISOString(), lang)} · mencoba lagi otomatis`,
-                      `Showing last update at ${clockTime(new Date(lastOk + offset).toISOString(), lang)} · retrying automatically`
+                      `Menampilkan data terakhir pukul ${clockTime(new Date(lastOk.current + offset).toISOString(), lang)} · mencoba lagi otomatis`,
+                      `Showing last update at ${clockTime(new Date(lastOk.current + offset).toISOString(), lang)} · retrying automatically`
                     )
                   : t("Mencoba menyambung kembali otomatis", "Retrying connection automatically")}
               </p>
@@ -909,7 +925,8 @@ function Board({
                         {inCol.length === 0 ? (
                           <p className={styles.laneEmpty}>{col.empty}</p>
                         ) : (
-                          <ul className="space-y-2 xl:space-y-2.5">
+                          // A gap, not `space-y`: that rule has the browser work out every ticket's style again when one leaves.
+                          <ul className="flex flex-col gap-2 xl:gap-2.5">
                             {inCol.map((tk) => (
                               <li key={tk.order_id}>
                                 <TicketCard
@@ -919,8 +936,8 @@ function Board({
                                   notice={notices[tk.order_id]}
                                   isFresh={Boolean(freshIds[tk.order_id])}
                                   focusItemKey={activeFocusKey}
-                                  onMove={move}
-                                  onToggle={toggleLine}
+                                  onMove={onMove}
+                                  onToggle={onToggle}
                                 />
                               </li>
                             ))}

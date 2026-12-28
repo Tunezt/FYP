@@ -19,6 +19,12 @@ const nextConfig: NextConfig = {
           { key: "Referrer-Policy", value: "same-origin" },
         ],
       },
+      {
+        // The pictures stay on the phone for a week, and are shown at once for a
+        // month after that while a new copy is fetched. A new picture gets a new name.
+        source: "/:folder(dishes|bg|icons)/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=604800, stale-while-revalidate=2592000" }],
+      },
     ];
   },
 };

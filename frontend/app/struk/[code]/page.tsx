@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import QRCode from "qrcode";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, askEarly } from "@/lib/api";
 import { setCafeClock } from "@/lib/cafe-clock";
 import { fullDateLabel, timeLabel } from "@/lib/dates";
 import { formatQty, formatRupiah } from "@/lib/format";
@@ -63,6 +63,7 @@ function reversalReasonsOf(lines: Receipt["lines"]): string[] {
 export default function ReceiptPage() {
   const { lang, syncLang, t } = useLang();
   const { code } = useParams<{ code: string }>();
+  askEarly(`/public/struk/${encodeURIComponent(code)}`);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);

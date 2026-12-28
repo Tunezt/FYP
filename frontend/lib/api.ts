@@ -1,3 +1,4 @@
+import { preload } from "react-dom";
 import { getActiveLang, translateApiError } from "@/lib/i18n";
 import { type Ask, Held, look, type Mark, openOn, personOf, press, seeOthers, type Sent } from "@/lib/once";
 import { nameOf, silent, whatOf, whenAt } from "@/lib/saves";
@@ -5,6 +6,12 @@ import { nameOf, silent, whatOf, whenAt } from "@/lib/saves";
 export { whenAt };
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+
+/** Puts a public GET in the page's first HTML, so a phone asks for it while the
+ * scripts are still coming; the same `api(path)` call then uses that answer. */
+export function askEarly(path: string) {
+  preload(`${API_URL}${path}`, { as: "fetch", crossOrigin: "anonymous" });
+}
 
 export const OWNER_TOKEN_KEY = "wp_owner_token";
 /** Proof that the owner has logged in from this browser before. Sent with the
@@ -179,13 +186,19 @@ const passing = (status: number) => status >= 500 || status === 408 || status ==
 const ownRef = (path: string, body: unknown) =>
   path.startsWith("/pos/kitchen/") || (typeof body === "object" && body !== null && "client_ref" in body);
 
+/** The last answer to a question that is asked over and over, and the server's
+ *  mark on it. An older server gives no mark, so there is nothing to send back. */
+export type Seen = { tag: string; data: unknown } | null;
+
 /** Ask our server. It always comes to an end: an answer, or an error whose
  *  words can be shown as they are. A save sent again after a lost answer is
  *  recognised by the server (lib/once.ts). */
 export async function api<T>(
   path: string,
-  /** `ref`: "once more" (lib/once.ts), with the reference it was offered with. */
-  opts: { method?: string; body?: unknown; file?: Blob; token?: string | null; ref?: string } = {}
+  /** `ref`: "once more" (lib/once.ts), with the reference it was offered with.
+   *  `seen`: a `useRef` of one screen for one path. While the server's answer
+   *  stays word for word the same, that same object comes back. */
+  opts: { method?: string; body?: unknown; file?: Blob; token?: string | null; ref?: string; seen?: { current: Seen } } = {}
 ): Promise<T> {
   const device = path.startsWith("/pos/") ? tillDeviceKey() : null;
   const method = opts.method ?? (opts.body !== undefined || opts.file ? "POST" : "GET");
@@ -204,6 +217,7 @@ export async function api<T>(
     if ("stop" in go) throw thereAlready(go.stop, go.same);
     once = go;
   }
+  const known = opts.seen?.current;
   /** Pressing again cannot store it twice. */
   const safe = own || once?.blind === false;
   const stop = new AbortController();
@@ -218,13 +232,16 @@ export async function api<T>(
         method,
         signal: stop.signal,
         headers: {
-          "Content-Type": opts.file ? "application/octet-stream" : "application/json",
+          // Only with something in it: with this header a browser asks the server for permission first, a trip of its own.
+          ...(method !== "GET" ? { "Content-Type": opts.file ? "application/octet-stream" : "application/json" } : {}),
+          ...(known ? { "If-None-Match": known.tag } : {}),
           ...(opts.token ? { Authorization: `Bearer ${opts.token}` } : {}),
           ...(device ? { "X-Till-Device": device } : {}),
           ...(once ? { "X-Client-Ref": once.ref, "X-Client-Try": String(once.tries) } : {}),
         },
         body: opts.file ?? text,
       });
+      if (known && res.status === 304) return known.data as T;
       const raw = await res.text();
       try {
         data = raw ? JSON.parse(raw) : null;
@@ -239,6 +256,8 @@ export async function api<T>(
     else if (res.ok && json) knowsRepeats = false;
     if (res.ok && json) {
       answered = true;
+      const tag = res.headers.get("ETag");
+      if (opts.seen) opts.seen.current = tag ? { tag, data } : null;
       const at = mine === "replayed" ? res.headers.get("X-Once-At") : null;
       if (at) {
         if (typeof data === "object" && data !== null) answers.set(data, at);
