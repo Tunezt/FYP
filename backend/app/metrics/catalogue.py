@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.metrics.registry import MetricContext, MetricResult, metric, series_buckets
 from app.metrics.sales_basis import order_sales, refunds, sales_events, sales_lines
 from app.models import (
-    Customer, Expense, GoodsReceipt, GoodsReceiptLine, Item, ItemVariant, Order, OrderLine, Promo, PromoApplication, Sale, Shift,
+    Customer, Expense, GoodsReceipt, GoodsReceiptLine, Item, ItemVariant, Order, OrderLine, Promo, PromoApplication, Shift,
     StockMovement, Supplier,
 )
 
@@ -361,35 +361,32 @@ async def stock_on_hand(session: AsyncSession, ctx: MetricContext) -> MetricResu
                         rows=await _mark_made_to_order(session, [_stock_row(i) for i in items]))
 
 
-@metric("stock_days_remaining", description_id="Perkiraan hari sampai stok habis pada laju penjualan 14 hari terakhir",
-        description_en="Estimated days until stock runs out at the trailing 14-day sales rate", unit="days", grains=("instant",), dimensions=("item",))
-async def stock_days_remaining(session: AsyncSession, ctx: MetricContext) -> MetricResult:
-    """The locked velocity formula (services/velocity): trailing-window sales ÷
-    window days, stock ÷ that. One grouped query for every item — this runs on
-    the WhatsApp hot path, so no per-item round trips."""
-    from datetime import timedelta
+async def stock_with_days(session: AsyncSession, moment: datetime | None = None, item_id: uuid.UUID | None = None) -> tuple[list[Item], list[dict]]:
+    """The items by name and, in the same order, what `stock_days_remaining` says of
+    each. The stock page shows more of an item than that and would ask for them again.
 
-    from app.services.velocity import VELOCITY_WINDOW_DAYS
+    The locked velocity formula (services/velocity): what sales used up in the
+    trailing window ÷ its days, stock ÷ that. One grouped query for every item — this
+    runs on the WhatsApp hot path, so no per-item round trips."""
+    from app.services.velocity import Usage, reading_of, usage_by_item
 
-    moment = ctx.now or datetime.now(timezone.utc)
-    since = moment - timedelta(days=VELOCITY_WINDOW_DAYS)
     stmt = select(Item).order_by(Item.name)
-    if ctx.item_id is not None:
-        stmt = stmt.where(Item.id == ctx.item_id)
+    if item_id is not None:
+        stmt = stmt.where(Item.id == item_id)
     items = (await session.execute(stmt)).scalars().all()
-    usage = {
-        item_id: Decimal(qty)
-        for item_id, qty in (await session.execute(
-            select(Sale.item_id, func.sum(Sale.quantity)).where(Sale.sold_at >= since).group_by(Sale.item_id)
-        )).all()
-    }
+    used, days = await usage_by_item(session, moment or datetime.now(timezone.utc), None if item_id is None else [item_id])
     rows = []
     for item in items:
-        daily = usage.get(item.id, Decimal(0)) / VELOCITY_WINDOW_DAYS
-        days = (Decimal(item.current_stock) / daily).quantize(Decimal("0.1")) if daily > 0 else None
-        rows.append({**_stock_row(item), "daily_usage": float(daily.quantize(Decimal("0.001"))),
-                     "days_remaining": float(days) if days is not None else None})
-    await _mark_made_to_order(session, rows)
+        reading = reading_of(item, Usage(used.get(item.id, Decimal(0)), days))
+        rows.append({**_stock_row(item), "daily_usage": float(reading.average_daily_usage),
+                     "days_remaining": float(reading.days_remaining) if reading.days_remaining is not None else None})
+    return list(items), await _mark_made_to_order(session, rows)
+
+
+@metric("stock_days_remaining", description_id="Perkiraan hari sampai stok habis pada pemakaian 14 hari terakhir (terjual dan dipakai resep)",
+        description_en="Estimated days until stock runs out at the trailing 14-day usage (sold and used by recipes)", unit="days", grains=("instant",), dimensions=("item",))
+async def stock_days_remaining(session: AsyncSession, ctx: MetricContext) -> MetricResult:
+    _items, rows = await stock_with_days(session, ctx.now, ctx.item_id)
     if ctx.item_id is not None:
         value = Decimal(str(rows[0]["days_remaining"])) if rows and rows[0]["days_remaining"] is not None else None
         return MetricResult(name="stock_days_remaining", unit="days", value=value, rows=rows)

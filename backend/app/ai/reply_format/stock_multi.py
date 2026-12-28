@@ -16,8 +16,22 @@ from app.ai.reply_format.core import (
     collect_allowed_numbers,
     fmt_num,
     fmt_qty,
+    fmt_stock,
     register,
 )
+
+
+def _low(it: dict) -> bool:
+    return bool(it.get("below_reorder_threshold") or it.get("running_low"))
+
+
+def _days_left(it: dict, lang: str) -> str:
+    """"±0,5 hari lagi", when that is what makes it low."""
+    days = it.get("days_remaining")
+    if days is None or not it.get("running_low") or not (_dec(it.get("current_stock")) or 0) > 0:
+        return ""
+    n = fmt_num(days, lang)
+    return _t(lang, f"±{n} hari lagi", f"~{n} {'day' if n == '1' else 'days'} left", f"±{n} hari lagi")
 
 
 @register("get_stock")
@@ -37,15 +51,16 @@ def format_stock_regular_and_multi(facts: dict, _user_message: str, lang: str, _
         name = str(it.get("name") or "").strip()
         qty_dec = _dec(it.get("current_stock")) or Decimal(0)
         unit = str(it.get("unit") or "")
-        qty_s = fmt_qty(qty_dec, unit, lang)
+        qty_s = fmt_stock(qty_dec, unit, lang)
         th = _dec(it.get("reorder_threshold"))
-        low = bool(it.get("below_reorder_threshold"))
+        low = _low(it)
         if low:
+            mark = "🔴" if it.get("urgent") else "⚠️"
             lead = _t(
                 lang,
-                f"⚠️ Stok *{name}* tinggal *{qty_s}*.",
-                f"⚠️ *{name}* is down to *{qty_s}*.",
-                f"⚠️ Baki *{name}* tinggal *{qty_s}*.",
+                f"{mark} Stok *{name}* tinggal *{qty_s}*.",
+                f"{mark} *{name}* is down to *{qty_s}*.",
+                f"{mark} Baki *{name}* tinggal *{qty_s}*.",
             )
         else:
             lead = _t(
@@ -55,14 +70,17 @@ def format_stock_regular_and_multi(facts: dict, _user_message: str, lang: str, _
                 f"Baki *{name}* masih *{qty_s}*.",
             )
         sub = ""
-        if th is not None and th > 0:
+        left = _days_left(it, lang)
+        if low and not it.get("below_reorder_threshold"):
+            sub = _t(lang, f"_{left} — perlu restok._", f"_{left} — consider restocking._", f"_{left} — perlu tambah stok._") if left else ""
+        elif th is not None and th > 0:
             th_s = fmt_qty(th, unit, lang)
             if low:
                 sub = _t(
                     lang,
-                    f"_Di bawah batas minimum {th_s} — perlu restok._",
-                    f"_Below minimum of {th_s} — consider restocking._",
-                    f"_Di bawah paras minimum {th_s} — perlu tambah stok._",
+                    f"_{left}, di bawah batas minimum {th_s} — perlu restok._" if left else f"_Di bawah batas minimum {th_s} — perlu restok._",
+                    f"_{left}, below minimum of {th_s} — consider restocking._" if left else f"_Below minimum of {th_s} — consider restocking._",
+                    f"_{left}, di bawah paras minimum {th_s} — perlu tambah stok._" if left else f"_Di bawah paras minimum {th_s} — perlu tambah stok._",
                 )
             else:
                 sub = _t(
@@ -71,9 +89,14 @@ def format_stock_regular_and_multi(facts: dict, _user_message: str, lang: str, _
                     f"_Minimum {th_s} · OK._",
                     f"_Paras minimum {th_s} · selamat._",
                 )
+        if qty_dec <= 0:                    # the word of the stock page and the warnings, not "0 kg"
+            return ReplySpec(
+                fallback_lead=_t(lang, f"🔴 Stok *{name}* habis.", f"🔴 *{name}* is out of stock.", f"🔴 Baki *{name}* habis."),
+                subline=sub, allow_warning=True, lock_lead=True,
+            )
         contract = LeadContract(
             allowed_rp=(),
-            allowed_plain=(qty_dec,),
+            allowed_plain=(qty_dec, *([_dec(it["days_remaining"])] if left else [])),
             required_plain=qty_dec,
             polarity="nonneg",
         )
@@ -103,9 +126,9 @@ def format_stock_regular_and_multi(facts: dict, _user_message: str, lang: str, _
                 entries.append((name, val, meta))
             else:
                 unit = str(it.get("unit") or "")
-                val = fmt_qty(it.get("current_stock"), unit, lang)
+                val = fmt_stock(it.get("current_stock"), unit, lang)
                 th = _dec(it.get("reorder_threshold"))
-                is_low = bool(it.get("below_reorder_threshold"))
+                is_low = _low(it)
                 if is_low:
                     low_names.append(name)
                 meta = ""
@@ -116,6 +139,8 @@ def format_stock_regular_and_multi(facts: dict, _user_message: str, lang: str, _
                         meta = _t(lang, f"min. {th_s} · menipis", f"min. {th_s} · LOW", f"min. {th_s} · rendah")
                     else:
                         meta = f"min. {th_s}"
+                if left := _days_left(it, lang):
+                    meta = f"{left} · {_t(lang, 'menipis', 'LOW', 'rendah')}"
                 entries.append((name, val, meta))
 
         mlines: list[str] = []
@@ -158,12 +183,12 @@ def format_stock_regular_and_multi(facts: dict, _user_message: str, lang: str, _
         )
 
     # Full inventory snapshot (> 6 items): low first, then first 8 stocked, plus overflow.
-    low_list = [i for i in items if not i.get("made_to_order") and i.get("below_reorder_threshold")]
-    stocked = [i for i in items if not i.get("made_to_order") and not i.get("below_reorder_threshold")]
+    low_list = [i for i in items if not i.get("made_to_order") and _low(i)]
+    stocked = [i for i in items if not i.get("made_to_order") and not _low(i)]
     mto_count = sum(1 for i in items if i.get("made_to_order"))
     shown = (low_list + stocked)[:8]
     rows: list[tuple[str, str] | None] = [
-        (str(i["name"]), fmt_qty(i.get("current_stock"), str(i.get("unit") or ""), lang)) for i in shown
+        (str(i["name"]), fmt_stock(i.get("current_stock"), str(i.get("unit") or ""), lang)) for i in shown
     ]
     extra = len(low_list) + len(stocked) - len(shown)
     lead = _t(

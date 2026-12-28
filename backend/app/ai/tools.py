@@ -73,7 +73,23 @@ async def _kept_in_stock(session: AsyncSession, matches: list[Item]) -> list[Ite
 # ── get_stock ────────────────────────────────────────────────────────────────
 
 
-def _stock_fact(r: dict, lang: str = "id") -> dict:
+async def _stock_risk(session: AsyncSession, business: Business) -> dict:
+    """Every item's days left and whether that is low: under its minimum, three days
+    or less at the current rate, or out before the next delivery, as on the stock page."""
+    from app.jobs.rules import typical_delivery_days
+    from app.services.velocity import stock_severity
+
+    # The registry's reorder list: one grouped query, the locked velocity formula.
+    rows = (await compute(session, business, "stock_days_remaining")).rows
+    horizons = await typical_delivery_days(session, [r["item_id"] for r in rows if r["days_remaining"] is not None])
+    for r in rows:
+        days = r["days_remaining"]
+        r["low"] = r["below_reorder_threshold"] or (days is not None and (days <= 3 or days < horizons[r["item_id"]]))
+        r["urgent"] = r["low"] and (r["stock"] <= 0 or (days is not None and stock_severity(days) == "high"))
+    return {r["item_id"]: r for r in rows}
+
+
+def _stock_fact(r: dict, risk: dict, lang: str = "id") -> dict:
     if r.get("made_to_order"):
         # Its own stock number never moves; the ingredients do (audit P0-4).
         note = (
@@ -94,6 +110,9 @@ def _stock_fact(r: dict, lang: str = "id") -> dict:
         "unit": r["unit"],
         "reorder_threshold": r["reorder_threshold"],
         "below_reorder_threshold": r["below_reorder_threshold"],
+        "days_remaining": risk["days_remaining"],
+        "running_low": risk["low"],
+        "urgent": risk["urgent"],
     }
 
 
@@ -129,9 +148,10 @@ async def get_stock(session: AsyncSession, business: Business, args: dict) -> di
                 "known_items": [r["name"] for r in stock.rows][:25],
             }
     lang = getattr(business, "language_preference", "id") or "id"
+    risk = await _stock_risk(session, business)
     return {
         "found": True,
-        "items": [_stock_fact(r, lang=lang) for r in rows],
+        "items": [_stock_fact(r, risk[r["item_id"]], lang=lang) for r in rows],
     }
 
 
@@ -347,28 +367,16 @@ async def correct_stock(session: AsyncSession, business: Business, args: dict) -
     )
 )
 async def get_low_stock(session: AsyncSession, business: Business, args: dict) -> dict:
-    # The registry's reorder list (one grouped query, the locked velocity
-    # formula); this tool only decides what "at risk" means, the same as the
-    # stock page: below the reorder threshold, three days or less of stock at the
-    # current rate, or out before the next delivery.
-    from app.jobs.rules import typical_delivery_days
-    from app.services.velocity import stock_severity
-
-    reading = await compute(session, business, "stock_days_remaining")
-    horizons = await typical_delivery_days(session, [r["item_id"] for r in reading.rows if r["days_remaining"] is not None])
     risky = []
-    for r in sorted(reading.rows, key=lambda x: x["name"]):
-        days = r["days_remaining"]
-        if r["below_reorder_threshold"] or (
-            days is not None and (days <= 3 or days < horizons[r["item_id"]])
-        ):
+    for r in sorted((await _stock_risk(session, business)).values(), key=lambda x: x["name"]):
+        if r["low"]:
             risky.append(
                 {
                     "name": r["name"],
                     "current_stock": r["stock"],
                     "unit": r["unit"],
                     "days_remaining": r["days_remaining"],
-                    "urgent": r["stock"] <= 0 or (days is not None and stock_severity(days) == "high"),
+                    "urgent": r["urgent"],
                     "reorder_threshold": r["reorder_threshold"],
                     "below_reorder_threshold": r["below_reorder_threshold"],
                 }

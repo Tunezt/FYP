@@ -290,7 +290,7 @@ export default function OverviewPage() {
             help={
               <HelpTip title={t("Stok menipis", "Low stock")}>
                 {t(
-                  "Barang di bawah batas minimum, yang habis dalam ±3 hari, atau yang habis sebelum kiriman berikutnya, kalau laju penjualan 14 hari terakhir bertahan.",
+                  "Barang di bawah batas minimum, yang habis dalam ±3 hari, atau yang habis sebelum kiriman berikutnya, kalau laju pemakaian 14 hari terakhir bertahan.",
                   "Items below reorder threshold, running out within ~3 days, or projected to run out before the next supplier delivery based on 14-day usage."
                 )}
               </HelpTip>
@@ -439,6 +439,8 @@ export default function OverviewPage() {
                     <small>
                       {item.made_to_order
                         ? t(`Bahan habis: ${item.limiting_ingredient ?? "–"}`, `Ingredient out: ${item.limiting_ingredient ?? "–"}`)
+                        : Number(item.current_stock) <= 0
+                        ? t("habis", "out of stock")
                         : item.days_remaining !== null
                         ? t(
                             `±${formatQty(item.days_remaining, lang)} hari lagi di laju sekarang`,

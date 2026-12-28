@@ -85,6 +85,7 @@ async def record_sale(
         lines=[OrderLineSpec(item_id=item_id, quantity=Decimal(quantity), unit_price=price)],
         payments=[PaymentSpec(method=payment_method, amount=bill.total)] if bill.total else [],
         price_at=now,
+        watch_stock=True,
     )
     first = created.lines[0]
     return RecordedSale(

@@ -280,17 +280,15 @@ async def sales_history(
 
 @router.get("/items", response_model=list[InventoryItem])
 async def inventory(ctx: OwnerCtx):
-    """Every item with the registry's stock velocity (one grouped query inside
-    `stock_days_remaining`); prices come from the item row."""
-    business = await _business(ctx)
-    from app.metrics import compute
-
+    """Every item with the registry's stock velocity (`stock_days_remaining`, the
+    same rows); prices come from the item row."""
+    await _business(ctx)
     from app.jobs.rules import typical_delivery_days
+    from app.metrics.catalogue import stock_with_days
 
-    reading = await compute(ctx.session, business, "stock_days_remaining")
-    by_id = {r["item_id"]: r for r in reading.rows}
+    items, rows = await stock_with_days(ctx.session)
+    by_id = {r["item_id"]: r for r in rows}
     horizons = await typical_delivery_days(ctx.session, [i for i, r in by_id.items() if r.get("days_remaining") is not None])
-    items = (await ctx.session.execute(select(Item).order_by(Item.name))).scalars().all()
     out: list[InventoryItem] = []
     for item in items:
         r = by_id.get(item.id, {})

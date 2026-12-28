@@ -380,7 +380,7 @@ async def create_order(
     if watch_stock:
         from app.services.velocity import check_low_stock_after, pace_before
 
-        pace = await pace_before(session, [i for i in hand.asked if not hand.made_to_order(i)])
+        pace = await pace_before(session, business_id, [i for i in hand.items if not hand.made_to_order(i)])
     held = await HeldStock.of(session, hand.items)
     await hand.after_waiting(session, {l.variant_id for l in lines if l.sent is None})
     shelf = None
@@ -615,6 +615,8 @@ async def create_order(
         # One ledger row per thing that left the books: the item, or every component of its recipe at its own cost.
         for taken_item, taken, unit_cost in takes:
             if taken > 0:
+                if taken_item.id != item.id:
+                    took[taken_item.id] = took.get(taken_item.id, Decimal(0)) + taken
                 hanging.append(movement(
                     business_id=business_id, item_id=taken_item.id, qty_delta=-taken,
                     reason="sale", source_type="sale", source_id=line.id,
@@ -930,11 +932,6 @@ async def _reverse(
     session.add_all(hanging)
     if reversal.restocked:
         await held.write()
-        # Stock came in: the warnings it answers are over (as in record_movement).
-        from app.services.velocity import close_what_is_over, warned_about
-
-        for item_id in await warned_about(session, list(reversal.restocked)):
-            await close_what_is_over(session, held.items[item_id], now, restocked=True)
 
     shift_id = await open_shift_id(session, staff_id)  # the refund leaves the acting cashier's till (M7-T1)
     for p in payments:
@@ -955,6 +952,12 @@ async def _reverse(
 
     order.status = "voided" if kind == "void" else "refunded"
     await session.flush()
+    if reversal.restocked:
+        # Stock came in: the warnings it answers are over (as in record_movement).
+        # Only now: a cancelled sale has used nothing.
+        from app.services.velocity import close_what_is_over
+
+        await close_what_is_over(session, [held.items[i] for i in reversal.restocked], now, restocked=True)
     # A slip may already be in the chef's hand (prt-3): withdraw what nothing
     # has printed yet, and send a BATAL notice for what may be on paper.
     from app.services.printing import on_order_reversed

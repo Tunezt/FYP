@@ -263,6 +263,16 @@ def fmt_qty(value: Any, unit: str = "", lang: str = "id", *, scale_small: bool =
     return f"{num_s} {u}".strip()
 
 
+def fmt_stock(value: Any, unit: str = "", lang: str = "id") -> str:
+    """What is left of an item, with the digits and the word of the stock page and the warnings."""
+    d = _dec(value)
+    if d is None:
+        return fmt_qty(value, unit, lang)
+    if d <= 0:
+        return _t(lang, "habis", "out of stock", "habis")
+    return fmt_qty(d.quantize(Decimal("0.001" if abs(d) < Decimal("0.1") else "0.01"), rounding=ROUND_HALF_UP), unit, lang)
+
+
 def fmt_date(raw: Any, tz_name: str = "Asia/Jakarta", lang: str = "id", *, show_year: bool = False) -> str:
     if not raw:
         return ""
