@@ -14,7 +14,7 @@ import { SavedEarlier } from "@/components/SavedEarlier";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { formatQty, formatRupiah, initials } from "@/lib/format";
 import { setCafeClock } from "@/lib/cafe-clock";
-import { useTryAgain } from "@/lib/hooks";
+import { useStayAwake, useTryAgain } from "@/lib/hooks";
 import { translateApiError, useLang, type Lang } from "@/lib/i18n";
 import {
   displayName,
@@ -1780,6 +1780,7 @@ export function SellScreen({
 
   // ── Shift and cash (M7) ──────────────────────────────────────────────────
   const [shift, setShift] = useState<Shift | null | undefined>(undefined);
+  useStayAwake(!!shift);
   const [shiftSheet, setShiftSheet] = useState<"open" | "close" | null>(null);
   const [shiftAmount, setShiftAmount] = useState("");
   const [shiftNote, setShiftNote] = useState("");

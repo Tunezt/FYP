@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { api, ApiError, sayFailure } from "@/lib/api";
-import { useTryAgain } from "@/lib/hooks";
+import { useStayAwake, useTryAgain } from "@/lib/hooks";
 import type { PosBusiness, StaffLite } from "@/components/pos/StaffDoor";
 import { KitchenBootError, KitchenLoading, KitchenPinPad, KitchenStaffPicker } from "./KitchenDoor";
 import { IconAlert, IconChevronRight, IconLock, IconPlugOff } from "@/components/icons";
@@ -260,6 +260,7 @@ function Board({
   // kasir-5: taps on their way, and a count that moves with each one's start and
   // end. A board asked for before that count moved does not know about the tap.
   const taps = useRef({ open: 0, count: 0 });
+  useStayAwake(true);
   // kasir-6: and after it moved, the spot that was tapped takes no taps for a moment.
   useSteadyTaps();
   const lastPress = useRef(-Infinity);
