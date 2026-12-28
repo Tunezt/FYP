@@ -168,6 +168,30 @@ async def test_a_drawer_opens_once_and_closes_once(shop):
         assert (await s.execute(text("select count(*) from journal_entries where source_type = 'shift'"))).scalar_one() == 1
 
 
+async def test_four_shifts_closed_at_the_same_moment_all_close(shop):
+    """Each posts its difference to the books, with a number of its own (putus-cek3, 6)."""
+    c = shop
+    async with c.till() as s:
+        people = [Staff(business_id=c.bid, name=f"Kasir {n}", role="staff", pin_hash="-") for n in range(4)]
+        s.add_all(people)
+        await s.flush()
+        ids = [p.id for p in people]
+        for i in ids:
+            await open_shift(s, c.bid, staff_id=i, opening_float=D(100000))
+        await s.commit()
+
+    async def close(staff_id, counted):
+        async with c.till() as s:
+            await close_shift(s, await current_shift(s, staff_id), counted_cash=D(counted), closed_by=staff_id)
+            await s.commit()
+
+    await asyncio.gather(*[close(i, 90000 + 1000 * n) for n, i in enumerate(ids)])
+    async with c.till() as s:
+        numbers = (await s.execute(text("select entry_no from journal_entries where source_type = 'shift'"))).scalars().all()
+        assert len(set(numbers)) == 4
+        assert (await s.execute(text("select count(*) from shifts where status = 'open'"))).scalar_one() == 0
+
+
 async def test_a_sale_during_the_count_is_in_the_drawer_or_after_it(shop):
     c = shop
     async with c.till() as s:

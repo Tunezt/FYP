@@ -25,7 +25,7 @@ from app.services import pin_guard
 from app.services.billing import price_moment, tax_terms
 from app.services.free_items import take_turn
 from app.core.deps import PosCtx
-from app.core.once import REF_PATTERN, OnceRoute, SaveEndOut, end_ref, not_remembered, said_again, sets
+from app.core.once import REF_PATTERN, OnceRoute, SaveEndOut, end_order_ref, end_ref, not_remembered, order_ref_ended, said_again, sets, too_late
 from app.schemas.pos import CashMovementIn, CashMovementOut, PosConfigOut, PosSupplierOut, ShiftCloseIn, ShiftOpenIn, ShiftOut
 from app.schemas.pos import ReceiptChoiceIn, ReceiptChoiceOut
 from app.schemas.menu import (
@@ -568,6 +568,8 @@ async def pos_create_order(payload: OrderIn, ctx: PosCtx, response: Response = N
             raise _undone(replayed.status)
         _say_again(response, replayed.sold_at)
         return await _order_out(ctx.session, await replay_created(ctx.session, replayed))
+    if await order_ref_ended(ctx, payload.client_ref):
+        raise too_late()   # the till has said that this one did not arrive
     # A replay of a sale already made is answered above; new money needs a shift.
     await require_open_shift(ctx)
     try:
@@ -738,6 +740,8 @@ async def pos_settle_ticket(order_id: uuid.UUID, payload: TicketSettleIn, ctx: P
                 raise _undone(ticket.status)
             _say_again(response, ticket.sold_at)
         else:
+            if await order_ref_ended(ctx, payload.client_ref):
+                raise too_late()
             await require_open_shift(ctx)
         created = await settle_ticket(
             ctx.session, business_id=ctx.business_id, ticket=ticket, staff_id=ctx.staff_id,
@@ -1099,6 +1103,9 @@ async def pos_hold_draft(payload: DraftIn, ctx: PosCtx, response: Response = Non
     held = await find_by_client_ref(ctx.session, ctx.business_id, payload.client_ref)
     if held is not None:
         _say_again(response, held.created_at)
+    late = await order_ref_ended(ctx, payload.client_ref)
+    if late and held is None:
+        raise too_late()
 
     if payload.send:
         await take_turn(ctx.session, ctx.business_id)
@@ -1111,7 +1118,8 @@ async def pos_hold_draft(payload: DraftIn, ctx: PosCtx, response: Response = Non
             external_ref=payload.external_ref, price_at=price_moment(payload.priced_at),
         )
         # A replayed "Kirim" finds its bill already sent, and sends nothing twice.
-        if payload.send and bills.unsent_lines(order) and order.status == "open":
+        # Nor does a "Kirim" that arrives after the till has asked about this order.
+        if payload.send and not late and bills.unsent_lines(order) and order.status == "open":
             order = await bills.send(ctx.session, order=order, expected_rev=None, staff_id=ctx.staff_id, manager_pin=payload.manager_pin)
         return order
 
@@ -1347,7 +1355,22 @@ async def pos_submission(ctx: PosCtx, client_ref: str = Path(min_length=8, max_l
     still being handled is waited for, not missed (`find_by_client_ref`)."""
     from app.services.tickets import find_by_client_ref
 
+    return _submission(await find_by_client_ref(ctx.session, ctx.business_id, client_ref))
+
+
+@router.post("/orders/by-ref/{client_ref}/end", response_model=SubmissionOut | None)
+async def pos_end_submission(ctx: PosCtx, client_ref: str = Path(pattern=REF_PATTERN)):
+    """The same question, and the end of this reference (core/once.py): when the
+    till says that a payment did not arrive, no late copy of it is stored any
+    more. A payment on an open bill is found on that bill, not here."""
+    from app.services.tickets import find_by_client_ref
+
     order = await find_by_client_ref(ctx.session, ctx.business_id, client_ref)
+    await end_order_ref(ctx, client_ref)
+    return _submission(order)
+
+
+def _submission(order: Order | None) -> SubmissionOut | None:
     if order is None:
         return None
     return SubmissionOut(

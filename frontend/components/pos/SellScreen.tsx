@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { already, api, ApiError, LOOK_AGAIN, POS_TOKEN_KEY, sayFailure, whenAt } from "@/lib/api";
+import { already, api, ApiError, endSaves, LOOK_AGAIN, POS_TOKEN_KEY, sayFailure, whenAt } from "@/lib/api";
 import { Select } from "@/components/Select";
 import { missingText } from "@/components/FormHint";
 import { BigFigure, Figure, FreeOutNote, Hint, IconMinus, MoneyField, orderTitle, Sheet, SheetBody, StepHeader, Stepper, tableName, Tick, TillBrand } from "@/components/pos/parts";
@@ -620,6 +620,7 @@ export function SellScreen({
       return true;
     } catch (e: unknown) {
       answered(e);
+      if (tooLate(e)) return false;
       const moved = await refused(e, "hold");
       if (moved === "saved") {
         // The first tap did save it; only its answer was lost.
@@ -729,6 +730,14 @@ export function SellScreen({
     setUnsure(null);
     saveDraft();
   }
+  /** The server had been asked about this reference, only its answer got lost:
+   *  nothing was stored, and the next press starts afresh. */
+  function tooLate(e: unknown, say: (words: string) => void = setPanelError): boolean {
+    if (!(e instanceof ApiError) || e.once !== "ended") return false;
+    freshRefs();
+    say(e.detail);
+    return true;
+  }
   const payCut = t(
     "Pembayaran tadi terputus, belum pasti masuk. Tekan Bayar, lalu Terima lagi. Tidak akan tercatat dua kali.",
     "The last payment was cut off and may have gone through. Tap Pay, then Charge again. It will not be recorded twice."
@@ -743,10 +752,42 @@ export function SellScreen({
           "Belum bisa tanya server. Pesanan ini mungkin sudah masuk tadi, jadi belum dikosongkan. Periksa koneksi, lalu coba lagi.",
           "Could not ask the server. This order may have gone through, so it was not cleared. Check connection, then try again."
         );
+  type CutOff = Pick<TillDraft, "seen" | "holdRef" | "payRef" | "unsure">;
+  /** Ask about the request that got no answer, and end its reference: a copy
+   *  that still arrives changes nothing after this (siap-putus-12). Always
+   *  before the screen says or does anything that takes that request for over.
+   *  Gives the order it made, if any; fails while the server cannot be asked. */
+  async function endCut(d: CutOff): Promise<Submission | null> {
+    if (d.unsure === "pay" || !d.seen) return api<Submission | null>(`/pos/orders/by-ref/${d.unsure === "pay" ? d.payRef : d.holdRef}/end`, { token, method: "POST" });
+    if (!token) throw new Error("no login");
+    await endSaves("PUT", `/pos/open-orders/${d.seen.id}`, token);
+    return null;
+  }
+  /** That reference is over: what is pressed next is a payment or an order of its own. */
+  function freshRefs() {
+    holdRef.current = newRef();
+    payRef.current = newRef();
+    firstPaid.current = null;
+    setUnsure(null);
+    saveDraft();
+  }
+  /** `catchUp` for the open order on the panel, once nothing can arrive late any more. */
+  async function settleCut(why: "pay" | "auto") {
+    const { ctx: at } = live.current;
+    if (at.kind !== "open" || !unsure.current) return catchUp(why);
+    try {
+      await endCut({ seen: at.seen, holdRef: holdRef.current, payRef: payRef.current, unsure: unsure.current });
+    } catch {
+      return "offline";
+    }
+    const moved = await catchUp(why);
+    if (moved === "no") freshRefs();
+    return moved;
+  }
   /** Did the request that got no answer arrive after all (kasir-5)? "unknown"
    *  while the server cannot be asked, null when it never did, otherwise what
-   *  became of it. Asking changes nothing on the server. */
-  async function askServer(d: Pick<TillDraft, "seen" | "holdRef" | "payRef" | "unsure">): Promise<string | null> {
+   *  became of it. */
+  async function askServer(d: CutOff): Promise<string | null> {
     const giveUp = new Promise<never>((_, no) => window.setTimeout(() => no(new Error("no answer")), 8000));
     const get = <T,>(path: string) => Promise.race([api<T>(path, { token }), giveUp]);
     const paidText = (name: string, total: string) =>
@@ -756,6 +797,7 @@ export function SellScreen({
     const openText = (name: string) =>
       t(`${name} sudah masuk tadi, ada di Pesanan aktif. Kalau tidak jadi, batalkan dari situ.`, `${name} did go through and is in Active orders. If it should not be, cancel it there.`);
     try {
+      const o = await Promise.race([endCut(d), giveUp]);
       if (d.seen) {
         const now = await get<ActiveOrder>(`/pos/open-orders/${d.seen.id}`);
         const name = orderTitle(d.seen, lang);
@@ -763,7 +805,6 @@ export function SellScreen({
         if (now.payment !== "unpaid") return goneText(name);
         return d.unsure !== "pay" && now.rev !== d.seen.rev ? openText(name) : null;
       }
-      const o = await get<Submission | null>(`/pos/orders/by-ref/${d.unsure === "pay" ? d.payRef : d.holdRef}`);
       if (!o) return null;
       if (o.status === "completed") return paidText(orderLabel(o, lang), o.total);
       return o.status === "open" ? openText(orderTitle(o, lang)) : goneText(orderLabel(o, lang), o.status === "refunded");
@@ -960,7 +1001,7 @@ export function SellScreen({
     }
     if (ctx.kind === "open" && unsure.current === "pay" && !dirty) {
       // Its payment may be in: say so before another order takes the panel.
-      const moved = await catchUp("auto");
+      const moved = await settleCut("auto");
       if (moved !== "no") {
         if (moved === "offline") setPanelError(notClosed);
         setView("new");
@@ -1051,6 +1092,11 @@ export function SellScreen({
       void printQueue.load();
       if (keepRest(saved, typed, again)) return;
       const at = already(saved);
+      if (at && saved.lines.some((l) => !l.sent_batch)) {
+        // It was only held, and this press came after its reference had ended.
+        loadIntoPanel(saved);
+        return tell(t(`${orderTitle(saved, lang)} sudah tersimpan pukul ${whenAt(at)}, tapi belum dikirim. Tekan Kirim lagi.`, `${orderTitle(saved, lang)} was held at ${whenAt(at)} but not sent yet. Tap Send again.`));
+      }
       const n = typed.reduce((s, l) => s + l.qty, 0);
       showToast(
         at
@@ -1067,6 +1113,7 @@ export function SellScreen({
       setDrawer(false);
     } catch (e: unknown) {
       answered(e);
+      if (tooLate(e)) return;
       if (askPin(e, null, pin)) return;
       setPinAsk(null);
       const moved = await refused(e, "send");
@@ -1164,7 +1211,7 @@ export function SellScreen({
     if (ctx.kind === "open") {
       if (unsure.current) {
         setBusy(true);
-        const moved = await catchUp("auto").finally(() => setBusy(false));
+        const moved = await settleCut("auto").finally(() => setBusy(false));
         if (moved === "offline") return setPanelError(unsure.current === "pay" ? notClosed : offlineText);
         if (moved !== "no") return;
       }
@@ -1401,6 +1448,7 @@ export function SellScreen({
       openPay(saved);
     } catch (e: unknown) {
       answered(e);
+      if (tooLate(e)) return;
       if (e instanceof ApiError && e.openBillId) setConflict({ billId: e.openBillId, message: e.detail });
       setPanelError(sayFailure(e, t("Koneksi terputus — periksa koneksi, lalu coba lagi.", "Connection lost — check connection and try again.")));
     } finally {
@@ -1418,11 +1466,11 @@ export function SellScreen({
     say(null);
     try {
       if (ctx.kind === "open") {
-        const moved = await catchUp("pay");
+        const moved = await settleCut("pay");
         if (moved === "offline") return say(notClosed);
         if (moved !== "no") return;
       } else {
-        const o = await api<Submission | null>(`/pos/orders/by-ref/${payRef.current}`, { token });
+        const o = await endCut({ seen: null, holdRef: holdRef.current, payRef: payRef.current, unsure: "pay" });
         if (o) {
           const receipt = o.status === "completed" ? await api<Receipt>(`/pos/orders/${o.id}/receipt`, { token }) : null;
           const rest = receipt ? takeOut(cart, printed, soldOn(receipt), newRef) : [];
@@ -1449,8 +1497,7 @@ export function SellScreen({
           return;
         }
       }
-      setUnsure(null);
-      saveDraft();
+      freshRefs();
       pricing.recheck();
       say(t("Pembayaran tadi tidak masuk. Cek pesanannya, lalu tekan Terima lagi.", "The last payment did not go through. Check the order, then tap Charge again."));
     } catch {
@@ -1665,6 +1712,7 @@ export function SellScreen({
       // The payment reference is kept: tapping "Terima" again after a dropped
       // connection replays this same payment instead of charging twice.
       answered(e);
+      if (tooLate(e, setPayError)) return;
       const moved = await refused(e, "pay");
       if (moved === "changed" || moved === "saved") return;
       if (e instanceof ApiError && e.once === "undone") {
@@ -1796,6 +1844,17 @@ export function SellScreen({
     counterRef.current?.scrollIntoView({ block: "start", behavior: still ? "auto" : "smooth" });
   }, [showCounter]);
   const [noteCounts, setNoteCounts] = useState<Record<number, number>>({});
+  // What was counted at closing is not the float of the next shift, nor is its red
+  // message; and a float whose save lost its answer is not what is counted at closing.
+  const typedFor = useRef("");
+  useEffect(() => {
+    if (shiftSheet || shift !== null) return;
+    typedFor.current = "";
+    setShiftAmount("");
+    setShiftNote("");
+    setShiftError(null);
+    setShiftAttempted(false);
+  }, [shiftSheet, shift]);
   function updateNoteCount(denom: number, nextCount: number) {
     const safe = Math.max(0, Math.min(9999, Math.floor(nextCount || 0)));
     setNoteCounts((prev) => {
@@ -1837,7 +1896,8 @@ export function SellScreen({
     loadShift();
     loadConfig();
   });
-  const shiftGate = !!config?.require_shift && shift === null && !shiftResult;
+  // The closing sheet stays until its message is read: the shift may turn out to be closed while it is open.
+  const shiftGate = !!config?.require_shift && shift === null && !shiftResult && shiftSheet !== "close";
 
   // ── The order being typed survives a reload and the PIN (kasir-4) ────────
   const door = pairingToken.slice(-12);
@@ -2346,6 +2406,11 @@ export function SellScreen({
     setShiftAttempted(false);
     setShowCounter(false);
     setNoteCounts({});
+    if (typedFor.current !== (shift?.id ?? "")) {
+      setShiftAmount("");
+      setShiftNote("");
+    }
+    typedFor.current = shift?.id ?? "";
     if (mode === "close") loadShift(); // counted against what the server has now
     setShiftSheet(mode);
   };
@@ -3406,7 +3471,7 @@ export function SellScreen({
         const isOpenMode = shiftSheet === "open";
         const expected = Number(shift?.expected_cash ?? 0);
         const counted = shiftAmount === "" ? null : Number(shiftAmount);
-        const liveVariance = counted !== null ? shownVariance(counted - expected) : null;
+        const liveVariance = counted !== null && shift ? shownVariance(counted - expected) : null;
         return (
           <Sheet
             title={isOpenMode ? t("Buka shift", "Open shift") : t("Tutup shift", "Close shift")}
