@@ -421,8 +421,10 @@ const EXACT_API_ERRORS: Record<string, string> = {
     "This slip was cancelled because the order was cancelled.",
   "Slip ini tidak bisa diubah sekarang": "This print slip cannot be updated right now.",
   "Slip ini tidak bisa dicetak sekarang": "This print slip cannot be printed right now.",
-  "Belum ada print bridge yang melapor untuk printer ini — jalankan bridge di tablet dulu":
-    "No print bridge has reported for this printer yet — start the bridge on the tablet first.",
+  "Printer ini belum melapor. Jalankan dulu program printer di tablet":
+    "This printer has not reported in. Start the printer app on the tablet first.",
+  "Belum ada print bridge yang melapor untuk printer ini — jalankan bridge di tablet dulu":   // an older server
+    "This printer has not reported in. Start the printer app on the tablet first.",
   // Network
   "Tidak bisa terhubung ke server": "Could not connect to the server.",
   "Koneksi terputus": "Connection lost.",

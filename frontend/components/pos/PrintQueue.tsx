@@ -122,8 +122,8 @@ export function bridgeAlert(d: PrintDevice, lang: Lang = getActiveLang()): strin
   const states = en ? DEVICE_STATE_EN : DEVICE_STATE;
   if (d.silent) {
     return en
-      ? `${printerLabel(d.printer, lang)}: tablet bridge silent since ${clockTime(d.last_seen_at, lang)}. Slips will not print until the bridge restarts.`
-      : `${printerLabel(d.printer, lang)}: bridge di tablet tidak melapor sejak ${clockTime(d.last_seen_at, lang)}. Slip tidak akan keluar sampai bridge dijalankan lagi.`;
+      ? `${printerLabel(d.printer, lang)}: printer app on the tablet silent since ${clockTime(d.last_seen_at, lang)}. Slips will not print until it restarts.`
+      : `${printerLabel(d.printer, lang)}: program printer di tablet tidak melapor sejak ${clockTime(d.last_seen_at, lang)}. Slip tidak akan keluar sampai dijalankan lagi.`;
   }
   if (states[d.state].tone === "bad") {
     return `${printerLabel(d.printer, lang)}: ${states[d.state].text.toLowerCase()}${d.detail ? ` (${d.detail})` : ""}.`;
