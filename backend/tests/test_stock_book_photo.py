@@ -9,6 +9,7 @@ the local database; the vision model, the image upload, the composer and the
 receipt embedding are stubbed, and the gateway's HTTP call is captured.
 """
 import base64
+import asyncio
 import json
 import os
 import uuid
@@ -20,6 +21,7 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.ai.composer import compose_reply
 from app.core.config import get_settings
 from app.models import Business, Item
 from app.services.receipts import classify_reply_keyword
@@ -158,9 +160,11 @@ async def test_a_book_of_known_items_keeps_the_plain_question(cafe, bot):
 
 @pytest.mark.parametrize("kind", ["stock_ledger", "receipt"])
 async def test_no_till_waits_while_the_ai_writes(session_factory, cafe, bot, kind):
-    """Reading a nota into the search index and writing the answer are calls to
-    Gemini, seconds each. The stock and the journal are free during both, and an
-    answer that fails does not undo or hide what was saved."""
+    """Reading a nota into the search index is a call to Gemini, seconds long. The stock
+    and the journal are free during it. The answer needs no AI: one that is down does
+    not undo or hide what was saved."""
+    from app.whatsapp import processor
+
     sent, compose = bot
     asked = []
 
@@ -172,18 +176,17 @@ async def test_no_till_waits_while_the_ai_writes(session_factory, cafe, bot, kin
             asked.append(free)
         return "ok"
 
-    async def and_then_the_ai_is_down(*_, **__):
-        await a_till_gets_through()
-        raise RuntimeError("AI down")
-
     parsed = {**BOOK, "document_type": kind, "supplier": "Toko Jaya", "total_amount": 90000,
               "items": [{"name": "Gula Aren", "quantity": 3, "unit": "kg", "unit_price": 30000, "line_total": 90000}]}
     with patch("app.ai.vision.parse_business_document", new=AsyncMock(return_value=parsed)), \
-         patch("app.services.rag.embed_receipt", new=a_till_gets_through):
+         patch("app.services.rag.embed_receipt", new=a_till_gets_through), \
+         patch("app.ai.composer.generate_text", new=AsyncMock(side_effect=RuntimeError("AI down"))):
         await _photo(cafe.owner_phone)
-        compose.side_effect = and_then_the_ai_is_down
+        compose.side_effect = compose_reply
         await _send(cafe.owner_phone, type="text", text="YA")
-    assert asked == [True, True]
+        await asyncio.gather(*processor._running)
+    assert asked == [True]
     assert await _items(session_factory, cafe.id) == {"Gula Aren": Decimal(3 if kind == "stock_ledger" else 10)}
-    assert sent[-1].startswith("✅ *Fotonya sudah tersimpan*\n- 1 barang di stok diperbarui"), sent[-1]
-    assert ("Pengeluaran tercatat: Rp 90.000" in sent[-1].replace("\u00a0", " ")) == (kind == "receipt")
+    said = sent[-1].replace("\u00a0", " ")
+    assert said.startswith("✅ *Stok sudah diperbarui.*" if kind == "stock_ledger" else "✅ *Nota Toko Jaya sudah dicatat.*"), said
+    assert "Gula Aren" in said and ("Pengeluaran *Rp 90.000*" in said) == (kind == "receipt")

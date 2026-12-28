@@ -21,7 +21,7 @@ from app.ai.tools import (
 )
 from app.core.security import hash_pin
 from app.metrics import compute
-from app.models import Business, Item, PoLine, PurchaseOrder, Staff
+from app.models import Business, Item, PoLine, PurchaseOrder, Shift, Staff
 from app.services.catalog import ensure_default_variant, set_recipe_line
 from app.services.customers import create_customer
 from app.services.orders import OrderLineSpec, PaymentSpec, create_order
@@ -196,3 +196,60 @@ async def test_draft_purchase_order_uses_last_prices_and_creates_a_draft(session
         none = await draft_purchase_order(s, biz, {"supplier_name": "jaya", "lines": [{"item_name": "durian", "quantity": 1}, {"item_name": "gula", "quantity": 0}]})
         assert none["drafted"] is False and none["reason"] == "no_valid_lines"
         assert (await s.execute(select(PurchaseOrder))).scalars().all().__len__() == 1
+
+
+async def test_a_busy_month_is_added_up_whole(session_factory, shop):
+    """More than 20 deliveries or shifts in the period: the total was the newest 20 only, and
+    "semua shift pas" was said while an older one was short."""
+    c = shop
+    async with session_factory() as s:
+        await _set_tenant(s, c["bid"])
+        biz = await s.get(Business, c["bid"])
+        now = datetime.now(timezone.utc)
+        for i in range(25):
+            await receive_goods(s, c["bid"], supplier_id=c["jaya"], received_at=now - timedelta(days=3, minutes=i),
+                                lines=[GrLineSpec(item_id=c["gula"], quantity=D(1), unit_cost=D(12000))])
+        history = await get_purchase_history(s, biz, {"period": "last_30_days"})
+        assert len(history["receipts"]) == 27 and history["total_received"] == 207500.0 + 25 * 12000
+
+        sari = (await s.execute(select(Staff).where(Staff.name == "Sari", Staff.business_id == c["bid"]))).scalar_one()
+        for i in range(25):
+            short = D(-30000) if i == 24 else D(0)      # the oldest one
+            closed = now - timedelta(days=2, minutes=i)
+            s.add(Shift(business_id=c["bid"], staff_id=sari.id, status="closed", opening_float=D(0), opened_at=closed - timedelta(seconds=30),
+                        closed_at=closed, expected_cash=D(100000), counted_cash=D(100000) + short, variance=short))
+        await s.flush()
+        shifts = await get_shift_summary(s, biz, {"period": "last_7_days"})
+        assert (shifts["shift_count"], shifts["off_count"], shifts["total_variance"]) == (26, 2, 2000.0 - 30000.0)
+        assert -30000.0 in [s["variance"] for s in shifts["shifts"]]
+        await s.rollback()
+
+
+async def test_a_short_name_finds_the_thing_the_question_is_about(session_factory, shop):
+    """"susu" is in "Es Kopi Susu" and in "Susu": the first in the alphabet was taken, so the
+    price of milk was "never bought" and an order for milk asked the supplier for iced coffee."""
+    from app.ai.reply_format import build_reply_spec
+    from app.ai.tools import correct_stock
+
+    c = shop
+    async with session_factory() as s:
+        await _set_tenant(s, c["bid"])
+        biz = await s.get(Business, c["bid"])
+        none_yet = await get_supplier_prices(s, biz, {"item_name": "susu"})
+        assert "harga beli *susu*" in build_reply_spec("get_supplier_prices", none_yet, "harga susu?", "id").render("")
+        susu = (await s.execute(select(Item).where(Item.name == "Susu", Item.business_id == c["bid"]))).scalar_one()
+        await receive_goods(s, c["bid"], supplier_id=c["jaya"], received_at=datetime.now(timezone.utc),
+                            lines=[GrLineSpec(item_id=susu.id, quantity=D(1000), unit_cost=D(21))])
+        prices = await get_supplier_prices(s, biz, {"item_name": "sus"})
+        assert [(p["item"], p["last_price"]) for p in prices["prices"]] == [("Susu", 21.0)]
+
+        order = await draft_purchase_order(s, biz, {"supplier_name": "jaya", "lines": [{"item_name": "sus", "quantity": 2000}]})
+        assert [l["item"] for l in order["lines"]] == ["Susu"]
+        fixed = await correct_stock(s, biz, {"item_name": "susu", "new_quantity": 900})     # the exact name is no question
+        assert fixed["ok"] and fixed["item"] == "Susu" and fixed["new_stock"] == 900.0
+
+        cost = await get_recipe_cost(s, biz, {"item_name": "sus"})
+        assert cost["item"] == "Es Kopi Susu" and cost["also_named"] == ["Susu"]
+        assert "Ada juga: Susu" in build_reply_spec("get_recipe_cost", cost, "modal sus?", "id").render("")
+        assert (await get_recipe_cost(s, biz, {"item_name": "susu"}))["item"] == "Susu"
+        await s.rollback()

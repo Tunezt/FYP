@@ -5,6 +5,7 @@ turns them into one natural WhatsApp reply in the owner's language. Kept
 separate from the "figure it out" logic so the two concerns never tangle.
 """
 import json
+import logging
 import re
 from decimal import Decimal
 
@@ -19,6 +20,8 @@ from app.ai.reply_format import (
     build_reply_spec,
 )
 from app.models import Business
+
+logger = logging.getLogger("ai.composer")
 
 _EN = {
     "the", "is", "are", "what", "what's", "how", "much", "many", "did", "do", "does", "i", "my", "me", "we", "our",
@@ -438,12 +441,13 @@ def _sanitize_lead(raw: str, spec: ReplySpec, lang: str) -> str:
 
 
 async def compose_reply(
-    business: Business, user_message: str, intent: str, facts: dict
+    business: Business, user_message: str, intent: str, facts: dict, *, fixed: bool = False
 ) -> str:
+    """`fixed`: no model writes the opening line (one of several answers in one reply)."""
     reply_lang = resolve_reply_language(user_message, getattr(business, "language_preference", "id") or "id")
     tz_name = getattr(business, "timezone", None) or "Asia/Jakarta"
     spec = build_reply_spec(intent, facts, user_message, reply_lang, tz_name=tz_name)
-    if spec is not None and spec.lock_lead:
+    if spec is not None and (spec.lock_lead or fixed):
         clear_last_call_meta()
         return spec.render(spec.fallback_lead)
 
@@ -467,7 +471,12 @@ async def compose_reply(
             "Do NOT repeat counts or attached rows, do NOT add a second line, do NOT invent warnings, "
             f"and do NOT sum separate fields.{hint_line}"
         )
-        raw = await generate_text(system=system, message=prompt, temperature=0.15)
+        try:
+            raw = await generate_text(system=system, message=prompt, temperature=0.15)
+        except Exception as exc:
+            # The figures are already here; only the wording of the first line is lost.
+            logger.warning("opening line not written (%s); sending the fixed one", exc)
+            raw = ""
         return spec.render(_sanitize_lead(raw, spec, reply_lang))
 
     prompt = (

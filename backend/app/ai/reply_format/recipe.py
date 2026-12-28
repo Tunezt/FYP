@@ -40,6 +40,8 @@ def format_recipe_cost(facts: dict, _user_message: str, lang: str, _tz_name: str
         return None
     note = str(facts.get("note") or "")
     comps = list(facts.get("components") or [])
+    others = ", ".join(str(n) for n in facts.get("also_named") or [])
+    also = "\n" + _t(lang, f"_Ada juga: {others}._", f"_Also: {others}._", f"_Ada juga: {others}._") if others else ""
 
     if not comps:
         lead = _t(
@@ -54,7 +56,7 @@ def format_recipe_cost(facts: dict, _user_message: str, lang: str, _tz_name: str
             "_No recipe set — showing recorded item cost._",
             "_Tiada resipi ditetapkan — menggunakan kos direkod._",
         )
-        return ReplySpec(fallback_lead=lead, footnote=foot, lock_lead=True)
+        return ReplySpec(fallback_lead=lead, footnote=foot + also, lock_lead=True)
 
     sell_d: Decimal | None = None
     margin_d: Decimal | None = None
@@ -127,7 +129,7 @@ def format_recipe_cost(facts: dict, _user_message: str, lang: str, _tz_name: str
     return ReplySpec(
         fallback_lead=lead,
         block=_mono(lines),
-        footnote=foot,
+        footnote=foot + also,
         allowed_numbers=allowed,
         lead_contract=contract,
         hint=hint,

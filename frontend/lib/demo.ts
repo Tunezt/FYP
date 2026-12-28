@@ -609,6 +609,7 @@ export function demoData(path: string): unknown {
   if (pathname === "/api/pnl") return buildPnl(num("months", 6));
   if (pathname === "/api/alerts") return ALERTS.slice(0, num("limit", 50));
   if (pathname === "/api/business") return BUSINESS;
+  if (pathname === "/api/whatsapp/status") return { state: "connected" };
   if (pathname === "/auth/staff") return STAFF;
   if (pathname === "/api/sales") {
     return paginate(allSales(), num("page", 1), num("page_size", 40), 128);

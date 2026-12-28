@@ -257,7 +257,7 @@ async def stage_demo_receipt(business_id: uuid.UUID, now: datetime, language: st
     goods receipt with stock in, expense, search vector). Returns any warnings."""
     from app.ai.vision import normalize_parse
     from app.services.invoice_draft import build_draft, confirm_draft
-    from app.services.receipts import image_hash
+    from app.services.receipts import embed_saved, image_hash
     from app.whatsapp import storage
 
     is_en = language == "en"
@@ -289,8 +289,9 @@ async def stage_demo_receipt(business_id: uuid.UUID, now: datetime, language: st
         business = await session.get(Business, business_id)
         draft = await build_draft(session, business, parsed)
         facts = await confirm_draft(session, business, draft, image_path, parsed)
-        receipt = await session.get(Receipt, uuid.UUID(facts["receipt_id"]))
-        embedded = receipt.embedding is not None
+    await embed_saved(business_id, facts["receipt_id"])
+    async with tenant_session(business_id) as session:
+        embedded = (await session.get(Receipt, uuid.UUID(facts["receipt_id"]))).embedding is not None
     total = f"{int(parsed['total_amount']):,}" if is_en else f"{int(parsed['total_amount']):,}".replace(",", ".")
     print(f"Staged receipt saved: {parsed['supplier']} Rp {total}, {len(draft['matched'])} line(s) into stock")
     if draft["questions"]:

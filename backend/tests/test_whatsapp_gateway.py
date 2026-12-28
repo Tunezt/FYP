@@ -214,3 +214,14 @@ async def test_gateway_refusal_raises(monkeypatch):
         transport=httpx.MockTransport(lambda r: httpx.Response(503, json={"error": "not connected"})), **kw))
     with provider("gateway"), pytest.raises(httpx.HTTPStatusError):
         await wa.send_text("6281234567890", "halo")
+
+
+def test_the_time_a_message_was_sent_goes_along_and_may_be_missing():
+    from app.whatsapp.gateway import GatewayMessageIn, to_cloud_payload
+
+    def message(**more):
+        payload = to_cloud_payload(GatewayMessageIn.model_validate({"id": "a", "from": "628", "type": "text", "text": "halo", **more}))
+        return payload["entry"][0]["changes"][0]["value"]["messages"][0]
+
+    assert message(sent_at=1766800000)["timestamp"] == "1766800000"
+    assert "timestamp" not in message()                 # a gateway from before this

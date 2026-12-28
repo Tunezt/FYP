@@ -12,6 +12,7 @@ have to read the rest.
 | A sale was rung up wrong | [A sale was rung up wrong](#a-sale-was-rung-up-wrong) |
 | The stock number is wrong | [Stock looks wrong](#stock-looks-wrong) |
 | Someone forgot their PIN | [Locked out](#locked-out-a-lost-tablet-a-lost-link-a-forgotten-pin) |
+| The WhatsApp assistant does not answer | [The WhatsApp assistant is down](#the-whatsapp-assistant-is-down) |
 | The tablet is lost or stolen | [Locked out](#locked-out-a-lost-tablet-a-lost-link-a-forgotten-pin) |
 | Something has to be cancelled and the owner is away | [When the owner is not there](#when-the-owner-is-not-there-and-something-has-to-be-cancelled) |
 | There are paper slips to type in | [Catat nota](#the-internet-is-down) |
@@ -193,8 +194,8 @@ is to do the sums in their head — which is exactly how the books stop matching
 So appoint a manager before you need one. Dashboard → Pengaturan → Staf kasir → **jadikan
 manajer** on someone you trust, or pick "Manajer" when you add them. The same button takes it
 back. A manager can approve those three things at the kiosk and nothing else: reports and
-settings need the owner login, which is your phone number and your OTP, and no staff PIN can
-reach them.
+settings need the owner login, which is your phone number and your own PIN, and no staff PIN
+can reach them.
 
 Every approval is recorded and you can read it: Keuangan → **Otorisasi manajer**. Each row says
 what was approved, who approved it, the role they held at the time, who asked, and how much it
@@ -205,6 +206,25 @@ If someone leaves: Pengaturan → Staf kasir → **nonaktifkan**. Their PIN stop
 immediately, including for approvals — the check is on the account, not on a token they were
 given at the start of the shift. What they already approved stays in the trail, with the role
 they held then.
+
+---
+
+## The WhatsApp assistant is down
+
+Selling, printing, the kitchen screen and the dashboard do not use it. Carry on.
+
+The dashboard shows a notice when it has been down for more than a quarter of an hour, or at once
+when it needs you. Open Pengaturan → **WhatsApp asisten**:
+
+| It says | What to do |
+|---|---|
+| Menyambung lagi… | Nothing. It tries by itself, for as long as it takes. |
+| Terputus | Have the assistant's phone at hand, press **Minta kode**, and type the code on that phone: WhatsApp → Perangkat tertaut → Tautkan perangkat → Tautkan dengan nomor telepon. |
+| Ditolak | Open WhatsApp on the assistant's phone and follow what it says there. |
+| The WhatsApp server does not answer | Wait 30 minutes. Then restart the gateway service on Railway. |
+
+**Open WhatsApp on the assistant's phone at least once a week.** WhatsApp ends the connection by
+itself when that phone has not been used for 14 days.
 
 ---
 
@@ -221,6 +241,11 @@ Your own PIN has the same button. Reset it the moment you notice, because it is 
 approves a void or a refund, so forgetting it locks the till out of fixing mistakes as well as out
 of your own shifts. If you would rather not be the only one who can approve, appoint a manager
 (see "When the owner is not there").
+
+**The owner forgot the PIN and is not signed in anywhere.** Whoever runs the server does this on
+the computer that holds the server's settings, and it also lifts the waiting time after wrong tries:
+`cd backend`, then `python -m app.reset_owner_pin --phone 0812…`. It asks for the new PIN.
+WhatsApp is not needed for it, nor for logging in.
 
 ### The tablet is lost, stolen, or sold
 

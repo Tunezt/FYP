@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
+import httpx
 import jwt as pyjwt
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from sqlalchemy import select
@@ -55,6 +56,7 @@ from app.schemas.auth import (
     StaffPinResetOut,
     StaffUpdateIn,
 )
+from app.whatsapp import watch
 from app.whatsapp.client import send_otp_template
 
 logger = logging.getLogger("auth")
@@ -94,6 +96,13 @@ async def _owner_pin_hash(session, phone: str) -> str | None:
     )).scalars().first()
 
 
+async def _send_code(phone: str, code: str, **language) -> None:
+    try:
+        await send_otp_template(phone, code, **language)
+    except httpx.HTTPError as exc:
+        logger.error("login code not sent, WhatsApp does not answer: %s", exc or type(exc).__name__)
+
+
 @router.post("/request-otp")
 async def request_otp(payload: PhoneIn, background: BackgroundTasks = None):
     """Sends a login code. Says the same thing whatever happened: a number with
@@ -101,6 +110,12 @@ async def request_otp(payload: PhoneIn, background: BackgroundTasks = None):
     first code still works). A stranger who types numbers here learns nothing,
     and cannot make the café's WhatsApp write to people it does not know."""
     settings = get_settings()
+    # Before the number is looked at, so that a known and an unknown one hear the same.
+    if (await watch.status())["state"] not in ("connected", "off"):
+        raise HTTPException(
+            status_code=503,
+            detail="Kode lewat WhatsApp belum bisa dikirim. Masuk pakai nomor HP dan PIN pemilik, atau coba lagi nanti",
+        )
     code = generate_otp()
     now = datetime.now(timezone.utc)
     # `registered` says nothing any more; the field stays for a page that reads it.
@@ -147,9 +162,9 @@ async def request_otp(payload: PhoneIn, background: BackgroundTasks = None):
     # After the answer: how long WhatsApp takes would give the number away.
     language = {"language": otp_lang} if otp_lang else {}
     if background is None:   # called from code, not over HTTP
-        await send_otp_template(payload.phone, code, **language)
+        await _send_code(payload.phone, code, **language)
     else:
-        background.add_task(send_otp_template, payload.phone, code, **language)
+        background.add_task(_send_code, payload.phone, code, **language)
     otp_fallback.log_code(payload.phone, code)
     if runs_on_this_machine(settings):
         # Dev convenience only — real deployments deliver via WhatsApp.
@@ -252,10 +267,9 @@ def _known_device(token: str | None, business_id, phone: str) -> str | None:
 async def _login_with_pin(payload: PinLoginIn, network: str | None) -> OtpVerifyOut:
     """Owner login with the phone and the owner's PIN.
 
-    The WhatsApp code is the front door, but it only works once Meta has
-    verified the business — Authentication templates are gated behind that, and
-    a cafe cannot wait on a review queue to reach its own books. This is the
-    second door, and it is deliberately narrow:
+    This is the door the login page uses, and the one that stays open while
+    WhatsApp is down: a code that travels by WhatsApp cannot let the owner in to
+    repair WhatsApp. It is deliberately narrow:
 
       * only the `owner` staff row whose phone matches; a cashier's PIN opens
         the till, never the dashboard;
@@ -266,8 +280,8 @@ async def _login_with_pin(payload: PinLoginIn, network: str | None) -> OtpVerify
         place is counted apart, and all strange places together have a limit.
 
     Anyone who can watch the owner type the till PIN can use this, which is why
-    the ladder is strict and every attempt is logged. Remove this route once
-    WhatsApp OTP works (docs/whatsapp-templates.md)."""
+    the ladder is strict and every attempt is logged. A forgotten PIN with no
+    dashboard still open: `python -m app.reset_owner_pin` (docs/runbook.md)."""
     phone = payload.phone
     generic = HTTPException(status_code=401, detail="Nomor atau PIN salah — coba lagi")
     crowded = HTTPException(status_code=429, detail=pin_guard.CROWDED)

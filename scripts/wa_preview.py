@@ -97,7 +97,7 @@ async def capture(label: str) -> None:
     from types import SimpleNamespace
 
     client.httpx = SimpleNamespace(AsyncClient=_Recorder)  # only the WhatsApp client's HTTP, not Gemini's
-    delivery.DEMO_OWNER_PHONE = summary.DEMO_OWNER_PHONE = "none"
+    delivery.DEMO_OWNER_PHONES = summary.DEMO_OWNER_PHONES = ()
 
     steps: list[dict] = []
 
@@ -186,13 +186,13 @@ async def capture(label: str) -> None:
 
     real_handle_text = processor._handle_text
 
-    async def quota_daily(business, said):
+    async def quota_daily(business, said, **_):
         raise QuotaExhausted(daily=True, resets_at=datetime(2026, 11, 25, 8, 0, tzinfo=timezone.utc))
 
-    async def quota_minute(business, said):
+    async def quota_minute(business, said, **_):
         raise QuotaExhausted(daily=False)
 
-    async def broken(business, said):
+    async def broken(business, said, **_):
         raise RuntimeError("preview: simulated failure")
 
     for fake, title in ((quota_daily, "Batas AI harian habis"), (quota_minute, "AI lagi ramai"), (broken, "Ada gangguan")):

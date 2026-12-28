@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.core.security import create_pairing_token, create_token
-from app.jobs.nightly import reporting_moment
+from app.jobs.nightly import moment_of
 from app.models import Business
 from app.services.printing import _local
 from tests.test_open_bills import _bill
@@ -84,7 +84,7 @@ async def test_changing_the_zone_keeps_the_open_shift_the_bills_and_the_money(cl
 def test_the_night_reports_on_the_day_that_just_ended(zone, day_start, now, reports):
     at = lambda s: datetime.fromisoformat(s).replace(tzinfo=UTC)
     cafe = SimpleNamespace(timezone=zone, day_start_hour=day_start)
-    assert reporting_moment(cafe, at(now)) == at(reports)
+    assert moment_of(cafe, at(now)) == at(reports)
 
 
 async def test_paper_prints_the_cafes_time(session_factory, cafe):
@@ -112,3 +112,12 @@ async def test_a_paper_sale_after_midnight_counts_for_the_cafes_day(client, sess
     by_day = {p["date"][:10]: float(p["revenue"]) for p in trend}
     new_day = (midnight + timedelta(hours=8) - timedelta(days=2)).date()
     assert by_day[str(new_day)] == 15000 and by_day[str(new_day - timedelta(days=1))] == 15000
+
+
+@pytest.mark.parametrize("zone, says", [("Asia/Makassar", "*16.00 WITA*"), ("Asia/Jakarta", "*15.00 WIB*"), ("Asia/Jayapura", "*17.00 WIT*")])
+def test_the_assistant_names_only_the_cafes_clock(zone, says):
+    from app.ai.gemini import QuotaExhausted
+    from app.whatsapp.processor import quota_reply
+
+    said = quota_reply(QuotaExhausted(True, datetime(2026, 12, 28, 8, 0, tzinfo=UTC)), zone=zone)
+    assert says in said and sum(said.count(z) for z in ("WIB", "WITA", "WIT ", "WIT*")) == 1

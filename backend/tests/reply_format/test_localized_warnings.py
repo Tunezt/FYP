@@ -48,3 +48,10 @@ async def test_duplicate_has_one_decision_after_the_warning_even_with_a_business
     assert reply.count("Balas *YA*") == 1 and "*BATAL*" in reply
     assert "1 baris" in reply and to_whatsapp(reply) == reply
     assert "already saved" in en and en.count("Reply *YES*") == 1 and "Balas" not in en
+
+
+def test_the_answer_without_ai_has_no_english_tail():
+    from app.whatsapp.answer_copy import QUOTA_HELP, localize_answer
+
+    said = localize_answer(f"Batas AI habis.\n\n{QUOTA_HELP}\n\nFotonya belum kubaca. Kirim ulang nanti ya.")
+    assert said == "Batas AI habis.\n\nFotonya belum kubaca. Kirim ulang nanti ya."

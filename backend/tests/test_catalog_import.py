@@ -30,7 +30,7 @@ from app.services.catalog_import import (
     validate_catalog_workbook,
 )
 from app.ai.tools import _match_items
-from app.services.receipts import find_item
+from app.services.invoice_draft import match_item
 from app.services.stock_import import StockTemplateError, apply_stock_template
 from app.services.units import ensure_standard_uoms
 from app.whatsapp import processor
@@ -300,9 +300,9 @@ async def test_a_name_with_a_sign_in_it_is_only_that_name(session_factory, empty
         assert {i.name: int(i.current_stock) for i in (await s.execute(select(Item))).scalars()} == {n: 20 + k for k, n in enumerate(odd)}
         # The two that look for a part of a name: a photo of a nota, and "stok % jadi 5".
         for name in odd:
-            assert name in (await find_item(s, name)).name, name
+            assert (await match_item(s, name))[0].name == name, name
             assert all(name.lower() in i.name.lower() for i in await _match_items(s, name)), name
-        assert await find_item(s, "%aren") is None and await find_item(s, "Kop_") is None
+        assert [(await match_item(s, n))[0].name for n in ("%aren", "Kop_")] == ["%", "_"]
 
 
 async def test_validation_sees_what_already_exists(session_factory, empty_shop):

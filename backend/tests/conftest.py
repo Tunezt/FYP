@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+import app.ai.router  # noqa: F401  before any test patches composer.compose_reply: loaded inside the patch, it keeps the stand-in for good
 from app.core.config import get_settings
 
 # Proof that no test leans on the hour: FYP_TEST_CLOCK_WIB=00:30 runs the suite with

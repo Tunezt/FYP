@@ -13,12 +13,13 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo, available_timezones
 
-from fastapi import APIRouter, HTTPException, Path, Query, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Path, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import aliased
 
 from app.ai.periods import business_day, day_bounds
+from app.core.db import release
 from app.core.deps import OwnerCtx
 from app.core.once import REF_PATTERN, OnceRoute, SaveEndOut, end_ref, reads, sets
 from app.core.stale import locked, refuse_if_changed
@@ -1179,6 +1180,24 @@ def _photo_bytes(image_base64: str) -> bytes:
 def _vision_failure(exc: Exception) -> HTTPException:
     """Free-tier Gemini allows 5 requests a minute: say so plainly, so the
     owner waits a minute instead of concluding the button is broken."""
+    from app.ai.gemini import AiKeyProblem, QuotaExhausted
+
+    if isinstance(exc, AiKeyProblem):
+        return HTTPException(
+            status_code=503,
+            detail=(
+                "Saldo AI di Google habis, jadi foto belum bisa dibaca — catat manual lewat Tambah pengeluaran"
+                if exc.reason == "credit" else
+                "Kunci AI ditolak Google, jadi foto belum bisa dibaca — catat manual lewat Tambah pengeluaran"
+            ),
+        )
+    if isinstance(exc, QuotaExhausted) and exc.daily:
+        return HTTPException(
+            status_code=429,
+            detail="Jatah AI hari ini sudah habis — coba lagi besok, atau catat manual lewat Tambah pengeluaran",
+        )
+    if isinstance(exc, QuotaExhausted):
+        return HTTPException(status_code=429, detail="Pembaca foto sedang ramai — tunggu satu menit lalu coba lagi")
     text_ = f"{getattr(exc, 'code', '')} {exc}"
     if "429" in text_ or "RESOURCE_EXHAUSTED" in text_:
         return HTTPException(
@@ -1247,10 +1266,12 @@ async def scan_nota(payload: NotaScanIn, ctx: OwnerCtx):
     nothing to stock or the books: the result is a draft for the owner to check."""
     from app.ai import vision
     from app.services.invoice_draft import build_draft
+    from app.services.receipts import find_duplicate_receipt
     from app.whatsapp import storage
 
     business = await _business(ctx)
     raw = _photo_bytes(payload.image_base64)
+    await release(ctx.session, ctx.business_id)  # the upload and the model may take a minute
     path = await storage.upload_receipt_image(ctx.business_id, raw, payload.mime_type)
     try:
         en = business.language_preference == "en"
@@ -1269,11 +1290,16 @@ async def scan_nota(payload: NotaScanIn, ctx: OwnerCtx):
                    "atau catat manual lewat Tambah pengeluaran",
         )
     draft = await build_draft(ctx.session, business, parsed)
+    if await find_duplicate_receipt(ctx.session, parsed) is not None:
+        draft["ambiguities"].append(
+            "This looks like a receipt that is already saved. Saving it again doubles the cost and the stock"
+            if en else "Nota ini mirip nota yang sudah tersimpan. Kalau dicatat lagi, biaya dan stok jadi dobel"
+        )
     return NotaScanOut(image_path=path, parsed=parsed, draft=draft)
 
 
 @router.post("/receipts/confirm", response_model=NotaConfirmOut, status_code=201)
-async def confirm_nota(payload: NotaConfirmIn, ctx: OwnerCtx):
+async def confirm_nota(payload: NotaConfirmIn, ctx: OwnerCtx, background: BackgroundTasks):
     """The owner checked the lines. Exactly what a WhatsApp YA writes: the
     photo kept as a receipt, a goods receipt for the lines matched to an item
     (stock in, moving-average cost), and the nota total as an expense of which
@@ -1281,8 +1307,11 @@ async def confirm_nota(payload: NotaConfirmIn, ctx: OwnerCtx):
     import re
 
     from app.services.invoice_draft import build_draft, confirm_draft
+    from app.services.pending_changes import cafe_lock
+    from app.services.receipts import embed_saved
 
     business = await _business(ctx)
+    await cafe_lock(ctx.session, ctx.business_id)  # a YA to the same nota on WhatsApp waits, and then sees this one
     if not re.fullmatch(rf"{ctx.business_id}/[0-9a-f-]{{36}}\.(jpg|png|webp|bin)", payload.image_path):
         raise HTTPException(status_code=422, detail="Foto nota tidak dikenali — foto ulang notanya")
     already = (await ctx.session.execute(select(Receipt.id).where(Receipt.image_url == payload.image_path))).first()
@@ -1312,6 +1341,7 @@ async def confirm_nota(payload: NotaConfirmIn, ctx: OwnerCtx):
         raise HTTPException(status_code=422, detail="Tanggal nota tidak boleh setelah hari ini")
     draft = await build_draft(ctx.session, business, parsed)
     facts = await confirm_draft(ctx.session, business, draft, payload.image_path, parsed, received_by=ctx.staff_id)
+    background.add_task(embed_saved, ctx.business_id, facts["receipt_id"])
     return NotaConfirmOut(
         receipt_id=uuid.UUID(facts["receipt_id"]),
         goods_receipt_number=facts.get("goods_receipt_number"),

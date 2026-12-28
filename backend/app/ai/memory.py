@@ -30,10 +30,11 @@ def recent(key: str) -> list[dict]:
     return [t for t in _chats.get(key, ()) if now - t["at"] < TTL_SECONDS]
 
 
-def remember(key: str, said: str, tool: str, args: dict, reply: str) -> None:
+def remember(key: str, said: str, tool: str, args: dict, reply: str, asked: bool = False) -> None:
+    """`asked`: the reply asked the owner to complete this change, so the next message may."""
     turns = _chats.setdefault(key, deque(maxlen=MAX_TURNS))
     first_line = next((line for line in (reply or "").splitlines() if line.strip()), "")
-    turns.append({"at": time.monotonic(), "said": said, "tool": tool, "args": args, "reply": first_line[:160]})
+    turns.append({"at": time.monotonic(), "said": said, "tool": tool, "args": args, "reply": first_line[:160], "asked": asked})
 
 
 def with_history(message: str, turns: list[dict]) -> str:
