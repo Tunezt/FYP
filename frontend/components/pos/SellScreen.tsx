@@ -17,6 +17,7 @@ import { formatQty, formatRupiah, initials } from "@/lib/format";
 import { setCafeClock } from "@/lib/cafe-clock";
 import { useOpening, useStayAwake, useTryAgain } from "@/lib/hooks";
 import { translateApiError, useLang, type Lang } from "@/lib/i18n";
+import { printerLabel } from "@/lib/printer";
 import { isOut, keepSame, leftOf, roomFor, stepQty } from "@/lib/still-there";
 import {
   displayName,
@@ -58,7 +59,6 @@ import { changesText, fieldsText, listItems, mergeOrder, takeOut } from "@/compo
 import { readDraft, writeDraft, type TillDraft, type Unsure } from "@/components/pos/tillDraft";
 import {
   BrowserPrintSheet,
-  printerLabel,
   printStatusMeta,
   PrintJobRow,
   PrintQueueSheet,
