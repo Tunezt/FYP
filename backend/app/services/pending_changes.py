@@ -164,6 +164,25 @@ async def recorded_lately(session: AsyncSession, amount: Decimal, days: int = 7)
     )).scalar_one_or_none()
 
 
+async def booked_lately(session: AsyncSession, minutes: int = 60) -> tuple[list[tuple[Item, Decimal, datetime]], list[Expense]]:
+    """What went into the books from the chat a moment ago, newest first: ([(item, change, when)]
+    with the last change of each item, [costs typed by hand])."""
+    since = datetime.now(timezone.utc) - timedelta(minutes=minutes)
+    rows = await session.execute(
+        select(Item, StockMovement.qty_delta, StockMovement.created_at).join(Item, Item.id == StockMovement.item_id)
+        .where(StockMovement.source_type == "whatsapp", StockMovement.reason == "correction", StockMovement.created_at >= since)
+        .order_by(StockMovement.created_at.desc())
+    )
+    last: dict = {}
+    for item, by, at in rows:
+        last.setdefault(item.id, (item, Decimal(by), at))
+    costs = (await session.execute(
+        select(Expense).where(Expense.source == "manual", Expense.receipt_id.is_(None), Expense.created_at >= since)
+        .order_by(Expense.created_at.desc())
+    )).scalars().all()
+    return list(last.values()), list(costs)
+
+
 async def typed_expenses_like(session: AsyncSession, total: Decimal, day: datetime | None) -> list[Expense]:
     """Costs typed by hand (chat or dashboard, no photo) that a nota of this total may repeat, newest first."""
     if total <= 0:

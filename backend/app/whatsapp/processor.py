@@ -648,10 +648,12 @@ async def _handle_text(
         from app.ai import memory
 
         key = memory.chat_key(phone, business.id) if phone else None
+        taken_up = datetime.now(timezone.utc).isoformat()
         async with tenant_session(business.id) as session:
             routed = await route_text(session, business, text, history=memory.recent(key) if key else None, **({"sent": late} if late else {}), **({"waiting": listed} if listed else {}))
             if routed.changes:
-                parked = await park_change(session, business.id, phone, routed.changes, said_lang, late)
+                asks = [{**c, "since": taken_up} for c in routed.changes]
+                parked = await park_change(session, business.id, phone, asks, said_lang, late)
                 notes = not_on_the_list(said_lang, same=parked.same, gone=parked.gone, full=parked.full, old=parked.old)
                 heads = off_the_list(said_lang, fixed=parked.fixed, off=parked.off)
                 figures = [[(c.get("old"), c.get("new")) for c in cs] for cs in (parked.changes, routed.changes)]
@@ -673,7 +675,7 @@ async def _edit_list(business: Business, text: str, verdict: str, phone: str | N
     """"Yang telur jangan", "gula aren 6 kg": an answer to one line of the open question. The list
     is shown again; only a YA to that writes anything."""
     from app.ai.answer_edit import read_edit
-    from app.ai.chat_writes import not_that_much
+    from app.ai.chat_writes import already_booked, not_that_much
     from app.ai.reply_format.ask import change_question, not_on_the_list, wish_name
     from app.services.pending_changes import KIND, OF_THE_AMOUNT, with_figures_of_now
     from app.services.receipts import read_out, read_out_after, too_late
@@ -703,6 +705,10 @@ async def _edit_list(business: Business, text: str, verdict: str, phone: str | N
             kept.append(c)
         fresh, gone = await with_figures_of_now(session, kept)
         heads = []
+        if edit.not_there and (booked := await already_booked(session, lang, said=text)):
+            read_out(asked, changes=fresh)
+            still = "Still waiting for your answer:" if en else "Yang masih menunggu jawabanmu:"
+            return "\n\n".join(["\n".join(booked), still, change_question(fresh, lang, zone, notes=not_on_the_list(lang, gone=gone))])
         if edit.not_there:
             heads.append("That is not on the list, so I changed nothing." if en else "Itu tidak ada di daftar, jadi tidak ada yang kuubah.")
         elif edit.unsure:
@@ -720,9 +726,20 @@ async def _edit_list(business: Business, text: str, verdict: str, phone: str | N
         notes = not_on_the_list(lang, gone=gone)
         if not fresh:
             await session.delete(asked)
-            return "\n\n".join([*heads, *notes, "Nothing was changed." if en else "Tidak ada yang berubah."])
+            return "\n\n".join([*heads, *notes, await _nothing_else(session, changes, lang)])
         read_out(asked, changes=fresh, off=off + [c.get("description") or c["item"] for c in dropped])
         return "\n\n".join([" ".join(heads), change_question(fresh, lang, zone, notes=notes)])
+
+
+async def _nothing_else(session, changes: list[dict], lang: str) -> str:
+    """After a no to all that was asked: nothing changed, unless a part of the same message did
+    not have to be asked and is in the books already."""
+    from app.ai.chat_writes import already_booked
+
+    booked = await already_booked(session, lang, beside=changes)
+    if not booked:
+        return "Nothing was changed." if lang == "en" else "Tidak ada yang berubah."
+    return "\n".join(["From the same message this *was* recorded:" if lang == "en" else "Dari pesan yang sama, ini *sudah* tercatat:", *booked])
 
 
 def _how_to_answer(changes: list[dict], lang: str) -> str:
@@ -845,8 +862,11 @@ async def _answer_change(session, business: Business, text: str, verdict: str, p
     changes = [dict(c) for c in pending.payload["changes"]]
     if verdict == "deny":
         await session.delete(pending)
-        names = f": {wish_name(changes, lang)}" if len(changes) > 1 else ""
-        return "change_deny", f"Okay{names}, nothing was changed." if en else f"Oke, tidak jadi{names}. Tidak ada yang berubah."
+        rest = await _nothing_else(session, changes, lang)
+        names = f": {wish_name(changes, lang)}" if len(changes) > 1 or "\n" in rest else ""
+        if "\n" in rest:
+            return "change_deny", f"Okay, not done{names}.\n\n{rest}" if en else f"Oke, tidak jadi{names}.\n\n{rest}"
+        return "change_deny", f"Okay{names}, nothing was changed." if en else f"Oke, tidak jadi{names}. {rest}"
     stale = []
     for c in changes:
         if c["type"] == "expense":

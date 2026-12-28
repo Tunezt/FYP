@@ -47,3 +47,92 @@ async def test_the_best_sellers_have_no_cents(cafe):  # noqa: F811
     assert build_reply_spec("get_sales_summary", facts, "yang paling laku bulan ini apa", "id") is not None
     assert "3.201.264" in reply.replace("\u00a0", " ") and "178.438" in reply
     assert not re.search(r"\d,\d{1,2}\b(?!%)", reply), reply
+
+
+# ── "telur jangan", right after the eggs were booked ─────────────────────────
+
+THREE = "gula aren nambah 5 kg, telur tinggal 2, sama beli lampu 20rb"
+
+
+@pytest.fixture
+async def eggs_booked(phone, shelf):  # noqa: F811
+    """One message: eggs and lamps are plain and go into the books, the sugar is asked."""
+    await shelf("Telur Ayam", 4)
+    with picks(stock_call(5, kind="added"), stock_call(2, "telur"), cost(20000, "beli lampu")):
+        asked = await phone.says(THREE)
+    assert await shelf("Telur Ayam") == 2 and "Ditambah 5 kg" in asked
+
+
+@pytest.mark.parametrize("words", ["telur jangan", "lampunya 25rb, telur jangan", "yang telur ga jadi"])
+async def test_a_no_to_what_was_just_booked_says_so_and_how_to_put_it_right(phone, shelf, eggs_booked, words):  # noqa: F811
+    reply = await phone.says(words)
+    assert "tidak ada yang kuubah" not in reply and "tidak ada di daftar" not in reply
+    assert "*Telur Ayam* tadi sudah kucatat (-2 kg), sekarang *2 kg*" in reply
+    assert "Ditambah 5 kg" in reply and "Balas *YA*" in reply                       # the sugar is still open
+    assert ("Pengeluaran *Rp 20.000* (beli lampu) tadi sudah tercatat." in reply) is ("lampu" in words)
+    if "lampu" in words:
+        assert "Pengeluaran yang salah bisa dibatalkan di dashboard: buka Keuangan, ketuk barisnya, lalu Batalkan." in reply
+    way_back = re.search(r"tulis: \*(stok telur ayam jadi 4 kg)\*", reply)[1]
+    with picks(stock_call(4, "telur ayam")):
+        await phone.says(way_back)                                                  # and that sentence works
+    assert await shelf("Telur Ayam") == 4 and await shelf("Gula Aren") == 7
+    await phone.says("ya")
+    assert await shelf("Gula Aren") == 12
+
+
+async def test_the_way_back_keeps_what_was_sold_since(phone, shelf, moves, eggs_booked):  # noqa: F811
+    await moves("Telur Ayam", -1, "sale")
+    reply = await phone.says("telur jangan")
+    assert "sekarang *1 kg*" in reply and "*stok telur ayam jadi 3 kg*" in reply
+
+
+async def test_what_an_earlier_message_booked_is_not_named_as_from_this_one(phone, shelf):  # noqa: F811
+    from tests.test_wa_photo_road import asyncio
+
+    with picks(cost(88000, "gas")):
+        await phone.says("beli gas 88rb")
+    await asyncio.sleep(1.2)
+    with picks(stock_call(5, kind="added")):
+        await phone.says("gula aren nambah 5 kg")
+    assert "Tidak ada yang berubah" in (reply := await phone.says("batal")) and "88.000" not in reply
+
+
+@pytest.mark.parametrize("words", ["ga jadi", "batal", "gula aren jangan"])
+async def test_a_no_to_the_question_names_what_the_same_message_booked(phone, shelf, eggs_booked, words):  # noqa: F811
+    reply = await phone.says(words)
+    assert "Tidak ada yang berubah" not in reply and "Gula Aren +5 kg" in reply and "ini *sudah* tercatat" in reply
+    assert "*Telur Ayam*" in reply and "Rp 20.000" in reply
+    assert await shelf("Telur Ayam") == 2 and await shelf("Gula Aren") == 7
+
+
+async def test_a_no_when_nothing_waits_any_more(phone, shelf):  # noqa: F811
+    await shelf("Telur Ayam", 4)
+    with picks(stock_call(2, "telur")):
+        await phone.says("telur tinggal 2")
+    with picks(stock_call(2, "telur")):
+        reply = await phone.says("eh yang telur tadi jangan")
+    assert "Belum ada yang kucatat" not in reply and "sekarang *2 kg*" in reply and "*stok telur ayam jadi 4 kg*" in reply
+    with picks(cost(88000, "gas")):
+        await phone.says("beli gas 88rb")
+        reply = await phone.says("gas jangan")
+    assert "Belum ada yang kucatat" not in reply and "Rp 88.000" in reply and "Keuangan" in reply
+
+
+async def test_what_was_never_booked_is_still_not_on_the_list(phone, eggs_booked):  # noqa: F811
+    assert "tidak ada di daftar" in await phone.says("sabun jangan")
+
+
+async def test_a_change_of_yesterday_is_no_answer_to_a_no_of_today(phone, shelf, session_factory, cafe):  # noqa: F811
+    from sqlalchemy import text
+
+    await shelf("Telur Ayam", 4)
+    with picks(stock_call(2, "telur")):
+        await phone.says("telur tinggal 2")
+    async with session_factory() as s:
+        await _set_tenant(s, cafe.id)
+        # The ledger is append-only for the app; the test moves the message itself back in time instead.
+        booked = (await s.execute(text("select max(created_at) from stock_movements where source_type = 'whatsapp'"))).scalar_one()
+    later = SimpleNamespace(now=lambda tz=None: booked + timedelta(hours=2))
+    with patch("app.services.pending_changes.datetime", later), picks(stock_call(2, "telur")):
+        reply = await phone.says("telur jangan")
+    assert "Belum ada yang kucatat" in reply

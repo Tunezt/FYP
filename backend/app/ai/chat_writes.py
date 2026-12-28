@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.composer import resolve_reply_language
 from app.ai.reply_format.core import fmt_date, fmt_qty, fmt_rp
-from app.ai.write_check import Read, asks, corrects, each_said, part_about, part_with, read_expense, read_stock, says_no, small_talk, words_of
+from app.ai.write_check import Read, asks, corrects, each_said, figures, part_about, part_with, read_expense, read_stock, says_no, small_talk, words_of
 from app.models import Business, Expense, Item, Staff
 
 WRITES = {"correct_stock": "new_quantity", "record_expense": "amount"}
@@ -90,6 +90,8 @@ async def _plan_stock(session, business, text, args, lang, many, last, sent, oth
             read = again
             read.verdict = "ask"
     if read.verdict == "nothing":
+        if read.why == "no" and (booked := await already_booked(session, lang, said=item.name)):
+            return Plan(text="\n".join(booked))
         return Plan(text=_stock_text(item, read.why, lang), asked=read.why in ("figure", "unit"))
     line = (await stock_lines(session, [(item, read.mode, read.amount)], unclear=read.unclear))[0]
     listed = line_named(waiting, line) is not None        # then the list is what the owner reads next, so it goes there
@@ -113,6 +115,54 @@ async def not_that_much(session: AsyncSession, line: dict, lang: str) -> str:
     now, short = fmt_qty(item.current_stock, item.unit, lang), fmt_qty(Decimal(line["amount"]), item.unit, lang)
     return (f"*{item.name}* stock is only {now}, so {short} can't come off it." if lang == "en" else
             f"Stok *{item.name}* di catatan cuma {now}, jadi tidak bisa dikurangi {short}.")
+
+
+CANCEL_EXPENSE = {
+    "id": "Pengeluaran yang salah bisa dibatalkan di dashboard: buka Keuangan, ketuk barisnya, lalu Batalkan.",
+    "en": "A wrong expense can be cancelled on the dashboard: open Finances, tap its row, then Cancel.",
+}
+
+
+async def already_booked(session: AsyncSession, lang: str, *, said: str = "", beside: list[dict] = (), stock: bool = True) -> list[str]:
+    """A line for each change of the last hour that is in the books already, and how to put it
+    right: the ones `said` names, or the ones booked from the same message as the lines `beside`,
+    of which only a part had to be asked. "Telur jangan" about eggs that did change must not hear
+    that nothing did."""
+    from app.services.pending_changes import booked_lately
+
+    en = lang == "en"
+    words = {v for w in words_of(said) for v in (w, w.removesuffix("nya"))}
+    # From the moment such a message was taken up until its question was written; the database has a clock of its own.
+    spans = [(datetime.fromisoformat(c["since"]) - timedelta(seconds=1), datetime.fromisoformat(c["at"]) + timedelta(seconds=1))
+             for c in beside if c.get("since") and c.get("at")]
+
+    def meant(name: str | None, at: datetime) -> bool:
+        if any(a <= at <= b for a, b in spans):
+            return True
+        names = {w for w in words_of(name or "") if len(w) > 1 and not w[0].isdigit()}
+        return bool((names - {"beli", "bayar", "buat", "untuk", "nota"}) & words)
+
+    items, costs = await booked_lately(session)
+    lines = []
+    for item, by, at in items if stock else ():
+        if not meant(item.name, at):
+            continue
+        now, change = Decimal(item.current_stock), ("+" if by > 0 else "") + fmt_qty(by, item.unit, lang)
+        before = fmt_qty(now - by, item.unit, lang)
+        text = (f"*{item.name}* is already recorded ({change}), it is *{fmt_qty(now, item.unit, lang)}* now." if en else
+                f"*{item.name}* tadi sudah kucatat ({change}), sekarang *{fmt_qty(now, item.unit, lang)}*.")
+        if now >= by:
+            text += (f" If that is wrong, write: *stock {item.name.lower()} is {before}*" if en else
+                     f" Kalau salah, tulis: *stok {item.name.lower()} jadi {before}*")
+        lines.append(f"- {text}")
+    wrong = [e for e in costs if meant(e.description, e.created_at)]
+    for e in wrong:
+        what = f" ({e.description})" if e.description else ""
+        lines.append(f"- The expense of *{fmt_rp(e.amount, lang)}*{what} is already recorded." if en else
+                     f"- Pengeluaran *{fmt_rp(e.amount, lang)}*{what} tadi sudah tercatat.")
+    if wrong:
+        lines[-1] += f" {CANCEL_EXPENSE[lang]}"
+    return lines
 
 
 async def _could_be_another(session, item: Item, text: str) -> bool:
@@ -175,6 +225,8 @@ async def _plan_expense(session, business, text, args, lang, many, last, sent, o
     if read.why == "repair" and listed and corrects(scope) and part_with(scope, amount):
         read = Read("ask", amount=Decimal(str(amount)), unclear=True)       # not in the books yet: the list is put right
     if read.verdict == "nothing":
+        if read.why == "no" and not figures(words_of(scope)) and session is not None and (booked := await already_booked(session, lang, said=what, stock=False)):
+            return Plan(text="\n".join(booked))
         return Plan(text=await _expense_text(session, business, read, lang), asked=read.why == "figure")
     if many and not small_talk(text, others):
         read.verdict = "ask"
