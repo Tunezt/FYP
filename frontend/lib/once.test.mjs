@@ -424,6 +424,16 @@ test("used, its answer lost, then typed again in the form: asked first, no third
   assert.deepEqual(told_(), []);
 });
 
+test("used, its answer lost, then something else typed: that is stored at once, and the first is told by its own name", async () => {
+  const srv = newServer();
+  const offer = await offered(srv);
+  await save(srv, ICE, { ref: offer.ref, net: "after" });
+  open();
+  assert.equal((await save(srv, GAS)).says, "stored");
+  assert.deepEqual(srv.rows, [ICE, ICE, GAS]);
+  assert.deepEqual(news(SARI).map((n) => [n.kind, n.what.name]), [["stored", ICE]]);
+});
+
 test("used, refused: nothing was stored, so the offer stays", async () => {
   const srv = newServer();
   const offer = await offered(srv);

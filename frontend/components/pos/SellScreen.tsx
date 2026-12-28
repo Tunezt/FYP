@@ -1844,9 +1844,12 @@ export function SellScreen({
     counterRef.current?.scrollIntoView({ block: "start", behavior: still ? "auto" : "smooth" });
   }, [showCounter]);
   const [noteCounts, setNoteCounts] = useState<Record<number, number>>({});
-  // What was counted at closing is not the float of the next shift, nor is its red message.
+  // What was counted at closing is not the float of the next shift, nor is its red
+  // message; and a float whose save lost its answer is not what is counted at closing.
+  const typedFor = useRef("");
   useEffect(() => {
     if (shiftSheet || shift !== null) return;
+    typedFor.current = "";
     setShiftAmount("");
     setShiftNote("");
     setShiftError(null);
@@ -1893,7 +1896,8 @@ export function SellScreen({
     loadShift();
     loadConfig();
   });
-  const shiftGate = !!config?.require_shift && shift === null && !shiftResult;
+  // The closing sheet stays until its message is read: the shift may turn out to be closed while it is open.
+  const shiftGate = !!config?.require_shift && shift === null && !shiftResult && shiftSheet !== "close";
 
   // ── The order being typed survives a reload and the PIN (kasir-4) ────────
   const door = pairingToken.slice(-12);
@@ -2402,6 +2406,11 @@ export function SellScreen({
     setShiftAttempted(false);
     setShowCounter(false);
     setNoteCounts({});
+    if (typedFor.current !== (shift?.id ?? "")) {
+      setShiftAmount("");
+      setShiftNote("");
+    }
+    typedFor.current = shift?.id ?? "";
     if (mode === "close") loadShift(); // counted against what the server has now
     setShiftSheet(mode);
   };
@@ -3462,7 +3471,7 @@ export function SellScreen({
         const isOpenMode = shiftSheet === "open";
         const expected = Number(shift?.expected_cash ?? 0);
         const counted = shiftAmount === "" ? null : Number(shiftAmount);
-        const liveVariance = counted !== null ? shownVariance(counted - expected) : null;
+        const liveVariance = counted !== null && shift ? shownVariance(counted - expected) : null;
         return (
           <Sheet
             title={isOpenMode ? t("Buka shift", "Open shift") : t("Tutup shift", "Close shift")}
