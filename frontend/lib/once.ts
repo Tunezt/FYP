@@ -10,7 +10,7 @@
 //   2. Before another save starts on the same button, the server is asked about
 //      the ones without an answer. Asking ends their reference: whatever still
 //      arrives with it changes nothing. If nobody can be asked, the new save is
-//      not sent either.
+//      not sent either, nor when its form is closed while the page is asking.
 //   3. Every message names what it is about.
 //   4. What is known is kept on the device for a day, for one person in one
 //      café. A form that was closed, a page that was left and a browser that
@@ -30,7 +30,7 @@ export type End = "stored" | "unsure" | "lost";
 /** What a save is about, enough to say it (lib/saves.ts). */
 export type What = { kind?: string; amount?: number; points?: number; name?: string };
 export type Mark = {
-  key: string; // "POST /api/expenses"
+  key: string; // "POST /api/expenses", never with a phone number in it (keyOf)
   ref: string;
   who: string;
   /** Enough to see later whether the same thing is typed again. */
@@ -84,7 +84,11 @@ const formNow = () => (typeof document === "undefined" ? null : document.querySe
 const sheetNow = () => formNow() !== null;
 /** The very sheet each save of this load was pressed in: closed and opened again at once is another form. */
 const forms = new Map<string, Element | null>();
-const formGone = (ref: string) => forms.get(ref)?.isConnected === false;
+/** A sheet on its way out (components/ui.tsx) is closed already. */
+const closed = (form?: Element | null) => form?.isConnected === false || !!form?.closest?.("[data-closing]");
+const formGone = (ref: string) => closed(forms.get(ref));
+/** Where a press happened: noted at that moment, because the form can be gone before it is sent. */
+const placeNow = () => ({ form: formNow(), view: viewNow() });
 
 // ── Which tabs are open ─────────────────────────────────────────────────────
 
@@ -130,12 +134,15 @@ function readAll(now: number): Mark[] {
     } catch {
       all = [];
     }
-  return all.filter((m) => now - m.at < DAY);
+  const kept = all.filter((m) => now - m.at < DAY).map((m) => (keyOf(m.key) === m.key ? m : { ...m, key: keyOf(m.key) }));
+  if (kept.length < all.length || kept.some((m, i) => m !== all[i])) writeAll(kept);
+  return kept;
 }
 // shortcut: two tabs that write within the same millisecond can undo each other's change; one entry per mark if tills ever run in several tabs.
 function writeAll(all: Mark[]) {
   try {
     localStorage.setItem(KEY, JSON.stringify(all.slice(-MOST)));
+    memory = null;
   } catch {
     /* storage blocked: a reload forgets, a second press on this page does not */
     memory = all.slice(-MOST);
@@ -149,6 +156,9 @@ function hash(text: string) {
   for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
   return `${text.length}.${h}`;
 }
+/** The button of a save. A phone number in the address is only told apart from
+ *  another one, not written down; doing this twice changes nothing. */
+const keyOf = (button: string) => button.replace(/\d{9,}/g, (n) => `~${Number(hash(n).split(".")[1]).toString(36)}`);
 /** A PIN never counts, so nothing about it is written down either. */
 const printOf = (body: string) => hash(body.replace(/("\w*pin"\s*:\s*)"[^"]*"/gi, '$1""'));
 /** Is this the very same thing as that save? */
@@ -172,18 +182,19 @@ export function goneMarks(key?: string, { now = Date.now(), who = "" } = {}): Ma
   return current(who, now).filter((m) => m.who === who && m.gone && !m.end && !inAir(m) && (!key || m.key === key));
 }
 
-/** The saves without an answer, for the question before a form is closed.
+/** The saves without an answer, for the question before a form is closed; also
+ *  one of this form that another tab asked about and nobody was told of yet.
  *  `here`: pressed in the form that is open here. */
 export function waiting(who: string, now = Date.now()): (Mark & { here: boolean })[] {
   return current(who, now)
-    .filter((m) => m.who === who && !m.end && !inAir(m))
+    .filter((m) => m.who === who && !inAir(m) && (!m.end || (m.end === "stored" && !m.told && !m.gone && m.load === LOAD)))
     .map((m) => ({ ...m, here: !m.gone && m.load === LOAD }));
 }
 export const unanswered = (who: string, now = Date.now()) => waiting(who, now).length > 0;
 
 /** The saves on one button that nobody knows the end of, whoever in this café pressed it. */
 export const openOn = (key: string, who: string, now = Date.now()) =>
-  readAll(now).filter((m) => m.key === key && m.who.split(":")[0] === who.split(":")[0] && !m.end);
+  readAll(now).filter((m) => m.key === keyOf(key) && m.who.split(":")[0] === who.split(":")[0] && !m.end);
 
 /** This reference is over. */
 export function drop(ref: string, now = Date.now()) {
@@ -244,16 +255,17 @@ export function told(ref: string, now = Date.now()) {
  *  press. "ended": it takes this reference no more. false: no answer. */
 type Answer = boolean | "refused" | "ended";
 /** `ref`: "once more", with the reference it was offered with. `quiet`: a save
- *  that no message is ever shown about, so nobody is asked anything either. */
-type Extra = { who?: string; blind?: boolean; ref?: string; what?: What; quiet?: boolean };
+ *  that no message is ever shown about, so nobody is asked anything either.
+ *  `at`: where it was pressed, if that was a moment ago. */
+type Extra = { who?: string; blind?: boolean; ref?: string; what?: What; quiet?: boolean; at?: ReturnType<typeof placeNow> };
 
 /** The same content that was pressed in this very form and has no answer yet. */
 const pressedHere = (all: Mark[], who: string, key: string, print: string) =>
   all.find((m) => m.who === who && m.key === key && m.print === print && m.load === LOAD && !m.gone && !m.end && !offers.some((o) => o.ref === m.ref));
 
 /** The reference for this save, and what to call when it is over. */
-export function takeRef(method: string, path: string, body: string, now = Date.now(), { who = "", blind = false, ref: fixed, what }: Extra = {}) {
-  const key = `${method} ${path}`;
+export function takeRef(method: string, path: string, body: string, now = Date.now(), { who = "", blind = false, ref: fixed, what, quiet, at = placeNow() }: Extra = {}) {
+  const key = keyOf(`${method} ${path}`);
   const print = printOf(body);
   const all = current(who, now);
   const old = fixed ? all.find((m) => m.ref === fixed) : pressedHere(all, who, key, print);
@@ -262,24 +274,29 @@ export function takeRef(method: string, path: string, body: string, now = Date.n
   const unsure = blind || (old?.blind ?? false);
   writeAll([
     ...all.filter((m) => m.ref !== ref),
-    { key, ref, who, print, what, at: now, tries, air: (old?.air ?? 0) + 1, cut: old?.cut, blind: unsure, load: LOAD, view: viewNow(), sheet: sheetNow(), gone: false },
+    { key, ref, who, print, what, at: now, tries, air: (old?.air ?? 0) + 1, cut: old?.cut, blind: unsure, load: LOAD, view: at.view, sheet: at.form !== null, gone: false },
   ]);
-  forms.set(ref, formNow());
+  forms.set(ref, at.form);
   // Typed again and saved: whoever does that no longer needs the offer.
   offers = offers.filter((o) => o.ref === ref || !(o.who === who && o.key === key && o.print === print));
   const offer = offers.find((o) => o.ref === ref);
   if (offer) offer.used = true;
+  let offered = false;
 
   return {
     ref,
     tries,
     blind: unsure,
-    over(answer: Answer) {
+    /** `saved`: when it was stored, if that was by an earlier press. */
+    over(answer: Answer, saved?: string) {
       const m = readAll(now).find((x) => x.ref === ref);
       const left = Math.max(0, (m?.air ?? 0) - 1);
       // A "no" to one press says nothing about another one.
       if (answer === true || answer === "ended" || (answer === "refused" && !left && !m?.cut)) {
-        drop(ref, now);
+        // Its form was closed meanwhile, so nobody saw this answer: it is told like any other.
+        if (answer !== "ended" && !fixed && !quiet && !offered && formGone(ref))
+          change(ref, answer === true ? { air: left, end: "stored", saved: saved ?? new Date().toISOString() } : { air: left, end: "lost" }, now);
+        else drop(ref, now);
         if (offer) offer.used = false;
       } else change(ref, { air: left, ...(answer === false ? { cut: true } : {}) }, now);
       if (offer && answer === true) offers = offers.filter((o) => o !== offer);
@@ -287,6 +304,7 @@ export function takeRef(method: string, path: string, body: string, now = Date.n
     },
     /** The server gave the answer of an earlier press. */
     again(saved: string, run: Offer["run"]) {
+      offered = true;
       if (!offer) offers = [...offers, { key, who, print, what, at: now, saved, ref: newKey(), used: false, run }];
     },
   };
@@ -304,13 +322,17 @@ export class Held extends Error {
   }
 }
 
+/** Not sent: its form was closed while the page was still asking about an earlier one. */
+export class Closed extends Error {}
+
 /** Before a new save starts, the ones without an answer on the same button are
  *  asked about. `stop`: the first one is stored already, or may be. Only the
  *  person knows whether this is a new one, so they are asked; one more press
- *  stores it. Fails with `Held` while nobody can be asked. */
+ *  stores it. Fails with `Held` while nobody can be asked, and with `Closed`
+ *  when the person cancelled before anything had left. */
 export async function press(method: string, path: string, body: string, ask: Ask, extra: Extra = {}): Promise<{ stop: Mark; same: boolean } | Sent> {
-  const [who, key, print] = [extra.who ?? "", `${method} ${path}`, printOf(body)];
-  const take = () => takeRef(method, path, body, Date.now(), extra);
+  const [who, key, print, at] = [extra.who ?? "", keyOf(`${method} ${path}`), printOf(body), placeNow()];
+  const take = () => takeRef(method, path, body, Date.now(), { ...extra, at });
   await seeOthers();
   if (extra.ref) return take();
 
@@ -325,10 +347,10 @@ export async function press(method: string, path: string, body: string, ask: Ask
     mine().filter((m) => m.end === "lost" && (same(m) || (m.load === LOAD && !m.gone))).forEach((m) => drop(m.ref));
     if (!why || extra.quiet || mine().some((m) => same(m) && !m.end)) return;
     const [now, ref] = [Date.now(), newKey()];
-    forms.set(ref, formNow());
+    forms.set(ref, at.form);
     writeAll([
       ...readAll(now),
-      { key, ref, who, print, what: extra.what, at: now, tries: 0, air: why === "asking" ? 1 : 0, blind: false, load: LOAD, view: viewNow(), sheet: sheetNow(), gone: false, end: "lost" },
+      { key, ref, who, print, what: extra.what, at: now, tries: 0, air: why === "asking" ? 1 : 0, blind: false, load: LOAD, view: at.view, sheet: at.form !== null, gone: false, end: "lost" },
     ]);
   };
 
@@ -347,6 +369,10 @@ export async function press(method: string, path: string, body: string, ask: Ask
         throw new Held(m, same(m));
       }
     }
+    if (!list.length || extra.quiet || !closed(at.form)) return;
+    // The very same is told by the one that was asked about.
+    if (!before.some(same)) notSent("stopped");
+    throw new Closed("closed");
   };
   const ended = () => mine().filter((m) => m.end && m.end !== "lost");
   const answered = (m: Mark) => m.asked !== undefined && Math.abs(Date.now() - m.asked) > DOUBLE_TAP;

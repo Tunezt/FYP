@@ -108,6 +108,18 @@ test("a shift counted again: the count that is in the books is named", async () 
   assert.equal(words, "Tutup shift, uang dihitung Rp 500.000, ternyata sudah tersimpan pukul 07.45. Isian yang sekarang tidak dicatat.");
 });
 
+test("the form closed while the page was asking: nothing is sent, and the words claim no more than that", async () => {
+  const form = { isConnected: true };
+  globalThis.document = { querySelector: () => (form.isConnected ? form : null) };
+  server = () => null;
+  await cash(50000);
+  seen.length = 0;
+  server = (path) => (path.endsWith("/end") && (form.isConnected = false), ended(null, false)(path));
+  assert.ok((await cash(70000)) instanceof NoAnswer);
+  assert.equal(words, "Formulirnya sudah ditutup, jadi isian ini tidak disimpan.");
+  assert.deepEqual(seen.map((x) => x.split("/").at(-1)), ["end"], "only the question");
+});
+
 test("an older server cannot say: the first is named as uncertain, never as lost or stored", async () => {
   server = () => null;
   await cash(50000);

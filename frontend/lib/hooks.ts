@@ -117,6 +117,21 @@ export function useOwnerMutation() {
   );
 }
 
+/** For a form that can be closed while its save is on its way: `opened` each
+ *  time it opens, `press` at the press. What `press` gives says later whether
+ *  the form was not opened again since: the answer to an old press must not
+ *  close, empty or redden the new one. */
+export function useOpening() {
+  const nth = useRef(0);
+  return {
+    opened: () => void nth.current++,
+    press: () => {
+      const at = nth.current;
+      return () => nth.current === at;
+    },
+  };
+}
+
 /** While `on`, try again every few seconds: a screen that could not reach the
  *  server comes back by itself when the connection does. */
 export function useTryAgain(on: boolean, again: () => void) {

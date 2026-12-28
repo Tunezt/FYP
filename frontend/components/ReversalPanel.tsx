@@ -219,7 +219,7 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
               return (
                 <li key={row.id} className="hairline-t first:border-t-0">
                   <button
-                    onClick={() => (isOpen ? reset() : open(row))}
+                    onClick={() => !busy && (isOpen ? reset() : open(row))}
                     aria-expanded={isOpen}
                     className="list-row list-row-action border-b-0"
                   >

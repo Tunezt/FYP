@@ -15,7 +15,7 @@ import { SavedEarlier } from "@/components/SavedEarlier";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { formatQty, formatRupiah, initials } from "@/lib/format";
 import { setCafeClock } from "@/lib/cafe-clock";
-import { useStayAwake, useTryAgain } from "@/lib/hooks";
+import { useOpening, useStayAwake, useTryAgain } from "@/lib/hooks";
 import { translateApiError, useLang, type Lang } from "@/lib/i18n";
 import {
   displayName,
@@ -313,6 +313,8 @@ export function SellScreen({
     unsure.current = kind;
     setDoubt(kind);
   }
+  // What had no answer yet when the present press was made.
+  const earlier = useRef<Unsure>(null);
   // What was on the panel at the first payment that got no answer.
   const firstPaid = useRef<string | null>(null);
 
@@ -723,16 +725,18 @@ export function SellScreen({
   /** A request is on its way: remember it, also through a reload. Says whether
    *  one before it is still without an answer. */
   function begin(kind: Exclude<Unsure, null>): boolean {
-    const before = unsure.current;
-    setUnsure(kind);
+    earlier.current = unsure.current;
+    // Saving a bill on the way to its payment does not settle the payment before it.
+    setUnsure(earlier.current === "pay" ? "pay" : kind);
     saveDraft();
-    return before !== null;
+    return earlier.current !== null;
   }
-  /** The café's own server said no: then nothing was done, and nothing is
-   *  uncertain. A login that ended says nothing about the request before it. */
+  /** The café's own server said no: then this press did nothing. That says
+   *  nothing about one before it that got no answer: that one stays uncertain.
+   *  A login that ended says nothing about this press either. */
   function answered(e: unknown) {
     if (!(e instanceof ApiError) || !e.decided || e.status === 401) return;
-    setUnsure(null);
+    setUnsure(earlier.current);
     saveDraft();
   }
   /** The server had been asked about this reference, only its answer got lost:
@@ -763,10 +767,12 @@ export function SellScreen({
    *  before the screen says or does anything that takes that request for over.
    *  Gives the order it made, if any; fails while the server cannot be asked. */
   async function endCut(d: CutOff): Promise<Submission | null> {
-    if (d.unsure === "pay" || !d.seen) return api<Submission | null>(`/pos/orders/by-ref/${d.unsure === "pay" ? d.payRef : d.holdRef}/end`, { token, method: "POST" });
-    if (!token) throw new Error("no login");
-    await endSaves("PUT", `/pos/open-orders/${d.seen.id}`, token);
-    return null;
+    if (d.seen) {
+      if (!token) throw new Error("no login");
+      await endSaves("PUT", `/pos/open-orders/${d.seen.id}`, token);
+      if (d.unsure !== "pay") return null;
+    }
+    return api<Submission | null>(`/pos/orders/by-ref/${d.unsure === "pay" ? d.payRef : d.holdRef}/end`, { token, method: "POST" });
   }
   /** That reference is over: what is pressed next is a payment or an order of its own. */
   function freshRefs() {
@@ -1146,11 +1152,14 @@ export function SellScreen({
   async function joinExistingBill() {
     if (!conflict) return;
     try {
+      // An earlier press of this order can still arrive: it is ended before its items go on this bill.
+      const first = ctx.kind === "new" && unsure.current ? await endCut({ seen: null, holdRef: holdRef.current, payRef: payRef.current, unsure: unsure.current }) : null;
       const bill = await api<ActiveOrder>(`/pos/open-orders/${conflict.billId}`, { token });
-      const keep = ctx.kind === "new" ? cart : [];
+      const keep = ctx.kind === "new" && !first ? cart : [];
       setConflict(null);
       holdRef.current = newRef();
       loadIntoPanel(bill, keep);
+      if (first) arrived(t(`${orderTitle(first, lang)} sudah masuk tadi, ada di Pesanan aktif.`, `${orderTitle(first, lang)} did go through and is in Active orders.`));
     } catch (e: unknown) {
       setPanelError(sayFailure(e, t("Tagihan meja belum bisa dibuka — coba lagi.", "Could not open table bill — try again.")));
       setConflict(null);
@@ -1427,6 +1436,7 @@ export function SellScreen({
   async function payAfterSave() {
     if (busy) return;
     const typed = cart;
+    begin(unsure.current ?? "hold");
     setBusy(true);
     setPanelError(null);
     try {
@@ -1576,6 +1586,7 @@ export function SellScreen({
             method: "PUT",
             body: { rev, lines: cartBody(cart), priced_at: pricedAt, order_type: orderType, guest_name: guestName, table_label: tableLabel, external_ref: orderType === "pickup" ? externalRef : "" },
           });
+          setUnsure(earlier.current);
           rev = saved.rev;
           setCtx({ ...ctx, rev, baseline: fingerprint(cart, orderType, guestName, tableLabel), seen: saved });
         }
@@ -1715,6 +1726,7 @@ export function SellScreen({
         // Paid by the first tap and undone since. The next tap is a new sale.
         payRef.current = newRef();
         firstPaid.current = null;
+        setUnsure(null);
         saveDraft();
         lookAgain();
         return setPayError(`${e.detail} ${t("Tekan Terima lagi untuk itu. Kalau tidak jadi, kosongkan pesanannya.", "Tap Charge again for that. If not, clear the order.")}`);
@@ -2073,6 +2085,7 @@ export function SellScreen({
         ? t("Isi modal awal — tulis 0 kalau laci kosong", "Enter opening float — type 0 if drawer is empty")
         : t("Isi uang yang dihitung di laci", "Enter the cash counted in the drawer")
       : null;
+  const shiftForm = useOpening();
   async function submitShift() {
     if (shiftMissing) {
       setShiftAttempted(true);
@@ -2081,6 +2094,7 @@ export function SellScreen({
     }
     const amount = Number(shiftAmount || 0);
     if (!Number.isFinite(amount) || amount < 0) return setShiftError(t("Masukkan angka yang benar.", "Enter a valid number."));
+    const still = shiftForm.press();
     setBusy(true);
     setShiftError(null);
     try {
@@ -2091,6 +2105,7 @@ export function SellScreen({
         setShift(null);
         setShiftResult(res);
       }
+      if (!still()) return;
       setShiftSheet(null);
       setShiftAmount("");
       setShiftNote("");
@@ -2098,7 +2113,7 @@ export function SellScreen({
       setShowCounter(false);
       setNoteCounts({});
     } catch (e: unknown) {
-      setShiftError(sayFailure(e, t("Gagal menyimpan — coba lagi.", "Could not save — try again.")));
+      if (still()) setShiftError(sayFailure(e, t("Gagal menyimpan — coba lagi.", "Could not save — try again.")));
     } finally {
       setBusy(false);
     }
@@ -2114,7 +2129,9 @@ export function SellScreen({
   const [cashError, setCashError] = useState<string | null>(null);
   const [cashAttempted, setCashAttempted] = useState(false);
   const cashReasonRef = useRef<HTMLInputElement>(null);
+  const cashForm = useOpening();
   function openCashSheet() {
+    cashForm.opened();
     setCashError(null);
     setCashAttempted(false);
     setCashSheet(true);
@@ -2136,6 +2153,7 @@ export function SellScreen({
     const amount = Number(cashInput || 0);
     if (!Number.isFinite(amount) || amount <= 0) return setCashError(t("Masukkan jumlah lebih dari nol.", "Enter an amount greater than zero."));
     if (!cashReason.trim()) return setCashError(t("Tulis alasannya.", "Enter a reason."));
+    const still = cashForm.press();
     setBusy(true);
     setCashError(null);
     try {
@@ -2149,9 +2167,11 @@ export function SellScreen({
           supplier_id: cashKind === "supplier_payment" ? cashSupplier || null : null,
         },
       });
-      setCashSheet(false);
-      setCashInput("");
-      setCashReason("");
+      if (still()) {
+        setCashSheet(false);
+        setCashInput("");
+        setCashReason("");
+      }
       const kindWord =
         cashKind === "cash_in"
           ? t("Kas masuk", "Cash in")
@@ -2164,7 +2184,7 @@ export function SellScreen({
       if (!already(saved)) showToast(`${kindWord} ${formatRupiah(amount)} ${t("dicatat", "recorded")}`);
       loadShift();
     } catch (e: unknown) {
-      setCashError(sayFailure(e, t("Gagal menyimpan — coba lagi.", "Could not save — try again.")));
+      if (still()) setCashError(sayFailure(e, t("Gagal menyimpan — coba lagi.", "Could not save — try again.")));
     } finally {
       setBusy(false);
     }
@@ -2424,6 +2444,7 @@ export function SellScreen({
     }
     typedFor.current = shift?.id ?? "";
     if (mode === "close") loadShift(); // counted against what the server has now
+    shiftForm.opened();
     setShiftSheet(mode);
   };
 
@@ -3477,6 +3498,7 @@ export function SellScreen({
 
       {shiftSheet && (() => {
         const isOpenMode = shiftSheet === "open";
+        const closedAlready = !isOpenMode && shift === null; // the server says so
         const expected = Number(shift?.expected_cash ?? 0);
         const counted = shiftAmount === "" ? null : Number(shiftAmount);
         const liveVariance = counted !== null && shift ? shownVariance(counted - expected) : null;
@@ -3617,9 +3639,11 @@ export function SellScreen({
                   />
                 </>
               )}
-              {shiftError && (
+              {(shiftError || closedAlready) && (
                 <p className="till-notice mt-3" data-tone="bad" role="alert">
-                  {shiftError}
+                  {[shiftError, closedAlready && t("Shift ini sudah ditutup. Tekan Batal. Kalau hitungannya salah, beri tahu pemilik.", "This shift is closed already. Tap Cancel. If the count is wrong, tell the owner.")]
+                    .filter(Boolean)
+                    .join(" ")}
                 </p>
               )}
             </SheetBody>
