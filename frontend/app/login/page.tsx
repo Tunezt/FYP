@@ -216,7 +216,7 @@ export default function LoginPage() {
                 onClick={() => setShowPin((v) => !v)}
                 aria-label={showPin ? t("Sembunyikan PIN", "Hide PIN") : t("Tampilkan PIN", "Show PIN")}
                 aria-pressed={showPin}
-                className="icon-btn absolute right-2 top-1/2 h-10 w-10 -translate-y-1/2"
+                className="icon-btn absolute right-1.5 top-1/2 h-11 w-11 -translate-y-1/2"
               >
                 {showPin ? <IconEyeOff className="h-[18px] w-[18px]" /> : <IconEye className="h-[18px] w-[18px]" />}
               </button>
@@ -315,11 +315,11 @@ export default function LoginPage() {
             aria-label={t("Informasi legal", "Legal links")}
             className="ink-faint mt-2.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs"
           >
-            <Link href="/privasi" className="underline-offset-4 hover:text-[color:var(--ink)] hover:underline">
+            <Link href="/privasi" className="link-room underline-offset-4 hover:text-[color:var(--ink)] hover:underline">
               {t("Kebijakan privasi", "Privacy policy")}
             </Link>
             <span aria-hidden>·</span>
-            <Link href="/hapus-data" className="underline-offset-4 hover:text-[color:var(--ink)] hover:underline">
+            <Link href="/hapus-data" className="link-room underline-offset-4 hover:text-[color:var(--ink)] hover:underline">
               {t("Penghapusan data", "Data deletion")}
             </Link>
           </nav>

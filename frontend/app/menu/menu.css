@@ -132,6 +132,27 @@
   border-radius: 999px;
 }
 
+/* The finger's room around what is drawn a little smaller. */
+.gm-step > button,
+.gm-notice > button {
+  position: relative;
+}
+
+:is(.gm-step, .gm-seg, .gm-notice) > button::after,
+.gm-tab::before {
+  content: "";
+  position: absolute;
+  inset: -3px;
+}
+
+.gm-tab::before {
+  inset: -3px -6px;
+}
+
+.gm-notice > button::after {
+  inset: 0 -6px;
+}
+
 .gm-step > button:disabled {
   color: #a9abb1;
 }
