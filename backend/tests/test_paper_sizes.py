@@ -68,6 +68,24 @@ async def test_a_jumbo_with_an_extra_shot_costs_what_the_till_charges(client, me
         assert sorted(names) == ["Extra shot", "Sedikit"]
 
 
+async def test_a_price_that_changed_while_the_form_was_open_is_said_first(client, menu, session_factory):  # noqa: F811
+    when = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    slip = {"sold_at": when, "lines": [_line(menu, size="jumbo")]}
+    shown = (await client.post("/api/backdated-sales/quote", headers=_auth(menu["ownertok"]), json=slip)).json()["total"]
+    async with session_factory() as s:
+        await _set_tenant(s, menu["bid"])
+        (await s.get(ItemVariant, menu["jumbo"])).sell_price = D(30000)
+        await s.commit()
+    slip |= {"staff_id": str(menu["sari"]), "payment_method": "cash"}
+    r = await client.post("/api/backdated-sales", headers=_auth(menu["ownertok"]), json=slip | {"shown_total": shown})
+    assert r.status_code == 409 and r.json()["detail"].startswith("Totalnya sekarang Rp 33.000, bukan Rp 30.800 lagi")
+    async with session_factory() as s:
+        await _set_tenant(s, menu["bid"])
+        assert (await s.execute(select(OrderLine.id))).first() is None
+    r = await client.post("/api/backdated-sales", headers=_auth(menu["ownertok"]), json=slip | {"shown_total": "33000.00"})
+    assert r.status_code == 201 and D(r.json()["total"]) == 33000
+
+
 async def test_the_form_is_told_what_is_on_the_menu_now(client, menu):  # noqa: F811
     r = await client.get(f"/api/backdated-sales/choices/{menu['kopi']}", headers=_auth(menu["ownertok"]))
     assert r.status_code == 200, r.text

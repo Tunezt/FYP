@@ -251,6 +251,7 @@ export function TransactionHistory({
   onReset,
   tz,
   dayStart,
+  taxed,
 }: {
   orders: OrderRow[];
   days?: OrdersPage["days"];
@@ -262,6 +263,7 @@ export function TransactionHistory({
   onReset?: () => void;
   tz?: string;
   dayStart: number;
+  taxed: boolean;
 }) {
   const { lang, t } = useLang();
   const [openDays, setOpenDays] = useState<Record<string, boolean>>({});
@@ -337,7 +339,7 @@ export function TransactionHistory({
                 </span>
                 <span className="ink-faint mx-1.5" aria-hidden>·</span>
                 {formatRupiah(dayTotal, lang)}
-                <span className="ink-faint block text-[11.5px] font-normal leading-[14px]">{t("termasuk pajak", "incl. tax")}</span>
+                {taxed && <span className="ink-faint block text-[11.5px] font-normal leading-[14px]">{t("termasuk pajak", "incl. tax")}</span>}
               </span>
             }
             open={isOpen(group.key, group.label)}

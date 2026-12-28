@@ -101,7 +101,9 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
     const known = choices[l.itemId];
     return { id: item.id, name: item.name, sell_price: item.sell_price, ...(typeof known === "object" ? known : NONE) };
   };
-  const chosenOf = (l: Draft): Selection => ({ variantId: l.variantId, chosen: l.chosen, qty: 1, notes: "" });
+  /** The chosen size, as long as it is still on the menu. */
+  const sizeOf = (l: Draft) => (productOf(l)?.variants.some((v) => v.id === l.variantId) ? l.variantId : null);
+  const chosenOf = (l: Draft): Selection => ({ variantId: sizeOf(l), chosen: l.chosen, qty: 1, notes: "" });
   const eachOf = (l: Draft) => {
     const p = productOf(l);
     return p ? unitPrice(p, chosenOf(l)) : 0;
@@ -109,7 +111,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
   /** Nobody chose the size yet, or it is not known whether there is one to choose. */
   const sizeOpen = (l: Draft) => {
     const p = productOf(l);
-    return p !== null && hasSizeChoice(p) && !l.variantId;
+    return p !== null && hasSizeChoice(p) && !sizeOf(l);
   };
   const unread = (l: Draft) => l.itemId !== "" && typeof choices[l.itemId] === "string";
 
@@ -122,7 +124,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
     const extras = p ? selectedModifiers(p, chosenOf(l)).map((m) => m.id) : [];
     return {
       item_id: l.itemId,
-      ...(l.variantId ? { variant_id: l.variantId } : {}),
+      ...(sizeOf(l) ? { variant_id: sizeOf(l) } : {}),
       ...(extras.length ? { modifier_ids: extras } : {}),
       quantity: String(Number(l.quantity)),
     };
@@ -132,6 +134,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
   // is there (or a server that cannot say yet) the menu prices added up stand in.
   const priceKey = JSON.stringify([when, settled ? lines.filter((l) => l.itemId && Number(l.quantity) > 0).map(sent) : []]);
   const [priced, setPriced] = useState<{ key: string; total: string; promo_total: string } | null>(null);
+  const [asked, setAsked] = useState(0); // the same slip is priced again after the server refused it
   useEffect(() => {
     const [at, rows] = JSON.parse(priceKey) as [string, ReturnType<typeof sent>[]];
     if (!open || !at || rows.length === 0) return;
@@ -148,7 +151,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
       gone = true;
       window.clearTimeout(h);
     };
-  }, [open, priceKey, mutate]);
+  }, [open, priceKey, mutate, asked]);
   const real = priced?.key === priceKey ? priced : null;
 
   const timeValid = /^([01]\d|2[0-3]):[0-5]\d$/.test(timeText);
@@ -201,6 +204,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
         lines: lines
           .filter((l) => l.itemId && Number(l.quantity) > 0)
           .map(sent),
+        ...(real ? { shown_total: real.total } : {}),
       });
       setDone(already(row) ? null : `#${row.number} · ${formatRupiah(row.total, lang)} ${t("tercatat", "recorded")}`);
       setOpen(false);
@@ -208,6 +212,12 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
       onRecorded?.();
     } catch (e) {
       setError(errorText(e));
+      if (e instanceof ApiError && e.status === 409) {
+        // The menu is not what this form read: a size that is gone goes, a new price shows.
+        new Set(lines.map((l) => l.itemId)).forEach(readChoices);
+        setPriced(null);
+        setAsked((n) => n + 1);
+      }
     } finally {
       setBusy(false);
     }

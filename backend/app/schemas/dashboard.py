@@ -958,6 +958,7 @@ class BackdatedSaleIn(BaseModel):
     payment_method: Literal["cash", "qris", "transfer", "card", "ewallet", "other"] = "cash"
     customer_id: uuid.UUID | None = None
     note: str | None = Field(default=None, max_length=200)
+    shown_total: Decimal | None = None        # what the form said; an older page does not send it
 
 
 # ── PIN brute-force protection (M15-T12) ────────────────────────────────────

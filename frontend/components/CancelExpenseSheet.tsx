@@ -6,7 +6,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { already } from "@/lib/api";
+import { already, ApiError } from "@/lib/api";
 import { useOwnerMutation } from "@/lib/hooks";
 import { dayLabel, timeLabel } from "@/lib/dates";
 import { formatRupiah } from "@/lib/format";
@@ -35,9 +35,11 @@ export function CancelExpenseSheet({
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [gone, setGone] = useState(false); // cancelled on another screen meanwhile
 
   useEffect(() => {
     if (!expense) return;
+    setGone(false);
     setReason("");
     setError(null);
   }, [expense]);
@@ -60,6 +62,7 @@ export function CancelExpenseSheet({
       onCancelled(already(saved) ? "" : t(`${name}, ${money}, dibatalkan`, `${name}, ${money}, cancelled`));
     } catch (e) {
       setError(errorText(e, t("Belum dibatalkan. Coba lagi.", "Not cancelled yet. Try again.")));
+      if (e instanceof ApiError && e.status === 409) setGone(true);
     } finally {
       setBusy(false);
     }
@@ -68,18 +71,20 @@ export function CancelExpenseSheet({
   return (
     <Sheet
       open={expense !== null}
-      dirty={!busy && reason.trim() !== ""}
-      onClose={() => !busy && onClose()}
+      dirty={!busy && !gone && reason.trim() !== ""}
+      onClose={() => !busy && (gone ? onCancelled("") : onClose())}
       title={t("Batalkan pengeluaran ini?", "Cancel this expense?")}
       footer={
         <div>
           <SaveError text={error} className="mb-3" />
           <div className="flex flex-col gap-2 sm:flex-row-reverse">
-            <button onClick={submit} disabled={busy} className="btn-danger flex-1 py-3">
-              {busy ? t("Membatalkan…", "Cancelling…") : t(`Batalkan ${money}`, `Cancel ${money}`)}
-            </button>
-            <button onClick={onClose} disabled={busy} className="btn-quiet flex-1 px-4 py-3">
-              {t("Tidak jadi", "Keep it")}
+            {!gone && (
+              <button onClick={submit} disabled={busy} className="btn-danger flex-1 py-3">
+                {busy ? t("Membatalkan…", "Cancelling…") : t(`Batalkan ${money}`, `Cancel ${money}`)}
+              </button>
+            )}
+            <button onClick={() => (gone ? onCancelled("") : onClose())} disabled={busy} className="btn-quiet flex-1 px-4 py-3">
+              {gone ? t("Tutup", "Close") : t("Tidak jadi", "Keep it")}
             </button>
           </div>
         </div>

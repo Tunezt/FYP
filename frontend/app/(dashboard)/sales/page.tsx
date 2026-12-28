@@ -6,7 +6,7 @@ import { useOwnerData } from "@/lib/hooks";
 import { shortDateLabel } from "@/lib/dates";
 import { formatCompactRupiah, formatQty, formatRupiah } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
-import type { Business, OrdersPage, StaffMember, TrendPoint } from "@/lib/types";
+import type { Business, OrdersPage, PricingSettings, StaffMember, TrendPoint } from "@/lib/types";
 import { EmptyState, ErrorState, Glass, PaneHead, Segmented, Skeleton } from "@/components/ui";
 import { IconChart, IconChevronLeft, IconChevronRight } from "@/components/icons";
 import { TransactionHistory } from "@/components/TransactionHistory";
@@ -51,6 +51,7 @@ export default function SalesPage() {
     fn(value);
   };
   const business = useOwnerData<Business>("/api/business");
+  const pricing = useOwnerData<PricingSettings>("/api/pricing-settings");
   const tz = business.data?.timezone;
   const dayStart = business.data?.day_start_hour ?? 0;
 
@@ -242,6 +243,7 @@ export default function SalesPage() {
             }}
             tz={tz}
             dayStart={dayStart}
+            taxed={Number(pricing.data?.tax_rate ?? 0) > 0}
           />
           {totalPages > 1 && (
             <div className="list-foot !justify-between">

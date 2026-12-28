@@ -2417,6 +2417,11 @@ async def record_backdated_sale(payload: BackdatedSaleIn, ctx: OwnerCtx):
     # keypad to disagree with, and a mismatch here would be an error the owner
     # cannot act on.
     total = (await _paper_bill(ctx, lines, sold_at)).total
+    if payload.shown_total is not None and payload.shown_total != total:
+        from app.api.pos import _rp
+
+        raise HTTPException(status_code=409, detail=f"Totalnya sekarang {_rp(total)}, bukan {_rp(payload.shown_total)} lagi: harga atau promonya "
+                                                    "baru berubah. Periksa dulu, lalu tekan sekali lagi")
     try:
         created = await create_order(
             ctx.session, business_id=ctx.business_id, staff_id=staff.id, lines=lines,

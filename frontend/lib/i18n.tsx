@@ -203,6 +203,10 @@ const EXACT_API_ERRORS: Record<string, string> = {
   "Item pesanan tidak ditemukan": "Order item not found.",
   "Transaksi tidak ditemukan": "Transaction not found.",
   "Barang tidak ditemukan": "Item not found.",
+  "Pengeluaran tidak ditemukan": "Expense not found.",
+  "Pengeluaran ini sudah dibatalkan": "This expense is already cancelled.",
+  "Ini catatan pembatalan. Kalau pengeluarannya ternyata benar, catat sekali lagi":
+    "This is a cancellation. If the expense was right after all, record it once more.",
   "Varian barang tidak ditemukan": "Item variant not found.",
   "Varian barang tidak ditemukan atau sudah tidak aktif":
     "Item variant not found or no longer active.",
@@ -510,6 +514,13 @@ function _rpEn(text: string): string {
 }
 
 const PATTERN_API_ERRORS: [RegExp, (...m: string[]) => string][] = [
+  [
+    /^Totalnya sekarang (Rp [\d.]+), bukan (Rp [\d.]+) lagi/,
+    (_all, now, was) => `The total is now ${_rpEn(now)}, no longer ${_rpEn(was)}: a price or promo just changed. Check it, then press once more.`,
+  ],
+  [/^Ukuran (.+) ini sudah tidak ada di menu/, (_all, item) => `This size of ${item} is no longer on the menu. Choose another size.`],
+  [/^Tambahan (.+) ini sudah tidak ada di menu/, (_all, item) => `This extra of ${item} is no longer on the menu. Choose again.`],
+  [/^Pilihan (.+) untuk (.+) terlalu banyak/, (_all, group, item) => `Too many choices of ${group} for ${item}.`],
   [
     /^Perangkat ini sudah (?:diputus|tidak dipasangkan).*/i,
     () => "This device is no longer paired — ask the owner for a new POS link.",

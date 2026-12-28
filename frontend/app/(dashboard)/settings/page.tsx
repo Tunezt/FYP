@@ -132,6 +132,7 @@ export default function SettingsPage() {
   const business = useOwnerData<Business>("/api/business");
   const staff = useOwnerData<StaffMember[]>("/auth/staff");
   const pricing = useOwnerData<PricingSettings>("/api/pricing-settings");
+  const [typedType, setTypedType] = useState<string | null>(null); // the kind of business, letter by letter
   const loyalty = useOwnerData<LoyaltySettings>("/api/loyalty-settings");
   const mutate = useOwnerMutation();
   const errorText = useSaveErrorText();
@@ -538,8 +539,12 @@ export default function SettingsPage() {
                 <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Jenis usaha", "Business type")}</span>
                 <input
                   className="field"
-                  value={businessTypeWord(draft.business_type, isEn)}
-                  onChange={(e) => setProfileDraft({ ...draft, business_type: businessTypeStored(e.target.value) })}
+                  value={typedType ?? businessTypeWord(draft.business_type, isEn)}
+                  onChange={(e) => {
+                    setTypedType(e.target.value);
+                    setProfileDraft({ ...draft, business_type: businessTypeStored(e.target.value) });
+                  }}
+                  onBlur={() => setTypedType(null)}
                   placeholder={t("kafe / warung / toko", "cafe / restaurant / shop")}
                 />
               </label>

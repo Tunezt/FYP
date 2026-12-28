@@ -13,13 +13,14 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
 
+import pytest
 from sqlalchemy import func, select, text
 
 from app.ai.periods import business_day, day_bounds
 from app.core.security import create_token, hash_pin
 from app.jobs.summary import build_summary
 from app.metrics import compute
-from app.models import Business, CashMovement, Expense, GoodsReceipt, Item, Shift, Staff
+from app.models import Business, CashMovement, Expense, GoodsReceipt, Item, JournalEntry, Shift, Staff
 from app.services.cash import record_cash_movement
 from app.services.ledger import account_balances
 from app.services.orders import OrderLineSpec, PaymentSpec, create_order
@@ -168,6 +169,25 @@ async def test_two_screens_at_the_same_moment(client, shop):
     assert page["total"] == 2 and D(page["amount_total"]) == 0
 
 
+async def test_the_second_screen_waits_for_the_first(client, shop, session_factory):
+    """Without waiting it would run into the row of the first one and end as an error of the database."""
+    from app.services.expenses import ExpenseInvalid, cancel_expense
+
+    wrong = uuid.UUID((await _spend(client, shop, 1500000))["id"])
+    async with session_factory() as one, session_factory() as two:
+        for s in (one, two):
+            await _set_tenant(s, shop["bid"])
+        biz = await one.get(Business, shop["bid"])
+        await cancel_expense(one, biz, wrong)
+        second = asyncio.create_task(cancel_expense(two, biz, wrong))
+        await asyncio.sleep(0.5)
+        assert not second.done()
+        await one.commit()
+        with pytest.raises(ExpenseInvalid) as said:
+            await second
+        assert said.value.code == "cancelled"
+
+
 async def test_a_cancellation_cannot_be_cancelled_and_neither_can_what_is_not_there(client, shop):
     wrong = await _spend(client, shop, 1500000)
     back = (await _cancel(client, shop, wrong["id"])).json()
@@ -258,6 +278,9 @@ async def test_a_counted_drawer_keeps_its_count_and_the_books_keep_the_cash(clie
         shift = await s.get(Shift, shift_id)
         assert (shift.expected_cash, shift.counted_cash, shift.variance) == closed
         assert (await s.execute(select(func.count(CashMovement.id)))).scalar_one() == 1
+        # The difference goes to the day the drawer was counted, not to today.
+        [moved] = (await s.execute(select(JournalEntry.posted_at).where(JournalEntry.event_type == "ShiftClosed", JournalEntry.source_id == expense_id))).scalars()
+        assert moved == shift.closed_at
     assert await _books(session_factory, shop["bid"]) == books
     assert D((await _page(client, shop))["amount_total"]) == 0
 
