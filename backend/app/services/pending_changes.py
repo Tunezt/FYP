@@ -170,7 +170,7 @@ async def booked_lately(session: AsyncSession, minutes: int = 60) -> tuple[list[
     since = datetime.now(timezone.utc) - timedelta(minutes=minutes)
     rows = await session.execute(
         select(Item, StockMovement.qty_delta, StockMovement.created_at).join(Item, Item.id == StockMovement.item_id)
-        .where(StockMovement.source_type == "whatsapp", StockMovement.reason == "correction", StockMovement.created_at >= since)
+        .where(StockMovement.source_type == "whatsapp", StockMovement.reason == "correction", StockMovement.qty_delta != 0, StockMovement.created_at >= since)
         .order_by(StockMovement.created_at.desc())
     )
     last: dict = {}

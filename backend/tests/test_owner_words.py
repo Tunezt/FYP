@@ -118,6 +118,15 @@ async def test_a_no_when_nothing_waits_any_more(phone, shelf):  # noqa: F811
     assert "Belum ada yang kucatat" not in reply and "Rp 88.000" in reply and "Keuangan" in reply
 
 
+async def test_a_count_that_was_right_already_is_no_change_to_put_right(phone, shelf):  # noqa: F811
+    await shelf("Telur Ayam", 2)
+    with picks(stock_call(5, kind="added"), stock_call(2, "telur"), cost(20000, "beli lampu")):
+        await phone.says(THREE)
+    reply = await phone.says("telur jangan")
+    assert "tidak ada yang kuubah" in reply and "0 kg)" not in reply and "jadi 2 kg" not in reply
+    assert "*Telur Ayam*" not in (reply := await phone.says("batal")) and "Rp 20.000" in reply
+
+
 async def test_what_was_never_booked_is_still_not_on_the_list(phone, eggs_booked):  # noqa: F811
     assert "tidak ada di daftar" in await phone.says("sabun jangan")
 
