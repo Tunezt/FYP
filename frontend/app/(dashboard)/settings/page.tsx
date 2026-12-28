@@ -1,7 +1,8 @@
 "use client";
 
-import { api, getOwnerToken } from "@/lib/api";
+import { api } from "@/lib/api";
 import { changesOnly, useSeen } from "@/lib/changes";
+import { CatalogImport } from "./CatalogImport";
 import { Wordmark } from "@/components/Wordmark";
 import { useState } from "react";
 import QRCode from "qrcode";
@@ -23,7 +24,7 @@ import { sameDraft, useUnsaved } from "@/lib/unsaved";
 import { FormHint, missingText } from "@/components/FormHint";
 import { DecimalInput } from "@/components/DecimalInput";
 import { isUnclear, showDecimal } from "@/lib/decimal";
-import { IconCheck, IconDownload, IconPlus, IconUpload } from "@/components/icons";
+import { IconCheck, IconDownload, IconPlus } from "@/components/icons";
 import { formatRupiah, initials } from "@/lib/format";
 import { WhatsAppLink } from "@/components/WhatsAppStatus";
 
@@ -167,8 +168,6 @@ export default function SettingsPage() {
   // The QR e-menu (M11-T1): one link for every table, rendered as a QR to print.
   const [menuLink, setMenuLink] = useState<string | null>(null);
   const [menuQr, setMenuQr] = useState<string | null>(null);
-  const [importBusy, setImportBusy] = useState(false);
-  const [importResult, setImportResult] = useState<{ tone: "good" | "warn" | "bad"; message: string; problems?: string[] } | null>(null);
   // Pricing (M7-T4): the form edits percentages and whole rupiah; the API speaks fractions.
   const [pricingDraft, setPricingDraft] = useState<PricingForm | null>(null);
   const [pricingBusy, setPricingBusy] = useState(false);
@@ -177,47 +176,6 @@ export default function SettingsPage() {
   const [loyaltyDraft, setLoyaltyDraft] = useState<LoyaltyForm | null>(null);
   const [loyaltyBusy, setLoyaltyBusy] = useState(false);
   const [loyaltyError, setLoyaltyError] = useState<string | null>(null);
-
-  async function importCatalog(file: File) {
-    setImportBusy(true);
-    setImportResult(null);
-    try {
-      const data = await api<Record<string, number> & { warnings?: string[] }>("/api/catalog-import", { file, token: getOwnerToken() });
-      const counts = [
-        data.items_created, data.items_updated, data.variants, data.modifier_groups,
-        data.modifiers, data.uoms, data.conversions, data.recipe_lines,
-      ];
-      if (!counts.some((n) => n > 0)) {
-        setImportResult({
-          tone: "warn",
-          message: t(
-            "Berkasnya kosong, jadi tidak ada yang disimpan. Isi datanya di bawah judul kolom, lalu impor lagi.",
-            "The file is empty, so nothing was saved. Fill in the rows under the column titles, then import it again."
-          ),
-        });
-        return;
-      }
-      const told: string[] = data.warnings ?? [];
-      setImportResult({
-        tone: told.length ? "warn" : "good",
-        problems: told.length ? told : undefined,
-        message: isEn
-          ? `Saved: ${data.items_created} new items, ${data.items_updated} updated, ` +
-            `${data.variants} variants, ${data.modifier_groups} option groups (${data.modifiers} options), ` +
-            `${data.uoms} units, ${data.conversions} conversions, ${data.recipe_lines} recipe lines.`
-          : `Tersimpan: ${data.items_created} barang baru, ${data.items_updated} diperbarui, ` +
-            `${data.variants} varian, ${data.modifier_groups} kelompok pilihan (${data.modifiers} pilihan), ` +
-            `${data.uoms} satuan, ${data.conversions} konversi, ${data.recipe_lines} baris resep.`,
-      });
-    } catch (e) {
-      const said = errorText(e, t("Impor gagal.", "Import failed."));
-      // "… nothing saved. Sheet A row 2: … | Sheet A row 4: …": the outcome, then every problem.
-      const parts = /^(.*?(?:disimpan|saved)\.)\s+(.+)$/s.exec(said);
-      setImportResult({ tone: "bad", message: parts?.[1] ?? said, problems: parts?.[2].split(" | ") });
-    } finally {
-      setImportBusy(false);
-    }
-  }
 
   const b = business.data;
   const storedProfile = {
@@ -260,7 +218,7 @@ export default function SettingsPage() {
   );
 
   /** Nothing is downloaded unless the server really sent the workbook. */
-  const downloadTemplate = (name: "stock-template" | "catalog-template", filename: string) =>
+  const downloadTemplate = (name: "stock-template" | "catalog-template" | "catalog-export", filename: string) =>
     now.press(
       name,
       async () => {
@@ -1430,69 +1388,7 @@ export default function SettingsPage() {
       </section>
 
       {/* Catalogue import (M4-T6) */}
-      <section id="impor">
-        <h2 className="mb-2 section-title">{t("Impor katalog", "Catalog import")}</h2>
-        <Plate className="space-y-3.5 px-5 py-5 sm:px-6">
-          <p className="ink-soft max-w-xl text-sm">
-            {t(
-              "Satu berkas Excel untuk seluruh menu dan bahan. Semua baris diperiksa dulu — kalau ada yang salah, tidak ada yang disimpan dan setiap baris bermasalah disebutkan.",
-              "One Excel workbook for your full menu and ingredients. Every row is validated first — if anything fails, nothing is saved and each issue is listed."
-            )}
-          </p>
-          <div className="flex flex-wrap gap-1.5">
-            {(isEn
-              ? ["Items", "Variants", "Modifiers", "Units", "Conversions", "Recipes"]
-              : ["Barang", "Varian", "Pilihan", "Satuan", "Konversi", "Resep"]
-            ).map((tab) => (
-              <span key={tab} className="pill-quiet">
-                {tab}
-              </span>
-            ))}
-          </div>
-          <div className="flex flex-wrap items-center gap-3 pt-0.5">
-            <button
-              onClick={() => downloadTemplate("catalog-template", isEn ? "catalog-template.xlsx" : "template-katalog.xlsx")}
-              className="btn-quiet min-h-[44px] px-4 py-2.5 text-sm xl:min-h-0"
-            >
-              <IconDownload className="h-4 w-4" /> {t("Unduh template-katalog.xlsx", "Download catalog-template.xlsx")}
-            </button>
-            {/* Straight under its own button on a phone, under both when they share a row. */}
-            <div className="w-full empty:hidden sm:order-last">
-              <SaveError text={now.errorOf("catalog-template")} />
-            </div>
-            <label className="btn-accent min-h-[44px] cursor-pointer px-4 py-2.5 text-sm focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[color:var(--accent)] xl:min-h-0">
-              {importBusy ? t("Memeriksa…", "Checking…") : (
-                <>
-                  <IconUpload className="h-4 w-4" /> {t("Impor berkas Excel", "Import Excel file")}
-                </>
-              )}
-              <input
-                type="file"
-                accept=".xlsx"
-                className="sr-only"
-                disabled={importBusy}
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = "";
-                  if (file) void importCatalog(file);
-                }}
-              />
-            </label>
-          </div>
-          {importResult && (
-            <div className={`notice mt-1 max-w-xl notice-${importResult.tone}`} role={importResult.tone === "bad" ? "alert" : "status"}>
-              <p>{importResult.message}</p>
-              {importResult.problems && (
-                <ul className="mt-2 list-disc space-y-1 pl-4 font-normal [overflow-wrap:anywhere]">
-                  {importResult.problems.map((line, i) => (
-                    <li key={i}>{line}</li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-        </Plate>
-      </section>
+      <CatalogImport download={downloadTemplate} downloadError={now.errorOf} />
 
       </div>
 
