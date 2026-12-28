@@ -46,8 +46,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.db import OPEN
 from app.models import Item, ItemVariant, Order, OrderLine, OrderLineModifier, Payment
 from app.models.models import in_entry_order
-from app.services.at_hand import with_the_catalogue
-from app.services.catalog import default_variant, made_to_order_item_ids, sizes_of
+from app.services.at_hand import held_in, with_the_catalogue
+from app.services.catalog import default_variant, sizes_of
 from app.services.orders import (
     TWO_PLACES,
     CreatedLine,
@@ -75,10 +75,11 @@ POS_DRAFT_ORDER_TYPES = ("dine_in", "takeaway", "pickup")
 
 
 class TicketUnavailable(Exception):
-    """The item is out of stock right now — say so before the guest waits."""
+    """The item is out of stock right now, or there is less of it than this order wants — say so before the
+    guest waits. `short` says what there is too little of: for the till, never for the guest."""
 
-    def __init__(self, item_name: str):
-        self.item_name = item_name
+    def __init__(self, short: free_items.Short):
+        self.short, self.item_name = short, short.item
 
 
 class QueueFull(Exception):
@@ -163,6 +164,7 @@ async def price_cart(
     lines: list[OrderLineSpec],
     order_type: str,
     check_stock: bool = True,
+    parked: bool = False,
     cart: dict | None = None,
     order_id: uuid.UUID | None = None,
     at: datetime | None = None,
@@ -175,14 +177,23 @@ async def price_cart(
     its choices too: a price the owner raises counts for what is ordered next.
 
     Every choice must be the customer's own (svc-1). Stock is only *checked*
-    (an item that is out is refused so nobody waits for nothing); it is taken
-    at settlement. A new line costs today's catalogue price — the server
+    (an item that is out, or a dish whose ingredients are used up, is refused so
+    nobody waits for nothing); it is taken at settlement. What other tables were
+    sent is spoken for, except for an order that is only `parked`: that one is
+    checked against the books alone, and in full when it is sent. A new line costs today's catalogue price — the server
     decides what things cost, never the device."""
     await require_explicit_choices(session, [s for s in lines if s.sent is None])
-    made_to_order = await made_to_order_item_ids(session)
     cart_lines: list[dict] = []
     inputs: list[CartLine] = []
-    wanted: dict[uuid.UUID, Decimal] = {}
+    shelf = None
+    if check_stock:
+        shelf = free_items.Shelf.of(session, held_in(session))
+        if not parked:
+            shelf.keep(await free_items.promised(session, but_not=order_id))
+        # What the bill holds already goes first, and is not refused here.
+        for line in [s.sent for s in lines if s.sent is not None] + [f for f in (cart or {}).get("free", []) if not parked]:
+            await shelf.take(uuid.UUID(line["item_id"]), uuid.UUID(line["variant_id"]) if line.get("variant_id") else None, Decimal(line["quantity"]))
+        before = shelf.copy()       # as the menu shows it: a dish that is there, only not next to the rest of this order
     for spec in lines:
         if spec.sent is not None:
             cart_lines.append(dict(spec.sent))
@@ -199,9 +210,8 @@ async def price_cart(
             variant = await default_variant(session, item.id)
         modifiers = await _resolve_modifiers(session, item, list(spec.modifier_ids))
         quantity = Decimal(spec.quantity)
-        wanted[item.id] = wanted.get(item.id, Decimal(0)) + quantity
-        if check_stock and item.id not in made_to_order and Decimal(item.current_stock) < wanted[item.id]:
-            raise TicketUnavailable(item.name)
+        if shelf is not None and (short := await shelf.order(item.id, variant.id if variant is not None else None, quantity)) is not None:
+            raise TicketUnavailable(replace(short, some=not short.unreadable and await before.is_there(short.item_id, variant.id if variant is not None else None)))
         base = Decimal(variant.sell_price) if variant is not None else Decimal(item.sell_price)
         unit_price = (base + sum((Decimal(m.price_delta) for m in modifiers), Decimal(0))).quantize(TWO_PLACES)
         discount = Decimal(spec.line_discount or 0)
@@ -600,7 +610,7 @@ async def hold_draft(
 
     await ensure_table_free(session, business_id, order_type=order_type, table_label=table_label,
                             parent_order_id=parent.id if parent is not None else None)
-    cart_lines, bill = await price_cart(session, business_id=business_id, lines=lines, order_type=order_type, at=price_at)
+    cart_lines, bill = await price_cart(session, business_id=business_id, lines=lines, order_type=order_type, at=price_at, parked=True)
     cart_lines = [{**l, "round": 1} for l in cart_lines]
     draft = Order(
         parent_order_id=parent.id if parent is not None else None,
@@ -706,12 +716,12 @@ async def update_open_order(
         # What was sent is not re-checked against stock (it is on the table);
         # what is new is checked on its own.
         if fresh_specs:
-            await price_cart(session, business_id=business_id, lines=fresh_specs, order_type=kind, cart=order.cart, order_id=order.id, at=price_at)
+            await price_cart(session, business_id=business_id, lines=fresh_specs, order_type=kind, cart=order.cart, order_id=order.id, at=price_at, parked=True)
         cart_lines, bill = await price_cart(session, business_id=business_id, lines=[spec_of(l) for l in locked] + fresh_specs,
                                             order_type=kind, check_stock=False, cart=order.cart, order_id=order.id, at=price_at)
     else:
         cart_lines, bill = await price_cart(session, business_id=business_id, lines=fresh_specs, order_type=kind, cart=order.cart,
-                                            order_id=order.id, at=price_at)
+                                            order_id=order.id, at=price_at, parked=True)
     cart_lines = carry_meta(cart_lines, locked + fresh_metas)
     new_table = table_label.strip() if table_label is not None else order.table_label
     if kind == "dine_in" and (kind != order.order_type or table_key(new_table) != table_key(order.table_label)):
@@ -840,12 +850,12 @@ async def price_changes(session: AsyncSession, order: Order) -> list[PriceChange
     return changes
 
 
-def ticket_specs(ticket: Order) -> list[OrderLineSpec]:
+def ticket_specs(ticket: Order, served: set[str] = frozenset()) -> list[OrderLineSpec]:
     """The cart as the sale path wants it — at the prices, and with the promos
-    and item discounts, it was priced at."""
+    and item discounts, it was priced at. `served`: the lines the kitchen had already."""
     from app.services.bills import spec_of
 
-    return [replace(spec_of(l), unit_price=Decimal(l["base_price"])) for l in ticket.cart["lines"]]
+    return [replace(spec_of(l), unit_price=Decimal(l["base_price"]), served=l.get("uid") in served) for l in ticket.cart["lines"]]
 
 
 async def replay_created(session: AsyncSession, order: Order) -> CreatedOrder:
@@ -889,13 +899,15 @@ async def settle_ticket(
     the order the cashier has not seen (svc-2).
 
     A bill that was sent (bill-1) sends whatever is still unsent as a last
-    batch of slips first; the sale then prints only the receipt.
+    batch of slips first; the sale then prints only the receipt. What the
+    kitchen had before this can always be paid, also when the books hold less
+    of it by now; what goes out only now is refused as any other sale is.
 
     `price_at` is when the till showed the total. A till page from before item
     discounts and promos were kept on the bill does not send it, and works out
     its total from today's promos alone; when that is what was paid, that is
     what is charged, so an open old page can still take the money."""
-    from app.services.bills import lock_order, send_remainder_before_payment
+    from app.services.bills import lock_order, send_remainder_before_payment, sent_lines
 
     ticket = await lock_order(session, ticket)
     if client_ref and ticket.status == "completed" and (ticket.cart or {}).get("paid_ref") == client_ref:
@@ -913,12 +925,13 @@ async def settle_ticket(
         from app.services.orders import resolve_parent
 
         await resolve_parent(session, business_id, ticket.parent_order_id)
+    served = {l["uid"] for l in sent_lines(ticket)}
     ticket = await send_remainder_before_payment(session, ticket, staff_id=staff_id, bill_discount=bill_discount)
     if client_ref:
         # `client_ref` on the row already names the submission that *created*
         # it (the guest's phone); the payment's own reference lives in the cart.
         ticket.cart = {**ticket.cart, "paid_ref": client_ref}
-    specs = ticket_specs(ticket)
+    specs = ticket_specs(ticket, served)
     if price_at is None:
         paid = sum((Decimal(p.amount) for p in payments), Decimal(0))
 
@@ -944,6 +957,7 @@ async def settle_ticket(
         ticket=ticket,
         price_at=price_at,
         watch_stock=True,
+        tables_first=True,
     )
     # The guest's page keeps reading the cart: it says what was really charged.
     ticket.cart = {

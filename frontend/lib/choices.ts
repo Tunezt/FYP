@@ -8,7 +8,16 @@
 
 import { getActiveLang, type Lang } from "@/lib/i18n";
 
-export type Variant = { id: string; name: string; sell_price: string; is_default: boolean };
+export type Variant = {
+  id: string;
+  name: string;
+  sell_price: string;
+  is_default: boolean;
+  /** False: this size is out by itself. Not sent by an older server (lib/still-there.ts). */
+  available?: boolean;
+  /** On the till, of a size with a recipe: how many the ingredients still make. */
+  servings_left?: number | null;
+};
 export type Modifier = { id: string; name: string; price_delta: string; is_default: boolean };
 export type ModifierGroup = {
   id: string;

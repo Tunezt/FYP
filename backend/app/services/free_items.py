@@ -24,12 +24,13 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field, replace
 from decimal import ROUND_FLOOR, Decimal
+from typing import NamedTuple
 
 from sqlalchemy import and_, exists, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Item, ItemVariant, Promo, RecipeLine
-from app.services.at_hand import conversions, convert
+from app.models import Item, Promo
+from app.services.at_hand import AtHand, convert
 from app.services.promos import BonusLine, CartLine, PromoRule
 from app.services.units import to_ledger_precision
 
@@ -125,14 +126,14 @@ async def as_shown(session: AsyncSession, given: list[BonusLine], out: list[Bonu
         raise SoldOutSince(list(names), sold_out=gone <= {b.item_id for b in out})
 
 
-async def promise(session: AsyncSession, rules: list[PromoRule]) -> dict[str, uuid.UUID]:
+async def promise(session: AsyncSession, rules: list[PromoRule], shelf: Shelf | None = None) -> dict[str, uuid.UUID]:
     """For the menu: the free item, by rule, of every promo that cannot give it right now. One of "buy one get
     one" of the same dish needs both on the shelf."""
     giving = [r for r in rules if r.kind == "bonus_item" and r.item_id is not None]
     sold_out: dict[str, uuid.UUID] = {}
     if not giving:
         return sold_out
-    shelf = await Shelf.look(session)
+    shelf = shelf or await Shelf.look(session)
     for r in giving:
         bonus = r.bonus_item_id or r.item_id
         after = shelf.copy()
@@ -160,51 +161,164 @@ async def take_turn(session: AsyncSession, business_id: uuid.UUID, *, sale: bool
 # ── the shelf ───────────────────────────────────────────────────────────────
 
 
-PROMISED = text("""
-    select l->>'item_id', l->>'variant_id', l->>'quantity', count(*)
-    from orders o, lateral (
-        select l from jsonb_array_elements(case jsonb_typeof(o.cart->'lines') when 'array' then o.cart->'lines' else '[]' end) l
-        where coalesce(l->>'sent_batch', '0') <> '0'
-        union all
-        select l from jsonb_array_elements(case jsonb_typeof(o.cart->'free') when 'array' then o.cart->'free' else '[]' end) l
-    ) sent(l)
-    where o.status = 'open' and o.cart is not null and o.id is distinct from cast(:but_not as uuid)
-    group by 1, 2, 3
+_SENT = """
+    with sent as (
+        select l->>'item_id' item_id, l->>'variant_id' variant_id, l->>'quantity' quantity, count(*) times
+        from orders o, lateral (
+            select l from jsonb_array_elements(case jsonb_typeof(o.cart->'lines') when 'array' then o.cart->'lines' else '[]' end) l
+            where coalesce(l->>'sent_batch', '0') <> '0'
+            union all
+            select l from jsonb_array_elements(case jsonb_typeof(o.cart->'free') when 'array' then o.cart->'free' else '[]' end) l
+        ) sent(l)
+        where o.status = 'open' and o.cart is not null and o.id is distinct from cast(:but_not as uuid)
+        group by 1, 2, 3
+    )
+"""
+
+PROMISED = text(_SENT + """
+    select sent.item_id, sent.variant_id, sent.quantity, sent.times, v.id size, r.id, r.component_item_id, r.quantity, r.uom_id, c.uom_id,
+           f.factor there, b.factor back
+    from sent
+    left join item_variants v on v.item_id = cast(sent.item_id as uuid) and (v.id = cast(sent.variant_id as uuid) or (sent.variant_id is null and v.is_default))
+    left join recipe_lines r on r.variant_id = v.id and r.is_active
+    left join items c on c.id = r.component_item_id
+    left join uom_conversions f on f.from_uom_id = r.uom_id and f.to_uom_id = c.uom_id
+    left join uom_conversions b on b.from_uom_id = c.uom_id and b.to_uom_id = r.uom_id
 """)
+
+# The same for the whole menu, which reads every recipe anyway: `gone` is what was sent of the item.
+CATALOGUE = text(_SENT + """
+    select i.id, i.name, i.unit, i.current_stock, i.uom_id, g.gone, v.id size, v.name, v.is_default, v.is_active,
+           r.id, r.component_item_id, r.quantity, r.uom_id, c.uom_id, f.factor there, b.factor back
+    from items i
+    left join (
+        select cast(item_id as uuid) item_id, array_agg(concat_ws(' ', quantity, times, variant_id)) gone from sent group by 1
+    ) g on g.item_id = i.id
+    left join item_variants v on v.item_id = i.id
+    left join recipe_lines r on r.variant_id = v.id and r.is_active
+    left join items c on c.id = r.component_item_id
+    left join uom_conversions f on f.from_uom_id = r.uom_id and f.to_uom_id = c.uom_id
+    left join uom_conversions b on b.from_uom_id = c.uom_id and b.to_uom_id = r.uom_id
+""")
+
+MOST = Decimal(999)     # what the till lets one line go up to
+
+
+class Part(NamedTuple):
+    """One line of a recipe."""
+
+    component_item_id: uuid.UUID
+    quantity: Decimal
+    uom_id: uuid.UUID | None
+
+
+class _Reading:
+    """The recipes in the rows of the two questions above: each row ends with one line of a recipe."""
+
+    def __init__(self):
+        self.recipes: dict[uuid.UUID, list[Part]] = {}
+        self.units: dict[uuid.UUID, uuid.UUID | None] = {}
+        self.factors: dict[tuple, Decimal] = {}
+        self._seen: set[uuid.UUID] = set()
+
+    def part(self, size, line, component, quantity, unit, counted_in, there, back) -> None:
+        if line is None or line in self._seen:
+            return
+        self._seen.add(line)
+        self.units[component] = counted_in
+        self.recipes.setdefault(size, []).append(Part(component, Decimal(quantity), unit))
+        if there is not None:
+            self.factors[unit, counted_in] = Decimal(there)
+        if back is not None:
+            self.factors[counted_in, unit] = Decimal(back)
+
+
+async def promised(session: AsyncSession, *, but_not: uuid.UUID | None = None) -> dict[uuid.UUID, Decimal]:
+    """What the open bills (`but_not` this one) were already sent or given, in what it takes off the books: the
+    item itself, or the ingredients of a dish. One question; the carts themselves are a hundred times what it answers."""
+    read, sent, sizes = _Reading(), {}, {}
+    for item_id, variant_id, quantity, times, size, *line in (await session.execute(PROMISED, {"but_not": but_not})).all():
+        item_id, variant_id = uuid.UUID(item_id), uuid.UUID(variant_id) if variant_id else None
+        sent[item_id, variant_id, quantity] = times
+        if size is not None and variant_id is None:
+            sizes[item_id] = size
+        read.part(size, *line)
+    shelf = Shelf(session, {}, read.recipes, sizes, read.units, read.factors)
+    for (item_id, variant_id, quantity), times in sent.items():
+        await shelf.take(item_id, variant_id, Decimal(quantity), times=times)
+    return {i: -n for i, n in shelf.left.items()}
+
+
+@dataclass(frozen=True)
+class Short:
+    """A dish or an item that cannot be made or given (any more), and what there is too little of."""
+
+    item_id: uuid.UUID
+    item: str                      # what the customer ordered, with its size when it has several
+    lacks: str | None              # the ingredient; None: the item itself is counted
+    left: Decimal                  # how much of that is left for this order
+    unit: str
+    some: bool                     # one more could still be made: it is the amount that is too much
+    unreadable: bool = False       # an ingredient has no unit, so the recipe says nothing: the owner has to set it
 
 
 class Shelf:
-    """How much of every item is still free to give away."""
+    """How much of every item is still free to give away, and so the one answer to "can this still be ordered?".
+    The till's menu, its cart, the guest's menu, the send to the kitchen and the payment all ask here:
+
+      * a dish with a recipe is there as long as its ingredients make one more, each size by itself;
+      * a counted item is there as long as one is left;
+      * what an open bill was already sent is spoken for, though it leaves the books only when it is paid."""
 
     def __init__(self, session: AsyncSession, left: dict[uuid.UUID, Decimal], recipes: dict[uuid.UUID, list],
-                 sizes: dict[uuid.UUID, uuid.UUID], units: dict[uuid.UUID, uuid.UUID | None] | None = None, factors: dict | None = None):
-        """`recipes`: by size, rows of (component, quantity, unit). `units`: what each item is counted in."""
+                 sizes: dict[uuid.UUID, uuid.UUID], units: dict[uuid.UUID, uuid.UUID | None] | None = None, factors: dict | None = None,
+                 names: dict[uuid.UUID, tuple[str, str]] | None = None, menu: dict[uuid.UUID, dict[uuid.UUID, str]] | None = None):
+        """`recipes`: by size, rows of (component, quantity, unit). `units`: what each item is counted in.
+        `names`: of every item, with its unit in words. `menu`: the sizes on the menu now, by item."""
         self.session, self.left, self.recipes, self.sizes, self.units, self.factors = session, left, recipes, sizes, units or {}, factors or {}
+        self.names, self.menu = names or {}, menu or {}
 
     @classmethod
     async def look(cls, session: AsyncSession, *, but_not: uuid.UUID | None = None) -> "Shelf":
-        """The books, less what the open bills (`but_not` this one) were already sent."""
-        left, sizes, units, recipes = {}, {}, {}, {}
-        for item_id, stock, unit, size in (await session.execute(
-            select(Item.id, Item.current_stock, Item.uom_id, ItemVariant.id)
-            .outerjoin(ItemVariant, and_(ItemVariant.item_id == Item.id, ItemVariant.is_default.is_(True)))
-        )).all():
-            left[item_id], units[item_id] = Decimal(stock), unit
-            if size is not None:
+        """The whole menu: the books, less what the open bills (`but_not` this one) were already sent."""
+        read, left, sizes, names, menu, units, sent = _Reading(), {}, {}, {}, {}, {}, {}
+        for item_id, name, unit, stock, counted_in, gone, size, size_name, is_default, is_active, *line in (
+            await session.execute(CATALOGUE, {"but_not": but_not})
+        ).all():
+            if item_id not in left:
+                left[item_id], names[item_id], units[item_id] = Decimal(stock), (name, unit), counted_in
+                if gone:
+                    sent[item_id] = gone
+            if is_default:
                 sizes[item_id] = size
-        for r in (await session.execute(
-            select(RecipeLine.variant_id, RecipeLine.component_item_id, RecipeLine.quantity, RecipeLine.uom_id).where(RecipeLine.is_active.is_(True))
-        )).all():
-            recipes.setdefault(r.variant_id, []).append(r)
-        mixed = any(r.uom_id not in (None, units[r.component_item_id]) for lines in recipes.values() for r in lines)
-        shelf = cls(session, left, recipes, sizes, units, await conversions(session) if mixed else None)
-        # Only what was sent or given, equal ones together: the carts themselves are a hundred times that.
-        for item_id, size, quantity, times in (await session.execute(PROMISED, {"but_not": but_not})).all():
-            await shelf.take(uuid.UUID(item_id), uuid.UUID(size) if size else None, Decimal(quantity), times=times)
+            if is_active:
+                menu.setdefault(item_id, {})[size] = size_name
+            read.part(size, *line)
+        shelf = cls(session, left, read.recipes, sizes, units, read.factors, names, menu)
+        for item_id, gone in sent.items():
+            for line in gone:
+                quantity, times, *variant = line.split(" ")
+                await shelf.take(item_id, uuid.UUID(variant[0]) if variant else None, Decimal(quantity), times=int(times))
         return shelf
 
+    @classmethod
+    def of(cls, session: AsyncSession, hand: AtHand, left: dict[uuid.UUID, Decimal] | None = None) -> "Shelf":
+        """Only what a cart needs, from what is read already (services/at_hand.py). `left`: what the
+        books hold now, when the caller holds the items; else as they were just read."""
+        return cls(
+            session, dict(left) if left is not None else {i: Decimal(item.current_stock) for i, item in hand.items.items()}, hand.recipes,
+            {i: v.id for i, sizes in hand.variants.items() for v in sizes if v.is_default},
+            {i: item.uom_id for i, item in hand.items.items()}, hand.factors,
+            {i: (item.name, item.unit) for i, item in hand.items.items()},
+            {i: {v.id: v.name for v in sizes if v.is_active} for i, sizes in hand.variants.items()},
+        )
+
+    def keep(self, spoken_for: dict[uuid.UUID, Decimal]) -> None:
+        for i, n in spoken_for.items():
+            self.left[i] = self.left.get(i, NONE) - n
+
     def copy(self) -> "Shelf":
-        return Shelf(self.session, dict(self.left), self.recipes, self.sizes, self.units, self.factors)
+        return Shelf(self.session, dict(self.left), self.recipes, self.sizes, self.units, self.factors, self.names, self.menu)
 
     async def _needs(self, item_id: uuid.UUID, variant_id: uuid.UUID | None, quantity: Decimal) -> dict[uuid.UUID, Decimal] | None:
         """What making this takes off the books: the item itself, or what its recipe holds. None: the recipe cannot be read."""
@@ -228,9 +342,9 @@ class Shelf:
         for i, n in (await self._needs(item_id, variant_id, quantity) or {}).items():
             self.left[i] = self.left.get(i, NONE) - n * times
 
-    async def room(self, item_id: uuid.UUID, want: Decimal, *, portion: Decimal) -> Decimal:
+    async def room(self, item_id: uuid.UUID, want: Decimal, *, portion: Decimal, size: uuid.UUID | None = None) -> Decimal:
         """How much of `want` there is, in whole portions."""
-        needs = await self._needs(item_id, None, want)
+        needs = await self._needs(item_id, size, want)
         if needs is None:
             return NONE
         if self._holds(needs):
@@ -239,9 +353,45 @@ class Shelf:
         portions = min(max(self.left.get(i, NONE), NONE) * want / (n * portion) for i, n in needs.items() if n > 0)
         there = portions.to_integral_value(rounding=ROUND_FLOOR) * portion
         # What a recipe takes is rounded to the gram, and more so for one than for all of them.
-        while there + portion < want and self._holds(await self._needs(item_id, None, there + portion) or {}):
+        while there + portion < want and self._holds(await self._needs(item_id, size, there + portion) or {}):
             there += portion
         return there
 
     def _holds(self, needs: dict[uuid.UUID, Decimal]) -> bool:
         return all(self.left.get(i, NONE) >= n for i, n in needs.items() if n > 0)
+
+    def made_to_order(self, item_id: uuid.UUID) -> bool:
+        return any(self.recipes.get(size) for size in self.menu.get(item_id, ()))
+
+    async def servings(self, item_id: uuid.UUID, size: uuid.UUID | None = None) -> int:
+        """How many more can be made or given, up to what one line on the till can hold."""
+        return int(await self.room(item_id, MOST, portion=Decimal(1), size=size))
+
+    async def is_there(self, item_id: uuid.UUID, size: uuid.UUID | None = None) -> bool:
+        """Can one more be ordered? A counted item is there down to its last bit: the till also sells by weight."""
+        if self.recipes.get(size or self.sizes.get(item_id)):
+            needs = await self._needs(item_id, size, Decimal(1))
+            return needs is not None and self._holds(needs)
+        return self.left.get(item_id, NONE) > 0
+
+    async def on_the_menu(self, item_id: uuid.UUID) -> bool:
+        """An item is out when every size of it is."""
+        sizes = self.menu.get(item_id) or {None: ""}
+        return any([await self.is_there(item_id, size) for size in sizes])
+
+    async def order(self, item_id: uuid.UUID, size: uuid.UUID | None, quantity: Decimal) -> Short | None:
+        """Take what this line of a cart needs; or, taking nothing, say what there is too little of. Two dishes
+        of the same fish are gone through one after the other, so the second one finds what the first one left."""
+        needs = await self._needs(item_id, size, quantity)
+        if needs is not None and self._holds(needs):
+            for i, n in needs.items():
+                self.left[i] = self.left.get(i, NONE) - n
+            return None
+        lacking = next((i for i, n in (needs or {}).items() if n > 0 and self.left.get(i, NONE) < n), item_id)
+        name, unit = self.names.get(lacking, ("", ""))
+        sizes = self.menu.get(item_id, {})
+        ordered = self.names.get(item_id, ("", ""))[0]
+        if len(sizes) > 1 and size in sizes:
+            ordered = f"{ordered} · {sizes[size]}"
+        return Short(item_id=item_id, item=ordered, lacks=name if lacking != item_id else None, left=max(self.left.get(lacking, NONE), NONE), unit=unit,
+                     some=needs is not None and await self.is_there(item_id, size), unreadable=needs is None)

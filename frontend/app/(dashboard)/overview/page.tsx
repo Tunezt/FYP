@@ -7,7 +7,7 @@ import { cafeHour, useCafeClock } from "@/lib/cafe-clock";
 import { longDayLabel, shortDateLabel } from "@/lib/dates";
 import { formatAlertText, formatCompactRupiah, formatQty, formatRupiah } from "@/lib/format";
 import { useLang, type Lang } from "@/lib/i18n";
-import { byStockUrgency, stockLevel, type AlertRow, type InventoryItem, type Overview, type PnlMonth, type StaffMember, type TrendPoint } from "@/lib/types";
+import { byStockUrgency, SERVED_SHORT, stockLevel, type AlertRow, type InventoryItem, type Overview, type PnlMonth, type StaffMember, type TrendPoint } from "@/lib/types";
 import { AlertIcon, EmptyState, ErrorState, Glass, ItemIcon, RowChevron, Segmented, Skeleton } from "@/components/ui";
 import {
   IconArrowUpRight,
@@ -47,8 +47,8 @@ type PeriodValue = (typeof PERIODS_ID)[number]["value"];
 const severityWord = (severity: string, isEn: boolean) =>
   severity === "high" ? (isEn ? "high" : "penting") : severity === "medium" ? (isEn ? "medium" : "sedang") : "info";
 
-function alertDestination(type: string, isEn: boolean): { href: string; label: string } {
-  if (type === "low_stock" || type === "stockout_risk") {
+function alertDestination(type: string, isEn: boolean, metric?: string | null): { href: string; label: string } {
+  if (type === "low_stock" || type === "stockout_risk" || metric === SERVED_SHORT) {
     return { href: "/inventory", label: isEn ? "View stock" : "Cek stok" };
   }
   if (type === "supplier_price") {
@@ -497,11 +497,11 @@ export default function OverviewPage() {
           ) : (
             <ul className="ov-alerts">
               {unacked.slice(0, 4).map((alert) => {
-                const dest = alertDestination(alert.type, isEn);
+                const dest = alertDestination(alert.type, isEn, alert.metric);
                 return (
                   <li key={alert.id}>
                     <Link href={dest.href} className="ov-alert">
-                      <AlertIcon type={alert.type} />
+                      <AlertIcon type={alert.metric === SERVED_SHORT ? "low_stock" : alert.type} />
                       <span className="min-w-0">
                         <span className="text">{formatAlertText(alert.message, isEn)}</span>
                         <small>

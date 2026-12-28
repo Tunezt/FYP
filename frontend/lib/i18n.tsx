@@ -561,12 +561,24 @@ const PATTERN_API_ERRORS: [RegExp, (...m: string[]) => string][] = [
     (_all, now, was) => `Your total changed: it is ${_rpEn(now)} now, it was ${_rpEn(was)}. Check again, then send if you want to go on.`,
   ],
   [
+    /^Stok tidak cukup untuk\s+(.+?)\s+[—-]\s+(.+)\s+tersisa\s+([\d.,]+)\s*(.*)$/i,
+    (_all, dish, name, left, unit) => `Not enough stock for ${dish} — ${name} has ${left.replace(",", ".")}${unit ? ` ${unit.trim()}` : ""} left.`,
+  ],
+  [
+    /^(.+?)\s+belum bisa dijual\s*[—-]\s*satuan bahannya/i,
+    (_all, dish) => `${dish} cannot be sold yet — an ingredient has no unit. Set it on the dashboard.`,
+  ],
+  [
+    /^(.+?)\s+tidak cukup untuk pesanan ini/i,
+    (_all, name) => `There is not enough ${name} for this order — take fewer, or pick another item.`,
+  ],
+  [
     /^Stok tidak cukup\s*[—-]\s*(.+?)\s+tersisa\s+([\d.,]+)\s*(.*)$/i,
     (_all, name, left, unit) => `Not enough stock — ${name} has ${left.replace(",", ".")}${unit ? ` ${unit.trim()}` : ""} left.`,
   ],
   [
-    /^Stok\s+(.+?)\s+tidak cukup untuk dikirim\s*[—-]\s*tersisa\s+([\d.,]+)\s+setelah pesanan meja lain/i,
-    (_all, name, left) => `Not enough stock of ${name} to send — ${left.replace(",", ".")} left after other open tables.`,
+    /^Stok\s+(.+?)\s+tidak cukup untuk dikirim\s*[—-]\s*tersisa\s+([\d.,]+)\s*(.*?)\s+setelah pesanan meja lain/i,
+    (_all, name, left, unit) => `Not enough stock of ${name} to send — ${left.replace(",", ".")}${unit ? ` ${unit}` : ""} left after other open tables.`,
   ],
   [
     /^Stok\s+(.+?)\s+tidak cukup.*?(?:tersisa|sisa)\s+([\d.,]+)\s*(.*)$/i,

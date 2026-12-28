@@ -34,6 +34,7 @@ from app.models import (
     StockMovement,
 )
 from app.models.models import in_entry_order
+from app.services import free_items
 from app.services.at_hand import held_in, with_the_catalogue
 from app.services.catalog import RecipeUnitMismatch, default_variant, recipe_needs, sizes_of
 from app.services.customers import require_customer
@@ -221,6 +222,7 @@ class OrderLineSpec:
     promo_id: uuid.UUID | None = None   # set by the engine on a bonus line it added (M8-T3); never from the API
     sent: dict | None = None            # the open bill's own line, once it went out: its price and choices stand
     discount_ok: dict | None = None     # the manager's yes to its discount, given when it was sent (services/bills.py)
+    served: bool = False                # the kitchen had it before this payment: it is paid whatever the books hold
 
     @property
     def unapproved_discount(self) -> Decimal:
@@ -252,6 +254,12 @@ class CreatedOrder:
     points: tuple[int, int] | None = None     # (earned, redeemed); None when it is read back
 
 
+async def _still_there(shelf: free_items.Shelf, item: Item, variant: ItemVariant | None, quantity: Decimal) -> None:
+    short = await shelf.order(item.id, variant.id if variant is not None else None, quantity)
+    if short is not None:
+        raise InsufficientStock(short.lacks or short.item, short.left, dish=short.item if short.lacks else None, unit=short.unit)
+
+
 @with_the_catalogue
 async def create_order(
     session: AsyncSession,
@@ -277,6 +285,7 @@ async def create_order(
     price_at: datetime | None = None,
     client_ref: str | None = None,
     watch_stock: bool = False,
+    tables_first: bool = False,
 ) -> CreatedOrder:
     """`ticket` (M11-T1): an open e-menu row to fulfil. The sale is written on
     that row — its status flips open → completed under an atomic claim, so two
@@ -287,7 +296,12 @@ async def create_order(
     No payments at all is right only for a bill that comes to nothing.
 
     `client_ref` names a new order (tickets have their own); `watch_stock` warns
-    the owner of what runs low by this sale.
+    the owner of what runs low by this sale. `tables_first`: what other tables
+    were already sent is not sold a second time (the till; free_items.Shelf).
+
+    What was `served` is always paid. The books give what they still hold, never
+    less than nothing is left; it costs what its whole recipe costs, and the
+    owner reads what was missing (services/short_served.py).
 
     The order of things is part of it: 1. look up, 2. hold the stock, always in
     the same order, 3. write, 4. the journal. Every other sale of the same dish
@@ -353,6 +367,7 @@ async def create_order(
     # 1. Price every line and take its stock, atomically, before any row exists.
     #    Price and cost come from the variant (explicit, else the item's default);
     #    stock is the parent item's until recipes arrive (M4-T4).
+    missing: dict[uuid.UUID, Decimal] = {}     # what was served and is not on the books
     priced: list[tuple] = []  # (spec, item, variant, modifiers, price, cost, remaining, takes)
     # The cart is priced in two passes: the cashier's lines, then — once the
     # promo engine has seen them — any bonus lines a promo adds (M8-T3), which
@@ -368,6 +383,15 @@ async def create_order(
         pace = await pace_before(session, [i for i in hand.asked if not hand.made_to_order(i)])
     held = await HeldStock.of(session, hand.items)
     await hand.after_waiting(session, {l.variant_id for l in lines if l.sent is None})
+    shelf = None
+    if tables_first:
+        # Read while the items are held: a send that was a moment faster is in it.
+        shelf = free_items.Shelf.of(session, hand, held.left)
+        shelf.keep(await free_items.promised(session, but_not=ticket.id if ticket is not None else None))
+        for item_id, size, quantity in [(l.item_id, l.variant_id, l.quantity) for l in lines if l.served] + [
+            (uuid.UUID(f["item_id"]), None, f["quantity"]) for f in ((ticket.cart or {}) if ticket is not None else {}).get("free", [])
+        ]:
+            await shelf.take(item_id, size, Decimal(quantity))
     while queue:
         spec = queue.pop(0)
         item = await session.get(Item, spec.item_id)
@@ -389,8 +413,12 @@ async def create_order(
         # consumed (converted into each component's unit, guarded per component)
         # and the sold item's own stock is left alone. Otherwise the item itself
         # is decremented, as before. `takes` = [(item, qty in its unit, its unit cost)].
-        # A free item never stops a sale: it takes what the books still hold.
+        # A free item never stops a sale: it takes what the books still hold. Nor
+        # does what was served. On an open bill a free item that is not there any
+        # more was served too: a new one is only given when it is there.
         free = spec.promo_id is not None
+        served = spec.served or (free and ticket is not None)
+        given = free or served
         takes: list[tuple[Item, Decimal, Decimal]] = []
         recipe = await _active_recipe(session, variant) if variant is not None else []
         list_price = Decimal(variant.sell_price) if variant is not None else Decimal(item.sell_price)
@@ -399,31 +427,43 @@ async def create_order(
             try:
                 needs = await recipe_needs(session, recipe, quantity)
             except (RecipeUnitMismatch, UnitConversionMissing):
-                if not free:
+                if not given:
                     raise
                 needs = []
+            if shelf is not None and not given:
+                await _still_there(shelf, item, variant, quantity)
+            used = Decimal(0)
             for component, needed in needs:
-                if free:
-                    needed, left = await held.take_what_is_there(component.id, needed)
+                taken = needed
+                if given:
+                    taken, left = await held.take_what_is_there(component.id, needed)
                 else:
                     left = await held.take(component.id, needed)
                     if left is None:
-                        raise InsufficientStock(component.name, component.current_stock)
+                        raise InsufficientStock(component.name, component.current_stock, dish=item.name, unit=component.unit)
                 set_committed_value(component, "current_stock", left)      # `held` writes it, not the session item by item
-                takes.append((component, needed, Decimal(component.cost_price)))
+                takes.append((component, taken, Decimal(component.cost_price)))
+                if served and taken < needed:
+                    missing[component.id] = missing.get(component.id, Decimal(0)) + needed - taken
+                used += Decimal(component.cost_price) * (needed if served else taken)
             remaining = Decimal(item.current_stock)
             if takes or free:
                 # Made to order: cost of goods is what the recipe consumed at the
                 # components' current moving-average costs (M4-T5), per unit sold.
-                cost = (sum((unit_cost * needed for _c, needed, unit_cost in takes), Decimal(0)) / quantity).quantize(TWO_PLACES)
-        elif free:
+                cost = (used / quantity).quantize(TWO_PLACES)
+        elif given:
             taken, remaining = await held.take_what_is_there(item.id, quantity)
             takes.append((item, taken, cost))
-            cost = (cost * taken / quantity).quantize(TWO_PLACES)
+            if served and taken < quantity:
+                missing[item.id] = missing.get(item.id, Decimal(0)) + quantity - taken
+            elif not served:
+                cost = (cost * taken / quantity).quantize(TWO_PLACES)
         else:
+            if shelf is not None:
+                await _still_there(shelf, item, variant, quantity)
             remaining = await held.take(item.id, quantity)
             if remaining is None:
-                raise InsufficientStock(item.name, item.current_stock)
+                raise InsufficientStock(item.name, item.current_stock, unit=item.unit)
             takes.append((item, quantity, cost))
         base = Decimal(spec.unit_price) if spec.unit_price is not None else list_price
         # The line's unit price is all-in: base (variant) plus every chosen modifier.
@@ -659,6 +699,10 @@ async def create_order(
     created.points = (earned.points_delta if earned is not None else 0, -spent.points_delta if spent is not None else 0)
     if watch_stock:
         await check_low_stock_after(session, business_id, pace, held.before, took)
+    if missing:
+        from app.services.short_served import tell_the_owner
+
+        await tell_the_owner(session, order, [(held.items[i], n) for i, n in missing.items()])
 
     # 4. The books, in this same transaction (M6-T4): money in per method,
     #    reclassifications, and cost of goods. If this fails, the sale fails.

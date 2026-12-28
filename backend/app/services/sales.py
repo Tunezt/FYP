@@ -17,9 +17,12 @@ from app.models import Item, Order, OrderLine
 
 
 class InsufficientStock(Exception):
-    def __init__(self, item_name: str, available: Decimal):
+    """`dish`: what was sold, when `item_name` is an ingredient of it. `unit`: what the item is counted in."""
+
+    def __init__(self, item_name: str, available: Decimal, *, dish: str | None = None, unit: str | None = None):
         self.item_name = item_name
         self.available = available
+        self.dish, self.unit = dish, unit
         super().__init__(f"Insufficient stock for {item_name}: {available} available")
 
 

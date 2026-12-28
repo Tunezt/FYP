@@ -17,6 +17,7 @@ import {
   type Product,
   type Selection,
 } from "@/lib/choices";
+import { sizeOut } from "@/lib/still-there";
 import { GuestSheet } from "./GuestSheet";
 import { IconMinus, IconPencil, IconTrash } from "./menuIcons";
 import { MenuBrand } from "./menuTypes";
@@ -73,8 +74,11 @@ export function MenuItemSheet({
     setTried(false);
   }
 
-  const variant = selectedVariant(product, sel);
-  const missing = missingChoices(product, sel, lang);
+  const picked = selectedVariant(product, sel);
+  // Sold out while this sheet was open, or since it went in the bag: choose again.
+  const gone = picked !== null && sizeOut(picked);
+  const variant = gone ? null : picked;
+  const missing = missingChoices(product, gone ? { ...sel, variantId: null } : sel, lang);
   const explain = missingMessage(missing, lang);
   const unit = unitPrice(product, sel);
   const cappedQty = Math.min(sel.qty, Math.max(1, maxQty));
@@ -277,10 +281,11 @@ export function MenuItemSheet({
                 <OptionButton
                   key={v.id}
                   role="radio"
-                  on={sel.variantId === v.id}
+                  on={sel.variantId === v.id && !sizeOut(v)}
+                  disabled={sizeOut(v)}
                   onPress={() => setSel((cur) => ({ ...cur, variantId: v.id }))}
                   label={v.name}
-                  price={formatRupiah(v.sell_price)}
+                  price={sizeOut(v) ? t("Habis", "Sold out") : formatRupiah(v.sell_price)}
                 />
               ))}
             </div>

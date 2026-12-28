@@ -40,8 +40,11 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import OPEN
-from app.models import Item, Order
+from app.models import Order
+from app.services import free_items
+from app.services.at_hand import at_hand
 from app.services.orders import DiscountNeedsManager, OrderLineSpec, TicketNotOpen, verify_manager_pin
+from app.services.stock import hold_stock
 
 # Keys a cart line keeps across re-pricing: who it is, which round, and whether it went out.
 LINE_META = ("uid", "sent_batch", "sent_at", "guest_ref", "guest_name", "round", "discount_ok")   # its promos and discount travel in `spec_of`
@@ -77,13 +80,10 @@ class ReasonRequired(Exception):
 
 
 class StockShort(Exception):
-    """Sending would promise more of a counted item than the books hold, once
-    the other open bills' sent items are counted too. Payment would then be
-    refused for food already served, so the send is refused instead."""
+    """The batch wants more than is left after what other tables were already sent (free_items.Short says of what)."""
 
-    def __init__(self, item_name: str, available: Decimal):
-        self.item_name = item_name
-        self.available = available
+    def __init__(self, short: free_items.Short):
+        self.short, self.item_name, self.available = short, short.item, short.left
 
 
 def new_uid() -> str:
@@ -215,31 +215,24 @@ def _free_quantity(f: dict, quantity: Decimal) -> dict:
     return {"quantity": f"{quantity.normalize():f}", "line_total": str(whole(Decimal(f["unit_price"]) * quantity))}
 
 
+async def hold_what_goes(session: AsyncSession, item_ids: list[uuid.UUID]) -> None:
+    """Before a send looks at the shelf: from here to its end no till sells the last plate of these. In a sale the
+    order's number comes after its items, so whoever numbers an order and sends it at once calls this first."""
+    await hold_stock(session, item_ids)
+
+
 async def _check_stock(session: AsyncSession, order: Order, lines: list[dict]) -> None:
-    """Counted items only (a made-to-order drink takes its components at
-    payment, as it always has). What this batch needs, plus what every open
-    bill has already sent and not yet paid, must be on the books."""
-    from app.services.catalog import made_to_order_item_ids
-
-    made_to_order = await made_to_order_item_ids(session)
-    wanted: dict[str, Decimal] = {}
-    for l in lines:
-        if uuid.UUID(l["item_id"]) not in made_to_order:
-            wanted[l["item_id"]] = wanted.get(l["item_id"], Decimal(0)) + Decimal(l["quantity"])
-    if not wanted:
-        return
-    from app.services.free_items import PROMISED
-
-    promised: dict[str, Decimal] = {}
-    for item_id, _, quantity, times in (await session.execute(PROMISED, {"but_not": None})).all():
-        promised[item_id] = promised.get(item_id, Decimal(0)) + Decimal(quantity) * times
-    books = {str(i): (name, Decimal(stock)) for i, name, stock in (await session.execute(
-        select(Item.id, Item.name, Item.current_stock).where(Item.id.in_([uuid.UUID(i) for i in wanted])))).all()}
-    for item_id, qty in wanted.items():
-        name, on_books = books.get(item_id, ("", Decimal(0)))
-        left = on_books - promised.get(item_id, Decimal(0))
-        if left < qty:
-            raise StockShort(name, max(left, Decimal(0)))
+    """What this batch needs, plus what every open bill has already sent and not yet
+    paid, must be on the books: counted items, and the ingredients of a dish."""
+    items = [uuid.UUID(l["item_id"]) for l in lines]
+    await hold_what_goes(session, items)
+    async with at_hand(session, order.business_id, items, cart=order.cart) as hand:
+        shelf = free_items.Shelf.of(session, hand)
+        shelf.keep(await free_items.promised(session))
+        for l in lines:
+            short = await shelf.order(uuid.UUID(l["item_id"]), uuid.UUID(l["variant_id"]) if l.get("variant_id") else None, Decimal(l["quantity"]))
+            if short is not None:
+                raise StockShort(short)
 
 
 async def send(session: AsyncSession, *, order: Order, expected_rev: int | None, staff_id: uuid.UUID | None,

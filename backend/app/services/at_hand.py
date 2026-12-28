@@ -49,7 +49,7 @@ class AtHand:
         self.recipes: dict[uuid.UUID, list[RecipeLine]] = {}              # by variant, active lines
         self.groups: dict[uuid.UUID, list[ModifierGroup]] = {}            # by item, active
         self.modifiers: dict[uuid.UUID, Modifier] = {}
-        self.factors: dict[tuple[uuid.UUID, uuid.UUID], Decimal] | None = None
+        self.factors: dict[tuple[uuid.UUID, uuid.UUID], Decimal] | None = None      # the conversions these recipes need
         self.posting: dict[str, dict[str, PostingRule]] = {}              # by event, then component
         self.accounts: dict[str, uuid.UUID] = {}
 
@@ -97,16 +97,17 @@ class AtHand:
                 mine.append(group)
             if modifier is not None:
                 self.modifiers[modifier.id] = modifier
-        if self.factors is None and any(
-            line.uom_id is not None and line.uom_id != self.items[line.component_item_id].uom_id
-            for lines in self.recipes.values() for line in lines if line.component_item_id in self.items
-        ):
-            self.factors = await conversions(session)
 
     async def _read(self, session: AsyncSession, which) -> None:
-        for item, variant, line in (await session.execute(
-            select(Item, ItemVariant, RecipeLine).outerjoin(ItemVariant, ItemVariant.item_id == Item.id)
+        used, there, back = aliased(Item), aliased(UomConversion), aliased(UomConversion)
+        if self.factors is None:
+            self.factors = {}
+        for item, variant, line, counted_in, factor, reverse in (await session.execute(
+            select(Item, ItemVariant, RecipeLine, used.uom_id, there.factor, back.factor).outerjoin(ItemVariant, ItemVariant.item_id == Item.id)
             .outerjoin(RecipeLine, and_(RecipeLine.variant_id == ItemVariant.id, RecipeLine.is_active.is_(True)))
+            .outerjoin(used, used.id == RecipeLine.component_item_id)
+            .outerjoin(there, and_(there.from_uom_id == RecipeLine.uom_id, there.to_uom_id == used.uom_id))
+            .outerjoin(back, and_(back.from_uom_id == used.uom_id, back.to_uom_id == RecipeLine.uom_id))
             .where(which).order_by(*in_entry_order(RecipeLine))
         )).all():
             self.items[item.id] = item
@@ -115,6 +116,10 @@ class AtHand:
                 sizes.append(variant)
             if line is not None and line not in (recipe := self.recipes.setdefault(variant.id, [])):
                 recipe.append(line)
+            if factor is not None:
+                self.factors[line.uom_id, counted_in] = Decimal(factor)
+            if reverse is not None:
+                self.factors[counted_in, line.uom_id] = Decimal(reverse)
 
     async def after_waiting(self, session: AsyncSession, sizes: set[uuid.UUID | None]) -> None:
         """The items were just held, and so read anew. If goods came in or a price changed while this

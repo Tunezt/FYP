@@ -17,6 +17,7 @@ import {
   type Product,
   type Selection,
 } from "@/lib/choices";
+import { sizeOut } from "@/lib/still-there";
 
 import { itemNoteKind, quickNotesFor, toggleQuickNote } from "@/components/pos/posNotes";
 
@@ -30,7 +31,7 @@ export function PosProductPicker({
   category,
   initial,
   editing = false,
-  maxQty = 99,
+  roomOf = () => 99,
   meta,
   onSubmit,
   onRemove,
@@ -40,7 +41,8 @@ export function PosProductPicker({
   category?: string | null;
   initial: Selection;
   editing?: boolean;
-  maxQty?: number;
+  /** How many of the chosen size there still are; null while none is chosen. */
+  roomOf?: (variantId: string | null) => number;
   meta?: string;
   onSubmit: (sel: Selection) => void;
   onRemove?: () => void;
@@ -63,6 +65,7 @@ export function PosProductPicker({
   const missing = missingChoices(product, sel, lang);
   const explain = missingMessage(missing, lang);
   const unit = unitPrice(product, sel);
+  const maxQty = roomOf(variant?.id ?? null);
   const cappedQty = Math.min(sel.qty, Math.max(1, maxQty));
   const ready = missing.length === 0 && maxQty > 0;
   const base = Number(variant?.sell_price ?? product.sell_price);
@@ -144,6 +147,8 @@ export function PosProductPicker({
                     key={v.id}
                     role="radio"
                     on={sel.variantId === v.id}
+                    disabled={sizeOut(v) && sel.variantId !== v.id}
+                    out={sizeOut(v)}
                     invalid={attempted && !variant}
                     onPress={() => setSel((cur) => ({ ...cur, variantId: v.id }))}
                     label={v.name}
@@ -266,6 +271,7 @@ function OptionButton({
   role,
   on,
   disabled = false,
+  out = false,
   invalid = false,
   onPress,
   label,
@@ -274,17 +280,20 @@ function OptionButton({
   role: "radio" | "checkbox";
   on: boolean;
   disabled?: boolean;
+  out?: boolean;
   invalid?: boolean;
   onPress: () => void;
   label: string;
   price: string | null;
 }) {
+  const { t } = useLang();
   return (
     <button type="button" role={role} aria-checked={on} disabled={disabled} data-invalid={invalid || undefined} onClick={onPress} className="till-opt">
       <span className="min-w-0">
         <span className="block break-words text-[17px]">{label}</span>
         {price && <span className={`mt-0.5 block text-[15px] font-medium tabular-nums ${on ? "" : "ink-soft"}`}>{price}</span>}
       </span>
+      {out && <span className="till-pill" data-tone="bad">{t("Habis", "Out")}</span>}
       {on && <Tick />}
     </button>
   );
