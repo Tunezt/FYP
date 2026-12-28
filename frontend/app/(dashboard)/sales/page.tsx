@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { lookAgain } from "@/lib/api";
 import { useOwnerData } from "@/lib/hooks";
 import { shortDateLabel } from "@/lib/dates";
 import { formatCompactRupiah, formatQty, formatRupiah } from "@/lib/format";
@@ -263,10 +264,7 @@ export default function SalesPage() {
 
         <div className="min-w-0 space-y-[var(--g)] xl:sticky xl:top-6 xl:col-span-4">
           <BackdatedSaleForm
-            onRecorded={() => {
-              trend.reload();
-              sales.reload();
-            }}
+            onRecorded={lookAgain}
           />
           <ReversalPanel tz={tz} dayStart={dayStart} />
         </div>

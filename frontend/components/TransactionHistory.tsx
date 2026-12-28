@@ -81,8 +81,8 @@ function TransactionRow({ order, tz, dayStart }: { order: OrderRow; tz?: string;
 
       {open && (
         <div className="receipt-lines">
-          {receipt.loading && <Skeleton className="h-16" />}
-          {!receipt.loading && receipt.error && (
+          {receipt.loading && !receipt.data && <Skeleton className="h-16" />}
+          {!receipt.loading && receipt.error && !receipt.data && (
             <p className="ink-soft py-2 text-xs">
               {t("Gagal memuat isi struk.", "Failed to load receipt items.")}{" "}
               <button onClick={receipt.reload} className="font-semibold underline">
@@ -90,7 +90,7 @@ function TransactionRow({ order, tz, dayStart }: { order: OrderRow; tz?: string;
               </button>
             </p>
           )}
-          {!receipt.loading && receipt.data && (() => {
+          {receipt.data && (() => {
             const r = receipt.data;
             const reversed = order.status === "refunded" || order.status === "voided";
             const discountAmt = Number(r.discount_total ?? 0);
@@ -116,17 +116,17 @@ function TransactionRow({ order, tz, dayStart }: { order: OrderRow; tz?: string;
                     <li key={`${line.name}-${i}`} className="flex items-center gap-3 py-2">
                       <ItemIcon name={line.name} className="h-7 w-7 rounded-lg" />
                       <div className="min-w-0 flex-1">
-                        <p className={`truncate text-sm ${neg ? "ink-soft" : ""}`}>
+                        <p className={`text-sm [overflow-wrap:anywhere] ${neg ? "ink-soft" : ""}`}>
                           {neg ? "−" : ""}
                           {formatQty(Math.abs(Number(line.quantity)), lang)}× {line.name}
                           {line.size ? ` · ${line.size}` : ""}
                         </p>
                         {line.modifiers.length > 0 && (
-                          <p className="ink-faint truncate text-xs">
+                          <p className="ink-faint text-xs [overflow-wrap:anywhere]">
                             {line.modifiers.map((m) => m.name).join(", ")}
                           </p>
                         )}
-                        {line.notes && <p className="ink-faint truncate text-xs">“{line.notes}”</p>}
+                        {line.notes && <p className="ink-faint text-xs [overflow-wrap:anywhere]">“{line.notes}”</p>}
                         {off > 0.5 && (
                           <p className="ink-faint text-xs tabular-nums">
                             {t("Diskon", "Discount")} − {formatRupiah(off, lang)}
@@ -277,7 +277,7 @@ export function TransactionHistory({
   const toggle = (key: string, label: string) =>
     setOpenDays((o) => ({ ...o, [key]: !(o[key] ?? isRecentDayLabel(label)) }));
 
-  if (loading) return <ListSkeleton rows={5} bare />;
+  if (loading && groups.length === 0) return <ListSkeleton rows={5} bare />;
   if (error && groups.length === 0) {
     return <ErrorState onRetry={onRetry} />;
   }
@@ -313,7 +313,8 @@ export function TransactionHistory({
   }
 
   return (
-    <DayList>
+    // The page before stays while the next one loads: the list does not fold up and jump.
+    <DayList className={loading ? "opacity-60 transition-opacity" : "transition-opacity"} busy={loading}>
       {groups.map((group) => {
         const whole = days?.[group.key];
         const detail = details?.[group.key];

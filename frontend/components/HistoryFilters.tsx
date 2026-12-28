@@ -56,7 +56,7 @@ export function HistoryFilters({
           since={since}
           until={until}
           onChange={onRange}
-          className={`w-full sm:w-52 ${since || until ? activeRing : ""}`}
+          className={`w-full max-[380px]:!gap-1.5 max-[380px]:!px-3 sm:w-52 ${since || until ? activeRing : ""}`}
         />
       </label>
 
