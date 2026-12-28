@@ -3490,6 +3490,7 @@ export function SellScreen({
 
       {shiftSheet && (() => {
         const isOpenMode = shiftSheet === "open";
+        const closedAlready = !isOpenMode && shift === null; // the server says so
         const expected = Number(shift?.expected_cash ?? 0);
         const counted = shiftAmount === "" ? null : Number(shiftAmount);
         const liveVariance = counted !== null && shift ? shownVariance(counted - expected) : null;
@@ -3630,9 +3631,11 @@ export function SellScreen({
                   />
                 </>
               )}
-              {shiftError && (
+              {(shiftError || closedAlready) && (
                 <p className="till-notice mt-3" data-tone="bad" role="alert">
-                  {shiftError}
+                  {[shiftError, closedAlready && t("Shift ini sudah ditutup. Tekan Batal. Kalau hitungannya salah, beri tahu pemilik.", "This shift is closed already. Tap Cancel. If the count is wrong, tell the owner.")]
+                    .filter(Boolean)
+                    .join(" ")}
                 </p>
               )}
             </SheetBody>
