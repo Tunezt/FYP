@@ -11,6 +11,7 @@ if sys.platform == "win32":
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from starlette.background import BackgroundTask
 
 from app.core.config import get_settings, runs_on_this_machine
@@ -49,8 +50,11 @@ _docs = {} if runs_on_this_machine(settings) else {"docs_url": None, "redoc_url"
 app = FastAPI(title="Warung Pintar API", version="0.1.0", lifespan=lifespan, **_docs)
 
 from app.core.db_errors import PlainFailures  # noqa: E402
+from app.core.unchanged import Unchanged  # noqa: E402
 
-app.add_middleware(PlainFailures)   # added first = innermost, inside CORS
+app.add_middleware(Unchanged)   # added first = innermost: it compares the answer before it is packed
+app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)   # a menu or a list of bills becomes a tenth on the wifi
+app.add_middleware(PlainFailures)   # inside CORS
 app.add_middleware(BodyLimit)   # inside CORS too, so the page can read the refusal
 app.add_middleware(
     CORSMiddleware,
@@ -69,7 +73,9 @@ app.add_middleware(
     allow_headers=["*"],
     # bill-1: a 409 for a busy table names the open bill so the till can open it
     # core/once.py: says that a repeated save is recognised here, and when it was stored
-    expose_headers=["X-Open-Bill-Id", "X-Once", "X-Once-At", "X-Once-Adds"],
+    # core/unchanged.py: ETag
+    expose_headers=["X-Open-Bill-Id", "X-Once", "X-Once-At", "X-Once-Adds", "ETag"],
+    max_age=7200,   # a browser asks "may I?" once per address, a trip of its own, and keeps the answer this long
 )
 
 
