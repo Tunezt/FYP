@@ -7,7 +7,7 @@ import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { daySubLabel, groupByDay, shortDateLabel } from "@/lib/dates";
 import { formatAlertText } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
-import type { AlertRow, Business } from "@/lib/types";
+import { SERVED_SHORT, type AlertRow, type Business } from "@/lib/types";
 import { AlertIcon, DayGroup, DayList, EmptyState, ErrorState, Glass, ListSkeleton, PaneHead, SeverityBadge } from "@/components/ui";
 import { HistoryFilters } from "@/components/HistoryFilters";
 import { HelpTip } from "@/components/HelpTip";
@@ -15,8 +15,8 @@ import { SaveError } from "@/components/SaveError";
 import { PageTitle } from "@/components/motion";
 import { IconBell, IconCheck, IconChevronRight, IconShield } from "@/components/icons";
 
-function alertAction(type: string, isEn: boolean): { href: string; label: string } | null {
-  if (type === "low_stock" || type === "stockout_risk") {
+function alertAction(type: string, isEn: boolean, metric?: string | null): { href: string; label: string } | null {
+  if (type === "low_stock" || type === "stockout_risk" || metric === SERVED_SHORT) {
     return { href: "/inventory", label: isEn ? "View stock" : "Cek stok" };
   }
   if (type === "supplier_price") {
@@ -68,6 +68,7 @@ const DONE_FIRST = 20;
 export default function AlertsPage() {
   const { lang, isEn, t } = useLang();
   const alertLabels = isEn ? ALERT_LABEL_EN : ALERT_LABEL_ID;
+  const servedShort = isEn ? "stock short at payment" : "stok kurang saat dibayar";
   /** A kind this page does not know yet: its message says what it is, never its code. */
   const otherAlert = t("peringatan lain", "other alert");
   const severities = isEn ? SEVERITIES_EN : SEVERITIES_ID;
@@ -236,7 +237,7 @@ export default function AlertsPage() {
                   count={group.rows.length}
                 >
                   {group.rows.map((alert) => {
-                    const action = alertAction(alert.type, isEn);
+                    const action = alertAction(alert.type, isEn, alert.metric);
                     return (
                       <li
                         key={alert.id}
@@ -244,11 +245,11 @@ export default function AlertsPage() {
                         data-leaving={leaving.has(alert.id) || undefined}
                         style={{ ["--row-inset" as string]: "4.25rem" }}
                       >
-                        <AlertIcon type={alert.type} />
+                        <AlertIcon type={alert.metric === SERVED_SHORT ? "low_stock" : alert.type} />
                         <div className="min-w-0 flex-1">
                           <p className="text-sm font-medium leading-snug">{formatAlertText(alert.message, isEn)}</p>
                           <p className="ink-faint mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px]">
-                            <span>{alertLabels[alert.type] ?? otherAlert}</span>
+                            <span>{alert.metric === SERVED_SHORT ? servedShort : alertLabels[alert.type] ?? otherAlert}</span>
                             {action && (
                               <>
                                 <span aria-hidden>·</span>
@@ -319,7 +320,7 @@ export default function AlertsPage() {
                             {formatAlertText(alert.message, isEn)}
                           </p>
                           {expanded && (
-                            <p className="ink-faint mt-1 text-xs">{alertLabels[alert.type] ?? otherAlert}</p>
+                            <p className="ink-faint mt-1 text-xs">{alert.metric === SERVED_SHORT ? servedShort : alertLabels[alert.type] ?? otherAlert}</p>
                           )}
                         </div>
                         <span className="ink-faint mt-0.5 shrink-0 text-xs tabular-nums">
