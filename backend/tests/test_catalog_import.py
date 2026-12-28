@@ -302,7 +302,7 @@ async def test_a_name_with_a_sign_in_it_is_only_that_name(session_factory, empty
         for name in odd:
             assert (await match_item(s, name))[0].name == name, name
             assert all(name.lower() in i.name.lower() for i in await _match_items(s, name)), name
-        assert [(await match_item(s, n))[0] for n in ("%aren", "Kop_")] == [None, None]
+        assert [(await match_item(s, n))[0].name for n in ("%aren", "Kop_")] == ["%", "_"]
 
 
 async def test_validation_sees_what_already_exists(session_factory, empty_shop):

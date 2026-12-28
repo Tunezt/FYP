@@ -220,7 +220,8 @@ async def test_a_busy_month_is_added_up_whole(session_factory, shop):
                         closed_at=closed, expected_cash=D(100000), counted_cash=D(100000) + short, variance=short))
         await s.flush()
         shifts = await get_shift_summary(s, biz, {"period": "last_7_days"})
-        assert len(shifts["shifts"]) == 26 and shifts["total_variance"] == 2000.0 - 30000.0
+        assert (shifts["shift_count"], shifts["off_count"], shifts["total_variance"]) == (26, 2, 2000.0 - 30000.0)
+        assert -30000.0 in [s["variance"] for s in shifts["shifts"]]
         await s.rollback()
 
 
