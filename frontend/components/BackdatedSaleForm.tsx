@@ -313,7 +313,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
               {(real?.free ?? []).map((f) => (
                 <p key={`${f.promo}-${f.name}-${f.size}`} className="ink-soft text-[13px] leading-snug">
                   {t("Ikut dicatat gratis", "Also recorded, for free")}: {formatQty(Number(f.quantity), lang)}× {f.name}
-                  {f.size ? ` · ${f.size}` : ""} ({t("promo", "promo")} {f.promo})
+                  {f.size ? ` · ${f.size}` : ""}, {t("dari promo", "from the promo")} {f.promo}
                 </p>
               ))}
               {drawer && (
