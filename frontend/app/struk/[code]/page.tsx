@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import QRCode from "qrcode";
 import { api, ApiError } from "@/lib/api";
 import { setCafeClock } from "@/lib/cafe-clock";
+import { copyText } from "@/lib/copy";
 import { fullDateLabel, timeLabel } from "@/lib/dates";
 import { formatQty, formatRupiah } from "@/lib/format";
 import { getActiveLang, normalizeLang, useLang } from "@/lib/i18n";
@@ -66,7 +67,7 @@ export default function ReceiptPage() {
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [shared, setShared] = useState<"copied" | null>(null);
+  const [shared, setShared] = useState<"copied" | "refused" | null>(null);
   const [refCopied, setRefCopied] = useState(false);
   const [showQr, setShowQr] = useState(false);
   const [qrSrc, setQrSrc] = useState<string | null>(null);
@@ -126,19 +127,15 @@ export default function ReceiptPage() {
         if (e instanceof DOMException && e.name === "AbortError") return;
       }
     }
-    try {
-      await navigator.clipboard.writeText(url);
-      setShared("copied");
-      window.setTimeout(() => setShared(null), 2200);
-    } catch {}
+    if (!(await copyText(url))) return setShared("refused");
+    setShared("copied");
+    window.setTimeout(() => setShared(null), 2200);
   }
 
   async function copyRef(number: string) {
-    try {
-      await navigator.clipboard.writeText(number);
-      setRefCopied(true);
-      window.setTimeout(() => setRefCopied(false), 1800);
-    } catch {}
+    if (!(await copyText(number))) return setShared("refused");
+    setRefCopied(true);
+    window.setTimeout(() => setRefCopied(false), 1800);
   }
 
   if (error) {
@@ -534,7 +531,15 @@ export default function ReceiptPage() {
           )}
         </div>
 
-        <div className="struk-no-print struk-dock">
+        <div className="struk-no-print struk-dock flex-wrap">
+          {shared === "refused" && (
+            <p role="status" className="gm-notice basis-full" data-tone="info">
+              {t(
+                "Aplikasi ini tidak bisa menyalin. Ambil tangkapan layar struk ini saja.",
+                "This app cannot copy. Take a screenshot of this receipt instead."
+              )}
+            </p>
+          )}
           <button
             type="button"
             onClick={() => void keep(t(`Struk ${r.business_name}`, `${r.business_name} receipt`))}
