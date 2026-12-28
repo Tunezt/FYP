@@ -19,6 +19,7 @@ import os
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -320,3 +321,31 @@ async def test_the_till_cannot_reach_these_routes(client, session_factory, shop)
     ):
         resp = await client.post(path, headers=_auth(pos), json=body)
         assert resp.status_code in (401, 403), (path, resp.status_code)
+
+
+async def test_the_list_of_notas_is_there_when_the_photo_storage_is_not(client, session_factory, shop, monkeypatch):
+    from app.whatsapp import storage
+
+    c = shop
+    async with session_factory() as s:
+        await _set_tenant(s, c["bid"])
+        s.add_all([Receipt(business_id=c["bid"], image_url=url, supplier=name, total_amount=Decimal(50000), parsed_data={"items": [{}, {}]})
+                   for name, url in (("Toko Maju", f"{c['bid']}/a.jpg"), ("Contoh", "demo/nota-pak-udin.jpg"))])
+        await s.commit()
+
+    async def rows():
+        r = await client.get("/api/receipts", headers=_auth(c["owner"]))
+        assert r.status_code == 200, r.text
+        return {x["supplier"]: (x["total_amount"], x["item_count"], x["image_signed_url"], x["image_unreachable"]) for x in r.json()["rows"]}
+
+    demo = ("50000.00", 2, "/demo-receipts/nota-pak-udin.jpg", False)
+    set_up = SimpleNamespace(supabase_url="http://127.0.0.1:9", supabase_service_role_key="a-key", supabase_receipts_bucket="receipts")   # nobody listens there
+    monkeypatch.setattr(storage, "get_settings", lambda: set_up)
+    assert await rows() == {"Toko Maju": ("50000.00", 2, None, True), "Contoh": demo}
+    # A page of its provider in place of an answer, and an answer as it should be.
+    real = httpx.AsyncClient
+    for said, url in ((httpx.Response(200, text="<html>"), None), (httpx.Response(200, json={"signedURL": "/x?token=1"}), "http://127.0.0.1:9/storage/v1/x?token=1")):
+        with patch.object(storage.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(lambda _request: said))):
+            assert await rows() == {"Toko Maju": ("50000.00", 2, url, url is None), "Contoh": demo}
+    set_up.supabase_service_role_key = "placeholder"        # no storage at all: nothing to say about it
+    assert (await rows())["Toko Maju"] == ("50000.00", 2, None, False)

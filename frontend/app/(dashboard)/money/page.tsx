@@ -824,6 +824,9 @@ export default function MoneyPage() {
                       {receipt.occurred_at &&
                         ` · ${shortDateLabel(new Date(receipt.occurred_at), tz, lang)}`}
                     </p>
+                    {receipt.image_unreachable && (
+                      <p className="ink-faint text-xs">{t("Foto belum bisa dibuka, coba lagi nanti", "Photo can't be opened now, try again later")}</p>
+                    )}
                   </div>
                   {receipt.total_amount && (
                     <span className="shrink-0 text-sm font-semibold tabular-nums">

@@ -544,6 +544,7 @@ class ReceiptRow(BaseModel):
     occurred_at: datetime | None
     created_at: datetime
     image_signed_url: str | None
+    image_unreachable: bool = False     # there is a photo, the storage does not give it now
     item_count: int
 
 

@@ -136,6 +136,8 @@ export type ReceiptRow = {
   occurred_at: string | null;
   created_at: string;
   image_signed_url: string | null;
+  /** The photo storage did not answer. Missing from an older server. */
+  image_unreachable?: boolean;
   item_count: number;
 };
 

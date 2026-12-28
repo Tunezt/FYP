@@ -116,7 +116,7 @@ from app.schemas.dashboard import (
     PostingRuleUpdateIn,
 )
 from app.schemas.auth import BusinessOut
-from app.whatsapp.storage import create_signed_url
+from app.whatsapp import storage
 
 router = APIRouter(prefix="/api", tags=["dashboard"], route_class=OnceRoute)
 
@@ -1448,7 +1448,7 @@ async def receipts(
         .scalars()
         .all()
     )
-    signed = await asyncio.gather(*(create_signed_url(r.image_url) for r in rows))
+    signed = await asyncio.gather(*(storage.create_signed_url(r.image_url) for r in rows))
     return ReceiptsPage(
         total=int(total),
         page=page,
@@ -1461,6 +1461,7 @@ async def receipts(
                 occurred_at=r.occurred_at,
                 created_at=r.created_at,
                 image_signed_url=url,
+                image_unreachable=url is None and not storage._dry_run(),
                 # Lines the owner marked cost-only on the dashboard (till-1) are
                 # on the nota too, just not in stock.
                 item_count=len((r.parsed_data or {}).get("items", [])) + len((r.parsed_data or {}).get("cost_only", [])),
