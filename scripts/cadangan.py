@@ -19,7 +19,8 @@ on, so what stands there is never yesterday's word for today.
 It brings its own Postgres 18: pg_dump refuses a server newer than itself, the
 hosted database is 17, and scripts/local-pg.py has 16. Those tools are built
 without TLS, so they reach the live database through `tunnel` below, which
-checks the server's certificate the same way the app does.
+checks the server's certificate the same way the app does. They run with nothing
+but what Windows has: what works from Git Bash alone does not work for the owner.
 
 The address of the live database is MIGRATION_DATABASE_URL in
 backend/.env.production (never committed); if it is not there, it is asked for
@@ -65,10 +66,16 @@ COPY_SECONDS = 600
 WHOLE_RUN_SECONDS = 45 * 60
 UNFINISHED = "cadangan.py: pemulihan belum selesai"
 
-# Postgres 18.6 with pgvector for Windows, from PyPI. The hash pins the file.
-WHEEL = "pixeltable-pgserver==0.7.2"
-WHEEL_SHA256 = "c573765419c60e08f03b1f40b8e9e328779c94b7e5618b676e685514de311bd6"
-WHEEL_PREFIX = "pixeltable_pgserver/pginstall18/"
+# From PyPI: package, hash of the file, what is taken out of it, and where that goes.
+WHEELS = [
+    # Postgres 18.6 with pgvector for Windows (PostgreSQL licence).
+    ("pixeltable-pgserver==0.7.2", "c573765419c60e08f03b1f40b8e9e328779c94b7e5618b676e685514de311bd6",
+     "pixeltable_pgserver/pginstall18/", ""),
+    # That postgres.exe needs mingw-w64's libwinpthread-1.dll and the package forgot it (0.7.2 is the
+    # newest). gmpy2 carries the same runtime file, unchanged (winpthreads: MIT and BSD licence).
+    ("gmpy2==2.3.2", "5a1dc602064c7911cf74bd5c2adf0c95219ada3921b50d6f2a81e532bbee6008",
+     "gmpy2.libs/libwinpthread-1.dll", "bin/libwinpthread-1.dll"),
+]
 
 
 class Gagal(Exception):
@@ -102,28 +109,30 @@ def line_to(which: str):
 # -- what the run needs --------------------------------------------------------
 
 def fetch_tools() -> None:
-    if (TOOLS / "bin" / "pg_dump.exe").is_file():
+    if all((TOOLS / "bin" / name).is_file() for name in ("pg_dump.exe", "libwinpthread-1.dll")):
         return
     print("Menyiapkan alat cadangan (sekali saja, sekitar 30 MB) ...")
-    with tempfile.TemporaryDirectory() as tmp:
-        got = subprocess.run(
-            [sys.executable, "-m", "pip", "download", WHEEL, "--no-deps", "--only-binary=:all:",
-             "--python-version", "3.13", "--platform", "win_amd64", "-q", "-d", tmp],
-            capture_output=True, text=True,
-        )
-        wheel = next(Path(tmp).glob("*.whl"), None)
-        if got.returncode or wheel is None:
-            raise Gagal("alat cadangan tidak bisa diunduh. Cek internet, lalu jalankan lagi.")
-        if hashlib.sha256(wheel.read_bytes()).hexdigest() != WHEEL_SHA256:
-            raise Gagal("alat cadangan yang terunduh bukan file yang seharusnya, jadi tidak dipakai.")
-        fresh = TOOLS.with_name("pg18-baru")
-        with zipfile.ZipFile(wheel) as packed:
-            for name in packed.namelist():
-                if name.startswith(WHEEL_PREFIX) and not name.endswith("/"):
-                    target = fresh / name[len(WHEEL_PREFIX):]
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(packed.read(name))
-        fresh.rename(TOOLS)
+    fresh = TOOLS.with_name("pg18-baru")
+    for package, sha256, taken, place in WHEELS:
+        with tempfile.TemporaryDirectory() as tmp:
+            got = subprocess.run(
+                [sys.executable, "-m", "pip", "download", package, "--no-deps", "--only-binary=:all:",
+                 "--python-version", "3.13", "--platform", "win_amd64", "-q", "-d", tmp],
+                capture_output=True, text=True,
+            )
+            wheel = next(Path(tmp).glob("*.whl"), None)
+            if got.returncode or wheel is None:
+                raise Gagal("alat cadangan tidak bisa diunduh. Cek internet, lalu jalankan lagi.")
+            if hashlib.sha256(wheel.read_bytes()).hexdigest() != sha256:
+                raise Gagal("alat cadangan yang terunduh bukan file yang seharusnya, jadi tidak dipakai.")
+            with zipfile.ZipFile(wheel) as packed:
+                for name in packed.namelist():
+                    if name.startswith(taken) and not name.endswith("/"):
+                        target = fresh / (place + name[len(taken):])
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.write_bytes(packed.read(name))
+    shutil.rmtree(TOOLS, ignore_errors=True)   # an earlier set without that file
+    fresh.rename(TOOLS)
 
 
 def ask_address(question: str) -> str:
