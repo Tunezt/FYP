@@ -715,6 +715,33 @@ def compare_recipes(wb: Workbook, existing: Existing, *, lang: str = "id", notes
     return out
 
 
+def _still_in(wb: Workbook, existing: Existing, added: set[uuid.UUID], lang: str) -> None:
+    """Left out stays, but that is said by name: who types a new milk over the old one
+    has both in the recipe. A doubt where the file `added` an ingredient, else a note."""
+    en = lang == "en"
+    names = {i.id: i.name for i in existing.items.values()}
+    sizes: dict[uuid.UUID, int] = {}
+    for v in existing.variants.values():
+        sizes[v.item_id] = sizes.get(v.item_id, 0) + v.is_active
+    said: dict[uuid.UUID, tuple[ItemVariant, int, set]] = {}
+    for r in wb.recipes:
+        variant = existing.variant(existing.items[_key(r["item"])], _norm(r["variant"]) or catalog.DEFAULT_VARIANT_NAME)
+        said.setdefault(variant.id, (variant, r["row"], set()))[2].add(existing.items[_key(r["component"])].id)
+    for variant, row, in_file in said.values():
+        left = [names[i] for i, l in existing.lines.get(variant.id, {}).items() if l.is_active and i not in in_file and i in names]
+        if not left:
+            continue
+        dish = names[variant.item_id] + (f" ({variant.name})" if sizes[variant.item_id] > 1 else "")
+        which = f" {'and' if en else 'dan'} ".join([*([", ".join(left[:-1])] if left[1:] else []), left[-1]])
+        it = "it" if len(left) == 1 else "them"
+        text_ = (f"'{dish}' still uses {which}, not in the file. To take {it} out, put {it} in the Recipes sheet with quantity 0 and import again" if en else
+                 f"'{dish}' masih memakai {which}, yang tidak ada di berkas. Mau dikeluarkan? Tulis di sheet Resep dengan jumlah 0, lalu impor lagi")
+        if variant.id in added:
+            wb.warnings.append(Remark(text_, _place(0, "recipes", row)))
+        else:
+            wb.notes.append(text_)
+
+
 def _worth_showing(changes: list[RecipeChange], existing: Existing) -> list[dict]:
     """Those of a dish that had a recipe already: a whole new menu is only counted."""
     had = {v for v, lines in existing.lines.items() if any(l.is_active for l in lines.values())}
@@ -908,6 +935,7 @@ async def apply_catalog_workbook(
                 f"Use another unit, or add the conversion to the Conversions sheet" if en else
                 f"{where}: '{c.ingredient}' dihitung per {c.component.unit}, dan {c.uom.code} tidak bisa dihitung ke situ. '{c.item}' tidak bisa dijual begini. "
                 f"Ganti satuannya, atau isi sheet Konversi", _place(0, "recipes", c.row["row"])))
+    _still_in(wb, existing, {c.variant.id for c in changes if c.before is None}, lang)
     for variant_id, c in lost.items():
         if not any(l.is_active for l in existing.lines[variant_id].values()):
             dish = f"{c.item} ({c.size})" if c.size else c.item

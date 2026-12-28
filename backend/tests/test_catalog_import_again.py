@@ -311,6 +311,31 @@ async def test_0_takes_an_ingredient_out_by_name_and_left_out_stays(cafe):
     assert ("Gula Aren", D(15), "g") in await cafe.recipe()
 
 
+@pytest.mark.parametrize("lang, still", [
+    ("id", "'Es Kopi Susu (Standar)' masih memakai Gula Aren dan Es Batu, yang tidak ada di berkas. Mau dikeluarkan? Tulis di sheet Resep dengan jumlah 0, lalu impor lagi"),
+    ("en", "'Es Kopi Susu (Standar)' still uses Gula Aren and Es Batu, not in the file. To take them out, put them in the Recipes sheet with quantity 0 and import again")])
+async def test_a_name_typed_over_another_ingredient_says_that_the_old_one_is_still_in(cafe, lang, still):
+    """Otherwise the next cup takes both kinds of milk and nobody knows."""
+    await cafe.do("update businesses set language_preference = :l", l=lang)
+    r = await cafe.bring(menu(**RECIPE_ONLY, recipe=[("Es Kopi Susu", "Standar", "Susu", 120, "ml"), ("Es Kopi Susu", "Standar", "Teh", 1, ""), *RECIPE[3:]]), "ask")
+    assert r.status_code == 200, r.text
+    assert [w for w in r.json()["warnings"] if "Es Batu" in w] == [still]
+    assert still not in r.json()["notes"] and not [w for w in r.json()["warnings"] if "Jumbo" in w]
+    assert len(await cafe.recipe()) == 4
+    # Taken out as it says: nothing more to tell.
+    r = await cafe.bring(menu(**RECIPE_ONLY, recipe=[*RECIPE[:1], ("Es Kopi Susu", "Standar", "Teh", 1, ""), *((*l[:3], 0, l[4]) for l in RECIPE[1:3])]), "ask")
+    assert r.status_code == 200 and not [w for w in (*r.json()["warnings"], *r.json()["notes"]) if "Es Batu" in w], r.text
+    assert await cafe.recipe() == [("Susu", D(120), "ml"), ("Teh", D(1), None)]
+
+
+async def test_a_row_that_was_only_removed_is_named_quietly(cafe):
+    r = await cafe.bring(menu(**RECIPE_ONLY, recipe=[RECIPE[0], RECIPE[2]]), "ask")
+    assert r.status_code == 200, r.text
+    assert [n for n in r.json()["notes"] if "masih memakai Gula Aren, yang tidak ada di berkas" in n]
+    assert not [w for w in r.json()["warnings"] if "masih memakai" in w]
+    assert len(await cafe.recipe()) == 3
+
+
 async def test_a_dish_without_any_recipe_left_is_told(cafe):
     r = await cafe.bring(menu(**RECIPE_ONLY, recipe=[("Es Kopi Susu", "Jumbo", "Gula Aren", 0, "g"), ("Es Kopi Susu", "Jumbo", "Susu", 0, "ml")]), "ask")
     assert r.status_code == 200, r.text
