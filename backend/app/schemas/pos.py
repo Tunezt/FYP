@@ -41,6 +41,11 @@ class PosVariantOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class TillVariantOut(PosVariantOut):
+    available: bool = True               # one more of this size can be made or given
+    servings_left: int | None = None     # with a recipe: how many the ingredients still make, 999 at most; None: it is counted
+
+
 class PosModifierOut(BaseModel):
     id: uuid.UUID
     name: str
@@ -67,11 +72,13 @@ class ItemOut(BaseModel):
     current_stock: Decimal
     sell_price: Decimal
     reorder_threshold: Decimal
-    variants: list[PosVariantOut] = []  # active variants, default first (M4-T1)
+    variants: list[TillVariantOut] = []  # active variants, default first (M4-T1)
     modifier_groups: list[PosModifierGroupOut] = []  # active groups (M4-T2)
     made_to_order: bool = False  # has a recipe: components are consumed, not this stock (M4-T4)
     prep_station: str | None = None  # prt-2
     menu_category: str | None = None  # till-10: the section it is listed under
+    available: bool = True      # can still be ordered: false when every size of it is out (services/free_items.py)
+    left: Decimal | None = None      # a counted item: what is left after what open tables were already sent
 
     model_config = {"from_attributes": True}
 
@@ -242,6 +249,7 @@ class QuoteOut(BaseModel):
     priced_at: datetime | None = None   # sent back with the payment, so a promo that ends meanwhile still counts
     bonus_out: list[FreeItemOut] = []        # free items a promo would add, but they are sold out
     promos_short: list[PromoShort] = []      # promos on these items that the bill is too small for
+    short: list[str] = []                    # what the payment would refuse for want of stock, each in the till's words
 
 
 class OrderLineOut(BaseModel):

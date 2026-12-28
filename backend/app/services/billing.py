@@ -173,12 +173,12 @@ class ItemPromos:
         return whole(Decimal(price) - off) if off > 0 else None
 
 
-async def item_promos(session: AsyncSession, business_id: uuid.UUID) -> ItemPromos:
+async def item_promos(session: AsyncSession, business_id: uuid.UUID, shelf: free_items.Shelf | None = None) -> ItemPromos:
     now = datetime.now(timezone.utc)
     local = now.astimezone(ZoneInfo(await business_tz(session, business_id)))
     rules = [r for r in await load_rules(session) if r.item_id is not None and is_open(r, now, local)]
     out = {}
-    for key, item_id in (await free_items.promise(session, rules)).items():
+    for key, item_id in (await free_items.promise(session, rules, shelf)).items():
         item = await session.get(Item, item_id)
         out[key] = item.name if item is not None else "?"
     return ItemPromos(rules, out)

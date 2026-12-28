@@ -22,7 +22,8 @@ from sqlalchemy import select, update
 from app.core.db import tenant_session
 from app.ai.periods import period_range
 from app.services import pin_guard
-from app.services.at_hand import at_hand
+from app.services import free_items
+from app.services.at_hand import at_hand, held_in
 from app.services.billing import price_moment, tax_terms
 from app.services.free_items import take_turn
 from app.core.deps import PosCtx
@@ -56,7 +57,7 @@ from app.schemas.pos import (
     PosBusinessOut,
     PosModifierGroupOut,
     PosModifierOut,
-    PosVariantOut,
+    TillVariantOut,
     ReceiptLineOut,
     ReceiptOut,
     PosLoginIn,
@@ -272,16 +273,21 @@ async def pos_items(ctx: PosCtx):
     by_item: dict[uuid.UUID, list[ItemVariant]] = {}
     for v in variants:
         by_item.setdefault(v.item_id, []).append(v)
-    from app.services.catalog import made_to_order_item_ids, modifier_catalog
+    from app.services.catalog import modifier_catalog
 
     groups_by_item = await modifier_catalog(ctx.session)
-    made_to_order = await made_to_order_item_ids(ctx.session)
+    shelf = await free_items.Shelf.look(ctx.session)
     return [
         ItemOut(
             id=i.id, name=i.name, unit=i.unit, current_stock=i.current_stock, sell_price=i.sell_price,
-            reorder_threshold=i.reorder_threshold, made_to_order=i.id in made_to_order, prep_station=i.prep_station,
+            reorder_threshold=i.reorder_threshold, made_to_order=shelf.made_to_order(i.id), prep_station=i.prep_station,
             menu_category=i.menu_category,
-            variants=[PosVariantOut.model_validate(v) for v in by_item.get(i.id, [])],
+            available=await shelf.on_the_menu(i.id), left=max(shelf.left.get(i.id, Decimal(0)), Decimal(0)),
+            variants=[
+                TillVariantOut(id=v.id, name=v.name, sell_price=v.sell_price, is_default=v.is_default, available=await shelf.is_there(i.id, v.id),
+                               servings_left=await shelf.servings(i.id, v.id) if shelf.recipes.get(v.id) else None)
+                for v in by_item.get(i.id, [])
+            ],
             modifier_groups=[
                 PosModifierGroupOut(
                     id=g.id, name=g.name, selection=g.selection, is_required=g.is_required,
@@ -371,7 +377,7 @@ async def pos_record_sale(payload: SaleIn, ctx: PosCtx):
     except InsufficientStock as exc:
         raise HTTPException(
             status_code=409,
-            detail=f"Stok tidak cukup — {exc.item_name} tersisa {_qty_text(exc.available)}",
+            detail=_short_text(exc.item_name, exc.available, exc.unit, exc.dish),
         )
     except PricingInvalid as exc:
         raise pricing_error(exc)
@@ -461,7 +467,25 @@ async def pos_quote(payload: QuoteIn, ctx: PosCtx):
         if order is not None and order.status == "open":
             cart = order.cart or {}
     async with at_hand(ctx.session, ctx.business_id, [l.item_id for l in payload.lines], staff_id=ctx.staff_id, cart=cart):
-        return await _quote(payload, ctx, cart)
+        quote = await _quote(payload, ctx, cart)
+        quote.short = await _short_in_cart(payload, ctx, cart)
+        return quote
+
+
+async def _short_in_cart(payload: QuoteIn, ctx, cart: dict) -> list[str]:
+    """What of this cart the payment would refuse, in the words it would use: said while the cashier is
+    still putting it together. What the kitchen has already is never in it: that is always paid."""
+    shelf = free_items.Shelf.of(ctx.session, held_in(ctx.session))
+    shelf.keep(await free_items.promised(ctx.session))       # this bill's own sent lines too
+    sent = {l["uid"]: l["item_id"] for l in cart.get("lines", []) if l.get("uid") and l.get("sent_batch")}
+    out = []
+    for l in payload.lines:
+        if l.uid is not None and sent.get(l.uid) == str(l.item_id):
+            continue
+        short = await shelf.order(l.item_id, l.variant_id, l.quantity)
+        if short is not None:
+            out.append(_shelf_text(short))
+    return list(dict.fromkeys(out))
 
 
 async def _quote(payload: QuoteIn, ctx, cart: dict) -> QuoteOut:
@@ -601,6 +625,7 @@ async def pos_create_order(payload: OrderIn, ctx: PosCtx, response: Response = N
                 price_at=price_moment(payload.priced_at),
                 client_ref=payload.client_ref or None,
                 watch_stock=True,
+                tables_first=True,
             )
     except ParentOrderInvalid as exc:
         raise HTTPException(status_code=409, detail=_PARENT_ERRORS[exc.code])
@@ -644,7 +669,7 @@ async def pos_create_order(payload: OrderIn, ctx: PosCtx, response: Response = N
     except InsufficientStock as exc:
         raise HTTPException(
             status_code=409,
-            detail=f"Stok tidak cukup — {exc.item_name} tersisa {_qty_text(exc.available)}",
+            detail=_short_text(exc.item_name, exc.available, exc.unit, exc.dish),
         )
     except PaymentMismatch as exc:
         raise HTTPException(
@@ -792,7 +817,7 @@ async def pos_settle_ticket(order_id: uuid.UUID, payload: TicketSettleIn, ctx: P
     except ModifierSelectionInvalid:
         raise HTTPException(status_code=409, detail="Pilihan tambahan di pesanan ini sudah tidak berlaku — batalkan dan buat ulang di kasir")
     except InsufficientStock as exc:
-        raise HTTPException(status_code=409, detail=f"Stok tidak cukup — {exc.item_name} tersisa {_qty_text(exc.available)}")
+        raise HTTPException(status_code=409, detail=_short_text(exc.item_name, exc.available, exc.unit, exc.dish))
     except PaymentMismatch as exc:
         raise HTTPException(status_code=422, detail=f"Pembayaran {_rp(exc.paid)} tidak sama dengan total {_rp(exc.total)}")
 
@@ -865,7 +890,9 @@ async def _price_errors(fn):
     except QueueFull:
         raise HTTPException(status_code=429, detail="Terlalu banyak pesanan tersimpan yang belum dibayar — selesaikan atau batalkan dulu")
     except TicketUnavailable as exc:
-        raise HTTPException(status_code=409, detail=f"Stok {exc.item_name} sedang habis — hapus dari pesanan atau ganti menu")
+        short = exc.short
+        raise HTTPException(status_code=409, detail=_shelf_text(short) if short.lacks or short.unreadable
+                            else f"Stok {exc.item_name} sedang habis — hapus dari pesanan atau ganti menu")
     except ChoiceMissing as exc:
         raise HTTPException(status_code=422, detail=choice_missing_message(exc))
     except ItemNotFound:
@@ -895,7 +922,28 @@ _NOT_SENDABLE = {
 
 def _qty_text(q) -> str:
     q = Decimal(q)
-    return str(int(q)) if q == q.to_integral_value() else f"{q.normalize()}"
+    return str(int(q)) if q == q.to_integral_value() else f"{q.normalize():f}".replace(".", ",")
+
+
+_MEASURED = {"kg", "g", "gr", "gram", "ons", "l", "lt", "liter", "litre", "ml"}
+
+
+def _left_text(left, unit: str | None, *, ingredient: bool) -> str:
+    """"0,02 kg", "5 liter" and "3": whole pieces of what the customer ordered need no unit."""
+    pieces = not ingredient and (unit or "").lower() not in _MEASURED and Decimal(left) == Decimal(left).to_integral_value()
+    return _qty_text(left) if pieces or not unit else f"{_qty_text(left)} {unit}"
+
+
+def _short_text(name: str, left, unit: str | None, dish: str | None) -> str:
+    of = f"Stok tidak cukup untuk {dish}" if dish else "Stok tidak cukup"
+    return f"{of} — {name} tersisa {_left_text(left, unit, ingredient=dish is not None)}"
+
+
+def _shelf_text(short: free_items.Short) -> str:
+    """What the till says about a line that cannot be ordered, before anybody pays."""
+    if short.unreadable:
+        return f"{short.item} belum bisa dijual — satuan bahannya belum diatur di dashboard"
+    return _short_text(short.lacks or short.item, short.left, short.unit, short.item if short.lacks else None)
 
 
 async def _bill_errors(fn):
@@ -932,7 +980,9 @@ async def _bill_errors(fn):
     except ManagerPinRejected:
         raise HTTPException(status_code=403, detail="PIN manajer salah — minta pemilik atau manajer untuk memasukkan PIN-nya")
     except StockShort as exc:
-        raise HTTPException(status_code=409, detail=f"Stok {exc.item_name} tidak cukup untuk dikirim — tersisa {_qty_text(exc.available)} setelah pesanan meja lain")
+        short = exc.short
+        raise HTTPException(status_code=409, detail=_shelf_text(short) if short.lacks or short.unreadable else (
+            f"Stok {exc.item_name} tidak cukup untuk dikirim — tersisa {_left_text(short.left, short.unit, ingredient=False)} setelah pesanan meja lain"))
     except EmptyOrder:
         raise HTTPException(status_code=422, detail="Pesanan kosong — tambahkan barang atau batalkan pesanan")
     except TicketNotOpen as exc:
@@ -1123,6 +1173,8 @@ async def pos_hold_draft(payload: DraftIn, ctx: PosCtx, response: Response = Non
         await take_turn(ctx.session, ctx.business_id)
 
     async def run():
+        if payload.send and held is None:
+            await bills.hold_what_goes(ctx.session, [l.item_id for l in payload.lines])
         order = await hold_draft(
             ctx.session, business_id=ctx.business_id, staff_id=ctx.staff_id, lines=_cart_specs(payload.lines),
             order_type=payload.order_type, table_label=payload.table_label, guest_name=payload.guest_name,

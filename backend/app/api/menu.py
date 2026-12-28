@@ -22,9 +22,9 @@ from app.core.once import REF_PATTERN
 from app.core.security import decode_token
 from app.models import Business, Item, ItemVariant, Order
 from app.schemas.menu import (
-    BonusOut, GuestAddIn, MenuItemOut, MenuOut, MenuQuoteIn, MenuQuoteLineOut, MenuQuoteOut, TicketIn, TicketLineOut, TicketOut,
+    BonusOut, GuestAddIn, MenuItemOut, MenuOut, MenuQuoteIn, MenuQuoteLineOut, MenuQuoteOut, MenuVariantOut, TicketIn, TicketLineOut, TicketOut,
 )
-from app.schemas.pos import PosModifierGroupOut, PosModifierOut, PosVariantOut
+from app.schemas.pos import PosModifierGroupOut, PosModifierOut
 from app.services.billing import free_lines, item_promos, tax_terms
 from app.services.free_items import SoldOutSince
 from app.services.orders import ChoiceMissing, ItemNotFound, ModifierSelectionInvalid, OrderLineSpec, VariantNotFound
@@ -182,11 +182,12 @@ async def menu(menu_token: str):
         by_item: dict[uuid.UUID, list[ItemVariant]] = {}
         for v in variants:
             by_item.setdefault(v.item_id, []).append(v)
-        from app.services.catalog import made_to_order_item_ids, modifier_catalog
+        from app.services.catalog import modifier_catalog
+        from app.services.free_items import Shelf
 
         groups_by_item = await modifier_catalog(session)
-        made_to_order = await made_to_order_item_ids(session)
-        promos = await item_promos(session, business_id)
+        shelf = await Shelf.look(session)
+        promos = await item_promos(session, business_id, shelf)
         return MenuOut(
             business_name=business.name,
             language_preference=business.language_preference or "id",
@@ -194,11 +195,12 @@ async def menu(menu_token: str):
             items=[
                 MenuItemOut(
                     id=i.id, name=i.name, unit=i.unit, sell_price=i.sell_price,
-                    available=i.id in made_to_order or i.current_stock > 0,
-                    made_to_order=i.id in made_to_order,
+                    available=await shelf.on_the_menu(i.id),
+                    made_to_order=shelf.made_to_order(i.id),
                     menu_category=i.menu_category,
                     promos=promos.names(i.id), free_out=promos.free_out(i.id), promo_price=promos.price(i.id, i.sell_price),
-                    variants=[PosVariantOut.model_validate(v) for v in by_item.get(i.id, [])],
+                    variants=[MenuVariantOut(id=v.id, name=v.name, sell_price=v.sell_price, is_default=v.is_default,
+                                             available=await shelf.is_there(i.id, v.id)) for v in by_item.get(i.id, [])],
                     modifier_groups=[
                         PosModifierGroupOut(
                             id=g.id, name=g.name, selection=g.selection, is_required=g.is_required,
@@ -256,7 +258,7 @@ async def place(menu_token: str, payload: TicketIn):
             }
             raise HTTPException(status_code=422, detail=messages[exc.code])
         except TicketUnavailable as exc:
-            raise HTTPException(status_code=409, detail=f"{exc.item_name} sedang tidak tersedia — pilih menu lain ya")
+            raise HTTPException(status_code=409, detail=_unavailable(exc))
         from app.services.pricing import pricing_config
 
         config = await pricing_config(session, business_id)
@@ -350,7 +352,7 @@ async def add_more(menu_token: str, order_id: uuid.UUID, payload: GuestAddIn):
         except QueueFull:
             raise HTTPException(status_code=429, detail="Pesanan meja ini sudah panjang sekali — tambah pesanan langsung di kasir ya")
         except TicketUnavailable as exc:
-            raise HTTPException(status_code=409, detail=f"{exc.item_name} sedang tidak tersedia — pilih menu lain ya")
+            raise HTTPException(status_code=409, detail=_unavailable(exc))
         except (ItemNotFound, VariantNotFound):
             raise HTTPException(status_code=404, detail="Menu tidak ditemukan — coba muat ulang halaman")
         except ChoiceMissing as exc:
@@ -372,6 +374,13 @@ _CLOSED_FOR_GUEST = {
 
 
 _CANNOT_PRICE = "Harga pesanan ini tidak bisa dihitung — tolong pesan langsung ke kasir ya"
+
+
+def _unavailable(exc: TicketUnavailable, then: str = "pilih menu lain ya") -> str:
+    """By the name of the dish: what it is made of, and how much of that is left, is the café's own business."""
+    if exc.short.some:
+        return f"{exc.item_name} tidak cukup untuk pesanan ini — kurangi jumlahnya atau pilih menu lain ya"
+    return f"{exc.item_name} sedang tidak tersedia — {then}"
 
 
 def _shown(free) -> dict[uuid.UUID, Decimal] | None:
@@ -430,7 +439,7 @@ async def quote(menu_token: str, payload: MenuQuoteIn):
         except ModifierSelectionInvalid as exc:
             raise HTTPException(status_code=422, detail=f"Pilihan '{exc.group_name}' perlu diperiksa lagi" if exc.group_name else "Pilihan tambahan sudah tidak tersedia")
         except TicketUnavailable as exc:
-            raise HTTPException(status_code=409, detail=f"{exc.item_name} sedang tidak tersedia — hapus dari pesanan atau pilih menu lain ya")
+            raise HTTPException(status_code=409, detail=_unavailable(exc, "hapus dari pesanan atau pilih menu lain ya"))
         except PricingInvalid:
             raise HTTPException(status_code=422, detail=_CANNOT_PRICE)
         config = now.bill.config

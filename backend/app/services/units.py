@@ -130,8 +130,9 @@ async def convert_quantity(session: AsyncSession, quantity: Decimal, from_uom_id
     if from_uom_id == to_uom_id:
         return quantity
     hand = held_in(session)
-    factors = hand.factors if hand is not None and hand.factors is not None else await conversions(session)
-    converted = convert(factors, quantity, from_uom_id, to_uom_id)
+    converted = convert(hand.factors, quantity, from_uom_id, to_uom_id) if hand is not None and hand.factors else None
+    if converted is None:
+        converted = convert(await conversions(session), quantity, from_uom_id, to_uom_id)
     if converted is not None:
         return converted
     f = await session.get(Uom, from_uom_id)

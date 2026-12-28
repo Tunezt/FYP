@@ -11,6 +11,10 @@ from app.schemas.pos import PaymentIn, PosModifierGroupOut, PosVariantOut
 MenuOrderType = Literal["dine_in", "takeaway"]
 
 
+class MenuVariantOut(PosVariantOut):
+    available: bool = True            # a size that needs more than there is, is out by itself
+
+
 class MenuItemOut(BaseModel):
     """An item as the guest sees it: no stock figures, no costs — only whether
     it can be ordered right now."""
@@ -25,7 +29,7 @@ class MenuItemOut(BaseModel):
     promos: list[str] = []            # promos open right now on this item, by name
     free_out: list[str] = []          # free items its promos cannot give right now, by name: sold out, so not promised
     promo_price: Decimal | None = None   # what one costs with them, when that is simply less
-    variants: list[PosVariantOut] = []
+    variants: list[MenuVariantOut] = []
     modifier_groups: list[PosModifierGroupOut] = []
 
 
