@@ -22,7 +22,7 @@ from app.models import Customer, Item, Modifier, ModifierGroup, RecipeLine
 from app.services.catalog import ensure_default_variant
 from app.services.points import ensure_loyalty_settings
 from app.services.shifts import open_shift
-from app.services.stock import open_item_stock
+from app.services.stock import add_stock, hold_stock, open_item_stock
 from app.services.vouchers import create_vouchers
 from tests.test_same_instant import factory, shop  # noqa: F401  (fixtures)
 
@@ -214,6 +214,49 @@ async def test_a_dish_the_server_does_not_know_is_said_in_words(cafe):
                 if r.status_code != 404 or not r.json()["detail"].startswith(words):
                     said[path, len(lines)] = (r.status_code, r.text)
     assert not said
+
+
+async def _sell_while_waiting(c, line, amount, meanwhile):
+    """Somebody has the dish in hand when the sale starts, does `meanwhile` and lets go."""
+    async with c.till() as other, _client(c) as till:
+        await hold_stock(other, [uuid.UUID(line["item_id"])])
+        body = {"lines": [line], "order_type": "takeaway", "client_ref": uuid.uuid4().hex, "payments": [{"method": "cash", "amount": amount, "tendered": amount}]}
+        sale = asyncio.create_task(till.post("/pos/orders", json=body))
+        async with asyncio.timeout(10):
+            while not (await other.execute(text("select count(*) from pg_locks where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))"))).scalar_one():
+                await asyncio.sleep(0.02)
+        await meanwhile(other)
+        await other.commit()
+        return await sale
+
+
+async def test_goods_that_came_in_while_the_sale_waited_are_in_its_cost(cafe):
+    """500 at 8.000 and 500 at 10.000: each costs 9.000 when the sale gets hold of them."""
+    dish = cafe.menu[4]
+
+    async def goods_in(s):
+        await add_stock(s, await s.get(Item, dish), D(500), unit_cost=D(10000))
+
+    sold = await _sell_while_waiting(cafe, _lines([dish])[0], 20000, goods_in)
+    assert sold.status_code == 201, sold.text
+    async with cafe.till() as s:
+        cost, stock = (await s.execute(text(
+            "select l.unit_cost_at_sale, i.current_stock from order_lines l join items i on i.id = l.item_id where l.order_id = :o"), {"o": sold.json()["id"]})).one()
+    assert (cost, stock) == (D(9000), D(999))
+
+
+async def test_the_sale_that_brings_a_dish_to_its_minimum_warns(cafe):
+    """Two dishes, 500 of each on the shelf: one has a minimum of 499, the other of 100."""
+    low, plenty = cafe.menu[4:6]
+    async with cafe.till() as s:
+        for dish, minimum in ((low, 499), (plenty, 100)):
+            (await s.get(Item, dish)).reorder_threshold = D(minimum)
+        await s.commit()
+    async with _client(cafe) as till:
+        await _pay(till, [low, plenty])
+    async with cafe.till() as s:
+        told = (await s.execute(text("select related_item_id, type, severity from alerts"))).all()
+    assert [tuple(a) for a in told] == [(low, "low_stock", "medium")]
 
 
 # ── an answer that did not change is not sent again ─────────────────────────
