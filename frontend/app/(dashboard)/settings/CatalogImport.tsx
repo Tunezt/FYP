@@ -9,12 +9,15 @@ import { api, ApiError, getOwnerToken } from "@/lib/api";
 import { showDecimal } from "@/lib/decimal";
 import { useLang } from "@/lib/i18n";
 
-/** One thing the file has otherwise than the café (backend: catalog_import.Difference). */
-type Difference = { item: string; part: string | null; field: string; now: string | boolean; file: string | boolean; unit: string | null };
+/** One thing the file has otherwise than the café (backend: catalog_import.Difference).
+ *  `becomes`: the stock that is stored, when dishes were sold since the download. */
+type Difference = { item: string; part: string | null; field: string; now: string | boolean; file: string | boolean; unit: string | null; becomes?: string | null };
 type Amount = { quantity: string; unit: string } | null;
 type RecipeChange = { item: string; size: string | null; ingredient: string; before: Amount; after: Amount };
-/** Nothing was saved yet: which numbers count? */
-type Question = { file: File; differences: Difference[]; recipes: RecipeChange[]; seen: string; again: boolean };
+/** Nothing was saved yet: which numbers count? `file` is what was read when it was chosen:
+ *  the browser refuses a file that was saved again since. `typed`: every number in the list
+ *  was typed by the owner after the download, and nobody changed it in the app. */
+type Question = { file: Blob; differences: Difference[]; recipes: RecipeChange[]; seen: string; again: boolean; typed?: boolean };
 type Changed = Record<
   "items_new" | "items" | "variants_new" | "variants" | "modifiers_new" | "modifiers" | "uoms" | "conversions" | "recipe_lines",
   number
@@ -24,11 +27,11 @@ type Counts = Record<
   number
 >;
 /** An older server sends the counts and `warnings`, no more. */
-type Saved = Counts & { warnings?: string[]; notes?: string[]; changed?: Changed; recipes?: RecipeChange[]; kept?: number };
-type Result = { tone: "good" | "bad" | "same"; message: string; recipes?: RecipeChange[]; look?: string[]; notes?: string[] };
+type Saved = Counts & { warnings?: string[]; notes?: string[]; changed?: Changed; recipes?: RecipeChange[]; kept?: number; new_items?: string[]; numbers?: Difference[] };
+type Result = { tone: "good" | "bad" | "same"; message: string; named?: string; changes?: string[]; look?: string[]; notes?: string[] };
 
 const MONEY = new Set(["sell_price", "cost_price", "price_delta"]);
-/** More dishes than this are folded away, so the two buttons stay in sight. */
+/** More dishes or lines than this are folded away, so the two buttons stay in sight. */
 const SHOWN = 6;
 
 export function CatalogImport({ download, downloadError }: { download: (name: "catalog-template" | "catalog-export", filename: string) => void; downloadError: (name: string) => string | null }) {
@@ -53,7 +56,18 @@ export function CatalogImport({ download, downloadError }: { download: (name: "c
   // The second half of a double tap is no answer to a list that nobody has read yet.
   useLayoutEffect(() => (question && answer.current ? holdTaps(answer.current, undefined, 1000) : undefined), [question]);
 
-  async function send(file: File, numbers: "ask" | "keep" | "file", seen = "") {
+  async function choose(file: File) {
+    setBusy("read");
+    try {
+      await send(new Blob([await file.arrayBuffer()]), "ask");
+    } catch {
+      setQuestion(null);
+      setResult({ tone: "bad", message: t("Berkasnya tidak bisa dibaca. Simpan dan tutup dulu di Excel, lalu pilih lagi.", "The file could not be read. Save and close it in Excel, then choose it again.") });
+      setBusy(null);
+    }
+  }
+
+  async function send(file: Blob, numbers: "ask" | "keep" | "file", seen = "") {
     setBusy(numbers === "ask" ? "read" : numbers);
     setResult(null);
     now.clear();
@@ -119,6 +133,11 @@ export function CatalogImport({ download, downloadError }: { download: (name: "c
     )
       .filter(([n]) => n > 0)
       .map(([n, id, en]) => `${n} ${isEn ? en : id}`);
+    const names = data.new_items ?? [];
+    const rest = c.items_new - 3;
+    const named = names.length
+      ? `${t("Barang baru", "New items")}: ${rest > 1 ? t(`${names.slice(0, 3).join(", ")}, dan ${rest} lainnya`, `${names.slice(0, 3).join(", ")}, and ${rest} more`) : names.join(", ")}.`
+      : undefined;
     const kept = data.kept ? t(" Angka yang sekarang tetap dipakai.", " Your present numbers stay.") : "";
     return {
       tone: parts.length ? "good" : "same",
@@ -127,7 +146,8 @@ export function CatalogImport({ download, downloadError }: { download: (name: "c
         : data.kept
           ? t("Tidak ada yang berubah. Angka yang sekarang tetap dipakai.", "Nothing changed. Your present numbers stay.")
           : t("Tidak ada yang berubah. Isi berkas sama dengan yang sekarang.", "Nothing changed. The file is the same as what you have now."),
-      recipes: data.recipes,
+      named,
+      changes: [...(data.numbers ?? []).map(numberLine), ...(data.recipes ?? []).map(recipeLine)],
       look,
       notes,
     };
@@ -154,6 +174,24 @@ export function CatalogImport({ download, downloadError }: { download: (name: "c
         : d.unit
           ? `${showDecimal(v, "price", lang)}\u00a0${d.unit}`
           : v || t("kosong", "empty");
+
+  /** "Es Kopi Susu: harga jual Rp 35.000 jadi Rp 32.000", so a wrong choice can be put right by hand. */
+  function numberLine(d: Difference) {
+    const name = `${d.item}${d.part ? `, ${d.part}` : ""}`;
+    if (d.field === "is_active") return t(`${name}: dipakai lagi`, `${name}: in use again`);
+    if (d.field === "is_default") return d.file ? t(`${name}: jadi pilihan bawaan`, `${name}: now the default choice`) : t(`${name}: bukan pilihan bawaan lagi`, `${name}: no longer the default choice`);
+    const what = d.field === "sku" ? label(d) : label(d).toLowerCase();
+    return `${name}: ${what} ${value(d, d.now)} ${t("jadi", "becomes")} ${value(d, d.becomes ?? d.file)}`;
+  }
+
+  /** "Es Kopi Susu: Gula Aren 25 g jadi 20 g", by name also when one goes out. */
+  function recipeLine(c: RecipeChange) {
+    const said = (a: NonNullable<Amount>) => `${showDecimal(a.quantity, "price", lang)}\u00a0${a.unit}`;
+    const dish = `${c.item}${c.size ? ` (${c.size})` : ""}`;
+    if (!c.after) return t(`${dish}: ${c.ingredient} keluar dari resep`, `${dish}: ${c.ingredient} is taken out of the recipe`);
+    if (!c.before) return t(`${dish}: ${c.ingredient} masuk resep, ${said(c.after)}`, `${dish}: ${c.ingredient} is added to the recipe, ${said(c.after)}`);
+    return t(`${dish}: ${c.ingredient} ${said(c.before)} jadi ${said(c.after)}`, `${dish}: ${c.ingredient} ${said(c.before)} becomes ${said(c.after)}`);
+  }
 
   const dishes = new Map<string, Difference[]>();
   for (const d of question?.differences ?? []) dishes.set(d.item, [...(dishes.get(d.item) ?? []), d]);
@@ -218,7 +256,7 @@ export function CatalogImport({ download, downloadError }: { download: (name: "c
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 e.target.value = "";
-                if (file) void send(file, "ask");
+                if (file) void choose(file);
               }}
             />
           </label>
@@ -247,7 +285,7 @@ export function CatalogImport({ download, downloadError }: { download: (name: "c
                         {name}
                       </th>
                     </tr>
-                    {dishes.get(name)!.map((d, i) => (
+                    {dishes.get(name)!.flatMap((d, i) => [
                       <tr key={i} className="[&:last-child>td]:pb-2.5">
                         <td className="ink-soft py-0.5">
                           {d.part && <span className="block">{d.part}</span>}
@@ -255,8 +293,15 @@ export function CatalogImport({ download, downloadError }: { download: (name: "c
                         </td>
                         <td className="py-0.5 pl-2 text-right align-bottom font-medium tabular-nums">{value(d, d.now)}</td>
                         <td className="ink-soft py-0.5 pl-2 text-right align-bottom tabular-nums">{value(d, d.file)}</td>
-                      </tr>
-                    ))}
+                      </tr>,
+                      d.becomes != null && (
+                        <tr key={`${i} becomes`} className="[&:last-child>td]:pb-2.5">
+                          <td colSpan={3} className="ink-soft pb-0.5 text-right text-xs">
+                            {t(`Jadi ${value(d, d.becomes)}, sudah dihitung dengan yang terjual dan masuk sejak diunduh.`, `Becomes ${value(d, d.becomes)}, counting what was sold and received since the download.`)}
+                          </td>
+                        </tr>
+                      ),
+                    ])}
                   </tbody>
                 ))}
               </table>
@@ -268,19 +313,26 @@ export function CatalogImport({ download, downloadError }: { download: (name: "c
               {question.recipes.length > 0 && (
                 <div className="mt-3 border-t border-[color:var(--hairline)] pt-3">
                   <p className="font-medium">{t("Resep yang ikut berubah", "Recipes that change too")}</p>
-                  <Recipes changes={question.recipes} />
+                  <Lines key={question.seen} of={question.recipes.map(recipeLine)} fold />
                 </div>
               )}
               <div className="mt-4 space-y-2">
-                <button onClick={() => void send(question.file, "keep")} disabled={busy !== null} className="btn-accent min-h-[44px] w-full px-4 py-2.5 text-sm">
+                <button onClick={() => void send(question.file, "keep")} disabled={busy !== null} className={`${question.typed ? "btn-quiet" : "btn-accent"} min-h-[44px] w-full px-4 py-2.5 text-sm`}>
                   {busy === "keep" ? t("Menyimpan…", "Saving…") : t("Tetap pakai angka sekarang", "Keep my present numbers")}
                 </button>
-                <p className="ink-soft text-xs">
-                  {t("Disarankan. Yang disimpan hanya barang baru dan resep.", "Recommended. Only new items and recipes are saved.")}
-                </p>
-                <button onClick={() => void send(question.file, "file", question.seen)} disabled={busy !== null} className="btn-quiet min-h-[44px] w-full px-4 py-2.5 text-sm">
+                {!question.typed && (
+                  <p className="ink-soft text-xs">
+                    {t("Disarankan. Resep dan semua yang baru di berkas tetap disimpan.", "Recommended. Recipes and everything new in the file are still saved.")}
+                  </p>
+                )}
+                <button onClick={() => void send(question.file, "file", question.seen)} disabled={busy !== null} className={`${question.typed ? "btn-accent" : "btn-quiet"} min-h-[44px] w-full px-4 py-2.5 text-sm`}>
                   {busy === "file" ? t("Menyimpan…", "Saving…") : t("Pakai semua angka dari berkas", "Use all numbers from the file")}
                 </button>
+                {question.typed && (
+                  <p className="ink-soft text-xs">
+                    {t("Disarankan. Ini angka yang kamu ubah di berkas. Resep dan semua yang baru ikut disimpan.", "Recommended. These are the numbers you changed in the file. Recipes and everything new are saved too.")}
+                  </p>
+                )}
               </div>
             </div>
           )}
@@ -289,7 +341,8 @@ export function CatalogImport({ download, downloadError }: { download: (name: "c
               <div className={`${result.tone === "same" ? "surface-inset rounded-2xl px-4 py-3 text-sm font-medium" : `notice notice-${result.tone}`}`} role={result.tone === "bad" ? "alert" : "status"}>
                 <p>{result.message}</p>
                 {result.tone === "bad" && <Lines of={result.look} />}
-                {!!result.recipes?.length && <Recipes changes={result.recipes} />}
+                {result.named && <p className="mt-1 font-normal [overflow-wrap:anywhere]">{result.named}</p>}
+                <Lines of={result.changes} fold />
               </div>
               {result.tone !== "bad" && !!result.look?.length && (
                 <div className="notice notice-warn" role="status">
@@ -299,7 +352,7 @@ export function CatalogImport({ download, downloadError }: { download: (name: "c
               )}
               {!!result.notes?.length && (
                 <div className="surface-inset ink-soft rounded-2xl px-4 py-3 text-sm">
-                  <Lines of={result.notes} first />
+                  <Lines of={result.notes} first fold />
                 </div>
               )}
             </>
@@ -310,29 +363,25 @@ export function CatalogImport({ download, downloadError }: { download: (name: "c
   );
 }
 
-function Lines({ of, first = false }: { of?: string[]; first?: boolean }) {
+/** `fold`: a long list shows its first lines and a button for the rest. */
+function Lines({ of, first = false, fold = false }: { of?: string[]; first?: boolean; fold?: boolean }) {
+  const { t } = useLang();
+  const [all, setAll] = useState(false);
   if (!of?.length) return null;
+  const shown = !fold || all || of.length <= SHOWN + 1 ? of : of.slice(0, SHOWN);
+  const rest = of.length - shown.length;
   return (
-    <ul className={`${first ? "" : "mt-2 "}list-disc space-y-1 pl-4 font-normal [overflow-wrap:anywhere]`}>
-      {of.map((line, i) => (
-        <li key={i}>{line}</li>
-      ))}
-    </ul>
-  );
-}
-
-/** "Es Kopi Susu: Gula Aren 25 g jadi 20 g", by name also when one goes out. */
-function Recipes({ changes }: { changes: RecipeChange[] }) {
-  const { t, lang } = useLang();
-  const said = (a: NonNullable<Amount>) => `${showDecimal(a.quantity, "price", lang)}\u00a0${a.unit}`;
-  return (
-    <Lines
-      of={changes.map((c) => {
-        const dish = `${c.item}${c.size ? ` (${c.size})` : ""}`;
-        if (!c.after) return t(`${dish}: ${c.ingredient} keluar dari resep`, `${dish}: ${c.ingredient} is taken out of the recipe`);
-        if (!c.before) return t(`${dish}: ${c.ingredient} masuk resep, ${said(c.after)}`, `${dish}: ${c.ingredient} is added to the recipe, ${said(c.after)}`);
-        return t(`${dish}: ${c.ingredient} ${said(c.before)} jadi ${said(c.after)}`, `${dish}: ${c.ingredient} ${said(c.before)} becomes ${said(c.after)}`);
-      })}
-    />
+    <>
+      <ul className={`${first ? "" : "mt-2 "}list-disc space-y-1 pl-4 font-normal [overflow-wrap:anywhere]`}>
+        {shown.map((line, i) => (
+          <li key={i}>{line}</li>
+        ))}
+      </ul>
+      {rest > 0 && (
+        <button onClick={() => setAll(true)} className="btn-quiet mt-2 min-h-[44px] w-full px-4 py-2 text-sm xl:min-h-0">
+          {t(`Lihat ${rest} lainnya`, `Show ${rest} more`)}
+        </button>
+      )}
+    </>
   );
 }
