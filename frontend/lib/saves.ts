@@ -23,6 +23,7 @@ const NAMES: [RegExp, string, string][] = [
   [/^POST \/auth\/staff$/, "Staf baru", "New staff member"],
   [/^POST \/api\/vouchers$/, "Voucher baru", "New voucher"],
   [/^POST \/api\/promos$/, "Promo baru", "New promo"],
+  [/^POST \/api\/catalog-import/, "Impor katalog", "Catalog import"],
 ];
 const KINDS: Record<string, [string, string]> = {
   cash_in: ["Kas masuk", "Cash in"],

@@ -322,11 +322,11 @@ async def test_validation_sees_what_already_exists(session_factory, empty_shop):
 
 # ── numbers typed as text (owner's list, item 6) ─────────────────────────────
 
-async def _import_over_http(bid, sheets):
+async def _import_over_http(bid, sheets, **params):
     from app.core.db import engine as app_engine
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        r = await client.post("/api/catalog-import", content=_workbook(sheets),
+        r = await client.post("/api/catalog-import", content=_workbook(sheets), params=params,
                               headers={"Authorization": f"Bearer {create_token(business_id=str(bid), scope='owner')}"})
     await app_engine.dispose()
     return r
@@ -433,7 +433,7 @@ async def test_a_count_is_judged_by_the_unit_the_item_already_has(session_factor
     """A file with only names and counts: Kopi is kept in kg, Susu in ml."""
     await _import_over_http(empty_shop, {"Barang": pd.DataFrame({"Nama Barang": ["Kopi", "Susu"], "Jumlah": [3, 4000], "Satuan": ["kg", "ml"]})})
     count = {"Nama Barang": ["Kopi", "Susu"], "Jumlah": [1.5, 3]}
-    told = (await _import_over_http(empty_shop, {"Barang": pd.DataFrame(count)})).json()["warnings"]
+    told = (await _import_over_http(empty_shop, {"Barang": pd.DataFrame(count)}, numbers="file")).json()["warnings"]
     assert len(told) == 1 and "'Susu' terbaca 3 ml" in told[0], told
     said = await _import_over_whatsapp(session_factory, empty_shop, count)
     assert "'Susu' terbaca 3 ml" in said and "Kopi" not in said
@@ -582,7 +582,7 @@ async def test_numbers_that_fit_but_make_one_that_does_not_are_named(session_fac
     async with session_factory() as s:
         await _set_tenant(s, empty_shop)
         assert dict((await s.execute(select(Item.name, Item.current_stock))).all()) == {"Gula": 10, "Teh": 7}
-    r = await _import_over_http(empty_shop, {"Barang": pd.DataFrame({**gula, "Jumlah": [4_000_000, 7]}), "Konversi": pd.DataFrame({"Dari": ["kg"], "Ke": ["ml"], "Faktor": [1_000_000]})})
+    r = await _import_over_http(empty_shop, {"Barang": pd.DataFrame({**gula, "Jumlah": [4_000_000, 7]}), "Konversi": pd.DataFrame({"Dari": ["kg"], "Ke": ["ml"], "Faktor": [1_000_000]})}, numbers="file")
     assert r.status_code == 200, r.text
 
 

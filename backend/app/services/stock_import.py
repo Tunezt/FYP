@@ -13,7 +13,7 @@ import threading
 import uuid
 import zipfile
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 import openpyxl
 import pandas as pd
@@ -25,7 +25,7 @@ from app.core.db import insert_rows
 from app.models import Business, Item, ItemVariant, StockMovement
 from app.services.ledger import one_at_a_time
 from app.services.number_text import UnclearNumber, lost_thousands, read_number, suspiciously_low, unclear_text
-from app.services.stock import StockChange, write_stock
+from app.services.stock import MONEY, QTY, StockChange, write_stock
 
 logger = logging.getLogger("stock_import")
 
@@ -201,7 +201,8 @@ def parse_stock_template(data: bytes, *, lang: str = "id") -> tuple[list[dict], 
     when the count was left blank."""
     refuse_unfolding(data)
     try:
-        df = pd.read_excel(io.BytesIO(data), dtype=object)  # pandas would read a text "12.500" as 12.5
+        # pandas would read a text "12.500" as 12.5, and an item called "None" as an empty cell
+        df = pd.read_excel(io.BytesIO(data), dtype=object, keep_default_na=False, na_values=[""])
     except Exception as exc:
         raise StockTemplateError(f"unreadable_file: {exc}") from exc
 
@@ -343,7 +344,18 @@ async def write_counts(session: AsyncSession, changes: list[StockChange]) -> Non
     await write_stock(session, changes, reason="opname", source_type="stock_import", now=datetime.now(timezone.utc))
 
 
-async def apply_stock_template(session: AsyncSession, business: Business, rows: list[dict]) -> dict:
+async def apply_stock_template(session: AsyncSession, business: Business, rows: list[dict], *, keep_prices: bool = False) -> dict:
+    """`keep_prices`: the file is a count. The prices and the minimum of an item that is
+    there already stay, and `prices_kept` names those the file has otherwise:
+    (item, column, now, in the file)."""
     changes, result = await plan_stock_template(session, business, rows)
+    if keep_prices:
+        kept = result["prices_kept"] = []
+        for c in changes:
+            for column in ("sell_price", "cost_price", "reorder_threshold"):
+                places = QTY if column == "reorder_threshold" else MONEY
+                value = c.fields.pop(column, None)
+                if value is not None and (value := value.quantize(places, rounding=ROUND_HALF_UP)) != getattr(c.item, column):
+                    kept.append((c.item, column, getattr(c.item, column), value))
     await write_counts(session, changes)
     return result

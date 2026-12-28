@@ -1283,11 +1283,13 @@ async def _handle_document(business: Business, message: dict, late: datetime | N
         head = "*Nothing was saved yet*" if en else "*Belum ada yang disimpan*"
         return "document", head + _import_warnings(warnings, lang)
     async with tenant_session(business.id) as session:
-        facts = await apply_stock_template(session, business, rows)
+        facts = await apply_stock_template(session, business, rows, keep_prices=True)
+    kept = facts.pop("prices_kept", [])
     warnings = facts["warnings"] = in_order(warnings + facts.get("warnings", []), lang)
-    if any(_WARN_ROW_RE.match(w) for w in warnings):
+    if kept or any(_WARN_ROW_RE.match(w) for w in warnings):
         # A row that was left out or looks wrong is named word for word, not at the AI's choice.
-        return "document", stock_import_reply(facts, warnings, lang=lang)
+        # So is a price the file has otherwise.
+        return "document", stock_import_reply(facts, warnings, lang=lang) + _prices_kept(kept, lang)
     # The import is already committed here. If the AI is down the owner must still be
     # told it worked (fin-p1-7: a 503 made "Waduh, ada gangguan" hide a saved import).
     try:
@@ -1325,6 +1327,26 @@ def stock_import_reply(facts: dict, warnings: list, lang: str = "id") -> str:
     else:
         text = f"✅ *Stok dari Excel sudah tersimpan*\n- {updated} barang diperbarui\n- {made} barang baru"
     return text + _import_warnings(warnings, lang)
+
+
+def _prices_kept(kept: list, lang: str) -> str:
+    """The file is a count, and as old as the day it was made: a price that is
+    otherwise now stays, and the owner hears which."""
+    from app.services.catalog_import import Difference, difference_text
+
+    if not kept:
+        return ""
+    en, shown = lang == "en", 10
+    lines = [f"- {difference_text(Difference(item, column, now, value, item.name, unit=item.unit), lang)}" for item, column, now, value in kept[:shown]]
+    if len(kept) > shown:
+        lines.append(f"_+{len(kept) - shown} more_" if en else f"_+{len(kept) - shown} lainnya_")
+    head, tail = (
+        ("*Only the stock was changed.* The file has other prices or minimums, yours stay:",
+         "_Want the ones from the file? Import the same file in the dashboard: Settings > Catalog import._")
+        if en else
+        ("*Yang diubah cuma stoknya.* Harga atau batas minimum di berkas beda, yang sekarang tetap dipakai:",
+         "_Mau pakai yang dari berkas? Impor berkas yang sama di dashboard: Pengaturan › Impor katalog._"))
+    return "\n\n" + "\n".join([head, *lines]) + "\n\n" + tail
 
 
 def _import_warnings(warnings: list, lang: str) -> str:

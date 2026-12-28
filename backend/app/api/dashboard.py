@@ -16,7 +16,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo, available_timezones
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Path, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import aliased
 
@@ -1932,10 +1932,17 @@ CATALOG_IMPORT_MAX_BYTES = 5 * 1024 * 1024
 
 
 @router.post("/catalog-import")
-async def catalog_import(request: Request, ctx: OwnerCtx):
+async def catalog_import(
+    request: Request,
+    ctx: OwnerCtx,
+    numbers: Literal["ask", "keep", "file"] = Query(default="ask", description="when the file has other numbers than the café: ask, keep the present ones, or take the file's"),
+    seen: str = Query(default="", max_length=120, description="with numbers=file: the `seen` of the 409 the owner agreed to"),
+):
     """Bulk catalogue import (M4-T6): one .xlsx with Barang / Varian / Pilihan /
     Satuan / Konversi / Resep sheets, sent as the raw request body. Validated in
-    full first; any bad row means nothing is written and every bad row is named."""
+    full first; any bad row means nothing is written and every bad row is named.
+    A file that would change a number of something that exists is answered with 409
+    and what is different; nothing is written until the owner has chosen."""
     from app.services.catalog_import import CatalogImportInvalid, import_catalog
     from app.services.stock_import import StockTemplateError, StockTemplateTooBig
 
@@ -1946,7 +1953,7 @@ async def catalog_import(request: Request, ctx: OwnerCtx):
         raise HTTPException(status_code=413, detail="Berkas terlalu besar — maksimal 5 MB, coba pisahkan menjadi beberapa berkas")
     business = await _business(ctx)
     try:
-        result = await import_catalog(ctx.session, business, data)
+        result = await import_catalog(ctx.session, business, data, numbers=numbers, seen=seen)
     except StockTemplateTooBig as exc:
         raise HTTPException(status_code=422, detail=exc.id)
     except StockTemplateError as exc:
@@ -1969,10 +1976,28 @@ async def catalog_import(request: Request, ctx: OwnerCtx):
     return result
 
 
+@router.get("/catalog-export")
+async def catalog_export(ctx: OwnerCtx):
+    """What is in the café now, in the workbook the import reads: download it,
+    change something, import it again."""
+    from app.services.catalog_export import catalog_workbook
+    from app.services.catalog_import import load_existing
+
+    en = (await _business(ctx)).language_preference == "en"
+    book = await asyncio.to_thread(catalog_workbook, await load_existing(ctx.session), lang="en" if en else "id")
+    return Response(
+        content=book,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{"menu-now" if en else "menu-sekarang"}.xlsx"'},
+    )
+
+
 @router.get("/catalog-template")
 async def catalog_template(ctx: OwnerCtx):
     """Downloadable multi-sheet starter for the catalogue import (M4-T6)."""
     import pandas as pd
+
+    from app.services.catalog_export import add_note
 
     business = await _business(ctx)
     en = business.language_preference == "en"
@@ -2034,6 +2059,7 @@ async def catalog_template(ctx: OwnerCtx):
     with pd.ExcelWriter(buffer, engine="openpyxl") as xw:
         for name, df in sheets.items():
             df.to_excel(xw, index=False, sheet_name=name)
+        add_note(xw.sheets["Recipes" if en else "Resep"], "recipes", "en" if en else "id")
     buffer.seek(0)
     return StreamingResponse(
         buffer,
