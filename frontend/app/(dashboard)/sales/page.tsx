@@ -133,14 +133,16 @@ export default function SalesPage() {
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-1 md:px-5">
             <h2 className="section-title">{t("Penjualan harian", "Daily sales")}</h2>
             {trend.data && trend.data.length >= 2 && (
-              <p className="ink-soft flex items-center gap-3.5 text-[13px]">
+              <p className="ink-soft flex items-center gap-2 sm:gap-3.5 text-[13px]">
                 {salesAvg !== null && salesAvg > 0 && (
-                  <span className="inline-flex items-center gap-1.5 tabular-nums">
+                  <span className="inline-flex items-center gap-1 sm:gap-1.5 tabular-nums">
                     <span className="inline-block w-3.5 border-t border-dashed border-[color:var(--ink-faint)]" aria-hidden />
-                    {t("Rata-rata hari penuh", "Full-day avg")} {formatCompactRupiah(Math.round(salesAvg), lang)}
+                    <span className="sm:hidden">{t("Hari penuh", "Full-day avg")}</span>
+                    <span className="max-sm:hidden">{t("Rata-rata hari penuh", "Full-day avg")}</span>
+                    {formatCompactRupiah(Math.round(salesAvg), lang)}
                   </span>
                 )}
-                <span className="inline-flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 sm:gap-1.5">
                   <span className="inline-block w-3.5 border-t-2 border-dotted border-[color:var(--chart-1)]" aria-hidden />
                   {t("Hari ini", "Today")}
                 </span>
