@@ -73,11 +73,12 @@ def in_entry_order(model) -> tuple:
     return model.created_at, literal_column(f"{model.__tablename__}.ctid")
 
 
-async def keep_entry_order(session, model, of) -> None:
-    """Before a row of an entered list changes (`of`: which list). A changed row
+async def keep_entry_order(session, model, of, *, each=()) -> None:
+    """Before a row of an entered list changes (`of`: which list, or which lists with
+    `each`: the column that tells them apart). A changed row
     gets a new place in the table, so rows that share one time would come back
     in another order: give those a time of their own, in the order they have."""
-    place = func.row_number().over(partition_by=model.created_at, order_by=literal_column(f"{model.__tablename__}.ctid"))
+    place = func.row_number().over(partition_by=(*each, model.created_at), order_by=literal_column(f"{model.__tablename__}.ctid"))
     rows = select(model.id, place.label("n")).where(of).subquery()
     await session.execute(
         update(model).where(model.id == rows.c.id, rows.c.n > 1)

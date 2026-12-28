@@ -449,3 +449,41 @@ async def test_the_service_itself_takes_the_file_when_nobody_is_asked(cafe, sess
         r = await import_catalog(s, await s.get(Business, cafe.bid), _workbook(menu()))
         await s.commit()
     assert r["items_updated"] == 5 and r["changed"]["items"] == 1 and (await cafe.item("Teh"))[0] == 8000
+
+
+# ── a big menu ───────────────────────────────────────────────────────────────
+
+def _big(dishes: int, amount: int) -> dict:
+    names = [f"Menu {n:02d}" for n in range(dishes)]
+    return menu(
+        items=[*ITEMS[2:], *((n, 0, "porsi", 5000, 20000, 0) for n in names)],
+        sizes=[(n, "Besar", 25000, 0, "", "tidak") for n in names],
+        choices=[(n, "Pedas", "single", "ya", c, 0, "") for n in names for c in ("Sedang", "Pedas")],
+        recipe=[(n, s, i, amount, u) for n in names for s in ("Standar", "Besar") for i, u in (("Susu", "ml"), ("Gula Aren", "g"))])
+
+
+async def test_a_bigger_menu_does_not_ask_the_database_for_every_row(empty_shop, engine, session_factory):  # noqa: F811
+    from sqlalchemy import event
+
+    asked, trips = [], []
+    event.listen(engine.sync_engine, "before_cursor_execute", lambda *a: asked.append(a[2]))
+    for dishes, amount in ((5, 10), (30, 10), (5, 20), (30, 30)):       # new, 25 more, then the recipes of 5 and of 30 dishes changed
+        async with session_factory() as s:
+            await _set_tenant(s, empty_shop)
+            asked.clear()
+            r = await import_catalog(s, await s.get(Business, empty_shop), _workbook(_big(dishes, amount)))
+            trips.append(len(asked))
+            await s.commit()
+    assert r["changed"]["recipe_lines"] == 120
+    assert trips[1] <= trips[0] + 3 and trips[3] <= trips[2] + 3, trips
+
+
+async def test_recipes_from_before_keep_their_order_when_several_change_at_once(cafe):
+    """Lines saved before every line had its own time share one: a changed one would move to the end."""
+    await cafe.do("update recipe_lines set created_at = '2026-09-01' where business_id = :b", b=cafe.bid)
+    standard, jumbo = await cafe.recipe(), await cafe.recipe("Jumbo")
+    r = await cafe.bring(menu(**RECIPE_ONLY, recipe=[
+        ("Es Kopi Susu", "Standar", standard[0][0], 111, standard[0][2]), ("Es Kopi Susu", "Jumbo", jumbo[0][0], 222, jumbo[0][2])]), "ask")
+    assert r.status_code == 200 and r.json()["changed"]["recipe_lines"] == 2, r.text
+    assert await cafe.recipe() == [(standard[0][0], D(111), standard[0][2]), *standard[1:]]
+    assert await cafe.recipe("Jumbo") == [(jumbo[0][0], D(222), jumbo[0][2]), *jumbo[1:]]

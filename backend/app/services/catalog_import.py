@@ -39,10 +39,10 @@ import pandas as pd
 from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db import as_rows
+from app.core.db import as_rows, insert_rows
 from app.core.stale import ChangedElsewhere
 from app.models import Business, Item, ItemVariant, Modifier, ModifierGroup, RecipeLine, StockMovement, Uom, UomConversion
-from app.models.models import in_entry_order, keep_entry_order
+from app.models.models import _tick, in_entry_order, keep_entry_order
 from app.services import catalog, units
 from app.services.at_hand import convert
 from app.services.ledger import one_at_a_time
@@ -805,21 +805,25 @@ async def apply_catalog_workbook(
     made["items"] = len(new)
 
     # 3. Sizes: the new ones. The default one's prices are the item's prices.
+    # What is new is not looked up again and goes to the database in one go: a question
+    # for every row of a big menu took longer than the page waits.
     for key in {_key(r["item"]) for r in (*wb.variants, *wb.recipes)}:
         item = existing.items[key]
         if item.id not in existing.defaults:        # an item from before sizes existed
             v = existing.defaults[item.id] = await catalog.ensure_default_variant(session, item, default_name="Regular" if en else catalog.DEFAULT_VARIANT_NAME)
             existing.variants[key, _key(v.name)] = v
     switched: dict[uuid.UUID, ItemVariant] = {}
+    sizes, groups, choices, lines_new = [], [], [], []
     for r in wb.variants:
         item, name = existing.items[_key(r["item"])], _norm(r["name"])
         variant = existing.variants.get((_key(r["item"]), _key(name)))
         sell, cost = _num(r["sell_price"], "price"), _num(r["cost_price"], "price")
         if variant is None:
-            variant = await catalog.create_variant(
-                session, item, name=name, sell_price=sell if sell is not None else fields.get(item.id, {}).get("sell_price", item.sell_price),
-                cost_price=cost if cost is not None else Decimal(0), sku=_norm(r.get("sku")) or None,
-            )
+            variant = ItemVariant(
+                id=uuid.uuid4(), business_id=business.id, item_id=item.id, name=name,
+                sell_price=sell if sell is not None else fields.get(item.id, {}).get("sell_price", item.sell_price),
+                cost_price=cost if cost is not None else Decimal(0), sku=_norm(r.get("sku")) or None, is_default=False, is_active=True)
+            sizes.append(variant)
             existing.variants[_key(r["item"]), _key(name)] = variant
             made["variants"] += 1
         elif item.id in fresh:                      # the size every new item starts with
@@ -836,8 +840,12 @@ async def apply_catalog_workbook(
         item, where = existing.items[_key(r["item"])], (_key(r["item"]), _key(r["group"]))
         group, sel = existing.groups.get(where), _lower(r["selection"])
         if group is None:
-            group = existing.groups[where] = await catalog.create_modifier_group(
-                session, item, name=_norm(r["group"]), selection="multi" if sel in MULTI else "single", is_required=_yes(r["is_required"]))
+            selection = "multi" if sel in MULTI else "single"
+            required, least, most = catalog._normalise_group_rules(selection, _yes(r["is_required"]), 0, None)
+            group = existing.groups[where] = ModifierGroup(
+                id=uuid.uuid4(), business_id=business.id, item_id=item.id, name=_norm(r["group"]), selection=selection,
+                is_required=required, min_select=least, max_select=most, is_active=True)
+            groups.append(group)
             counts["modifier_groups"] += 1
             told_rules.add(where)
         elif where not in told_rules and (sel and (sel in MULTI) != (group.selection == "multi")
@@ -854,8 +862,8 @@ async def apply_catalog_workbook(
                 default = False                     # a choice of one has one default, and nobody asked to change it
             there = existing.modifiers[(*where, _key(r["name"]))] = Modifier(
                 id=uuid.uuid4(), business_id=business.id, group_id=group.id, name=_norm(r["name"]),
-                price_delta=_num(r["price_delta"], "price") or Decimal(0), is_default=default)
-            session.add(there)
+                price_delta=_num(r["price_delta"], "price") or Decimal(0), is_default=default, is_active=True)
+            choices.append(there)
             added.add(there.id)
             made["modifiers"] += 1
         elif group.selection == "single" and fields.get(there.id, {}).get("is_default"):
@@ -864,17 +872,19 @@ async def apply_catalog_workbook(
                     fields.setdefault(other.id, {})["is_default"] = False
         counts["modifiers"] += 1
     await session.flush()
+    await _insert(session, ItemVariant, sizes, "id", "business_id", "item_id", "name", "sku", "sell_price", "cost_price", "is_default", "is_active")
+    await _insert(session, ModifierGroup, groups, "id", "business_id", "item_id", "name", "selection", "is_required", "min_select", "max_select", "is_active")
+    await _insert(session, Modifier, choices, "id", "business_id", "group_id", "name", "price_delta", "is_default", "is_active")
 
     # 5. Recipes, keyed on the size.
     changes = compare_recipes(wb, existing, lang=lang, notes=wb.notes)
     linked: dict[uuid.UUID, uuid.UUID] = {}
     factors = {pair: c.factor if (c.from_uom_id, c.to_uom_id) == pair else 1 / c.factor for pair, c in existing.factors.items()}
-    entered, lost = set(), {}
+    lost = {}
+    if entered := {c.variant.id for c in changes if c.line is not None}:
+        await keep_entry_order(session, RecipeLine, RecipeLine.variant_id.in_(entered), each=(RecipeLine.variant_id,))
     for c in changes:
         lines = existing.lines.setdefault(c.variant.id, {})
-        if c.line is not None and c.variant.id not in entered:
-            entered.add(c.variant.id)
-            await keep_entry_order(session, RecipeLine, RecipeLine.variant_id == c.variant.id)
         if not c.quantity:
             c.line.is_active = False
             c.line.updated_at = datetime.now(timezone.utc)
@@ -883,8 +893,8 @@ async def apply_catalog_workbook(
         uom_id = c.uom.id if c.uom else None
         if c.line is None:
             line = lines[c.component.id] = RecipeLine(
-                id=uuid.uuid4(), business_id=business.id, variant_id=c.variant.id, component_item_id=c.component.id, quantity=c.quantity, uom_id=uom_id, is_active=True)
-            session.add(line)
+                id=uuid.uuid4(), business_id=business.id, variant_id=c.variant.id, component_item_id=c.component.id, quantity=c.quantity, uom_id=uom_id, is_active=True, created_at=_tick())
+            lines_new.append(line)
         else:
             c.line.quantity, c.line.uom_id, c.line.is_active = c.quantity, uom_id, True
             c.line.updated_at = datetime.now(timezone.utc)
@@ -905,6 +915,7 @@ async def apply_catalog_workbook(
                 f"'{dish}' has no recipe any more. A sale no longer takes ingredients, it takes the stock of '{c.item}' itself" if en else
                 f"'{dish}' sekarang tanpa resep. Kalau terjual, bahan tidak berkurang lagi, yang berkurang stok '{c.item}' sendiri"))
     await session.flush()
+    await _insert(session, RecipeLine, lines_new, "id", "business_id", "variant_id", "component_item_id", "quantity", "uom_id", "is_active", "created_at")
 
     # 6. Last: from here on the tills wait.
     await _write_numbers(session, existing, file_rows, take, fields, switched, linked, recipes_before, since, lang)
@@ -915,6 +926,11 @@ async def apply_catalog_workbook(
                "uoms": counts["uoms"], "conversions": counts["conversions"] + sum(isinstance(d.row, UomConversion) for d in take), "recipe_lines": len(changes)}
     return {"saved": True, **counts, "rows": wb.row_count(), "warnings": in_order(wb.warnings, lang), "notes": wb.notes,
             "changed": changed, "recipes": recipes_before, "kept": len(differences) if keep else 0}
+
+
+async def _insert(session: AsyncSession, model, new: list, *columns: str) -> None:
+    if new:
+        await insert_rows(session, model, [{c: getattr(row, c) for c in columns} for row in new])
 
 
 async def _write_numbers(session, existing, file_rows, take, fields, switched, linked, recipes, since, lang) -> None:
