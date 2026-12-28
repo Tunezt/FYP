@@ -82,7 +82,9 @@ export function TablePad({
               autoFocus
               onChange={(e) => setDraft(e.target.value.slice(0, 20))}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && ready) onDone(draft.trim());
+                if (e.key !== "Enter") return;
+                e.preventDefault(); // closing hands the focus to the button behind, and this Enter would press it
+                if (ready) onDone(draft.trim());
               }}
               enterKeyHint="done"
               autoComplete="off"
