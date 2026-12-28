@@ -260,6 +260,19 @@ async def test_a_sale_waits_for_the_removal_and_a_silent_line_does_not_keep_it_w
     assert await left(till, cafe) == (3, *FULL[1:])
 
 
+async def test_a_line_without_an_answer_ends_with_a_sentence(tool, saved, monkeypatch):
+    """asyncpg gives up on the question, and then waits without limit to take the change back over the same dead line."""
+    mine, till, cafe = saved
+
+    async def no_answer(*_):
+        raise TimeoutError
+
+    monkeypatch.setattr(tool, "others", no_answer)
+    with pytest.raises(tool.Gagal, match="putus atau diam.*Tidak ada yang dihapus"):
+        await asyncio.wait_for(tool.empty_out(NoWayBack(mine, False), cafe["phone"], True, ask=lambda _: "Kafe Asli"), 20)
+    assert await left(till, cafe) == FULL
+
+
 async def test_a_sale_that_hangs_is_said_so_that_a_person_can_act(tool, saved, monkeypatch):
     mine, till, cafe = saved
     monkeypatch.setattr(tool, "SALE_SECONDS", 1)
@@ -288,6 +301,20 @@ class NoAnswer:
         yield
         await (change.commit() if self.saved else change.rollback())
         raise asyncpg.ConnectionDoesNotExistError("connection was closed in the middle of operation")
+
+
+class NoWayBack(NoAnswer):
+    """A line that is silent, not closed: whoever asks it to take the change back waits for ever."""
+
+    @asynccontextmanager
+    async def transaction(self):
+        await self.conn.execute("begin")
+        try:
+            yield
+        except BaseException:
+            if not self.conn.is_closed():
+                await asyncio.Event().wait()
+            raise
 
 
 @pytest.mark.parametrize("kept", [True, False])

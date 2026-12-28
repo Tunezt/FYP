@@ -104,12 +104,17 @@ async def one_change(conn, nothing: str, look: str):
     `nothing` is said when nothing changed, `look` is the command that shows it."""
     import asyncpg
 
+    broken = (OSError, TimeoutError, asyncpg.PostgresConnectionError, asyncpg.InterfaceError)
     saving = False
     try:
         async with conn.transaction():
             await conn.execute(f"set local idle_in_transaction_session_timeout = '{SILENT_SECONDS}s'; set local lock_timeout = '{SALE_SECONDS}s'")
             change = await conn.fetchval("select pg_current_xact_id()::text")
-            yield
+            try:
+                yield
+            except broken:
+                conn.terminate()   # taking the change back over a silent line would wait for ever; the database does it
+                raise
             saving = True
     except BaseException as exc:
         if saving:
@@ -123,7 +128,7 @@ async def one_change(conn, nothing: str, look: str):
         elif isinstance(exc, (asyncpg.LockNotAvailableError, asyncpg.DeadlockDetectedError)):
             raise Gagal(f"masih ada yang sedang disimpan di kafe ini (kasir, HP tamu, atau dasbor). {nothing} "
                         "Pastikan tidak ada yang memakai kasir, tunggu satu menit, lalu ulangi.") from exc
-        elif isinstance(exc, (OSError, TimeoutError, asyncpg.PostgresConnectionError, asyncpg.InterfaceError)):
+        elif isinstance(exc, broken):
             raise Gagal(f"sambungan ke database putus atau diam di tengah jalan ({type(exc).__name__}). {nothing} "
                         "Kasir bisa menyimpan lagi paling lama satu menit lagi. Cek internet, lalu ulangi.") from exc
         else:
@@ -299,8 +304,8 @@ async def run(args) -> str:
     try:
         with cadangan.line_to("database"):
             if args.apa == "periksa":
-                async with conn.transaction(readonly=True):
-                    return await look(conn)
+                await conn.execute("begin read only")   # nothing to save, so it ends with the line
+                return await look(conn)
             if args.apa == "zona":
                 return await set_zone(conn, args.nomor, args.zona)
             return await empty_out(conn, args.nomor, args.hapus)
