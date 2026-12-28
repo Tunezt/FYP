@@ -10,9 +10,9 @@ import { byStockUrgency, PREP_STATION_LABEL, prepStationLabel, runsOutBeforeDeli
 import { EmptyState, ErrorState, Glass, ItemIcon, ListSkeleton, PaneHead, RowChevron, Sheet, Skeleton } from "@/components/ui";
 import { HelpTip } from "@/components/HelpTip";
 import { useSaveErrorText } from "@/components/SaveError";
-import { FormHint } from "@/components/FormHint";
+import { FormHint, missingText } from "@/components/FormHint";
 import { DecimalInput, DecimalNote } from "@/components/DecimalInput";
-import { isUnclear } from "@/lib/decimal";
+import { isDoubtful, isUnclear } from "@/lib/decimal";
 import { menuCategoryKey, menuCategoryLabel, menuCategorySuggestionsFor } from "@/lib/pos";
 import { sameDraft } from "@/lib/unsaved";
 import { IconBox, IconPlus, IconSearch, IconUpload } from "@/components/icons";
@@ -168,7 +168,7 @@ export default function InventoryPage() {
   }
 
   async function save() {
-    if (itemMissing || unclear) {
+    if (itemMissing || unclear || doubtful) {
       setSubmitted(true);
       if (!draft.name.trim()) nameRef.current?.focus();
       return;
@@ -226,13 +226,35 @@ export default function InventoryPage() {
   }, [items.data, lang, locale]);
   const negative = [draft.current_stock, draft.cost_price, draft.sell_price, draft.reorder_threshold].some((v) => Number(v) < 0);
   const unclear = [draft.current_stock, draft.cost_price, draft.sell_price, draft.reorder_threshold].some(isUnclear);
+  const unit = draft.unit.trim() || "pcs";
+  // While adding there is nothing to compare with; `was` holds what an existing item had.
+  const doubtful =
+    isDoubtful(draft.current_stock, unit, was.current_stock) || isDoubtful(draft.reorder_threshold, unit, was.reorder_threshold);
+  /** A number that was there and is gone now: 0 only when it is typed. Its box
+   *  shows no example then: a grey 0 looks as if it were typed already. */
+  const emptied = (key: "current_stock" | "cost_price" | "sell_price" | "reorder_threshold") =>
+    editing !== null && Number(was[key]) !== 0 && !isUnclear(draft[key]) && !/\d/.test(draft[key]);
+  const goneNumbers = missingText(
+    t("Isi", "Enter"),
+    [
+      emptied("current_stock") && t("jumlah stok", "current stock"),
+      emptied("cost_price") && t("harga modal", "cost price"),
+      emptied("sell_price") && t("harga jual", "sell price"),
+      emptied("reorder_threshold") && t("batas minimum", "reorder threshold"),
+    ],
+    lang
+  );
   const itemMissing = !draft.name.trim()
     ? t("Isi nama barang", "Enter an item name")
+    : goneNumbers
+      ? `${goneNumbers}. ${t("Kalau memang nol, ketik 0.", "If it really is zero, type 0.")}`
     : negative
       ? t("Angka stok dan harga tidak boleh negatif", "Stock and price cannot be negative")
       : unclear && submitted
         ? t("Cek lagi angka yang bertanda merah", "Check the number marked in red")
-        : null;
+        : doubtful
+          ? t("Perjelas dulu angka yang bertanda merah", "Make the number marked in red clear first")
+          : null;
   // A price still being typed counts as a price, so nothing below it jumps.
   const sells = Number(draft.sell_price) > 0 || isUnclear(draft.sell_price);
 
@@ -508,8 +530,10 @@ export default function InventoryPage() {
                   id="item-stock"
                   className="field min-w-0 px-2 text-center"
                   note={false}
-                  placeholder="0"
-                  aria-invalid={submitted && Number(draft.current_stock) < 0 ? true : undefined}
+                  placeholder={emptied("current_stock") ? "" : "0"}
+                  unit={unit}
+                  was={was.current_stock}
+                  aria-invalid={submitted && (Number(draft.current_stock) < 0 || emptied("current_stock")) ? true : undefined}
                   value={draft.current_stock}
                   onValue={(v) => setDraft({ ...draft, current_stock: v })}
                 />
@@ -526,7 +550,7 @@ export default function InventoryPage() {
                   +
                 </button>
               </div>
-              <DecimalNote value={draft.current_stock} />
+              <DecimalNote value={draft.current_stock} unit={unit} was={was.current_stock} />
             </div>
             <Field label={t("Satuan", "Unit")}>
               <input
@@ -542,7 +566,8 @@ export default function InventoryPage() {
                 kind="price"
                 className="field"
                 told={submitted}
-                placeholder="0"
+                placeholder={emptied("cost_price") ? "" : "0"}
+                aria-invalid={submitted && emptied("cost_price") ? true : undefined}
                 value={draft.cost_price}
                 onValue={(v) => setDraft({ ...draft, cost_price: v })}
               />
@@ -552,18 +577,21 @@ export default function InventoryPage() {
                 kind="price"
                 className="field"
                 told={submitted}
-                placeholder={t("0 = bahan baku", "0 = ingredient")}
+                placeholder={emptied("sell_price") ? "" : t("0 = bahan baku", "0 = ingredient")}
+                aria-invalid={submitted && emptied("sell_price") ? true : undefined}
                 value={draft.sell_price}
                 onValue={(v) => setDraft({ ...draft, sell_price: v })}
               />
             </Field>
           </div>
-          <Margin cost={Number(draft.cost_price)} sell={Number(draft.sell_price)} unit={draft.unit.trim() || "pcs"} />
+          <Margin cost={Number(draft.cost_price)} sell={Number(draft.sell_price)} unit={unit} />
           <Field label={t("Batas minimum (dapat peringatan kalau di bawah ini)", "Reorder threshold (alert when below this)")}>
             <DecimalInput
               className="field"
-              placeholder="0"
-              aria-invalid={submitted && Number(draft.reorder_threshold) < 0 ? true : undefined}
+              placeholder={emptied("reorder_threshold") ? "" : "0"}
+              unit={unit}
+              was={was.reorder_threshold}
+              aria-invalid={submitted && (Number(draft.reorder_threshold) < 0 || emptied("reorder_threshold")) ? true : undefined}
               value={draft.reorder_threshold}
               onValue={(v) => setDraft({ ...draft, reorder_threshold: v })}
             />

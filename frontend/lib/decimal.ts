@@ -145,6 +145,28 @@ export function editDecimal(
   return plain;
 }
 
+/** Units counted in whole pieces: a part of one is a thousand written with a dot. */
+const COUNTED = new Set(
+  (
+    "pcs pc piece pieces buah bh biji bj butir btr lembar lbr sheet sheets potong ptg tusuk slice porsi portion portions serving servings " +
+    "cup cups gelas glass glasses botol btl bottle bottles kaleng klg can cans bungkus bks pack packs pak sachet saset pouch " +
+    "dus dos box kotak karton krtn krat peti tray ikat roll karung sak tabung galon jerigen ekor papan bag bags"
+  ).split(" ")
+);
+export const isCounted = (unit: string) => COUNTED.has(unit.trim().toLowerCase().replace(/\.$/, ""));
+
+/** "1.500" in a quantity box is read as 1,5 but may have been meant as fifteen
+ *  hundred. The two readings, as plain text, when exactly three digits follow
+ *  the dot; null when there is nothing to doubt. */
+export function twoReadings(value: string): { read: string; thousands: string } | null {
+  return /^-?[1-9]\d*\.\d{3}$/.test(value) ? { read: String(Number(value)), thousands: value.replace(".", "") } : null;
+}
+
+/** Such a number of whole pieces is not saved before it is written clearly.
+ *  `was`: what the box held when the form opened; that is never doubted. */
+export const isDoubtful = (value: string, unit: string, was?: string) =>
+  value !== was && isCounted(unit) && twoReadings(value) !== null;
+
 /** When the box is left: "9," is 9 and ",5" is 0,5. */
 export function settleDecimal(value: string): string {
   if (isUnclear(value)) return value;

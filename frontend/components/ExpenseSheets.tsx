@@ -13,6 +13,7 @@ import { DateRangePicker } from "@/components/DateRangePicker";
 import { Select } from "@/components/Select";
 import { FormHint, missingText } from "@/components/FormHint";
 import { DecimalInput, DecimalNote } from "@/components/DecimalInput";
+import { isDoubtful } from "@/lib/decimal";
 import { IconAlert, IconCamera, IconCheck, IconClose } from "@/components/icons";
 
 export const EXPENSE_CATEGORIES: { value: string; label: string }[] = [
@@ -378,16 +379,20 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
   const stockedValue = stocked.reduce((s, l) => s + num(l.lineTotal), 0);
   const totalValue = num(total);
   const badLine = lines.find((l) => !l.name.trim() || !(num(l.quantity) > 0));
+  const unitOf = (l: EditLine) => l.unit.trim() || (items.data?.find((i) => i.id === l.target)?.unit ?? "");
+  const doubtful = lines.find((l) => isDoubtful(l.quantity, unitOf(l)));
   const missing = badLine
     ? t(
         `Isi nama dan jumlah "${badLine.name.trim() || "baris kosong"}"`,
         `Enter name and quantity for "${badLine.name.trim() || "empty line"}"`
       )
-    : stocked.length === 0 && !(totalValue > 0)
-      ? t("Isi total nota, atau pilih barang yang masuk stok", "Enter the receipt total or match an item to stock")
-      : notaDate > todayIso()
-        ? t("Tanggal nota tidak boleh setelah hari ini", "Receipt date cannot be in the future")
-        : null;
+    : doubtful
+      ? t(`Perjelas dulu jumlah "${doubtful.name.trim()}"`, `Make the quantity of "${doubtful.name.trim()}" clear first`)
+      : stocked.length === 0 && !(totalValue > 0)
+        ? t("Isi total nota, atau pilih barang yang masuk stok", "Enter the receipt total or match an item to stock")
+        : notaDate > todayIso()
+          ? t("Tanggal nota tidak boleh setelah hari ini", "Receipt date cannot be in the future")
+          : null;
   const needsCheck = scan && (scan.draft.confidence !== "high" || scan.draft.ambiguities.length > 0);
 
   async function confirm() {
@@ -409,6 +414,8 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
           ...(l.target && l.target !== SKIP ? { item_id: l.target } : { skip: true }),
         })),
       });
+      // Meant for the stock, but the server could not add it: the unit does not fit the item.
+      const left = stocked.map((l) => l.name.trim()).filter((n) => out.skipped?.includes(n));
       const parts = [
         out.stocked.length
           ? t(`${out.stocked.length} barang masuk stok`, `${out.stocked.length} ${out.stocked.length === 1 ? "item" : "items"} added to stock`)
@@ -418,6 +425,9 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
               `${formatRupiah(out.expense_amount, lang)} dicatat sebagai pengeluaran`,
               `${formatRupiah(out.expense_amount, lang)} recorded as expense`
             )
+          : null,
+        left.length
+          ? t(`"${left.join('", "')}" belum masuk stok, cek satuannya`, `"${left.join('", "')}" not added to stock, check the unit`)
           : null,
       ].filter(Boolean);
       onSaved(already(out) ? "" : t(`Nota tersimpan${parts.length ? ": " + parts.join(", ") : ""}.`, `Receipt saved${parts.length ? ": " + parts.join(", ") : ""}.`));
@@ -596,10 +606,10 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
                   <li key={l.key} className="hairline-t py-4">
                     <div className="grid grid-cols-[minmax(0,1fr)_5rem_4.5rem] gap-2">
                       <input className="field py-2 text-sm max-xl:min-h-[44px] font-medium" aria-label={t("Nama barang", "Item name")} value={l.name} onChange={(e) => set(l.key, { name: e.target.value })} />
-                      <DecimalInput className="field py-2 text-sm max-xl:min-h-[44px]" note={false} aria-label={t("Jumlah", "Quantity")} value={l.quantity} onValue={(v) => setCount(l, { quantity: v })} />
+                      <DecimalInput className="field py-2 text-sm max-xl:min-h-[44px]" note={false} unit={unitOf(l)} aria-label={t("Jumlah", "Quantity")} value={l.quantity} onValue={(v) => setCount(l, { quantity: v })} />
                       <input className="field py-2 text-sm max-xl:min-h-[44px]" aria-label={t("Satuan", "Unit")} placeholder={t("satuan", "unit")} value={l.unit} onChange={(e) => set(l.key, { unit: e.target.value.slice(0, 20) })} />
                     </div>
-                    <DecimalNote value={l.quantity} />
+                    <DecimalNote value={l.quantity} unit={unitOf(l)} />
                     <div className="mt-2 grid grid-cols-2 gap-2">
                       <label className="block">
                         <span className="ink-soft mb-1 block text-[13px]">{t("Harga satuan", "Unit price")}</span>

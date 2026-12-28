@@ -4,30 +4,56 @@ import { useId, useLayoutEffect, useReducer, useRef, useState } from "react";
 import {
   DECIMAL_PLACES,
   editDecimal,
+  isDoubtful,
   isUnclear,
   readDecimal,
   settleDecimal,
   showDecimal,
+  twoReadings,
   type DecimalKind,
 } from "@/lib/decimal";
 import { useLang } from "@/lib/i18n";
 
-/** Says, under the box, why a number was not taken. For a box that shares its
+/** Says, under the box, why a number was not taken, and how "1.500" is read. For a box that shares its
  *  row with others: give the box `note={false}` and put this under the row. */
 export function DecimalNote({
   value,
   kind = "quantity",
   places = DECIMAL_PLACES[kind],
+  unit = "",
+  was,
   id,
   className = "",
 }: {
   value: string;
   kind?: DecimalKind;
   places?: number;
+  /** What is counted, when known: "1,5 pcs" makes no sense, "1,5 kg" does. */
+  unit?: string;
+  /** What the box held when the form opened: that is not doubted. */
+  was?: string;
   id?: string;
   className?: string;
 }) {
   const { lang, isEn, t } = useLang();
+  const two = kind === "quantity" && value !== was ? twoReadings(value) : null;
+  if (two) {
+    const held = isDoubtful(value, unit, was);
+    const read = showDecimal(two.read, kind, lang);
+    return (
+      <span
+        id={id}
+        role={held ? "alert" : "status"}
+        className={`mt-1.5 block text-[13px] leading-snug ${held ? "text-[color:var(--bad)]" : "ink-soft"} ${className}`}
+      >
+        {t(
+          `Terbaca ${[read, unit.trim()].join(" ").trim()}. Maksudnya ribuan? Ketik ${two.thousands}.`,
+          `Read as ${[read, unit.trim()].join(" ").trim()}. Did you mean thousands? Type ${two.thousands}.`
+        )}
+        {held && twoReadings(two.read) === null && t(` Kalau memang ${read}, ketik ${read}.`, ` If it really is ${read}, type ${read}.`)}
+      </span>
+    );
+  }
   if (!isUnclear(value)) return null;
   const { trouble } = readDecimal(value.slice(1), kind, lang, places);
   const sample = kind === "price" ? (isEn ? "145,666.67" : "145.666,67") : isEn ? "9.5" : "9,5";
@@ -52,6 +78,8 @@ export function DecimalInput({
   places = DECIMAL_PLACES[kind],
   note = true,
   told = false,
+  unit = "",
+  was,
   className = "",
   ...rest
 }: Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "inputMode" | "type"> & {
@@ -62,6 +90,9 @@ export function DecimalInput({
   note?: boolean;
   /** The save button was pressed: say what is wrong even mid-typing. */
   told?: boolean;
+  /** See DecimalNote. */
+  unit?: string;
+  was?: string;
 }) {
   const { lang } = useLang();
   const noteId = useId();
@@ -72,7 +103,8 @@ export function DecimalInput({
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const shown = showDecimal(value, kind, lang);
   // "25." on the way to "25.000" is not a mistake yet.
-  const wrong = isUnclear(value) && (!typing || told);
+  const wrong = (isUnclear(value) && (!typing || told)) || (kind === "quantity" && isDoubtful(value, unit, was));
+  const doubted = kind === "quantity" && value !== was && twoReadings(value) !== null;
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -92,7 +124,7 @@ export function DecimalInput({
         className={`tabular-nums ${className}`}
         value={shown}
         aria-invalid={wrong || rest["aria-invalid"] ? true : undefined}
-        aria-describedby={wrong && note ? noteId : rest["aria-describedby"]}
+        aria-describedby={(wrong || doubted) && note ? noteId : rest["aria-describedby"]}
         onPaste={(e) => {
           pasted.current = e.clipboardData.getData("text");
           rest.onPaste?.(e);
@@ -142,7 +174,7 @@ export function DecimalInput({
           rest.onBlur?.(e);
         }}
       />
-      {note && wrong && <DecimalNote id={noteId} value={value} kind={kind} places={places} />}
+      {note && (wrong || doubted) && <DecimalNote id={noteId} value={value} kind={kind} places={places} unit={unit} was={was} />}
     </>
   );
 }
