@@ -27,7 +27,7 @@ from app.core.once import REF_PATTERN, OnceRoute, SaveEndOut, end_ref, reads, se
 from app.core.stale import locked, refuse_if_changed
 from app.models import (
     Account, Alert, Approval, Business, Expense, GoodsReceipt, Item, ItemVariant, Modifier, ModifierGroup, PoLine, PostingRule,
-    PurchaseOrder, Receipt, RecipeLine, Sale, Staff, Supplier, Uom, UomConversion,
+    Order, PurchaseOrder, Receipt, RecipeLine, Sale, Shift, Staff, Supplier, Uom, UomConversion,
 )
 from app.models.models import keep_entry_order
 from app.schemas.pos import DayDetail, DayTotal, OrderSummaryOut, OrdersPage, OwnerOrdersPage, ReceiptOut, RefundIn, ReversalIn, ReversalOut
@@ -158,6 +158,7 @@ async def overview(ctx: OwnerCtx):
             select(func.count(Alert.id)).where(Alert.is_acknowledged.is_(False))
         )
     ).scalar_one()
+    ever_sold = await _first_sale_at(ctx) is not None
 
     return OverviewOut(
         business_name=business.name,
@@ -177,7 +178,17 @@ async def overview(ctx: OwnerCtx):
         unacknowledged_alerts=int(unacked),
         low_stock_items=sum(1 for r in stock.rows if r["below_reorder_threshold"]),
         onboarding_completed=business.onboarding_completed_at is not None,
+        ever_sold=ever_sold,
+        till_opened=ever_sold or business.till_device_bound_at is not None
+        or (await ctx.session.execute(select(Shift.id).where(Shift.business_id == ctx.business_id).limit(1))).scalar_one_or_none() is not None,
     )
+
+
+async def _first_sale_at(ctx: OwnerCtx) -> datetime | None:
+    return (await ctx.session.execute(
+        select(Order.sold_at).where(Order.business_id == ctx.business_id, Order.status.in_(("completed", "refunded")))
+        .order_by(Order.sold_at).limit(1)
+    )).scalar_one_or_none()
 
 
 @router.get("/sales-trend", response_model=list[TrendPoint])
@@ -196,8 +207,11 @@ async def sales_trend(ctx: OwnerCtx, days: int = Query(default=30, ge=1, le=730)
     revenue = await series(ctx.session, business, "revenue", windows)
     orders = await series(ctx.session, business, "transaction_count", windows)
     back = await series(ctx.session, business, "refunds_of_earlier_sales", windows)
+    first = await _first_sale_at(ctx)
+    opened = f"{business_day(first, business.timezone, business.day_start_hour)}" if first else "9999"
     return [
-        TrendPoint(date=key, revenue=float(r.value or 0), transactions=int(o.value or 0), refunds_earlier=float(b.value or 0))
+        TrendPoint(date=key, revenue=float(r.value or 0), transactions=int(o.value or 0), refunds_earlier=float(b.value or 0),
+                   before_first_sale=key < opened)
         for (key, r), (_k, o), (_b, b) in zip(revenue, orders, back)
     ]
 

@@ -27,7 +27,8 @@ import { OnboardingTour } from "@/components/OnboardingTour";
 import { Delta, StatCard } from "@/components/StatCard";
 import { useWhatsApp } from "@/components/WhatsAppStatus";
 import { Figure, MoonPhase, PageTitle } from "@/components/motion";
-import { completedAverage, TrendChart } from "@/components/charts";
+import { completedAverage, firstSteps } from "@/lib/first-days";
+import { TrendChart } from "@/components/charts";
 
 const PERIODS_ID = [
   { value: "today", label: "Hari Ini", days: 1, prior: "kemarin" },
@@ -117,12 +118,17 @@ export default function OverviewPage() {
   const todayHasSales = o !== null && (o.today_revenue !== 0 || refundsEarlier > 0);
   const todayDeltaPct = todayHasSales ? o.today_delta_pct : null;
   const todayDeltaEmpty = !todayHasSales
-    ? t("Belum ada penjualan hari ini", "No sales yet today")
+    ? o && o.yesterday_revenue > 0
+      ? t(`Belum ada penjualan · kemarin ${formatRupiah(o.yesterday_revenue, lang)}`, `No sales yet · yesterday ${formatRupiah(o.yesterday_revenue, lang)}`)
+      : t("Belum ada penjualan hari ini", "No sales yet today")
     : t("Belum ada pembanding", "No comparison yet");
 
-  const hasZeroItems = !items.loading && items.data !== null && items.data.length === 0;
-  const isFirstRun =
-    o !== null && hasZeroItems && o.today_revenue === 0 && o.month_net === 0 && visibleTotal === 0;
+  // Counted once everything is here, so the number does not run up while the page loads.
+  const steps =
+    o !== null && items.data !== null && (staff.data !== null || !staff.loading)
+      ? firstSteps(o, { items: items.data.length, staff: (staff.data ?? []).filter((s) => s.is_active && s.role !== "owner").length, revenue: visibleTotal })
+      : null;
+  const isFirstRun = steps !== null;
   const months = pnl.data ?? [];
 
   const atRisk = (items.data ?? []).filter((i) => stockLevel(i) !== null).sort(byStockUrgency);
@@ -245,7 +251,7 @@ export default function OverviewPage() {
         </div>
       </header>
 
-      {isFirstRun && <FirstRunChecklist />}
+      {steps && <FirstRunChecklist done={steps} />}
 
       {o ? (
         <section className="ov-metrics" aria-label={t("Angka hari ini", "Today's numbers")} data-tour="today">
@@ -661,9 +667,9 @@ function OperationalSummary({
   );
 }
 
-/** Toast Now-inspired go-live checklist shown only when a newly created
- * business has 0 items and 0 sales, giving the owner 3 concrete next taps. */
-function FirstRunChecklist() {
+/** Toast Now-inspired go-live checklist for a business that has not sold yet:
+ * 3 concrete next taps, and which of them are done. */
+function FirstRunChecklist({ done }: { done: readonly boolean[] }) {
   const { t } = useLang();
   const tasks = [
     {
@@ -677,7 +683,7 @@ function FirstRunChecklist() {
       href: "/settings",
       icon: <IconShop className="h-[18px] w-[18px]" />,
       title: t("Pasangkan layar kasir & staf", "Pair POS till & staff"),
-      desc: t("Buka tautan kasir sekali di tablet toko dan buat PIN untuk tiap kasir.", "Open the POS link once on the shop tablet and set a 4-digit PIN for each cashier."),
+      desc: t("Buat PIN tiap kasir, buka tautan kasir di tablet toko, lalu buka shift.", "Set a PIN for each cashier, open the POS link on the shop tablet, then open a shift."),
       cta: t("Buka Pengaturan", "Open Settings"),
     },
     {
@@ -699,11 +705,11 @@ function FirstRunChecklist() {
           </p>
         </div>
         <span className="pill-quiet gap-1 tabular-nums">
-          <IconCheck className="h-3.5 w-3.5" /> {t("0 dari 3 selesai", "0 of 3 done")}
+          <IconCheck className="h-3.5 w-3.5" /> {t(`${done.filter(Boolean).length} dari 3 selesai`, `${done.filter(Boolean).length} of 3 done`)}
         </span>
       </div>
       <ul className="group-body">
-        {tasks.map((item) => (
+        {tasks.map((item, n) => (
           <li key={item.href}>
             <Link
               href={item.href}
@@ -712,9 +718,13 @@ function FirstRunChecklist() {
             >
               <span
                 className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full"
-                style={{ boxShadow: "inset 0 0 0 1.5px var(--hairline-strong)" }}
-                aria-hidden
-              />
+                style={done[n] ? { color: "var(--good)", boxShadow: "inset 0 0 0 1.5px currentColor" } : { boxShadow: "inset 0 0 0 1.5px var(--hairline-strong)" }}
+                role={done[n] ? "img" : undefined}
+                aria-label={done[n] ? t("Selesai", "Done") : undefined}
+                aria-hidden={!done[n]}
+              >
+                {done[n] && <IconCheck className="h-3.5 w-3.5" />}
+              </span>
               <span className="icon-seat h-10 w-10">{item.icon}</span>
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold">{item.title}</p>

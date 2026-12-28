@@ -4,6 +4,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "re
 import { formatCompactRupiah, formatRupiah } from "@/lib/format";
 import { useLang, type Lang } from "@/lib/i18n";
 import type { PnlMonth, TrendPoint } from "@/lib/types";
+import { completedAverage } from "@/lib/first-days";
 
 /* The product's charts, drawn here rather than by a charting library: one
  * teal series, a hairline grid, and a reading layer that works
@@ -78,14 +79,6 @@ const dayShort = (iso: string, lang: Lang) =>
   new Date(iso).toLocaleDateString(lang === "en" ? "en-GB" : "id-ID", { day: "numeric", month: "short", timeZone: "UTC" });
 const dayFull = (iso: string, lang: Lang) =>
   new Date(iso).toLocaleDateString(lang === "en" ? "en-GB" : "id-ID", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
-
-/** Average revenue across completed days (excluding the final in-progress day)
- * so an early-morning Rp 0 never drags the reference figure down. */
-export function completedAverage(points: TrendPoint[]): number | null {
-  if (points.length < 3) return null;
-  const completed = points.slice(0, -1);
-  return completed.reduce((sum, p) => sum + p.revenue, 0) / completed.length;
-}
 
 /** Sales over time. Point at it (or drag a finger, or use the arrow keys) and
  * the nearest day says what it took. The last point is today. */

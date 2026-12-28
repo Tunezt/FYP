@@ -170,3 +170,48 @@ async def test_the_owner_with_a_wrong_pin_hears_that_it_is_wrong(client, shop, w
     r = await client.post(f"/pos/{path}", json=wrong, headers=_auth(shop["postok"]))
     assert r.status_code == 403 and "minta pemilik atau manajer" in r.json()["detail"]       # a cashier does have to ask
     assert (await client.post(f"/api/{path}", json={"manager_pin": "1234"}, headers=_auth(shop["ownertok"]))).status_code == 200
+
+
+# ── the first days ───────────────────────────────────────────────────────────
+
+
+async def test_the_trend_says_which_days_were_before_the_first_sale(client, session_factory, shop):  # noqa: F811
+    async def before():
+        days = (await client.get("/api/sales-trend?days=30", headers=_auth(shop["ownertok"]))).json()
+        return [d["before_first_sale"] for d in days]
+
+    assert await before() == [False] * 30                            # sold since September
+    now = datetime.now(timezone.utc)
+    async with session_factory() as s:
+        await _set_tenant(s, shop["bid"])
+        await s.execute(update(Order).where(Order.id != shop["late"]).values(status="voided"))
+        await s.execute(update(Order).where(Order.id == shop["late"]).values(sold_at=now - timedelta(days=1)))
+        await s.commit()
+    assert await before() == [True] * 28 + [False] * 2               # a voided test sale is no first sale
+    async with session_factory() as s:
+        await _set_tenant(s, shop["bid"])
+        await s.execute(update(Order).values(status="voided"))
+        await s.commit()
+    assert await before() == [True] * 30
+
+
+async def test_the_overview_knows_what_is_done_of_the_first_steps(client, session_factory, shop):  # noqa: F811
+    from app.services.shifts import open_shift
+
+    async def seen():
+        o = (await client.get("/api/overview", headers=_auth(shop["ownertok"]))).json()
+        return o["ever_sold"], o["till_opened"]
+
+    assert await seen() == (True, True)
+    async with session_factory() as s:
+        await _set_tenant(s, shop["bid"])
+        await s.execute(update(Order).values(status="voided"))
+        await s.commit()
+    assert await seen() == (False, False)
+    async with session_factory() as s:
+        await _set_tenant(s, shop["bid"])
+        await open_shift(s, business_id=shop["bid"], staff_id=shop["sari"], opening_float=Decimal(100000))
+        await s.commit()
+    assert await seen() == (False, True)
+    async with session_factory() as s:
+        assert (await s.execute(select(Business.id).where(Business.id == shop["bid"]))).scalar_one() == shop["bid"]
