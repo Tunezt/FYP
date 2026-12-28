@@ -6,6 +6,7 @@ import { Select } from "@/components/Select";
 import { missingText } from "@/components/FormHint";
 import { BigFigure, Figure, FreeOutNote, Hint, IconMinus, MoneyField, orderTitle, Sheet, SheetBody, StepHeader, Stepper, tableName, Tick, TillBrand } from "@/components/pos/parts";
 import { Arriving, SETTLE_MS } from "@/components/taps";
+import { payParts, type PayMode } from "@/lib/pay-parts";
 import { PosPhoto } from "@/components/pos/PosPhoto";
 import { PosProductPicker } from "@/components/pos/PosProductPicker";
 import { IconAlert, IconArrowDown, IconArrowUp, IconCheck, IconChevronDown, IconClose, IconLock, IconPlus, IconPrinter, IconSearch, IconWallet } from "@/components/icons";
@@ -117,7 +118,6 @@ type Quote = {
 };
 
 // till-9: "app" — an ojol order the customer already paid in GoFood/Grab/Shopee.
-type PayMode = "cash" | "qris" | "split" | "app";
 type PosConfig = { require_shift: boolean; receipt_mode: "always" | "ask"; whatsapp_receipts: boolean; language_preference?: string; timezone?: string | null };
 type Shift = {
   id: string;
@@ -467,7 +467,8 @@ export function SellScreen({
     });
   }, [itemById]);
   const cartTotal = Number(quote?.total ?? 0);
-  const waiting = t("Menghitung…", "Calculating…");
+  // Refused with a reason (discount too large, wrong voucher): nothing is being worked out any more.
+  const waiting = pricing.failed?.detail ? "–" : t("Menghitung…", "Calculating…");
   const quoteError =
     pricing.failed &&
     (pricing.failed.detail ?? t("Total belum bisa dihitung — periksa koneksi. Dicoba lagi otomatis.", "Could not calculate total — check connection. Trying again automatically."));
@@ -1303,9 +1304,7 @@ export function SellScreen({
   useEffect(() => {
     if (wasDue !== null && pricing.fresh && wasDue === moneyDue) setWasDue(null);
   }, [wasDue, pricing.fresh, moneyDue]);
-  const cashAmount = payMode === "cash" ? moneyDue : payMode === "qris" || payMode === "app" ? 0 : Number(cashPart || 0);
-  const qrisAmount = payMode === "app" ? 0 : moneyDue - cashAmount;
-  const appAmount = payMode === "app" ? moneyDue : 0;
+  const { cash: cashAmount, qris: qrisAmount, app: appAmount } = payParts(payMode, moneyDue, cashPart);
   const splitValid = payMode !== "split" || !totalKnown || (cashAmount > 0 && cashAmount < moneyDue) || moneyDue === 0;
   const tenderedValue = payMode === "cash" ? Number(tendered || 0) : 0;
   const tenderedShort = payMode === "cash" && totalKnown && tendered !== "" && tenderedValue < cashAmount;
