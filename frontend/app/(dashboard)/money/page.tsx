@@ -5,7 +5,7 @@ import Link from "next/link";
 import { lookAgain } from "@/lib/api";
 import { useOwnerData } from "@/lib/hooks";
 import { formatRupiah } from "@/lib/format";
-import { dayLabel, daySubLabel, groupByDay, isRecentDayLabel, shortDateLabel, timeLabel } from "@/lib/dates";
+import { dayLabel, daySubLabel, groupByDay, isRecentDayLabel, shiftSpan, shortDateLabel, timeLabel } from "@/lib/dates";
 import { useLang } from "@/lib/i18n";
 import type {
   ApprovalRow,
@@ -409,8 +409,7 @@ export default function MoneyPage() {
                   <div className="flex items-baseline justify-between gap-3">
                     <p className="min-w-0 text-sm font-semibold [overflow-wrap:anywhere]">{shift.staff_name}</p>
                     <p className="ink-faint shrink-0 text-xs tabular-nums">
-                      {dayLabel(new Date(shift.opened_at), tz, dayStart, new Date(), lang)} · {timeLabel(new Date(shift.opened_at), tz, lang)}
-                      {shift.closed_at ? `–${timeLabel(new Date(shift.closed_at), tz, lang)}` : ""}
+                      {shiftSpan(new Date(shift.opened_at), shift.closed_at ? new Date(shift.closed_at) : null, tz, dayStart, new Date(), lang)}
                     </p>
                   </div>
                   <dl className="mt-3 space-y-1 text-sm">
