@@ -26,7 +26,9 @@ function formatShortDate(iso: string, lang: Lang): string {
 }
 
 /** The last day it still counts: an end at midnight belongs to the day before. */
-const lastDay = (end: string, lang: Lang) => formatShortDate(new Date(Date.parse(end) - 1).toISOString(), lang);
+const lastMoment = (end: string) => new Date(Date.parse(end) - 1);
+const lastDay = (end: string, lang: Lang) => formatShortDate(lastMoment(end).toISOString(), lang);
+const dayAfter = (day: string) => new Date(Date.parse(day) + 86_400_000).toISOString().slice(0, 10);
 
 const DAYS_ID = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
 const DAYS_EN = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -54,7 +56,7 @@ type Draft = {
   time_start: string;       // time_window ("" = all day)
   time_end: string;
   starts_at: string;        // date_range ("" = open)
-  ends_at: string;
+  ends_at: string;          // the last day it counts; stored as the midnight after it
   min_spend: string;
 };
 const EMPTY: Draft = {
@@ -215,8 +217,8 @@ export default function PromosPage() {
                   ? t("Isi jam mulai dan jam selesai lengkap, mis. 14:00", "Enter a full start and end time, e.g. 14:00")
                   : draft.time_start && draft.time_start === draft.time_end
                     ? t("Jam mulai dan jam selesai tidak boleh sama", "Start and end time cannot be the same")
-                    : draft.starts_at && draft.ends_at && draft.ends_at <= draft.starts_at
-                      ? t("Tanggal akhir harus setelah tanggal mulai", "End date must be after the start date")
+                    : draft.starts_at && draft.ends_at && draft.ends_at < draft.starts_at
+                      ? t("Tanggal akhir tidak boleh sebelum tanggal mulai", "End date cannot be before the start date")
                       : null;
 
   function open(p: PromoRow | "new") {
@@ -243,7 +245,7 @@ export default function PromosPage() {
       time_start: (cond("time_window")?.time_start ?? "").slice(0, 5),
       time_end: (cond("time_window")?.time_end ?? "").slice(0, 5),
       starts_at: cond("date_range")?.starts_at ? cafeDay(new Date(cond("date_range")!.starts_at!)) : "",
-      ends_at: cond("date_range")?.ends_at ? cafeDay(new Date(cond("date_range")!.ends_at!)) : "",
+      ends_at: cond("date_range")?.ends_at ? cafeDay(lastMoment(cond("date_range")!.ends_at!)) : "",
       min_spend: cond("min_spend")?.amount ? String(Math.round(Number(cond("min_spend")!.amount))) : "",
     };
     setDraft(now);
@@ -254,12 +256,17 @@ export default function PromosPage() {
     const conds: Record<string, unknown>[] = [];
     if (draft.days.length > 0 && draft.days.length < 7) conds.push({ kind: "day_of_week", days_of_week: [...draft.days].sort() });
     if (draft.time_start && draft.time_end) conds.push({ kind: "time_window", time_start: draft.time_start, time_end: draft.time_end });
-    if (draft.starts_at || draft.ends_at)
+    if (draft.starts_at || draft.ends_at) {
+      // A day that was not changed keeps the exact moment it had.
+      const had = editing !== "new" ? editing?.conditions.find((c) => c.kind === "date_range") : undefined;
+      const moment = (day: string, before: string, stored: string | null | undefined, midnight: string) =>
+        !day ? null : stored && day === before ? stored : fromCafeTime(`${midnight}T00:00`).toISOString();
       conds.push({
         kind: "date_range",
-        starts_at: draft.starts_at ? fromCafeTime(`${draft.starts_at}T00:00`).toISOString() : null,
-        ends_at: draft.ends_at ? fromCafeTime(`${draft.ends_at}T00:00`).toISOString() : null,
+        starts_at: moment(draft.starts_at, was.starts_at, had?.starts_at, draft.starts_at),
+        ends_at: moment(draft.ends_at, was.ends_at, had?.ends_at, draft.ends_at && dayAfter(draft.ends_at)),
       });
+    }
     if (Number(draft.min_spend) > 0) conds.push({ kind: "min_spend", amount: Number(draft.min_spend) });
     if (draft.item_id && Number(draft.buy_quantity) > 1) conds.push({ kind: "multiples", quantity: Number(draft.buy_quantity) });
     return conds;
@@ -1095,7 +1102,7 @@ export default function PromosPage() {
                 />
               </label>
               <label className="block">
-                <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Sampai tanggal (tidak termasuk)", "End date (exclusive)")}</span>
+                <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Sampai tanggal (termasuk)", "End date (included)")}</span>
                 <DateRangePicker
                   single
                   variant="field"
