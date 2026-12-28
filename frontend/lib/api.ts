@@ -1,5 +1,5 @@
 import { getActiveLang, translateApiError } from "@/lib/i18n";
-import { type Ask, Held, look, type Mark, openOn, personOf, press, seeOthers, type Sent } from "@/lib/once";
+import { type Ask, Closed, Held, look, type Mark, openOn, personOf, press, seeOthers, type Sent } from "@/lib/once";
 import { nameOf, silent, whatOf, whenAt } from "@/lib/saves";
 
 export { whenAt };
@@ -124,10 +124,11 @@ function thereAlready(m: Mark, same: boolean): ApiError {
   return new ApiError(409, words, null, words, true, null, "conflict");
 }
 
-/** Nobody could be asked about the first one, so this one was not sent. */
-function notSent(e: Held): NoAnswer {
-  if (e.same) return new NoAnswer(lostText(true, true, !e.mark.blind));
+/** Nobody could be asked about the first one, or the form was closed first: this one was not sent. */
+function notSent(e: Held | Closed): NoAnswer {
   const en = getActiveLang() === "en";
+  if (e instanceof Closed) return new NoAnswer(en ? "The form was closed, so this was not saved." : "Formulirnya sudah ditutup, jadi isian ini tidak disimpan.");
+  if (e.same) return new NoAnswer(lostText(true, true, !e.mark.blind));
   const [name, at] = [nameOf(e.mark, en), whenAt(new Date(e.mark.at).toISOString())];
   return new NoAnswer(
     en
@@ -198,7 +199,7 @@ export async function api<T>(
     const about = { who: personOf(opts.token), blind: !knowsRepeats, ref: opts.ref, what: whatOf(opts.body), quiet: silent(`${method} ${path}`) };
     const go = await press(method, path, typed, askEnd, about)
       .catch((e: unknown) => {
-        throw e instanceof Held ? notSent(e) : e;
+        throw e instanceof Held || e instanceof Closed ? notSent(e) : e;
       })
       .finally(() => tell(EARLIER));
     if ("stop" in go) throw thereAlready(go.stop, go.same);
@@ -209,6 +210,7 @@ export async function api<T>(
   const stop = new AbortController();
   const timer = setTimeout(() => stop.abort(), SLOW_ROUTES.test(path) ? 4 * GIVE_UP_MS : GIVE_UP_MS);
   let answered: Parameters<Sent["over"]>[0] = false;
+  let stored: string | undefined;
   try {
     let res: Response;
     let data: unknown;
@@ -258,7 +260,7 @@ export async function api<T>(
       throw new ApiError(status, words, null, words, false);
     }
     answered = mine === "conflict" ? true : mine === "ended" ? "ended" : res.status < 500 ? "refused" : false;
-    const stored = mine === "conflict" ? res.headers.get("X-Once-At") : null;
+    stored = (mine === "conflict" && res.headers.get("X-Once-At")) || undefined;
     const words = stored ? withTime(translateApiError(detail), stored) : translateApiError(detail);
     if (res.status === 401 && opts.token)
       window.dispatchEvent(new CustomEvent<SignedOut>(SIGNED_OUT, { detail: { token: opts.token, why: translateApiError(detail) } }));
@@ -266,7 +268,7 @@ export async function api<T>(
   } finally {
     clearTimeout(timer);
     if (once) {
-      once.over(answered);
+      once.over(answered, stored);
       tell(EARLIER);
     }
   }

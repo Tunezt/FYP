@@ -3,7 +3,7 @@
 import { changesOnly, useSeen } from "@/lib/changes";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useMinWidth, useOwnerData, useOwnerMutation } from "@/lib/hooks";
+import { useMinWidth, useOpening, useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { formatQty, formatRupiah } from "@/lib/format";
 import { useLang, type Lang } from "@/lib/i18n";
 import { byStockUrgency, PREP_STATION_LABEL, prepStationLabel, runsOutBeforeDelivery, stockLevel, type InventoryItem, type PrepStation } from "@/lib/types";
@@ -133,7 +133,9 @@ export default function InventoryPage() {
     };
   }, [risky, safe, query, scope, lang]);
 
+  const form = useOpening();
   function openAdd() {
+    form.opened();
     setDraft(EMPTY_DRAFT);
     setWas(EMPTY_DRAFT);
     setSubmitted(false);
@@ -149,6 +151,7 @@ export default function InventoryPage() {
   }, []);
 
   function openEdit(item: InventoryItem) {
+    form.opened();
     const now: Draft = {
       name: item.name,
       unit: item.unit,
@@ -173,6 +176,7 @@ export default function InventoryPage() {
       if (!draft.name.trim()) nameRef.current?.focus();
       return;
     }
+    const still = form.press();
     setBusy(true);
     setError(null);
     try {
@@ -193,11 +197,13 @@ export default function InventoryPage() {
       } else {
         await mutate("/api/items", bodyOf(draft));
       }
+      items.reload();
+      if (!still()) return;
       setSubmitted(false);
       setAdding(false);
       setEditing(null);
-      items.reload();
     } catch (e) {
+      if (!still()) return;
       seen.learn(e);
       setError(errorText(e));
     } finally {

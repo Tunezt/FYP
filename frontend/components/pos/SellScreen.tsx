@@ -13,7 +13,7 @@ import { SavedEarlier } from "@/components/SavedEarlier";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { formatQty, formatRupiah, initials } from "@/lib/format";
 import { setCafeClock } from "@/lib/cafe-clock";
-import { useTryAgain } from "@/lib/hooks";
+import { useOpening, useTryAgain } from "@/lib/hooks";
 import { translateApiError, useLang, type Lang } from "@/lib/i18n";
 import {
   displayName,
@@ -2073,6 +2073,7 @@ export function SellScreen({
         ? t("Isi modal awal — tulis 0 kalau laci kosong", "Enter opening float — type 0 if drawer is empty")
         : t("Isi uang yang dihitung di laci", "Enter the cash counted in the drawer")
       : null;
+  const shiftForm = useOpening();
   async function submitShift() {
     if (shiftMissing) {
       setShiftAttempted(true);
@@ -2081,6 +2082,7 @@ export function SellScreen({
     }
     const amount = Number(shiftAmount || 0);
     if (!Number.isFinite(amount) || amount < 0) return setShiftError(t("Masukkan angka yang benar.", "Enter a valid number."));
+    const still = shiftForm.press();
     setBusy(true);
     setShiftError(null);
     try {
@@ -2091,6 +2093,7 @@ export function SellScreen({
         setShift(null);
         setShiftResult(res);
       }
+      if (!still()) return;
       setShiftSheet(null);
       setShiftAmount("");
       setShiftNote("");
@@ -2098,7 +2101,7 @@ export function SellScreen({
       setShowCounter(false);
       setNoteCounts({});
     } catch (e: unknown) {
-      setShiftError(sayFailure(e, t("Gagal menyimpan — coba lagi.", "Could not save — try again.")));
+      if (still()) setShiftError(sayFailure(e, t("Gagal menyimpan — coba lagi.", "Could not save — try again.")));
     } finally {
       setBusy(false);
     }
@@ -2114,7 +2117,9 @@ export function SellScreen({
   const [cashError, setCashError] = useState<string | null>(null);
   const [cashAttempted, setCashAttempted] = useState(false);
   const cashReasonRef = useRef<HTMLInputElement>(null);
+  const cashForm = useOpening();
   function openCashSheet() {
+    cashForm.opened();
     setCashError(null);
     setCashAttempted(false);
     setCashSheet(true);
@@ -2136,6 +2141,7 @@ export function SellScreen({
     const amount = Number(cashInput || 0);
     if (!Number.isFinite(amount) || amount <= 0) return setCashError(t("Masukkan jumlah lebih dari nol.", "Enter an amount greater than zero."));
     if (!cashReason.trim()) return setCashError(t("Tulis alasannya.", "Enter a reason."));
+    const still = cashForm.press();
     setBusy(true);
     setCashError(null);
     try {
@@ -2149,9 +2155,11 @@ export function SellScreen({
           supplier_id: cashKind === "supplier_payment" ? cashSupplier || null : null,
         },
       });
-      setCashSheet(false);
-      setCashInput("");
-      setCashReason("");
+      if (still()) {
+        setCashSheet(false);
+        setCashInput("");
+        setCashReason("");
+      }
       const kindWord =
         cashKind === "cash_in"
           ? t("Kas masuk", "Cash in")
@@ -2164,7 +2172,7 @@ export function SellScreen({
       if (!already(saved)) showToast(`${kindWord} ${formatRupiah(amount)} ${t("dicatat", "recorded")}`);
       loadShift();
     } catch (e: unknown) {
-      setCashError(sayFailure(e, t("Gagal menyimpan — coba lagi.", "Could not save — try again.")));
+      if (still()) setCashError(sayFailure(e, t("Gagal menyimpan — coba lagi.", "Could not save — try again.")));
     } finally {
       setBusy(false);
     }
@@ -2424,6 +2432,7 @@ export function SellScreen({
     }
     typedFor.current = shift?.id ?? "";
     if (mode === "close") loadShift(); // counted against what the server has now
+    shiftForm.opened();
     setShiftSheet(mode);
   };
 

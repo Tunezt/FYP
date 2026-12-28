@@ -941,6 +941,116 @@ test("a browser that cannot tell which tabs are open asks early: refused, not st
 
 // ── After the fourth review (siap-putus-16) ─────────────────────────────────
 
+/** A sheet of its own, that can be closed at any moment. */
+function sheet(more = {}) {
+  const el = { isConnected: true, ...more };
+  globalThis.location = { pathname: "/kasir" };
+  globalThis.document = { querySelector: () => (el.isConnected ? el : null) };
+  return { el, close: () => (el.isConnected = false) };
+}
+/** Ice without an answer, corrected to gas and pressed: the page is still asking about the ice. */
+async function asking(srv, net, more) {
+  const form = sheet(more);
+  await save(srv, ICE, { net });
+  let go;
+  srv.slowAsk = new Promise((done) => (go = done));
+  const pressed = save(srv, GAS);
+  await new Promise(setImmediate);
+  return { form, pressed, answer: () => ((srv.slowAsk = null), go()) };
+}
+
+for (const [net, end] of [["after", "stored"], ["before", "lost"]]) {
+  test(`cancelled while the page is still asking about the first (${end}): the corrected one is not sent, and both are named`, async () => {
+    const srv = newServer();
+    const { form, pressed, answer } = await asking(srv, net);
+    form.close();
+    answer();
+    assert.equal((await pressed).p, undefined, "nothing had left yet, and nothing leaves any more");
+    assert.deepEqual(srv.rows, end === "stored" ? [ICE] : []);
+    await tick(srv);
+    assert.deepEqual(said().sort(), [`${end} ${ICE}`, `lost ${GAS}`].sort());
+  });
+}
+
+test("cancelled while asking, and the form opened again at once: the old press is not sent from the new form", async () => {
+  const srv = newServer();
+  const { form, pressed, answer } = await asking(srv, "before");
+  form.close();
+  sheet();
+  answer();
+  assert.equal((await pressed).p, undefined);
+  assert.deepEqual(srv.rows, []);
+  assert.deepEqual(said().sort(), [`lost ${GAS}`, `lost ${ICE}`].sort(), "also said while the new form is open");
+  assert.equal((await save(srv, GAS)).says, "stored");
+  assert.deepEqual(srv.rows, [GAS]);
+});
+
+test("a sheet on its way out is closed already", async () => {
+  const srv = newServer();
+  let leaving = false;
+  const { pressed, answer } = await asking(srv, "before", { closest: () => (leaving ? {} : null) });
+  leaving = true;
+  answer();
+  assert.equal((await pressed).p, undefined);
+  assert.deepEqual(srv.rows, []);
+});
+
+test("cancelled while the same thing is asked about: one message about it, not two that contradict each other", async () => {
+  const srv = newServer();
+  const first = sheet();
+  await save(srv, ICE, { net: "after" });
+  first.close();
+  const second = sheet();
+  let go;
+  srv.slowAsk = new Promise((done) => (go = done));
+  const pressed = save(srv, ICE);
+  await new Promise(setImmediate);
+  second.close();
+  srv.slowAsk = null;
+  go();
+  assert.equal((await pressed).p, undefined);
+  await tick(srv);
+  assert.deepEqual(said(), [`stored ${ICE}`]);
+  assert.deepEqual(srv.rows, [ICE]);
+});
+
+test("closed after it has left: whatever the server answers, the end is told", async () => {
+  for (const [answer, arrives, end] of [[true, true, "stored"], ["refused", false, "lost"], [false, true, "stored"], [false, false, "lost"]]) {
+    const srv = newServer();
+    const form = sheet();
+    const p = await press("POST", K, ICE, asks(srv), { who: SARI, what: { name: ICE } });
+    form.close();
+    if (arrives) store(srv, p.ref, ICE);
+    p.over(answer);
+    await tick(srv);
+    assert.deepEqual(said(), [`${end} ${ICE}`], `answer ${answer}`);
+    news(SARI).forEach((n) => told(n.ref));
+    box.clear();
+  }
+});
+
+test("closed after it has left, on a server that cannot be asked: its own answer is believed", async () => {
+  const srv = newServer(false);
+  const form = sheet();
+  const p = await press("POST", K, ICE, asks(srv), { who: SARI, blind: true, what: { name: ICE } });
+  form.close();
+  p.over(true);
+  await tick(srv);
+  assert.deepEqual(said(), [`stored ${ICE}`], "not: may not have been saved");
+});
+
+test("stored by the first tap, and closed before that was said: told once, not twice", async () => {
+  const srv = newServer();
+  const form = sheet();
+  await save(srv, ICE, { net: "after" });
+  const p = await press("POST", K, ICE, asks(srv), { who: SARI, what: { name: ICE } });
+  form.close();
+  p.again("2026-12-28T06:00:00Z", null);
+  p.over(true);
+  await tick(srv);
+  assert.deepEqual(said(), [`again ${ICE}`]);
+});
+
 test("a phone number in the address is not written down, and two numbers are two requests", () => {
   place("/settings");
   const off = (n) => takeRef("DELETE", `/api/business/owner-numbers/${n}`, "");
@@ -986,4 +1096,34 @@ test("the storage was full for a moment: what was written down after that counts
   assert.equal(JSON.parse(box.get("wp_once")).length, 1);
   box.set("wp_once", "[]"); // another tab settled it
   assert.equal(openOn(`POST ${K}`, "").length, 0);
+});
+
+withTabs("closed in the very moment of the press: still that form, so its end is told", async () => {
+  const srv = newServer();
+  const page = await newTab();
+  const form = sheet();
+  const pressed = page.press("POST", K, ICE, asks(srv), { who: SARI, what: { name: ICE } });
+  form.close(); // before the page has seen which tabs are open
+  const p = await pressed;
+  const said1 = store(srv, p.ref, ICE);
+  p.over(said1.over);
+  assert.deepEqual(said(SARI, page), [`stored ${ICE}`]);
+});
+
+withTabs("cancelled in another tab, which had asked: the close question of the first form does not call it unsaved", async () => {
+  const srv = newServer();
+  const [one, two] = [await newTab(), await newTab()];
+  sheet();
+  await save(srv, ICE, { net: "after", page: one });
+  const second = sheet();
+  let go;
+  srv.slowAsk = new Promise((done) => (go = done));
+  const pressed = save(srv, ICE, { page: two });
+  await new Promise(setImmediate);
+  second.close();
+  srv.slowAsk = null;
+  go();
+  assert.equal((await pressed).p, undefined);
+  globalThis.document = { querySelector: () => ({ isConnected: true }) };
+  assert.deepEqual(one.waiting(SARI).map((m) => [m.what.name, m.here]), [[ICE, true]]);
 });

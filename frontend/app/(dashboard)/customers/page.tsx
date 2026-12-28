@@ -377,9 +377,9 @@ export default function CustomersPage() {
 
       <Sheet
         open={editing !== null}
-        dirty={!busy && (!sameDraft(draft, was) || adjust.delta !== "" || adjust.notes.trim() !== "")}
+        dirty={!busy && !adjustBusy && (!sameDraft(draft, was) || adjust.delta !== "" || adjust.notes.trim() !== "")}
         title={editing === "new" ? t("Pelanggan baru", "New customer") : t("Ubah pelanggan", "Edit customer")}
-        onClose={() => !busy && setEditing(null)}
+        onClose={() => !busy && !adjustBusy && setEditing(null)}
         footer={
           editing ? (
             <div>

@@ -186,6 +186,7 @@ export function TransactionsView({
   }
 
   async function openOrder(row: OrderRow) {
+    if (busy) return;
     setError(null);
     setNotice(null);
     setDone(null);
@@ -348,7 +349,7 @@ export function TransactionsView({
             )}
           </div>
         </div>
-        <button type="button" onClick={() => setOpen(null)} aria-label={t("Kembali ke daftar transaksi", "Back to transactions")} className="till-round">
+        <button type="button" onClick={() => !busy && setOpen(null)} aria-label={t("Kembali ke daftar transaksi", "Back to transactions")} className="till-round">
           <IconClose className="h-5 w-5" />
         </button>
       </header>
@@ -664,6 +665,7 @@ export function TransactionsView({
         <Arriving
           className="till-scrim lg:!hidden"
           onClick={() => {
+            if (busy) return;
             setOpen(null);
             setDone(null);
           }}

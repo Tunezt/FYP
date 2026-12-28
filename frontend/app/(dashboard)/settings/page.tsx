@@ -8,7 +8,7 @@ import QRCode from "qrcode";
 import { Select } from "@/components/Select";
 import { OWNER_TOKEN_KEY } from "@/lib/api";
 import { setCafeClock } from "@/lib/cafe-clock";
-import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
+import { useOpening, useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { normalizeLang, translateApiError, useLang, type Lang } from "@/lib/i18n";
 import { ORDER_TYPE_LABEL, orderTypeLabel, type Business, type LoyaltySettings, type OrderType, type PricingSettings, type StaffMember } from "@/lib/types";
 import { CopyField, ErrorState, MoneyInput, Plate, Sheet, Skeleton } from "@/components/ui";
@@ -372,21 +372,24 @@ export default function SettingsPage() {
       business.reload();
     });
 
+  const staffForm = useOpening();
   async function createStaff() {
     if (!staffDraft.name.trim() || staffDraft.pin.length !== 4) {
       setStaffSubmitted(true);
       return;
     }
+    const still = staffForm.press();
     setStaffBusy(true);
     setStaffError(null);
     try {
       await mutate("/auth/staff", { name: staffDraft.name.trim(), pin: staffDraft.pin, role: staffDraft.role });
+      staff.reload();
+      if (!still()) return;
       setStaffSubmitted(false);
       setStaffSheet(false);
       setStaffDraft({ name: "", pin: "", role: "staff" });
-      staff.reload();
     } catch (e) {
-      setStaffError(errorText(e));
+      if (still()) setStaffError(errorText(e));
     } finally {
       setStaffBusy(false);
     }
@@ -458,7 +461,9 @@ export default function SettingsPage() {
       staff.reload();
     });
 
+  const pinForm = useOpening();
   function openPin(m: StaffMember) {
+    pinForm.opened();
     setPinDraft("");
     setPinSubmitted(false);
     setPinError(null);
@@ -471,17 +476,19 @@ export default function SettingsPage() {
       setPinSubmitted(true);
       return;
     }
+    const still = pinForm.press();
     setPinBusy(true);
     setPinError(null);
     try {
       // The owner's own new PIN closes every open dashboard; this one goes on with the new session.
       const saved = await mutate<{ token?: string | null }>(`/auth/staff/${pinFor.id}/pin`, { pin: pinDraft });
       if (saved.token) localStorage.setItem(OWNER_TOKEN_KEY, saved.token);
+      if (!still()) return;
       setPinSubmitted(false);
       setPinFor(null);
       setPinDraft("");
     } catch (e) {
-      setPinError(errorText(e));
+      if (still()) setPinError(errorText(e));
     } finally {
       setPinBusy(false);
     }
@@ -1059,6 +1066,7 @@ export default function SettingsPage() {
           </div>
           <button
             onClick={() => {
+              staffForm.opened();
               setStaffSubmitted(false);
               setStaffError(null);
               setStaffSheet(true);
