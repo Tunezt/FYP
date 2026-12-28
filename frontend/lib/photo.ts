@@ -14,16 +14,19 @@ const MAX_SIDE = 1600;
 import { cafeDay } from "@/lib/cafe-clock";
 import { getActiveLang } from "@/lib/i18n";
 
+/** Says in the owner's own language why a picture cannot be used. */
+export class PhotoError extends Error {}
+
 export async function readPhoto(file: File): Promise<Photo> {
   const en = getActiveLang() === "en";
   if (!file.type.startsWith("image/")) {
-    throw new Error(en ? "Choose an image file (JPG or PNG)." : "Pilih file foto (JPG atau PNG).");
+    throw new PhotoError(en ? "Choose an image file (JPG or PNG)." : "Pilih file foto (JPG atau PNG).");
   }
   let bitmap: ImageBitmap;
   try {
     bitmap = await createImageBitmap(file);
   } catch {
-    throw new Error(
+    throw new PhotoError(
       en
         ? "This photo could not be opened in the browser — try retaking it with the standard camera."
         : "Foto ini tidak bisa dibuka di browser — coba foto ulang dengan kamera biasa."
@@ -34,7 +37,7 @@ export async function readPhoto(file: File): Promise<Photo> {
   canvas.width = Math.round(bitmap.width * scale);
   canvas.height = Math.round(bitmap.height * scale);
   const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error(en ? "This browser cannot process the photo." : "Browser ini tidak bisa mengolah foto.");
+  if (!ctx) throw new PhotoError(en ? "This browser cannot process the photo." : "Browser ini tidak bisa mengolah foto.");
   ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);

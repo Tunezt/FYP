@@ -6,11 +6,12 @@ import { DateRangePicker } from "@/components/DateRangePicker";
 import { Select } from "@/components/Select";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { cafeDay, fromCafeTime, useCafeClock } from "@/lib/cafe-clock";
+import { copyText } from "@/lib/copy";
 import { fullDateLabel } from "@/lib/dates";
 import { formatQty, formatRupiah } from "@/lib/format";
 import { useLang, type Lang } from "@/lib/i18n";
 import type { InventoryItem, PromoCondition, PromoRow, VoucherRow } from "@/lib/types";
-import { EmptyState, ErrorState, Glass, MoneyInput, PaneHead, Plate, Sheet, Skeleton, TimeField } from "@/components/ui";
+import { EmptyState, ErrorState, Glass, MoneyInput, PaneHead, Plate, Sheet, Skeleton, TIME_RE, TimeField } from "@/components/ui";
 import { HelpTip } from "@/components/HelpTip";
 import { PageTitle } from "@/components/motion";
 import { FormHint } from "@/components/FormHint";
@@ -23,6 +24,9 @@ import { IconCheck, IconCopy, IconPlus, IconSearch, IconSpark, IconTicket } from
 function formatShortDate(iso: string, lang: Lang): string {
   return fullDateLabel(new Date(iso), undefined, lang);
 }
+
+/** The last day it still counts: an end at midnight belongs to the day before. */
+const lastDay = (end: string, lang: Lang) => formatShortDate(new Date(Date.parse(end) - 1).toISOString(), lang);
 
 const DAYS_ID = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
 const DAYS_EN = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -67,7 +71,7 @@ function describeConditions(conds: PromoCondition[], lang: Lang): string[] {
     if (c.kind === "time_window") out.push(`${(c.time_start ?? "").slice(0, 5)}–${(c.time_end ?? "").slice(0, 5)}`);
     if (c.kind === "date_range")
       out.push(
-        `${c.starts_at ? formatShortDate(c.starts_at, lang) : "…"} ${en ? "to" : "s/d"} ${c.ends_at ? formatShortDate(c.ends_at, lang) : "…"}`
+        `${c.starts_at ? formatShortDate(c.starts_at, lang) : "…"} ${en ? "to" : "s/d"} ${c.ends_at ? lastDay(c.ends_at, lang) : "…"}`
       );
     if (c.kind === "min_spend" && c.amount)
       out.push(`${en ? "min. spend" : "min. belanja"} ${formatRupiah(c.amount, lang)}`);
@@ -76,6 +80,9 @@ function describeConditions(conds: PromoCondition[], lang: Lang): string[] {
   }
   return out.length ? out : [en ? "always active" : "selalu berlaku"];
 }
+
+/** As many as are loaded: older ones are found by their code. */
+const VOUCHERS_MAX = 200;
 
 type VoucherDraft = {
   mode: "single" | "batch";
@@ -112,7 +119,7 @@ export default function PromosPage() {
   const seats = useRef<string[]>([]);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [voucherQuery, setVoucherQuery] = useState("");
-  const vouchers = useOwnerData<VoucherRow[]>(`/api/vouchers?q=${encodeURIComponent(voucherQuery)}&include_inactive=true&limit=200`);
+  const vouchers = useOwnerData<VoucherRow[]>(`/api/vouchers?q=${encodeURIComponent(voucherQuery)}&include_inactive=true&limit=${VOUCHERS_MAX}`);
   const [voucherSheet, setVoucherSheet] = useState(false);
   const [vdraft, setVdraft] = useState<VoucherDraft>(EMPTY_VOUCHER);
   const [vsubmitted, setVsubmitted] = useState(false);
@@ -129,7 +136,13 @@ export default function PromosPage() {
       ? t("Persen potongan paling banyak 100", "Discount percent cannot exceed 100")
       : vdraft.mode === "single" && vdraft.code.trim().length < 3
         ? t("Isi kode, minimal 3 karakter", "Enter a code of at least 3 characters")
-        : null;
+        : vdraft.mode === "batch" && !(Number(vdraft.count) >= 1 && Number(vdraft.count) <= 1000)
+          ? t("Jumlah kode antara 1 dan 1000", "Code count must be between 1 and 1000")
+          : vdraft.expires_at && vdraft.expires_at < cafeDay()
+            ? t("Tanggal berlaku sudah lewat", "The expiry date has already passed")
+            : !(Number(vdraft.max_uses) >= 1 && Number(vdraft.max_uses) <= 1_000_000)
+              ? t("Isi pemakaian per kode, minimal 1", "Enter uses per code, at least 1")
+              : null;
 
   async function saveVoucher() {
     if (voucherMissing) {
@@ -143,13 +156,14 @@ export default function PromosPage() {
         kind: vdraft.kind,
         value: vdraft.kind === "percent_off" ? (Number(vdraft.value) / 100).toFixed(4) : Number(vdraft.value).toFixed(2),
         code: vdraft.mode === "single" ? vdraft.code.trim() : null,
-        count: vdraft.mode === "batch" ? Math.max(1, Number(vdraft.count || 1)) : 1,
+        count: vdraft.mode === "batch" ? Number(vdraft.count) : 1,
         prefix: vdraft.mode === "batch" ? vdraft.prefix.trim() : "",
         batch_name: vdraft.mode === "batch" ? vdraft.batch_name.trim() || null : null,
         max_discount: vdraft.kind === "percent_off" && Number(vdraft.max_discount) > 0 ? Number(vdraft.max_discount).toFixed(2) : null,
         min_spend: Number(vdraft.min_spend || 0).toFixed(2),
-        expires_at: vdraft.expires_at ? fromCafeTime(`${vdraft.expires_at}T00:00`).toISOString() : null,
-        max_uses: Math.max(1, Number(vdraft.max_uses || 1)),
+        // "until the 30th" includes the 30th
+        expires_at: vdraft.expires_at ? fromCafeTime(`${vdraft.expires_at}T23:59`).toISOString() : null,
+        max_uses: Number(vdraft.max_uses),
       });
       setMade(Array.isArray(rows) ? rows : null);
       setVsubmitted(false);
@@ -191,7 +205,19 @@ export default function PromosPage() {
         ? t("Persen diskon paling banyak 100", "Discount percent cannot exceed 100")
         : draft.kind === "bonus_item" && !draft.item_id
           ? t("Pilih barang yang dibeli", "Select the item purchased")
-          : null;
+          : draft.item_id && !(Number(draft.buy_quantity) >= 1)
+            ? t("Isi jumlah yang dibeli, minimal 1", "Enter how many to buy, at least 1")
+            : draft.kind === "bonus_item" && !(Number(draft.bonus_quantity) >= 1)
+              ? t("Isi jumlah yang gratis, minimal 1", "Enter how many are free, at least 1")
+              : draft.max_per_order !== "" && !(Number(draft.max_per_order) >= 1)
+                ? t("Maksimal per struk minimal 1, atau kosongkan", "Max per bill must be at least 1, or leave it blank")
+                : (draft.time_start || draft.time_end) && !(TIME_RE.test(draft.time_start) && TIME_RE.test(draft.time_end))
+                  ? t("Isi jam mulai dan jam selesai lengkap, mis. 14:00", "Enter a full start and end time, e.g. 14:00")
+                  : draft.time_start && draft.time_start === draft.time_end
+                    ? t("Jam mulai dan jam selesai tidak boleh sama", "Start and end time cannot be the same")
+                    : draft.starts_at && draft.ends_at && draft.ends_at <= draft.starts_at
+                      ? t("Tanggal akhir harus setelah tanggal mulai", "End date must be after the start date")
+                      : null;
 
   function open(p: PromoRow | "new") {
     setEditing(p);
@@ -235,7 +261,7 @@ export default function PromosPage() {
         ends_at: draft.ends_at ? fromCafeTime(`${draft.ends_at}T00:00`).toISOString() : null,
       });
     if (Number(draft.min_spend) > 0) conds.push({ kind: "min_spend", amount: Number(draft.min_spend) });
-    if (Number(draft.buy_quantity) > 0 && Number(draft.buy_quantity) !== 1) conds.push({ kind: "multiples", quantity: Number(draft.buy_quantity) });
+    if (draft.item_id && Number(draft.buy_quantity) > 1) conds.push({ kind: "multiples", quantity: Number(draft.buy_quantity) });
     return conds;
   }
 
@@ -286,8 +312,8 @@ export default function PromosPage() {
       promos.reload();
     });
 
-  function copyCode(code: string) {
-    void navigator.clipboard?.writeText(code).catch(() => {});
+  async function copyCode(code: string) {
+    if (!(await copyText(code))) return;
     setCopiedCode(code);
     window.setTimeout(() => setCopiedCode((c) => (c === code ? null : c)), 1500);
   }
@@ -488,8 +514,9 @@ export default function PromosPage() {
             </h2>
             {allVouchers.length > 0 && (
               <span className="pill-quiet tabular-nums">
-                {usableVouchers} {t("aktif", "active")}
-                {spentVouchers > 0 ? ` · ${spentVouchers} ${t("habis", "used")}` : ""}
+                {allVouchers.length >= VOUCHERS_MAX
+                  ? t(`${VOUCHERS_MAX} terbaru`, `latest ${VOUCHERS_MAX}`)
+                  : `${usableVouchers} ${t("aktif", "active")}${spentVouchers > 0 ? ` · ${spentVouchers} ${t("habis", "used")}` : ""}`}
               </span>
             )}
           </div>
@@ -598,7 +625,7 @@ export default function PromosPage() {
                           type="button"
                           onClick={() => copyCode(v.code)}
                           aria-label={t(`Salin kode ${v.code}`, `Copy code ${v.code}`)}
-                          className="icon-btn -my-2 h-11 w-11 xl:my-0 xl:h-8 xl:w-8"
+                          className="icon-btn -my-2 h-11 w-11 xl:my-0 xl:h-8 xl:w-8 xl:relative xl:after:absolute xl:after:-inset-1.5 xl:after:content-['']"
                         >
                           {copied ? <IconCheck className="h-4 w-4 text-[color:var(--good)]" /> : <IconCopy className="h-4 w-4" />}
                         </button>
@@ -614,7 +641,7 @@ export default function PromosPage() {
                     </p>
                     <p className="ink-faint mt-0.5 text-xs tabular-nums">
                       {formatQty(v.uses, lang)} / {formatQty(v.max_uses, lang)} {t("dipakai", "used")}
-                      {v.expires_at ? ` · ${t("s/d", "until")} ${formatShortDate(v.expires_at, lang)}` : ""}
+                      {v.expires_at ? ` · ${t("s/d", "until")} ${lastDay(v.expires_at, lang)}` : ""}
                       {v.batch_name ? ` · ${v.batch_name}` : ""}
                     </p>
                     {v.max_uses > 1 && (
@@ -671,7 +698,7 @@ export default function PromosPage() {
                               onClick={() => copyCode(v.code)}
                               title={copied ? t("Tersalin", "Copied") : t("Salin kode", "Copy code")}
                               aria-label={t(`Salin kode ${v.code}`, `Copy code ${v.code}`)}
-                              className="icon-btn -my-1.5 h-11 w-11 xl:my-0 xl:h-8 xl:w-8"
+                              className="icon-btn -my-1.5 h-11 w-11 xl:my-0 xl:h-8 xl:w-8 xl:relative xl:after:absolute xl:after:-inset-1.5 xl:after:content-['']"
                             >
                               {copied ? <IconCheck className="h-4 w-4 text-[color:var(--good)]" /> : <IconCopy className="h-4 w-4" />}
                             </button>
@@ -701,7 +728,7 @@ export default function PromosPage() {
                         )}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 tabular-nums">
-                        {v.expires_at ? formatShortDate(v.expires_at, lang) : "—"}
+                        {v.expires_at ? lastDay(v.expires_at, lang) : "—"}
                       </td>
                       <td className="px-4 py-3">{v.batch_name ?? "—"}</td>
                       <td className="py-3 pl-4 text-right">
@@ -727,6 +754,14 @@ export default function PromosPage() {
               </tbody>
             </table>
           </div>
+          {allVouchers.length >= VOUCHERS_MAX && (
+            <p className="ink-soft px-5 pb-4 pt-2 text-[13px]">
+              {t(
+                `Yang tampil ${VOUCHERS_MAX} voucher terbaru. Yang lain bisa dicari lewat kodenya.`,
+                `Showing the latest ${VOUCHERS_MAX} vouchers. Find older ones by their code.`
+              )}
+            </p>
+          )}
           </>
         )}
       </section>
@@ -757,7 +792,7 @@ export default function PromosPage() {
                 {vbusy
                   ? t("Membuat…", "Creating…")
                   : vdraft.mode === "batch"
-                    ? t(`Buat ${vdraft.count || 1} kode`, `Create ${vdraft.count || 1} codes`)
+                    ? t(`Buat ${vdraft.count || 1} kode`, `Create ${vdraft.count || 1} ${Number(vdraft.count || 1) === 1 ? "code" : "codes"}`)
                     : t("Buat kode", "Create code")}
               </button>
               <FormHint
@@ -787,29 +822,30 @@ export default function PromosPage() {
                   placeholder={t("HEMAT5", "SAVE5")}
                   aria-invalid={vsubmitted && vdraft.code.trim().length < 3 ? true : undefined}
                   required
+                  maxLength={32}
                   value={vdraft.code}
                   onChange={(e) => setVdraft({ ...vdraft, code: e.target.value.toUpperCase() })}
                   autoFocus
                 />
               </label>
             ) : (
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 gap-2">
                 <label className="block">
                   <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Jumlah kode", "Code count")}</span>
-                  <input className="field" inputMode="numeric" value={vdraft.count} onChange={(e) => setVdraft({ ...vdraft, count: e.target.value.replace(/[^0-9]/g, "") })} />
+                  <input className="field" inputMode="numeric" maxLength={4} value={vdraft.count} onChange={(e) => setVdraft({ ...vdraft, count: e.target.value.replace(/[^0-9]/g, "") })} />
                 </label>
                 <label className="block">
                   <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Awalan", "Prefix")}</span>
-                  <input className="field tracking-[0.04em]" placeholder={t("PRNM", "CAFE")} value={vdraft.prefix} onChange={(e) => setVdraft({ ...vdraft, prefix: e.target.value.toUpperCase() })} />
+                  <input className="field tracking-[0.04em]" placeholder={t("PRNM", "CAFE")} maxLength={8} value={vdraft.prefix} onChange={(e) => setVdraft({ ...vdraft, prefix: e.target.value.toUpperCase() })} />
                 </label>
-                <label className="block">
+                <label className="col-span-2 block">
                   <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Nama batch", "Batch name")}</span>
-                  <input className="field" placeholder={t("Flyer September", "September Flyer")} value={vdraft.batch_name} onChange={(e) => setVdraft({ ...vdraft, batch_name: e.target.value })} />
+                  <input className="field" placeholder={t("Flyer September", "September Flyer")} maxLength={120} value={vdraft.batch_name} onChange={(e) => setVdraft({ ...vdraft, batch_name: e.target.value })} />
                 </label>
               </div>
             )}
             <div className="grid grid-cols-2 gap-2">
-              <label className="block">
+              <label className="block max-[380px]:col-span-2">
                 <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Jenis", "Type")}</span>
                 <Select
                   variant="field"
@@ -869,7 +905,7 @@ export default function PromosPage() {
               </label>
               <label className="block">
                 <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Pemakaian per kode", "Uses per code")}</span>
-                <input className="field" inputMode="numeric" value={vdraft.max_uses} onChange={(e) => setVdraft({ ...vdraft, max_uses: e.target.value.replace(/[^0-9]/g, "") })} />
+                <input className="field" inputMode="numeric" maxLength={7} value={vdraft.max_uses} onChange={(e) => setVdraft({ ...vdraft, max_uses: e.target.value.replace(/[^0-9]/g, "") })} />
               </label>
             </div>
           </div>
@@ -913,6 +949,7 @@ export default function PromosPage() {
                 className="field"
                 placeholder={t("cth. Happy Hour Sore", "e.g. Afternoon Happy Hour")}
                 aria-invalid={psubmitted && !draft.name.trim() ? true : undefined}
+                maxLength={120}
                 value={draft.name}
                 onChange={(e) => setDraft({ ...draft, name: e.target.value })}
                 autoFocus
@@ -977,7 +1014,7 @@ export default function PromosPage() {
               </label>
             )}
             {draft.kind === "bonus_item" && (
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 gap-2">
                 <label className="block">
                   <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Beli (pcs)", "Buy (pcs)")}</span>
                   <input className="field" inputMode="numeric" value={draft.buy_quantity} onChange={(e) => setDraft({ ...draft, buy_quantity: e.target.value.replace(/[^0-9]/g, "") })} />
@@ -987,7 +1024,7 @@ export default function PromosPage() {
                   <input className="field" inputMode="numeric" value={draft.bonus_quantity} onChange={(e) => setDraft({ ...draft, bonus_quantity: e.target.value.replace(/[^0-9]/g, "") })} />
                 </label>
                 {editing === "new" && (
-                  <label className="block">
+                  <label className="col-span-2 block">
                     <span className="ink-soft mb-1.5 block text-[13px] font-medium">{t("Barang gratis", "Free item")}</span>
                     <Select
                       variant="field"
@@ -1011,7 +1048,7 @@ export default function PromosPage() {
               <span className="ink-soft mb-1.5 block text-[13px] font-medium">
                 {t("Maksimal per struk (kosong = tanpa batas)", "Max per bill (blank = unlimited)")}
               </span>
-              <input className="field" placeholder={t("cth. 2", "e.g. 2")} inputMode="numeric" value={draft.max_per_order} onChange={(e) => setDraft({ ...draft, max_per_order: e.target.value.replace(/[^0-9]/g, "") })} />
+              <input className="field" placeholder={t("cth. 2", "e.g. 2")} inputMode="numeric" maxLength={4} value={draft.max_per_order} onChange={(e) => setDraft({ ...draft, max_per_order: e.target.value.replace(/[^0-9]/g, "") })} />
             </label>
 
             <div className="hairline-t !mt-5 pt-4">

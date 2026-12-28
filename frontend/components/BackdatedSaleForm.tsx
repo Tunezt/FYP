@@ -95,7 +95,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
     let gone = false;
     const h = window.setTimeout(() => {
       mutate<{ total?: string; promo_total: string }>("/api/backdated-sales/quote", {
-        sold_at: new Date(at).toISOString(),
+        sold_at: fromCafeTime(at).toISOString(),
         lines: rows.map(([item_id, quantity]) => ({ item_id, quantity })),
       })
         .then((q) => !gone && q.total !== undefined && setPriced({ key: priceKey, total: q.total, promo_total: q.promo_total }))
@@ -257,6 +257,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
                   since={when.slice(0, 10)}
                   until={when.slice(0, 10)}
                   max={todayIso()}
+                  clearable={false}
                   onChange={(day) => day && setWhen(`${day}T${when.slice(11, 16)}`)}
                   className="w-full"
                 />

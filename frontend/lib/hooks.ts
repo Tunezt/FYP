@@ -28,6 +28,8 @@ export function useOwnerData<T>(path: string | null) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const generation = useRef(0);
+  /** What `data` answers: another path than asked for, and it may not stand in for it. */
+  const shown = useRef<string | null>(null);
 
   const load = useCallback(() => {
     if (!path) return;
@@ -57,11 +59,13 @@ export function useOwnerData<T>(path: string | null) {
       .then((result) => {
         if (generation.current === current) {
           setData(result);
+          shown.current = path;
           setError(null);
         }
       })
       .catch((e: unknown) => {
         if (generation.current !== current) return;
+        if (shown.current !== path) setData(null);
         if (e instanceof ApiError && e.status === 401) {
           setError(loginEnded(router, "/login?expired=1"));
           return;
@@ -83,9 +87,10 @@ export function useOwnerData<T>(path: string | null) {
   const put = useCallback((value: T) => {
     generation.current++;
     setData(value);
+    shown.current = path;
     setError(null);
     setLoading(false);
-  }, []);
+  }, [path]);
 
   return { data, error, loading, reload: load, put };
 }

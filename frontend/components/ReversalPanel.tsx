@@ -14,6 +14,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { lookAgain } from "@/lib/api";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { FormHint, missingText } from "@/components/FormHint";
 import { formatQty, formatRupiah } from "@/lib/format";
@@ -21,7 +22,7 @@ import { dayLabel, timeLabel } from "@/lib/dates";
 import { useLang } from "@/lib/i18n";
 import { itemsOn } from "@/lib/types";
 import type { OrderRow, OrdersPage, Receipt, ReversalResult } from "@/lib/types";
-import { EmptyState, Glass, Skeleton } from "@/components/ui";
+import { EmptyState, ErrorState, Glass, Skeleton } from "@/components/ui";
 import { IconChevronDown, IconReceipt, IconSearch } from "@/components/icons";
 import { SaveError, useSaveErrorText } from "@/components/SaveError";
 import { useUnsaved } from "@/lib/unsaved";
@@ -70,7 +71,8 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
   useUnsaved(note.trim() !== "" || pin !== "");
 
   const opened = useOwnerData<Receipt>(openId ? `/api/orders/${openId}/receipt` : null);
-  const receipt = openId ? opened.data : null;
+  // Only the receipt of the opened row: a slower or failed answer may never leave the one before it standing here.
+  const receipt = openId && opened.data?.order_id === openId ? opened.data : null;
 
   const reset = useCallback(() => {
     setOpenId(null);
@@ -108,7 +110,7 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
         } — ${formatRupiah(receipt.total, lang)}`
       );
       reset();
-      orders.reload();
+      lookAgain(); // the totals and the history on this page change with it
     } catch (e) {
       setError(errorText(e, t("Gagal memproses. Coba lagi.", "Could not process. Try again.")));
     } finally {
@@ -178,7 +180,7 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
               aria-pressed={scope === "all"}
               className="choice-chip"
             >
-              {t("Semua", "All")}
+              {(orders.data?.total ?? 0) > allRows.length ? t("Terbaru", "Latest") : t("Semua", "All")}
               <span className="chip-count tabular-nums">{allRows.length}</span>
             </button>
           </div>
@@ -200,6 +202,8 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
               </li>
             ))}
           </ul>
+        ) : orders.error && !orders.data ? (
+          <ErrorState onRetry={orders.reload} />
         ) : rows.length === 0 ? (
           <EmptyState icon={<IconReceipt className="h-5 w-5" />} title={t("Tidak ada transaksi", "No transactions")}>
             {query
@@ -248,7 +252,14 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
 
                   {isOpen && (
                     <div className="pb-4 pt-0.5">
-                      {!receipt ? (
+                      {!receipt && opened.error && !opened.loading ? (
+                        <p className="ink-soft py-2 text-sm" role="alert">
+                          {t("Gagal memuat isi struk.", "Failed to load receipt items.")}{" "}
+                          <button type="button" onClick={opened.reload} className="min-h-[44px] font-semibold underline xl:min-h-0">
+                            {t("Coba lagi", "Try again")}
+                          </button>
+                        </p>
+                      ) : !receipt ? (
                         <Skeleton className="h-24" />
                       ) : (
                         <>
@@ -257,7 +268,7 @@ export function ReversalPanel({ tz, dayStart }: { tz?: string; dayStart?: number
                               .filter((l) => Number(l.quantity) > 0)
                               .map((l, i) => (
                                 <li key={i} className="flex justify-between gap-3">
-                                  <span className="min-w-0 truncate">
+                                  <span className="min-w-0 [overflow-wrap:anywhere]">
                                     {formatQty(l.quantity, lang)}× {l.name}
                                     {l.size ? ` · ${l.size}` : ""}
                                   </span>

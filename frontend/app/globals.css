@@ -1660,6 +1660,18 @@ table {
     }
   }
 
+  @media (pointer: coarse) {
+    :root:not([data-surface], [data-theme="pos-light"]) :is(.segmented-item, .btn-quiet, .rail-account .icon-btn) {
+      position: relative;
+    }
+
+    :root:not([data-surface], [data-theme="pos-light"]) :is(.segmented-item, .btn-quiet, .rail-account .icon-btn)::after {
+      content: "";
+      position: absolute;
+      inset: -5px 0;
+    }
+  }
+
   /* ID / EN: 64 by 36, with the finger's room around it. */
   :root:not([data-surface], [data-theme="pos-light"]) .segmented-item.lang-pick {
     position: relative;
@@ -1868,6 +1880,49 @@ table {
 
   .cal-day:hover {
     background: var(--row-press);
+  }
+
+  /* Years and months, one step behind the days. */
+  .cal-pick {
+    @apply flex min-h-[44px] items-center justify-center rounded-xl text-sm;
+    color: var(--ink);
+  }
+
+  .cal-pick:hover {
+    background: var(--row-press);
+  }
+
+  .cal-pick:disabled {
+    cursor: not-allowed;
+    opacity: 0.4;
+    background: transparent;
+  }
+
+  .cal-pick[aria-pressed="true"] {
+    background: var(--accent-fill);
+    color: var(--on-accent);
+    font-weight: 600;
+  }
+
+  /* A finger, not a pointer: the days and the choices of a list are 44px high. */
+  @media (pointer: coarse) {
+    .cal-cell {
+      height: 42px;
+    }
+
+    .cal-day {
+      position: relative;
+    }
+
+    .cal-day::before {
+      content: "";
+      position: absolute;
+      inset: -4px;
+    }
+
+    .pick-row {
+      min-height: 44px;
+    }
   }
 
   .cal-day:disabled {

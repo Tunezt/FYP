@@ -378,6 +378,21 @@
   padding: 0 0 0 16px;
 }
 
+/* A finger gets 44px on both switches: side by side, or folded under each other. */
+@media (pointer: coarse) {
+  .owner:not([data-folded="true"]) .rail-account .icon-btn {
+    width: 40px;
+  }
+
+  .rail-account .icon-btn::after {
+    inset-inline: -2px !important;
+  }
+
+  .owner[data-folded="true"] .rail-account .icon-btn::after {
+    inset-inline: -6px !important;
+  }
+}
+
 .owner[data-folded="true"] .rail-count {
   position: absolute;
   top: 5px;

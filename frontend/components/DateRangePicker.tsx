@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { IconCalendar, IconChevronLeft, IconChevronRight } from "@/components/icons";
-import { Portal } from "@/components/ui";
+import { IconCalendar, IconChevronDown, IconChevronLeft, IconChevronRight } from "@/components/icons";
+import { keepTab, Portal } from "@/components/ui";
 import { cafeBusinessDay, cafeDay, useCafeClock } from "@/lib/cafe-clock";
 import { useLang } from "@/lib/i18n";
 
@@ -37,6 +37,7 @@ export function DateRangePicker({
   variant = "control",
   placeholder,
   max,
+  clearable = true,
 }: {
   since: string;
   until: string;
@@ -49,15 +50,17 @@ export function DateRangePicker({
   /** The last day that can be picked (YYYY-MM-DD): a nota cannot be dated
    *  tomorrow. Later days show but cannot be chosen. */
   max?: string;
+  /** false where a day is always needed: then there is nothing to clear. */
+  clearable?: boolean;
 }) {
   const { isEn, t } = useLang();
   const dayNames = isEn ? DAY_NAMES_EN : DAY_NAMES_ID;
   const months = isEn ? MONTHS_EN : MONTHS_ID;
   const [open, setOpen] = useState(false);
-  const [month, setMonth] = useState(() => {
-    const base = parse(since || cafeDay());
-    return new Date(base.getFullYear(), base.getMonth(), 1);
-  });
+  const monthOf = (day: string) => new Date(parse(day).getFullYear(), parse(day).getMonth(), 1);
+  const [month, setMonth] = useState(() => monthOf(since || cafeDay()));
+  /** A birthday is hundreds of months back: the title opens the years, then the months. */
+  const [view, setView] = useState<"days" | "years" | "months">("days");
   const [pending, setPending] = useState<string | null>(null);
   const [pos, setPos] = useState<{ left: number; top: number; width: number; above: boolean } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -67,7 +70,7 @@ export function DateRangePicker({
   // A filter speaks of business days, a form of the date on the wall.
   const today = single ? cafeDay() : cafeBusinessDay();
   const PANEL_W = 316;
-  const PANEL_H = 400;
+  const PANEL_H = 460;
 
   const place = () => {
     const el = triggerRef.current;
@@ -105,13 +108,17 @@ export function DateRangePicker({
         setPending(null);
         triggerRef.current?.focus();
       }
+      if (panelRef.current) keepTab(e, panelRef.current);
     };
     const onMove = () => place();
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
     window.addEventListener("resize", onMove);
     window.addEventListener("scroll", onMove, true);
+    // The panel sits at the end of the page: the keyboard has to be taken there.
+    const raf = requestAnimationFrame(() => panelRef.current?.focus({ preventScroll: true }));
     return () => {
+      cancelAnimationFrame(raf);
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
       window.removeEventListener("resize", onMove);
@@ -119,10 +126,15 @@ export function DateRangePicker({
     };
   }, [open]);
 
+  const shut = () => {
+    setOpen(false);
+    triggerRef.current?.focus({ preventScroll: true });
+  };
+
   const pick = (day: string) => {
     if (single) {
       onChange(day, day);
-      setOpen(false);
+      shut();
       return;
     }
     if (!pending) {
@@ -134,7 +146,7 @@ export function DateRangePicker({
     const [a, b] = pending <= day ? [pending, day] : [day, pending];
     setPending(null);
     onChange(a, b);
-    setOpen(false);
+    shut();
   };
 
   const preset = (days: number) => {
@@ -144,7 +156,7 @@ export function DateRangePicker({
     setPending(null);
     setMonth(new Date(start.getFullYear(), start.getMonth(), 1));
     onChange(iso(start), iso(end));
-    setOpen(false);
+    shut();
   };
 
   const empty = placeholder ?? (single ? t("Pilih tanggal", "Select date") : t("Semua tanggal", "All dates"));
@@ -166,6 +178,10 @@ export function DateRangePicker({
   const cells: (string | null)[] = Array(first.getDay()).fill(null);
   for (let d = 1; d <= daysInMonth; d++) cells.push(iso(new Date(month.getFullYear(), month.getMonth(), d)));
 
+  // Newest first: from the last day that may be picked, or a few years on.
+  const lastYear = parse(max ?? today).getFullYear() + (max === undefined && single ? 5 : 0);
+  const years = Array.from({ length: lastYear - 1929 }, (_, i) => lastYear - i);
+
   const rangeStart = since;
   const rangeEnd = until || (pending ? pending : "");
   const inRange = (day: string) => rangeStart && rangeEnd && day > rangeStart && day < rangeEnd;
@@ -183,6 +199,8 @@ export function DateRangePicker({
             setOpen(false);
           } else {
             place();
+            setMonth(monthOf(since || cafeDay()));
+            setView("days");
             setOpen(true);
           }
         }}
@@ -201,9 +219,10 @@ export function DateRangePicker({
         <div
           ref={panelRef}
           role="dialog"
-          aria-label={t("Pilih rentang tanggal", "Choose date range")}
+          aria-label={single ? t("Pilih tanggal", "Select date") : t("Pilih rentang tanggal", "Choose date range")}
+          tabIndex={-1}
           className="popover-panel max-h-[calc(100dvh-24px)] overflow-y-auto p-3.5"
-          style={{ left: pos.left, top: pos.top, width: pos.width }}
+          style={{ left: pos.left, top: pos.top, width: pos.width, outline: "none" }}
         >
           <div className="mb-2 flex items-center justify-between">
             <button
@@ -214,9 +233,23 @@ export function DateRangePicker({
             >
               <IconChevronLeft className="h-4 w-4" aria-hidden />
             </button>
-            <p className="text-sm font-bold">
+            <button
+              type="button"
+              data-month-title
+              onClick={() => setView(view === "days" ? "years" : "days")}
+              aria-expanded={view !== "days"}
+              aria-label={t(
+                `${months[month.getMonth()]} ${month.getFullYear()}, pilih tahun`,
+                `${months[month.getMonth()]} ${month.getFullYear()}, choose a year`
+              )}
+              className="flex min-h-[44px] items-center gap-1 rounded-lg px-3 text-sm font-bold xl:min-h-[32px]"
+            >
               {months[month.getMonth()]} {month.getFullYear()}
-            </p>
+              <IconChevronDown
+                className={`h-3.5 w-3.5 text-[color:var(--ink-faint)] transition-transform ${view === "days" ? "" : "rotate-180"}`}
+                aria-hidden
+              />
+            </button>
             <button
               type="button"
               aria-label={t("Bulan berikutnya", "Next month")}
@@ -227,13 +260,51 @@ export function DateRangePicker({
             </button>
           </div>
           {/* Always there, so the days stay put between the two taps. */}
-          {!single && (
+          {!single && view === "days" && (
             <p className="ink-soft mb-2 text-center text-[12px] font-medium">
               {pending ? t("Pilih tanggal akhir", "Pick an end date") : t("Pilih tanggal awal", "Pick a start date")}
             </p>
           )}
 
-          <div className="grid grid-cols-7 gap-y-0.5">
+          {view !== "days" && (
+            <div
+              className="grid max-h-[268px] grid-cols-3 gap-1 overflow-y-auto"
+              ref={(el) => el?.querySelector("[aria-pressed=true]")?.scrollIntoView({ block: "center" })}
+            >
+              {view === "years"
+                ? years.map((y) => (
+                    <button
+                      key={y}
+                      type="button"
+                      aria-pressed={y === month.getFullYear()}
+                      onClick={() => {
+                        setMonth(new Date(y, month.getMonth(), 1));
+                        setView("months");
+                      }}
+                      className="cal-pick tabular-nums"
+                    >
+                      {y}
+                    </button>
+                  ))
+                : months.map((name, i) => (
+                    <button
+                      key={name}
+                      type="button"
+                      aria-pressed={i === month.getMonth()}
+                      disabled={max !== undefined && iso(new Date(month.getFullYear(), i, 1)) > max}
+                      onClick={() => {
+                        setMonth(new Date(month.getFullYear(), i, 1));
+                        setView("days");
+                      }}
+                      className="cal-pick"
+                    >
+                      {name.slice(0, 3)}
+                    </button>
+                  ))}
+            </div>
+          )}
+
+          {view === "days" && <div className="grid grid-cols-7 gap-y-0.5">
             {dayNames.map((d) => (
               <span key={d} className="ink-faint pb-1 text-center text-[12px] font-semibold">
                 {d}
@@ -253,6 +324,7 @@ export function DateRangePicker({
                     type="button"
                     onClick={() => pick(day)}
                     disabled={max !== undefined && day > max}
+                    aria-label={`${parse(day).getDate()} ${months[month.getMonth()]} ${month.getFullYear()}`}
                     aria-current={day === today ? "date" : undefined}
                     aria-pressed={isStart(day) || isEnd(day)}
                     className={`cal-day ${isStart(day) || isEnd(day) ? "cal-day-on" : ""} ${
@@ -264,7 +336,7 @@ export function DateRangePicker({
                 </span>
               )
             )}
-          </div>
+          </div>}
 
           <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t pt-3" style={{ borderColor: "var(--hairline)" }}>
             <button type="button" className="chip-btn" onClick={() => preset(1)}>
@@ -280,14 +352,14 @@ export function DateRangePicker({
                 </button>
               </>
             )}
-            {(since || until) && (
+            {clearable && (since || until) && (
               <button
                 type="button"
                 className="chip-btn ml-auto"
                 onClick={() => {
                   setPending(null);
                   onChange("", "");
-                  setOpen(false);
+                  shut();
                 }}
               >
                 {t("Hapus", "Clear")}

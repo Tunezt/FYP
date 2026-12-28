@@ -97,6 +97,8 @@ export const EARLIER = "wp:earlier";
 /** What is on the screen is from before a save that turned out to be stored. */
 export const LOOK_AGAIN = "wp:look-again";
 const tell = (what: string) => window.dispatchEvent(new Event(what));
+/** Something was saved that other parts of this page also show: they read again. */
+export const lookAgain = () => tell(LOOK_AGAIN);
 
 const answers = new WeakMap<object, string>();
 /** When this answer was stored, if that was by an earlier press; otherwise null. */

@@ -11,6 +11,7 @@ import io
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
+from typing import Literal
 from zoneinfo import ZoneInfo, available_timezones
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Path, Query, Request
@@ -1385,7 +1386,8 @@ async def alerts(
             select(Alert, Item.name)
             .outerjoin(Item, Item.id == Alert.related_item_id)
             .where(*filters)
-            .order_by(Alert.created_at.desc())
+            # What still needs doing first: a limit may never hide it behind what is done.
+            .order_by(Alert.is_acknowledged, Alert.created_at.desc())
             .limit(limit)
         )
     ).all()
@@ -1553,6 +1555,7 @@ _CUSTOMER_ERRORS = {
 async def list_customers(
     ctx: OwnerCtx, q: str = Query(default="", max_length=60), include_inactive: bool = Query(default=False),
     page: int = Query(default=1, ge=1), page_size: int = Query(default=30, ge=1, le=200),
+    sort: Literal["name", "spent", "visits", "points", "recent"] = "name",
 ):
     """Customers with their derived visits / spend / last visit (M8-T1)."""
     from app.models import Customer
@@ -1561,7 +1564,17 @@ async def list_customers(
     matched = await search_customers(ctx.session, q, limit=10000, include_inactive=include_inactive)
     total = len(matched)
     start = (page - 1) * page_size
-    rows = await customer_views(ctx.session, matched[start:start + page_size])
+    if sort == "name":
+        rows = await customer_views(ctx.session, matched[start:start + page_size])
+    else:
+        # Biggest first over everybody, never only within the page that is shown.
+        rows = await customer_views(ctx.session, matched)
+        never = datetime.min.replace(tzinfo=timezone.utc)
+        key = {
+            "spent": lambda r: r["total_spent"], "visits": lambda r: r["visits"],
+            "points": lambda r: r["points_balance"], "recent": lambda r: r["last_visit"] or never,
+        }[sort]
+        rows = sorted(rows, key=key, reverse=True)[start:start + page_size]
     return CustomersPage(total=total, page=page, page_size=page_size, rows=[CustomerOut(**r) for r in rows])
 
 

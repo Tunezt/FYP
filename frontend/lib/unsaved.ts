@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 // What the owner is filling in and has not saved. Anything about to throw it
 // away (a sheet closing, a link, the back button, a reload) asks first; the
@@ -36,6 +36,27 @@ export function useUnsaved(dirty: boolean) {
       tell();
     };
   }, [dirty]);
+}
+
+// The windows (sheets) that are open, the one on top last. On a phone the back
+// button closes that one instead of leaving the page behind it.
+const windows: (() => void)[] = [];
+export const topWindow = (): (() => void) | undefined => windows[windows.length - 1];
+
+/** While `open`, the back button does `close`. */
+export function useBackCloses(open: boolean, close: () => void) {
+  const latest = useRef(close);
+  latest.current = close;
+  useEffect(() => {
+    if (!open) return;
+    const me = () => latest.current();
+    windows.push(me);
+    tell();
+    return () => {
+      windows.splice(windows.indexOf(me), 1);
+      tell();
+    };
+  }, [open]);
 }
 
 /** Two drafts that would save the same thing. */

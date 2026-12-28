@@ -141,6 +141,10 @@ async def test_create_find_update_and_the_phone_is_the_key(session_factory, shop
         found = await search_customers(s, "tanpa")
         assert sorted(x.name for x in found) == ["Bapak tanpa nomor", "Ibu tanpa nomor"]
         assert len(await search_customers(s, "")) == 3
+        # A number inside a name is part of the name: "tanpa 3" is not everybody with a 3 in the phone number.
+        assert await search_customers(s, "tanpa 3") == []
+        assert [x.id for x in await search_customers(s, "Andi 0812-3456")] == [ids["andi"]]
+        assert await search_customers(s, "%") == []
         andi = await s.get(Customer, ids["andi"])
         await update_customer(s, andi, name="Andi Wijaya", phone="0813 9999 0000", notes="")
         assert (andi.name, andi.phone, andi.notes) == ("Andi Wijaya", "6281399990000", None)
@@ -280,3 +284,55 @@ async def test_pos_and_owner_endpoints(session_factory, shop):
             await edit_customer(uuid.uuid4(), CustomerUpdateIn(name="?"), owner)
         assert exc.value.status_code == 404
         await s.commit()
+
+
+async def test_the_owner_sorts_every_customer_not_only_the_page_on_screen(session_factory, shop):
+    """"Belanja tertinggi" is the biggest spender of the whole list, on page one."""
+    from app.api.dashboard import list_customers
+
+    c = shop
+    async with session_factory() as s:
+        await _set_tenant(s, c["bid"])
+        andi = await create_customer(s, c["bid"], name="Andi")
+        maya = await create_customer(s, c["bid"], name="Maya")
+        zaki = await create_customer(s, c["bid"], name="Zaki")
+        andi.points_balance, maya.points_balance, zaki.points_balance = 5, 90, 0
+        await _sell(s, c, 1, customer_id=maya.id)
+        await _sell(s, c, 1, customer_id=maya.id)
+        await _sell(s, c, 4, customer_id=zaki.id)
+        await s.flush()
+        owner = SimpleNamespace(session=s, business_id=c["bid"], staff_id=None)
+
+        async def first(**kw):
+            page = await list_customers(owner, q="", include_inactive=False, page=1, page_size=1, **kw)
+            assert page.total == 3
+            return page.rows[0].name
+
+        assert await first() == "Andi"                    # an older page asks for no order: by name, as before
+        assert await first(sort="spent") == "Zaki"        # 80.000 against 40.000
+        assert await first(sort="visits") == "Maya"
+        assert await first(sort="points") == "Maya"
+        assert await first(sort="recent") == "Zaki"
+        rest = await list_customers(owner, q="", include_inactive=False, page=3, page_size=1, sort="recent")
+        assert rest.rows[0].name == "Andi"                # never came: last, not an error
+
+
+async def test_an_old_alert_that_still_needs_doing_is_never_hidden_by_newer_ones(session_factory, shop):
+    from datetime import datetime, timedelta, timezone
+
+    from app.api.dashboard import alerts
+    from app.models import Alert
+
+    c = shop
+    now = datetime.now(timezone.utc)
+    async with session_factory() as s:
+        await _set_tenant(s, c["bid"])
+        s.add(Alert(business_id=c["bid"], type="anomaly", message="lama, belum beres", created_at=now - timedelta(days=90)))
+        s.add_all([
+            Alert(business_id=c["bid"], type="anomaly", message=f"beres {n}", is_acknowledged=True, created_at=now - timedelta(days=n))
+            for n in range(1, 6)
+        ])
+        await s.flush()
+        owner = SimpleNamespace(session=s, business_id=c["bid"], staff_id=None)
+        rows = await alerts(owner, limit=3, since=None, until=None, severity=None)
+        assert [r.message for r in rows] == ["lama, belum beres", "beres 1", "beres 2"]

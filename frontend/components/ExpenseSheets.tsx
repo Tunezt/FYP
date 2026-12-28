@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { already, sayFailure } from "@/lib/api";
+import { already } from "@/lib/api";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { formatRupiah } from "@/lib/format";
-import { translateApiError, useLang, type Lang } from "@/lib/i18n";
+import { useLang, type Lang } from "@/lib/i18n";
 import { useSaveErrorText } from "@/components/SaveError";
-import { readPhoto, todayIso, type Photo } from "@/lib/photo";
+import { PhotoError, readPhoto, todayIso, type Photo } from "@/lib/photo";
 import type { InventoryItem } from "@/lib/types";
 import { MoneyInput, Sheet } from "@/components/ui";
 import { DateRangePicker } from "@/components/DateRangePicker";
@@ -44,11 +44,8 @@ export function expenseCategoryLabel(value: string | null, lang: Lang): string {
   return list.find((c) => c.value === value)?.label ?? value ?? (lang === "en" ? "Other" : "Lainnya");
 }
 
-const errText = (e: unknown, fallback: string, lang: Lang) =>
-  translateApiError(sayFailure(e, fallback), lang);
-
 function PhotoPicker({ photo, onPhoto, label }: { photo: Photo | null; onPhoto: (p: Photo | null) => void; label: string }) {
-  const { lang, t } = useLang();
+  const { t } = useLang();
   const input = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
   return (
@@ -78,7 +75,7 @@ function PhotoPicker({ photo, onPhoto, label }: { photo: Photo | null; onPhoto: 
         ref={input}
         type="file"
         accept="image/*"
-        capture="environment"
+        aria-label={label}
         className="sr-only"
         tabIndex={-1}
         onChange={async (e) => {
@@ -89,7 +86,7 @@ function PhotoPicker({ photo, onPhoto, label }: { photo: Photo | null; onPhoto: 
             setError(null);
             onPhoto(await readPhoto(file));
           } catch (err) {
-            setError(errText(err, t("Foto tidak bisa dibuka.", "Could not open photo."), lang));
+            setError(err instanceof PhotoError ? err.message : t("Foto tidak bisa dibuka.", "Could not open photo."));
           }
         }}
       />
@@ -336,12 +333,17 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
   const [busy, setBusy] = useState(false);
   const items = useOwnerData<InventoryItem[]>(phase === "check" ? "/api/items" : null);
 
+  /** Which reading is awaited: one that was closed may not open the page's window again. */
+  const reading = useRef(0);
+
   async function read(p: Photo) {
+    const mine = ++reading.current;
     setPhoto(p);
     setPhase("reading");
     setError(null);
     try {
       const out = await mutate<ScanOut>("/api/receipts/scan", { image_base64: p.base64, mime_type: p.mime });
+      if (mine !== reading.current) return;
       setScan(out);
       setLines(toLines(out.draft));
       setSupplier(out.draft.supplier_name ?? out.draft.supplier_text ?? "");
@@ -349,6 +351,7 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
       setTotal(whole(out.draft.total_amount));
       setPhase("check");
     } catch (e) {
+      if (mine !== reading.current) return;
       setError(errorText(e, t("Foto belum bisa dibaca. Coba lagi.", "Could not read photo. Try again.")));
       setPhase("failed");
     }
@@ -356,6 +359,7 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
 
   function close() {
     if (busy) return;
+    reading.current++;
     setPhase("idle");
     setScan(null);
     setError(null);
@@ -364,9 +368,11 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
   const itemOptions = useMemo(
     () => [
       { value: SKIP, label: t("Tidak masuk stok (biaya saja)", "Skip stock (expense only)") },
-      ...(items.data ?? []).map((i) => ({ value: i.id, label: `${i.name} (${i.unit})` })),
+      // Until the list is in, what the reading matched keeps its name.
+      ...(items.data?.map((i) => ({ value: i.id, label: `${i.name} (${i.unit})` })) ??
+        [...new Map((scan?.draft.matched ?? []).map((m) => [m.item_id, m.item_name]))].map(([value, label]) => ({ value, label }))),
     ],
-    [items.data, t]
+    [items.data, scan, t]
   );
   const stocked = lines.filter((l) => l.target && l.target !== SKIP);
   const stockedValue = stocked.reduce((s, l) => s + num(l.lineTotal), 0);
@@ -405,7 +411,7 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
       });
       const parts = [
         out.stocked.length
-          ? t(`${out.stocked.length} barang masuk stok`, `${out.stocked.length} items added to stock`)
+          ? t(`${out.stocked.length} barang masuk stok`, `${out.stocked.length} ${out.stocked.length === 1 ? "item" : "items"} added to stock`)
           : null,
         Number(out.expense_amount) > 0
           ? t(
@@ -441,17 +447,18 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
         ref={input}
         type="file"
         accept="image/*"
-        capture="environment"
+        aria-label={t("Foto nota", "Scan receipt")}
         className="sr-only"
         tabIndex={-1}
         onChange={async (e) => {
           const file = e.target.files?.[0];
           e.target.value = "";
           if (!file) return;
+          setPhoto(null); // the one before is not what a failure is about
           try {
             await read(await readPhoto(file));
           } catch (err) {
-            setError(errText(err, t("Foto tidak bisa dibuka.", "Could not open photo."), lang));
+            setError(err instanceof PhotoError ? err.message : t("Foto tidak bisa dibuka.", "Could not open photo."));
             setPhase("failed");
           }
         }}
@@ -574,25 +581,33 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
               </label>
             </div>
 
+            {items.error && !items.data && (
+              <p className="notice notice-bad flex flex-wrap items-center justify-between gap-2" role="alert">
+                {t("Daftar barang belum bisa dimuat.", "Could not load your items.")}
+                <button type="button" onClick={items.reload} className="chip-btn">
+                  {t("Coba lagi", "Try again")}
+                </button>
+              </p>
+            )}
             <ul>
               {lines.map((l) => {
                 const toStock = !!l.target && l.target !== SKIP;
                 return (
                   <li key={l.key} className="hairline-t py-4">
                     <div className="grid grid-cols-[minmax(0,1fr)_5rem_4.5rem] gap-2">
-                      <input className="field py-2 text-sm font-medium" aria-label={t("Nama barang", "Item name")} value={l.name} onChange={(e) => set(l.key, { name: e.target.value })} />
-                      <DecimalInput className="field py-2 text-sm" note={false} aria-label={t("Jumlah", "Quantity")} value={l.quantity} onValue={(v) => setCount(l, { quantity: v })} />
-                      <input className="field py-2 text-sm" aria-label={t("Satuan", "Unit")} placeholder={t("satuan", "unit")} value={l.unit} onChange={(e) => set(l.key, { unit: e.target.value.slice(0, 20) })} />
+                      <input className="field py-2 text-sm max-xl:min-h-[44px] font-medium" aria-label={t("Nama barang", "Item name")} value={l.name} onChange={(e) => set(l.key, { name: e.target.value })} />
+                      <DecimalInput className="field py-2 text-sm max-xl:min-h-[44px]" note={false} aria-label={t("Jumlah", "Quantity")} value={l.quantity} onValue={(v) => setCount(l, { quantity: v })} />
+                      <input className="field py-2 text-sm max-xl:min-h-[44px]" aria-label={t("Satuan", "Unit")} placeholder={t("satuan", "unit")} value={l.unit} onChange={(e) => set(l.key, { unit: e.target.value.slice(0, 20) })} />
                     </div>
                     <DecimalNote value={l.quantity} />
                     <div className="mt-2 grid grid-cols-2 gap-2">
                       <label className="block">
                         <span className="ink-soft mb-1 block text-[13px]">{t("Harga satuan", "Unit price")}</span>
-                        <MoneyInput className="field py-2 text-sm" value={l.unitPrice} onValue={(v) => setCount(l, { unitPrice: v })} />
+                        <MoneyInput className="field py-2 text-sm max-xl:min-h-[44px]" value={l.unitPrice} onValue={(v) => setCount(l, { unitPrice: v })} />
                       </label>
                       <label className="block">
                         <span className="ink-soft mb-1 block text-[13px]">{t("Total baris", "Line total")}</span>
-                        <MoneyInput className="field py-2 text-sm" value={l.lineTotal} onValue={(v) => set(l.key, { lineTotal: v })} />
+                        <MoneyInput className="field py-2 text-sm max-xl:min-h-[44px]" value={l.lineTotal} onValue={(v) => set(l.key, { lineTotal: v })} />
                       </label>
                     </div>
                     <div className="mt-2">
@@ -628,7 +643,7 @@ export function NotaScanButton({ onSaved, onManual }: { onSaved: (message: strin
               <MoneyInput className="field py-3 text-xl font-semibold" value={total} onValue={setTotal} />
             </label>
             <p className="ink-soft text-sm tabular-nums">
-              {stocked.length} {t("baris masuk stok", "lines into stock")} ({formatRupiah(stockedValue, lang)}) ·{" "}
+              {stocked.length} {t("baris masuk stok", stocked.length === 1 ? "line into stock" : "lines into stock")} ({formatRupiah(stockedValue, lang)}) ·{" "}
               {formatRupiah(Math.max(0, totalValue - stockedValue), lang)}{" "}
               {t("dicatat sebagai biaya lain", "booked as other expense")}
             </p>

@@ -6,7 +6,7 @@ import { DishPhoto } from "@/components/DishPhoto";
 import { copyText } from "@/lib/copy";
 import { pasteRupiah } from "@/lib/decimal";
 import { useLang } from "@/lib/i18n";
-import { askFirst, useUnsaved } from "@/lib/unsaved";
+import { askFirst, useBackCloses, useUnsaved } from "@/lib/unsaved";
 import { Wordmark } from "@/components/Wordmark";
 import { SlideIndicator } from "@/components/motion";
 import {
@@ -138,8 +138,20 @@ export function DayHeaderToggle({
 
 /** The rows of a long history, inside one pane. The days are rows of that
  * pane, never a stack of boxes. */
-export function DayList({ children, className = "" }: { children: React.ReactNode; className?: string }) {
-  return <div className={`day-list ${className}`}>{children}</div>;
+export function DayList({
+  children,
+  className = "",
+  busy = false,
+}: {
+  children: React.ReactNode;
+  className?: string;
+  busy?: boolean;
+}) {
+  return (
+    <div className={`day-list ${className}`} aria-busy={busy || undefined}>
+      {children}
+    </div>
+  );
 }
 
 /** A pane's own title line, with whatever belongs beside it. */
@@ -381,6 +393,20 @@ export function Segmented<T extends string>({
   );
 }
 
+/** Tab stays inside `el` while it is open; from outside it comes in. */
+export function keepTab(e: KeyboardEvent, el: HTMLElement) {
+  if (e.key !== "Tab") return;
+  const all = [
+    ...el.querySelectorAll<HTMLElement>("a[href], button, input, select, textarea, [tabindex='0']"),
+  ].filter((x) => !(x as HTMLButtonElement).disabled && x.tabIndex >= 0 && x.getClientRects().length > 0 && !x.closest("[inert]"));
+  if (all.length === 0) return;
+  const now = document.activeElement as HTMLElement | null;
+  const ends = e.shiftKey ? now === all[0] || now === el : now === all[all.length - 1];
+  if (now && el.contains(now) && !ends) return;
+  e.preventDefault();
+  (e.shiftKey ? all[all.length - 1] : all[0]).focus();
+}
+
 /** Bottom sheet on phones, centred panel on larger screens.
  *
  * Portaled to <body> (a page's entrance animation or a card's overflow can
@@ -411,6 +437,7 @@ export function Sheet({
   const close = () => (dirty ? askFirst(onClose) : onClose());
   const closeRef = useRef(close);
   closeRef.current = close;
+  useBackCloses(open, close);
 
   // The sheet stays in the page for the length of its exit, showing what it
   // showed when it was told to close.
@@ -472,8 +499,12 @@ export function Sheet({
       if (panel && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
     });
     const onKey = (e: KeyboardEvent) => {
-      // An open popover inside the sheet takes Escape first.
-      if (e.key === "Escape" && !document.querySelector(".popover-panel")) closeRef.current();
+      // An open popover inside the sheet takes the keys first, and so does a sheet on top of this one.
+      if (document.querySelector(".popover-panel, .help-note")) return;
+      const front = [...document.querySelectorAll(".sheet-scrim:not([data-closing]) > .sheet-panel")].pop();
+      if (!panelRef.current || front !== panelRef.current) return;
+      if (e.key === "Escape") closeRef.current();
+      keepTab(e, panelRef.current);
     };
     document.addEventListener("keydown", onKey);
     return () => {
@@ -691,7 +722,7 @@ export function MoneyInput({
   );
 }
 
-const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+export const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** 24-hour time typed as digits ("1930" becomes 19:30). The native time input
  * follows the browser's locale and shows "07:30 PM" on an English Chrome, in
@@ -725,8 +756,7 @@ export function TimeField({
         const digits = e.target.value.replace(/\D/g, "").slice(0, 4);
         const next = digits.length > 2 ? `${digits.slice(0, 2)}:${digits.slice(2)}` : digits;
         setText(next);
-        if (TIME_RE.test(next)) onChange(next);
-        else if (next === "") onChange("");
+        onChange(next); // also half typed: the form says so instead of dropping it
       }}
     />
   );

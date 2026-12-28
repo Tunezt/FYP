@@ -120,8 +120,9 @@ async def search_customers(session: AsyncSession, q: str | None, *, limit: int =
     q = (q or "").strip()
     if q:
         digits = normalize_phone(q)
-        conds = [func.lower(Customer.name).contains(q.lower())]
-        if digits:
+        conds = [func.lower(Customer.name).contains(q.lower(), autoescape=True)]
+        # "Budi 2" asks for a name; only a real piece of a number also searches the phone numbers.
+        if digits and (len(digits) >= 5 or not any(c.isalpha() for c in q)):
             # "0812…" should find "62812…": try both the raw digits and the international form.
             conds.append(Customer.phone.contains(digits))
             try:

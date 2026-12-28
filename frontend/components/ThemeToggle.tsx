@@ -19,7 +19,13 @@ export function ThemeToggle({ className = "", scope = "app" }: { className?: str
   const [dark, setDark] = useState(false);
 
   useEffect(() => {
-    setDark(document.documentElement.getAttribute("data-theme") === "dark");
+    // On the phone two switches stand in the page (the top and "Lainnya"): each follows the page, not its own last press.
+    const root = document.documentElement;
+    const read = () => setDark(root.getAttribute("data-theme") === "dark");
+    read();
+    const watch = new MutationObserver(read);
+    watch.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => watch.disconnect();
   }, []);
 
   function apply(next: boolean) {
