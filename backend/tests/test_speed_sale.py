@@ -11,15 +11,15 @@ from decimal import Decimal as D
 
 import httpx
 import pytest
-from sqlalchemy import event, text
+from sqlalchemy import event, select, text
 
 from app.core import db
 from app.core.config import get_settings
 from app.core.db import plain_session
 from app.core.security import create_menu_token, create_token
 from app.main import app
-from app.models import Customer, Item, Modifier, ModifierGroup, RecipeLine
-from app.services.catalog import ensure_default_variant
+from app.models import Customer, Item, ItemVariant, Modifier, ModifierGroup, RecipeLine
+from app.services.catalog import ensure_default_variant, update_variant
 from app.services.points import ensure_loyalty_settings
 from app.services.shifts import open_shift
 from app.services.stock import add_stock, hold_stock, open_item_stock
@@ -243,6 +243,29 @@ async def test_goods_that_came_in_while_the_sale_waited_are_in_its_cost(cafe):
         cost, stock = (await s.execute(text(
             "select l.unit_cost_at_sale, i.current_stock from order_lines l join items i on i.id = l.item_id where l.order_id = :o"), {"o": sold.json()["id"]})).one()
     assert (cost, stock) == (D(9000), D(999))
+
+
+@pytest.mark.parametrize("size", ["Standar", "Besar"])
+async def test_a_price_changed_while_the_sale_waited_is_not_sold_at_the_old_one(cafe, size):
+    """Whatever the size: the cashier sees the new total before the money is taken."""
+    dish = cafe.menu[4]
+    async with cafe.till() as s:
+        s.add(ItemVariant(business_id=cafe.bid, item_id=dish, name="Besar", sell_price=D(26000), cost_price=D(8000)))
+        await s.flush()
+        chosen = (await s.execute(select(ItemVariant).where(ItemVariant.item_id == dish, ItemVariant.name == size))).scalar_one()
+        old = int(chosen.sell_price)
+        await s.commit()
+
+    async def new_price(s):
+        await update_variant(s, await s.get(ItemVariant, chosen.id), await s.get(Item, dish), sell_price=D(old + 2000))
+
+    line = {**_lines([dish])[0], "variant_id": str(chosen.id)}
+    refused = await _sell_while_waiting(cafe, line, old, new_price)
+    assert refused.status_code == 422 and "tidak sama dengan total" in refused.json()["detail"], refused.text
+    async with _client(cafe) as till:
+        body = {"lines": [line], "order_type": "takeaway", "client_ref": uuid.uuid4().hex, "payments": [{"method": "cash", "amount": old + 2000}]}
+        sold = await till.post("/pos/orders", json=body)
+    assert sold.status_code == 201 and D(sold.json()["total"]) == old + 2000, sold.text
 
 
 async def test_the_sale_that_brings_a_dish_to_its_minimum_warns(cafe):

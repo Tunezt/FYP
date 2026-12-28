@@ -116,10 +116,11 @@ class AtHand:
             if line is not None and line not in (recipe := self.recipes.setdefault(variant.id, [])):
                 recipe.append(line)
 
-    async def after_waiting(self, session: AsyncSession) -> None:
+    async def after_waiting(self, session: AsyncSession, sizes: set[uuid.UUID | None]) -> None:
         """The items were just held, and so read anew. If goods came in or a price changed while this
-        sale waited for them, the sizes read before are old: a sale costs what the stock costs now."""
-        if any(v.is_default and (v.sell_price, v.cost_price) != (i.sell_price, i.cost_price)
+        sale waited for them, the sizes read before are old: a sale costs what the stock costs now.
+        The item says so of its ordinary size only; another one on the bill (`sizes`) is read again."""
+        if any(v.is_default and (v.sell_price, v.cost_price) != (i.sell_price, i.cost_price) or not v.is_default and v.id in sizes
                for i in self.items.values() for v in self.variants[i.id]):
             await session.execute(select(ItemVariant).where(ItemVariant.item_id.in_(self.items)), execution_options={"populate_existing": True})
 

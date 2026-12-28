@@ -367,7 +367,7 @@ async def create_order(
 
         pace = await pace_before(session, [i for i in hand.asked if not hand.made_to_order(i)])
     held = await HeldStock.of(session, hand.items)
-    await hand.after_waiting(session)
+    await hand.after_waiting(session, {l.variant_id for l in lines if l.sent is None})
     while queue:
         spec = queue.pop(0)
         item = await session.get(Item, spec.item_id)
