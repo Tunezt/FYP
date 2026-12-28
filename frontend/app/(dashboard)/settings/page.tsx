@@ -157,6 +157,7 @@ export default function SettingsPage() {
   const [pairing, setPairing] = useState<string | null>(null);
   // M15-T8: lockout recovery - cut a lost tablet off, reset a forgotten PIN.
   const [confirmRepair, setConfirmRepair] = useState(false);
+  const [cutOff, setCutOff] = useState(0); // each time the printer tokens on screen die too
   const [pinFor, setPinFor] = useState<StaffMember | null>(null);
   const [offFor, setOffFor] = useState<StaffMember | null>(null); // about to be deactivated
   const [pinDraft, setPinDraft] = useState("");
@@ -433,6 +434,8 @@ export default function SettingsPage() {
         const res = await mutate<{ pos_path: string }>("/auth/pos-pairing/reset");
         setPairing(`${window.location.origin}${res.pos_path}`);
         setConfirmRepair(false);
+        setCutOff((n) => n + 1);
+        business.reload(); // the till no longer belongs to the old tablet
       },
       t("Gagal memutuskan perangkat. Coba lagi.", "Could not disconnect the devices. Try again.")
     );
@@ -1180,7 +1183,7 @@ export default function SettingsPage() {
           {b && (
             <span className={b.till_device_lock ? "pill-good gap-1" : "pill-quiet"}>
               {b.till_device_lock && <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden />}
-              {b.till_device_lock ? t("1 tablet terkunci", "Single-device lock") : t("Semua perangkat", "Any device")}
+              {b.till_device_lock ? t("Satu perangkat saja", "Single-device lock") : t("Semua perangkat", "Any device")}
             </span>
           )}
         </div>
@@ -1313,7 +1316,7 @@ export default function SettingsPage() {
 
       {/* prt-4: printer device tokens */}
       <div id="printer">
-        <PrinterTokens />
+        <PrinterTokens key={cutOff} />
       </div>
 
       {/* till-5a: the café's details printed under its name on every receipt */}
@@ -1362,7 +1365,7 @@ export default function SettingsPage() {
                   <img
                     src={menuQr}
                     alt={t("Kode QR menu", "Menu QR code")}
-                    className="h-40 w-40 rounded-2xl bg-white p-2 ring-1 ring-[color:var(--border)]"
+                    className="h-52 w-52 rounded-2xl bg-white p-2 ring-1 ring-[color:var(--border)]"
                   />
                   <div className="min-w-0 space-y-2">
                     <p className="ink-soft max-w-xs text-xs leading-relaxed">
@@ -1953,7 +1956,7 @@ function ReceiptDetails({
           </span>
         )}
       </div>
-      {loading ? (
+      {loading && !business ? (
         <Skeleton className="h-40" />
       ) : failed ? (
         <Plate>
@@ -1968,7 +1971,7 @@ function ReceiptDetails({
                 : `Isi ${missing.join(" dan ")} sebelum struk pertama dicetak — yang kosong tidak dicetak.`}
             </p>
           )}
-          <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_15rem] lg:items-start">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_15rem] lg:items-start">
             <div className="space-y-3">
               {/* till-12: the signage lettering at the top of every receipt (Poernama wordmark only) */}
               {business?.name === "Poernama" && (
@@ -2003,7 +2006,7 @@ function ReceiptDetails({
                 {saving === "details" ? t("Menyimpan…", "Saving…") : t("Simpan data struk", "Save receipt details")}
               </button>
             </div>
-            <div className="text-center" aria-label={t("Pratinjau bagian atas dan bawah struk", "Receipt header and footer preview")}>
+            <div className="min-w-0 text-center" aria-label={t("Pratinjau bagian atas dan bawah struk", "Receipt header and footer preview")}>
               <p className="ink-soft mb-2.5 text-xs font-medium">
                 {t("Pratinjau struk", "Receipt preview")}
               </p>

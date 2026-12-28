@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
+import { cafeDay, cafeZone, useCafeClock } from "@/lib/cafe-clock";
 import { useLang } from "@/lib/i18n";
 import { SaveError, useSaveErrorText } from "@/components/SaveError";
 
@@ -42,12 +43,13 @@ export function useWhatsApp(path: string | null = "/api/whatsapp/status") {
 
 function useSince() {
   const { isEn } = useLang();
+  useCafeClock();
   return (iso: string | null) => {
     if (!iso) return "";
     const at = new Date(iso);
-    const time = at.toLocaleTimeString(isEn ? "en-GB" : "id-ID", { hour: "2-digit", minute: "2-digit" });
-    if (at.toDateString() === new Date().toDateString()) return time;
-    return `${at.toLocaleDateString(isEn ? "en-GB" : "id-ID", { day: "numeric", month: "short" })} ${time}`;
+    const time = at.toLocaleTimeString(isEn ? "en-GB" : "id-ID", { hour: "2-digit", minute: "2-digit", timeZone: cafeZone() });
+    if (cafeDay(at) === cafeDay()) return time;
+    return `${at.toLocaleDateString(isEn ? "en-GB" : "id-ID", { day: "numeric", month: "short", timeZone: cafeZone() })} ${time}`;
   };
 }
 
