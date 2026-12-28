@@ -126,7 +126,14 @@ export type ExpenseRow = {
   goods?: string[]; // what its receipt photo brought into stock
 };
 
-export type PnlMonth = { month: string; revenue: number; expenses: number; net: number };
+export type PnlMonth = {
+  month: string;
+  revenue: number;
+  expenses: number;
+  net: number;
+  /** Paid to suppliers from the drawer this month, in none of the three. Missing from an older server. */
+  supplier_paid?: number;
+};
 
 /** `AlertRow.metric`: what the kitchen had was paid while the stock did not cover it (backend services/short_served.py). */
 export const SERVED_SHORT = "served_short";

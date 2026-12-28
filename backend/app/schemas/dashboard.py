@@ -544,6 +544,7 @@ class PnlMonth(BaseModel):
     revenue: float
     expenses: float
     net: float
+    supplier_paid: float = 0  # paid to suppliers from the drawer; in none of the three until its nota is recorded
 
 
 class AlertRow(BaseModel):

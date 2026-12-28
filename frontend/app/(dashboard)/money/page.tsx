@@ -252,6 +252,14 @@ export default function MoneyPage() {
                   <dd className="font-semibold tabular-nums">{formatRupiah(current.expenses, lang)}</dd>
                 </div>
               </dl>
+              {(current.supplier_paid ?? 0) > 0 && (
+                <p className="ink-soft mt-3.5 text-[13px] leading-snug">
+                  {t(
+                    `Bulan ini ${formatRupiah(current.supplier_paid!, lang)} dibayar ke supplier dari laci. Itu baru dihitung sebagai pengeluaran kalau notanya dicatat.`,
+                    `This month ${formatRupiah(current.supplier_paid!, lang)} was paid to suppliers from the drawer. It counts as an expense once its receipt is recorded.`
+                  )}
+                </p>
+              )}
             </div>
           </>
         ) : pnl.error && !pnl.loading ? (

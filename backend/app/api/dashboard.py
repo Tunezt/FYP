@@ -1404,14 +1404,19 @@ async def pnl(ctx: OwnerCtx, months: int = Query(default=6, ge=1, le=12)):
     money page has always shown — the accounting P&L is /api/statements)."""
     business = await _business(ctx)
     from app.metrics import local_month_windows, series
+    from app.services.cash import paid_to_suppliers
 
     windows = local_month_windows(business, months)
     revenue = await series(ctx.session, business, "revenue", windows)
     spend = await series(ctx.session, business, "expense_total", windows)
-    return [
+    out = [
         PnlMonth(month=key, revenue=float(r.value or 0), expenses=float(e.value or 0), net=float(r.value or 0) - float(e.value or 0))
         for (key, r), (_k, e) in zip(revenue, spend)
     ]
+    # Only the current month's is on the page.
+    _key, since, until = windows[-1]
+    out[-1].supplier_paid = float(await paid_to_suppliers(ctx.session, since, until))
+    return out
 
 
 @router.get("/alerts", response_model=list[AlertRow])
