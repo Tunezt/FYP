@@ -247,6 +247,7 @@ def parse_stock_template(data: bytes, *, lang: str = "id") -> tuple[list[dict], 
                     if "unit" in mapping and not pd.isna(record[mapping["unit"]])
                     else "pcs"
                 ),
+                "unit_given": "unit" in mapping and not pd.isna(record[mapping["unit"]]),
                 "cost_price": read["cost_price"] or Decimal(0),
                 "sell_price": read["sell_price"] or Decimal(0),
                 "reorder_threshold": read["reorder_threshold"] or Decimal(0),

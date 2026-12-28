@@ -12,6 +12,7 @@ from nothing, one from before this) is compared with the café as it is now.
 from __future__ import annotations
 
 import base64
+import io
 import json
 import uuid
 import zlib
@@ -19,6 +20,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 
+import openpyxl
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -94,6 +96,18 @@ def unpack(cells) -> Download | None:
         return d if d.at.tzinfo is not None and all(Decimal(v).is_finite() for v in numbers) else None
     except (ValueError, TypeError, ArithmeticError, AttributeError, LookupError, zlib.error):
         return None
+
+
+def read(data: bytes) -> Download | None:
+    """From a whole workbook, for the bot, which reads no more than its first sheet."""
+    try:
+        book = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+        for sheet in book.worksheets:
+            if found := unpack(next(sheet.iter_rows(max_row=1, values_only=True), ())):
+                return found
+    except Exception:       # whatever is wrong with the file, its own reader says so
+        pass
+    return None
 
 
 async def add_earlier(session: AsyncSession, business_id: uuid.UUID, d: Download) -> None:

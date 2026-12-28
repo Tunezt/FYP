@@ -609,6 +609,11 @@ def _factor_there(existing: Existing, f: str, t: str) -> Decimal | None:
     return there.factor if there else None
 
 
+def _other_unit(where: str, item: Item, unit: str, lang: str) -> str:
+    return (f"{where}: the unit of '{item.name}' is {unit} in the file and {item.unit} here, so its numbers were not changed" if lang == "en" else
+            f"{where}: satuan '{item.name}' di berkas {unit}, di sini {item.unit}, jadi angkanya tidak diubah")
+
+
 def compare_numbers(wb: Workbook, existing: Existing, stock: dict[uuid.UUID, Decimal] | None = None, *, lang: str = "id") -> list[Difference]:
     """Everything the file would change on what is there already, in the order of the file.
     `stock`: what an item had when the owner looked, if that is not what it has now.
@@ -637,8 +642,8 @@ def compare_numbers(wb: Workbook, existing: Existing, stock: dict[uuid.UUID, Dec
         now, file = _stored((stock or {}).get(item.id, item.current_stock), "current_stock"), _stored(file, "current_stock")
         if down is None or down.said(item.id, "current_stock") is None:
             return add(item, "current_stock", file, item.name, unit=item.unit, now=now)
-        becomes = max(file + _moved_by_trade(down, item.id, now, item.id in (stock or {})), Decimal(0))
-        if file == now or becomes == now or down.untouched(item.id, "current_stock", file):
+        becomes = stock_typed(down, item.id, file, now, item.id in (stock or {}))
+        if becomes is None:
             return
         out.append(Difference(item, "current_stock", now, file, item.name, None, item.unit, becomes if becomes != file else None,
                               typed=down.untouched(item.id, "current_stock", now)))
@@ -649,9 +654,7 @@ def compare_numbers(wb: Workbook, existing: Existing, stock: dict[uuid.UUID, Dec
         wanted: dict[str, Decimal] = {}
         if r is not None and r.get("unit_given") and _unit(r["unit"]) != _unit(item.unit):
             where = f"Sheet '{wb.sheet_names.get('items', 'items')}' {'row' if en else 'baris'} {r['row']}"
-            wb.warnings.append(Remark(
-                f"{where}: the unit of '{item.name}' is {r['unit']} in the file and {item.unit} here, so its numbers were not changed" if en else
-                f"{where}: satuan '{item.name}' di berkas {r['unit']}, di sini {item.unit}, jadi angkanya tidak diubah", _place(0, "items", r["row"])))
+            wb.warnings.append(Remark(_other_unit(where, item, r["unit"], lang), _place(0, "items", r["row"])))
         elif r is not None:
             if r["quantity"] is not None:
                 wanted["current_stock"] = Decimal(r["quantity"])
@@ -714,6 +717,13 @@ def compare_numbers(wb: Workbook, existing: Existing, stock: dict[uuid.UUID, Dec
         if there is not None:
             add(there, "factor", _num(r["factor"], "quantity"), f"1 {f.code}", unit=t.code)
     return out
+
+
+def stock_typed(down: Download, item_id: uuid.UUID, file: Decimal, now: Decimal, looked: bool = False) -> Decimal | None:
+    """What the stock becomes by the count in a downloaded file, with what was sold and came in
+    since. None: nobody typed it, or it is that already. The dashboard and the bot both ask here."""
+    becomes = max(file + _moved_by_trade(down, item_id, now, looked), Decimal(0))
+    return None if file == now or becomes == now or down.untouched(item_id, "current_stock", file) else becomes
 
 
 def _moved_by_trade(down: Download, item_id: uuid.UUID, now: Decimal, looked: bool) -> Decimal:
@@ -1138,17 +1148,76 @@ async def _moved_since(session: AsyncSession, item_ids: list[uuid.UUID], since: 
         .where(StockMovement.item_id.in_(item_ids), StockMovement.created_at > since).group_by(StockMovement.item_id))).all()}
 
 
-async def _use_download(session: AsyncSession, business: Business, wb: Workbook, existing: Existing, now: datetime) -> None:
+async def _use_download(session: AsyncSession, business: Business, down: Download | None, now: datetime) -> Download | None:
     """Of this café and from a time that can be right, or it is as if there were none."""
-    down = wb.download
     if down is None or down.cafe != str(business.id) or not business.created_at <= down.at <= now:
-        wb.download = None
-        return
+        return None
     await catalog_download.add_earlier(session, business.id, down)
-    typed = [i.id for r in wb.items if (i := existing.items.get(_key(r["name"]))) is not None and r["quantity"] is not None
-             and not down.untouched(i.id, "current_stock", _stored(r["quantity"], "current_stock"))]
-    if typed:
+    return down
+
+
+def _counts_typed(down: Download, rows: list[dict], items: dict[str, Item]) -> list[uuid.UUID]:
+    return [i.id for r in rows if (i := items.get(_key(r["name"]))) is not None and r["quantity"] is not None
+            and not down.untouched(i.id, "current_stock", _stored(r["quantity"], "current_stock"))]
+
+
+async def count_from_download(session: AsyncSession, business: Business, rows: list[dict], warnings: list[str], down: Download) -> dict | None:
+    """The bot's side of it: a downloaded menu sent as a stock Excel (`parse_stock_template`).
+    Only a stock that was typed changes, by the same rule as in the dashboard; there it is
+    asked first, here it is said afterwards. The prices stay as with every file sent to the
+    bot, and `prices_kept` names the typed ones. None: the file has no time that can be used."""
+    lang = "en" if getattr(business, "language_preference", "id") == "en" else "id"
+    await one_at_a_time(session, "import", business.id)
+    down = await _use_download(session, business, down, await _clock(session))
+    if down is None:
+        return None
+    items: dict[str, Item] = {}
+    for i in (await session.execute(select(Item).order_by(Item.created_at, Item.id))).scalars():
+        items.setdefault(_key(i.name), i)
+    if typed := _counts_typed(down, rows, items):       # held: what is sold from here on waits, and comes off the new count
+        await session.execute(select(Item).where(Item.id.in_(typed)).order_by(Item.id).with_for_update(key_share=True).execution_options(populate_existing=True))
         down.moved = await _moved_since(session, typed, down.at)
+
+    apply, kept, said, moved, quiet = [], [], {}, False, set()
+    for r in rows:
+        item = items.get(_key(r["name"]))
+        if item is None:                # new: taken as it is
+            apply.append(r)
+            continue
+        numbers = {f: _stored(r[f], f) for f in ("sell_price", "cost_price", "reorder_threshold")}
+        kept += [(item, f, getattr(item, f), v) for f, v in numbers.items() if v > 0 and v != getattr(item, f) and not down.untouched(item.id, f, v)]
+        if all(down.untouched(item.id, f, numbers[f]) for f in ("sell_price", "cost_price")):
+            quiet.add(r["row"])
+        if r["quantity"] is None:
+            continue
+        file = _stored(r["quantity"], "current_stock")
+        becomes = stock_typed(down, item.id, file, item.current_stock) if down.said(item.id, "current_stock") is not None else file if file != item.current_stock else None
+        if becomes is None:
+            continue
+        if r["unit_given"] and _unit(r["unit"]) != _unit(item.unit):
+            warnings.append(Remark(_other_unit(r["at"], item, r["unit"], lang), (0, 0, r["row"])))
+            continue
+        moved = moved or becomes != file
+        said[catalog_download.key(item.id, "current_stock")] = catalog_download.plain(file)
+        apply.append(r | {"name": item.name, "quantity": becomes, "counts": {k: v for k, v in r["counts"].items() if k == "quantity"}})
+    # A price that nobody typed is not doubted either.
+    warnings[:] = [w for w in warnings if not (getattr(w, "place", ())[:1] == (1,) and w.place[2] in quiet)]
+
+    changes, result = await plan_stock_template(session, business, apply)
+    for c in changes:
+        c.fields = {}
+        if c.unit_cost is not None and _stored(c.unit_cost, "cost_price") != c.item.cost_price:
+            c.unit_cost = None          # a cost that is not taken is not what this stock cost
+    await write_counts(session, changes)
+    if result["items_created"]:
+        names = {r["name"]: r for r in reversed(apply)}
+        for i in (await session.execute(select(Item).where(Item.name.in_(result["items_created"])))).scalars():
+            if i.name in names and _key(i.name) not in items:
+                r = names[i.name]
+                said |= {catalog_download.key(i.id, f): catalog_download.plain(_stored(r[k] or 0, f)) for f, k in (
+                    ("current_stock", "quantity"), ("sell_price", "sell_price"), ("cost_price", "cost_price"), ("reorder_threshold", "reorder_threshold"))}
+    catalog_download.remember(session, business.id, down, said, {})
+    return result | {"prices_kept": kept, "counted": [(c.item, c.old, c.new) for c in changes], "traded": moved}
 
 
 async def import_catalog(session: AsyncSession, business: Business, data: bytes, *, numbers: str = "file", seen: str = "") -> dict:
@@ -1163,7 +1232,9 @@ async def import_catalog(session: AsyncSession, business: Business, data: bytes,
     await one_at_a_time(session, "import", business.id)     # a second one checks against what the first one made
     existing = await load_existing(session)
     now = await _clock(session)
-    await _use_download(session, business, wb, existing, now)
+    wb.download = await _use_download(session, business, wb.download, now)
+    if wb.download and (typed := _counts_typed(wb.download, wb.items, existing.items)):
+        wb.download.moved = await _moved_since(session, typed, wb.download.at)
     errors = validate_catalog_workbook(wb, existing, lang=lang, keep=numbers == "keep")
     if errors:
         raise CatalogImportInvalid(errors)

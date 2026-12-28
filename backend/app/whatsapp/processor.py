@@ -1210,6 +1210,8 @@ _XLSX_MIMES = {
 
 async def _handle_document(business: Business, message: dict, late: datetime | None = None) -> tuple[str, str | None]:
     from app.ai.composer import compose_reply
+    from app.services import catalog_download
+    from app.services.catalog_import import count_from_download
     from app.services.stock_import import (
         StockTemplateError,
         StockTemplateTooBig,
@@ -1262,6 +1264,7 @@ async def _handle_document(business: Business, message: dict, late: datetime | N
         )
     try:
         rows, warnings = await read_alone(parse_stock_template, data, lang="en" if en else "id")
+        download = await read_alone(catalog_download.read, data) if rows else None
     except StockTemplateTooBig as exc:
         return "document", f"*File is too big*\n\n{exc.en}" if en else f"*Filenya terlalu besar*\n\n{exc.id}"
     except StockTemplateError:
@@ -1283,6 +1286,9 @@ async def _handle_document(business: Business, message: dict, late: datetime | N
         head = "*Nothing was saved yet*" if en else "*Belum ada yang disimpan*"
         return "document", head + _import_warnings(warnings, lang)
     async with tenant_session(business.id) as session:
+        facts = download and await count_from_download(session, business, rows, warnings, download)
+        if facts:       # the menu from the dashboard: only the stock typed in it
+            return "document", _downloaded_reply(facts, in_order(warnings + facts["warnings"], lang), lang)
         facts = await apply_stock_template(session, business, rows, keep_prices=True)
     kept = facts.pop("prices_kept", [])
     warnings = facts["warnings"] = in_order(warnings + facts.get("warnings", []), lang)
@@ -1329,7 +1335,29 @@ def stock_import_reply(facts: dict, warnings: list, lang: str = "id") -> str:
     return text + _import_warnings(warnings, lang)
 
 
-def _prices_kept(kept: list, lang: str) -> str:
+def _downloaded_reply(facts: dict, warnings: list, lang: str) -> str:
+    """The menu downloaded from the dashboard: what changed from old to new, and that the rest was left alone."""
+    from app.services.catalog_import import _said
+
+    en, shown = lang == "en", 10
+    counted, made = facts["counted"], len(facts["items_created"])
+    lines = [f"- {item.name}: {_said('current_stock', old, lang, item.unit)} {'becomes' if en else 'jadi'} {_said('current_stock', new, lang, item.unit)}"
+             for item, old, new in counted[:shown]]
+    if len(counted) > shown:
+        lines.append(f"_+{len(counted) - shown} more_" if en else f"_+{len(counted) - shown} lainnya_")
+    if made:
+        lines.append(f"- {made} new item{'' if made == 1 else 's'}" if en else f"- {made} barang baru")
+    if lines:
+        head = "✅ *Stock from Excel saved*" if en else "✅ *Stok dari Excel sudah tersimpan*"
+    else:
+        head = "*No stock was changed*" if en else "*Tidak ada stok yang berubah*"
+    rest = "_Stock you did not change in the file stays as it is now._" if en else "_Stok yang tidak kamu ubah di berkas tetap seperti sekarang._"
+    if facts["traded"]:
+        rest = ("_What was sold and received since the download is counted in._\n" if en else "_Yang terjual dan masuk sejak diunduh sudah dihitung._\n") + rest
+    return "\n".join([head, *lines]) + "\n\n" + rest + _import_warnings(warnings, lang) + _prices_kept(facts["prices_kept"], lang, bool(lines))
+
+
+def _prices_kept(kept: list, lang: str, stock_changed: bool = True) -> str:
     """The file is a count, and as old as the day it was made: a price that is
     otherwise now stays, and the owner hears which."""
     from app.services.catalog_import import Difference, difference_text
@@ -1346,6 +1374,8 @@ def _prices_kept(kept: list, lang: str) -> str:
         if en else
         ("*Yang diubah cuma stoknya.* Harga atau batas minimum di berkas beda, yang sekarang tetap dipakai:",
          "_Mau pakai yang dari berkas? Impor berkas yang sama di dashboard: Pengaturan › Impor katalog._"))
+    if not stock_changed:
+        head = head.split("* ", 1)[1]
     return "\n\n" + "\n".join([head, *lines]) + "\n\n" + tail
 
 
