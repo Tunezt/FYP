@@ -13,18 +13,18 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.security import hash_pin
 from app.metrics import REGISTRY, MetricNotFound, compute, get_metric, list_metrics
 from app.metrics.catalogue import STANDARD_METRIC_NAMES
 from app.metrics.registry import GRAINS, UNITS, MetricArgumentInvalid, MetricSpec
-from app.models import Business, Customer, Item, Staff
+from app.models import Business, Customer, Item, Order, Staff
 from app.services.catalog import ensure_default_variant
 from app.services.customers import create_customer
 from app.services.expenses import record_expense
-from app.services.orders import OrderLineSpec, PaymentSpec, create_order, void_order
+from app.services.orders import OrderLineSpec, PaymentSpec, create_order, refund_order, void_order
 from app.services.pricing import ensure_pricing_settings
 from app.services.shifts import close_shift, open_shift
 from app.services.stock import open_item_stock
@@ -243,6 +243,26 @@ async def test_named_periods_use_the_business_timezone_and_bad_arguments_are_ref
         assert exc.value.code == "dimension"
         with pytest.raises(MetricNotFound):
             await compute(s, biz, "vibes", period="today")
+
+
+async def test_every_metric_answers_for_a_window_without_a_time_zone(session_factory, day):
+    """`?since=2026-09-04&until=2026-09-05` names none. It is then on the server's clock, for every metric the same moment
+    as with its zone. On that day the 40.000 of the morning before is given back."""
+    c, since, until = day, at(0) + timedelta(days=1), at(0) + timedelta(days=2)
+    bare = lambda t: t.astimezone().replace(tzinfo=None)
+    async with session_factory() as s:
+        await _set_tenant(s, c["bid"])
+        sold = (await s.execute(select(Order).where(Order.sold_at == at(8)))).scalar_one()
+        await refund_order(s, business_id=c["bid"], order_id=sold.id, staff_id=None, manager_pin="1234")
+        await s.execute(text("update approvals set created_at = :t where action = 'refund'"), {"t": since + timedelta(hours=3)})
+        for m in [m for m in list_metrics() if not m.is_instant]:
+            zoned = await _value(s, c, m.name, since=since, until=until)
+            for window in ((bare(since), bare(until)), (bare(since), until), (since, bare(until))):
+                got = await _value(s, c, m.name, since=window[0], until=window[1])
+                assert (got.value, got.rows) == (zoned.value, zoned.rows), m.name
+        assert (await _value(s, c, "refunds_of_earlier_sales", since=bare(since), until=bare(until))).value == D("40000.00")
+        with pytest.raises(MetricArgumentInvalid):
+            await _value(s, c, "revenue", since=until, until=bare(since))
 
 
 async def test_the_registry_agrees_with_the_existing_tool_and_the_api_serves_it(session_factory, day):

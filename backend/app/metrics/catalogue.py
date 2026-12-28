@@ -108,7 +108,7 @@ async def revenue(session: AsyncSession, ctx: MetricContext) -> MetricResult:
 async def refunds_of_earlier_sales(session: AsyncSession, ctx: MetricContext) -> MetricResult:
     rows = (await session.execute(refunds(ctx.since, ctx.until))).all()
     return MetricResult(name="refunds_of_earlier_sales", unit="rupiah",
-                        value=_money(sum((Decimal(a) for _back, sold, a in rows if sold < ctx.since), Decimal(0))))
+                        value=_money(sum((Decimal(a) for _back, sold, a in rows if sold < ctx.since.astimezone()), Decimal(0))))
 
 
 @series_buckets("refunds_of_earlier_sales")

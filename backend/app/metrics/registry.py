@@ -165,7 +165,8 @@ def resolve_window(
         return start, end, period, label
     if since is None or until is None:
         raise MetricArgumentInvalid("range", "since and until are required without a period")
-    if until <= since:
+    # A time without a zone is on the server's clock: so the database reads it too.
+    if until.astimezone() <= since.astimezone():
         raise MetricArgumentInvalid("range", "until must be after since")
     return since, until, None, ""
 
