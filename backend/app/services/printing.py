@@ -323,7 +323,8 @@ async def render_receipt(session: AsyncSession, order: Order, sold: JustSold | N
     count = Decimal(0)
     sold = [entry for entry in data["lines"] if Decimal(entry["line"].quantity) > 0]
     # Before its discount: what comes off is said once, under the Subtotal these lines add up to.
-    amounts = _whole_rows(Decimal(e["line"].unit_price) * Decimal(e["line"].quantity) for e in sold)
+    # Each as it was calculated, so rounded by itself where the café has no cents.
+    amounts = _whole_rows(Decimal(e["line"].line_total) + Decimal(e["line"].line_discount or 0) for e in sold)
     for entry, amount in zip(sold, amounts):
         line = entry["line"]
         count += Decimal(line.quantity)

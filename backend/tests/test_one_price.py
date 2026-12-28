@@ -1336,6 +1336,20 @@ async def test_two_half_rupiahs_on_paper_still_make_the_subtotal(client, session
     assert (items, rows["Subtotal"], total, added) == (6563, 6563, 7200, 7200)
 
 
+async def test_half_portions_with_an_odd_price_make_the_subtotal_on_the_receipt(client, session_factory, shop):
+    """0,5 kg of 33.333 is 16.666,50. Without rounding to 100 each line is a whole 16.667, as the till shows it: three make
+    50.001, less 1.000 on the last one 49.001 · PB1 4.900 = 53.901."""
+    c = shop
+    await _price(session_factory, c, "kacang", 33333)
+    lines = [_till(c, l) for l in (L("kacang", "0.5"), L("kacang", "0.5"), L("kacang", "0.5", off=1000))]
+    sold = await _ok(await client.post("/pos/orders", headers=_auth(c["pos"]), json={
+        "lines": lines, "payments": [{"method": "cash", "amount": "53901"}], "manager_pin": "1234"}), 201)
+    receipt = (await _docs(session_factory, c, sold["id"], "receipt"))[0]
+    assert [b["amount"] for b in receipt["blocks"] if b["t"] == "item_priced"] == ["16.667"] * 3
+    items, rows, total, added = add_up(receipt)
+    assert rows == {"Subtotal": 50001, "Diskon": -1000, "PB1 10%": 4900} and (items, total, added) == (50001, 53901, 53901)
+
+
 async def test_a_price_that_cannot_be_worked_out_is_said_in_words_to_a_guest(client, session_factory, shop, monkeypatch):
     c = shop
     from app.services import billing
