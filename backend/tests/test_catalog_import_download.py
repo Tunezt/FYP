@@ -237,7 +237,7 @@ async def test_new_items_are_named(cafe):  # noqa: F811
 @pytest.mark.parametrize("lang, twin, line", [
     ("id", "Ada 2 barang bernama 'Teh'. Berkas hanya memakai yang dibuat paling dulu. Ganti nama yang lain di halaman Stok",
      "'Es Kopi Susu (Standar)' juga memakai 'Teh' yang lain. Baris itu tidak ada di berkas dan tetap di resep"),
-    ("en", "There are 2 items called 'Teh'. A file only means the one made first. Rename the other on the Stock page",
+    ("en", "There are 2 items called 'Teh'. A file only means the one made first. Rename the other on the Inventory page",
      "'Es Kopi Susu (Standar)' also uses the other 'Teh'. That line is not in the file and stays in the recipe")])
 async def test_two_items_with_one_name_are_told_in_the_file_and_in_the_answer(cafe, lang, twin, line):  # noqa: F811
     await cafe.do("update businesses set language_preference = :l", l=lang)

@@ -337,7 +337,7 @@ def twins_told(existing: Existing, lang: str, wb: Workbook | None = None) -> dic
     for k, more in existing.twins.items():
         if k in in_file:
             n, name = len(more) + 1, existing.items[k].name
-            told["items"].append(f"There are {n} items called '{name}'. A file only means the one made first. Rename the other{'' if n == 2 else 's'} on the Stock page" if en else
+            told["items"].append(f"There are {n} items called '{name}'. A file only means the one made first. Rename the other{'' if n == 2 else 's'} on the Inventory page" if en else
                                  f"Ada {n} barang bernama '{name}'. Berkas hanya memakai yang dibuat paling dulu. Ganti nama yang lain di halaman Stok")
     later = {t.id for more in existing.twins.values() for t in more}
     dishes = {_key(r["item"]) for r in wb.recipes} if wb else existing.items.keys()
