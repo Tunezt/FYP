@@ -3415,3 +3415,27 @@ Entries below follow roadmap §6. One task per commit, `[<task-id>] <description
 - Result: **15/15 (100%) right-first**, **0/15 real misses**, **0/15 missed because the free API was unavailable**, **0/15 false matches** (24 judge calls = 0.80/q; `direct=6`, `answered=24`, `transient-recovered=0`, `unavailable=0`). Judgment call #22 (whipping krim vs krimer) read the other way: 15/16 right-first, 0/14 false matches.
 - One aborted start before the scored run: the shared local Postgres crashed (Windows 0xC0000142) 69 s in, before the harness printed anything. Postgres restarted, run started from scratch; no score was seen before the scored run. Disclosed in docs/evaluation.md.
 **Deviation:** none. **Next:** push is the owner's call.
+
+
+
+
+
+
+### [siap-live] Everything right before it goes live
+**Date:** 2026-12-29
+**Status:** done locally; not pushed, not deployed. Going live is the owner's call.
+**Changed:** 203 commits `[siap-<part>-<n>]` after `bc840c1`, up to `1b153aa`. No migration, `bridge/` unchanged, `/print/agent/*`, pairing, table links and staff PINs work with what is already installed.
+**Gates:** pytest 2792 passed, 0 failed, 0 skipped (was 1307 at `bc840c1`); alembic up / down -1 / up ok; seed ok; page tests and `npm run build` ok. The same 2792 on the exact package versions Railway installs.
+**User-directed:** "ini app/project harus perfect karena beneran gw pake tar di restaurant".
+**Notes:**
+- **Money.** Sales are what the guest paid for the food: a bill discount is no income, and a refund comes off on the day the money went back. Every page, the night message and WhatsApp take their numbers from `metrics/sales_basis.py`. Past days with discounts or refunds therefore read lower than before.
+- **One price everywhere.** Guest menu, cart, till, table bill, paper note and receipt ask `services/billing.py`. A dish keeps the price of the moment it was ordered.
+- **Saved once.** Every save carries a key (`core/once.py`), so a lost answer or a double tap stores one row, and the page says what became of the first press.
+- **Times** follow the café's zone on server and pages, not the device.
+- **Stock.** One rule says whether a dish can still be made. Food that was sent to the kitchen can always be paid: stock stops at 0, and the owner is told what was missing (`services/short_served.py`). A refund puts back only what was really taken. Days left count ingredients as well, over the days since the café's first sale (1 to 14).
+- **Imports.** An unclear number is never guessed. A menu file remembers when it was downloaded, so only what somebody typed in it changes anything.
+- **WhatsApp.** The gateway reconnects by itself and keeps its link. A change to costs or stock is asked first unless the sentence is clear (`ai/write_check.py`, `services/pending_changes.py`).
+- **Speed.** Fewer round trips to the database; figures before and after in the hand-over report.
+- **Existing tests that changed meaning,** each because a decided rule changed: `test_metrics.py` (bill discount is no income) and the second half of `test_payment_is_for_the_promo_price_and_bonus_stock_is_guarded` in `test_promos.py` (a paid dish is sold without its sold-out free one). `test_print_bridge.py` became stricter in two places. All other existing tests only gained cases or an import line.
+**Not verified:** the real tablet, printers, guest phones, WhatsApp link and live database. Nothing of the live system was opened.
+**Next:** push and deploy after the owner says so, following the hand-over page GO-LIVE.
