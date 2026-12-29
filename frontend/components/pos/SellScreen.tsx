@@ -15,6 +15,7 @@ import { SavedEarlier } from "@/components/SavedEarlier";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { formatQty, formatRupiah, initials } from "@/lib/format";
 import { cafeBusinessDay, isEarlierDay, setCafeClock } from "@/lib/cafe-clock";
+import { asksNow, goesOn, withGoOn } from "@/lib/old-shift";
 import { shortDateLabel, weekdayLabel } from "@/lib/dates";
 import { useOpening, useStayAwake, useTryAgain } from "@/lib/hooks";
 import { translateApiError, useLang, type Lang } from "@/lib/i18n";
@@ -157,18 +158,18 @@ type Ctx =
 
 type View = "new" | "active" | "history";
 
-/** The old shift this till was told to go on with, and on which business day. */
+/** The old shifts this till was told to go on with today (lib/old-shift.ts). */
 const GO_ON = "wp_pos_old_shift";
-const goesOn = () => {
+const storedGoOn = () => {
   try {
     return localStorage.getItem(GO_ON);
   } catch {
     return null;
   }
 };
-const goOn = (day: string) => {
+const goOn = (shift: string) => {
   try {
-    localStorage.setItem(GO_ON, day);
+    localStorage.setItem(GO_ON, withGoOn(storedGoOn(), shift, cafeBusinessDay()));
   } catch {
     /* no storage: asked again at the next sign-in */
   }
@@ -2049,7 +2050,8 @@ export function SellScreen({
 
   // ── A shift that was forgotten on another day ───────────────────────────
   // Asked at sign-in, and on a till that nobody locked once it has been left
-  // alone for a while. "Lanjut" is kept for the rest of that business day.
+  // alone for a while. "Lanjut" is kept for the rest of that business day. With
+  // an order on the screen the question waits until that is done (`asksOldShift`).
   const [askOldShift, setAskOldShift] = useState(false);
   const isOldShift = (s: Shift | null | undefined): s is Shift => !!s && isEarlierDay(s.opened_at, config?.day_start_hour);
   const openedAt = (s: Shift) => `${weekdayLabel(new Date(s.opened_at), undefined, lang)}, ${clockTime(s.opened_at, lang)}`;
@@ -2062,8 +2064,8 @@ export function SellScreen({
     if (signedIn) askedOldShift.current = "";
     if (!isOldShift(shift)) return;
     const thisDay = `${shift.id} ${cafeBusinessDay()}`;
-    const alone = Date.now() - lastTouch.current > 10 * 60_000 && ctx.kind === "new" && cart.length === 0;
-    if (askedOldShift.current === thisDay || !(signedIn || alone) || goesOn() === thisDay) return;
+    const alone = Date.now() - lastTouch.current > 10 * 60_000;
+    if (askedOldShift.current === thisDay || !(signedIn || alone) || goesOn(storedGoOn(), shift.id, cafeBusinessDay())) return;
     askedOldShift.current = thisDay;
     setAskOldShift(true);
   };
@@ -2396,8 +2398,17 @@ export function SellScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, ctx]);
 
-  // One window at a time: the question waits for the ones about money.
-  const asksOldShift = askOldShift && isOldShift(shift) && !askKept && !paying && !shiftSheet && !cashSheet;
+  // Between two orders, and one window at a time.
+  const asksOldShift = asksNow({
+    waiting: askOldShift,
+    old: isOldShift(shift),
+    lines: cart.length,
+    bill: ctx.kind === "open",
+    windows: [
+      kept, askKept, paying, receiptAsk, browserJob, previewJob, printSheet, shiftSheet, shiftResult, cashSheet, picker, noteFor,
+      lineDiscountFor, voiding, discarding, conflict, moving, pinAsk,
+    ],
+  });
 
   // ── Panel props, shared by the side panel and the drawer ────────────────
   const panelCtx: PanelContext = ctx.kind === "new" ? { kind: "new" } : { kind: "open", id: ctx.id, title: ctx.title, order: ctx.order, source: ctx.source, dirty };
@@ -2461,7 +2472,7 @@ export function SellScreen({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [askKept, busy, browserJob, cashSheet, conflict, discarding, drawer, lineDiscountFor, moving, noteFor, paying, picker, pinAsk, previewJob, printSheet, receiptAsk, shiftResult, shiftSheet, voiding]);
+  }, [askKept, asksOldShift, busy, browserJob, cashSheet, conflict, discarding, drawer, lineDiscountFor, moving, noteFor, paying, picker, pinAsk, previewJob, printSheet, receiptAsk, shiftResult, shiftSheet, voiding]);
 
   /** What just happened, in the till's own words. Never covers a button. */
   const flashChange = flash
@@ -4073,7 +4084,7 @@ export function SellScreen({
               <button
                 type="button"
                 onClick={() => {
-                  goOn(`${shift.id} ${cafeBusinessDay()}`);
+                  goOn(shift.id);
                   setAskOldShift(false);
                 }}
                 className="till-btn till-btn-lg min-w-[7.5rem]"
@@ -4095,6 +4106,8 @@ export function SellScreen({
           }
         >
           <SheetBody className="!pt-5">
+            {/* It can come right after a payment: the change to hand back stays readable. */}
+            {flash && <div className="mb-5">{strip}</div>}
             <p className="till-notice" data-tone="warn">
               {t(
                 "Shift itu belum pernah ditutup. Kalau lanjut, penjualan sekarang masuk ke shift itu, bukan ke hari ini.",
