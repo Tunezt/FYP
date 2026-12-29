@@ -3,11 +3,12 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useOwnerData } from "@/lib/hooks";
-import { dayKey, dayLabel, daySubLabel, groupByDay, isRecentDayLabel, shortDateLabel, timeLabel } from "@/lib/dates";
+import { dayKey, daySubLabel, isRecentDayLabel, shortDateLabel, timeLabel } from "@/lib/dates";
 import { formatQty, formatRupiah } from "@/lib/format";
 import { useLang, type Lang } from "@/lib/i18n";
+import { salesDays, takenOffSum } from "@/lib/sales-days";
 import { bareTable } from "@/lib/table-name";
-import { itemsOn, type CancelledBill, type OrderRow, type OrdersPage, type Receipt } from "@/lib/types";
+import { itemsOn, type CancelledBill, type OrderRow, type OrdersPage, type Receipt, type TakenOff } from "@/lib/types";
 import { DayGroup, DayList, EmptyState, ErrorState, ItemIcon, ListSkeleton, Skeleton } from "@/components/ui";
 import { IconChevronDown, IconReceipt } from "@/components/icons";
 
@@ -52,6 +53,7 @@ function ReceiptLines({ receipt: r, refunded }: { receipt: Receipt; refunded?: b
                 </p>
               )}
               {line.notes && <p className="ink-faint text-xs [overflow-wrap:anywhere]">“{line.notes}”</p>}
+              {line.not_sent && <p className="ink-soft text-xs font-medium">{t("Belum dikirim ke dapur", "Never sent to the kitchen")}</p>}
               {off > 0.5 && (
                 <p className="ink-faint text-xs tabular-nums">
                   {t("Diskon", "Discount")} − {formatRupiah(off, lang)}
@@ -71,6 +73,34 @@ function ReceiptLines({ receipt: r, refunded }: { receipt: Receipt; refunded?: b
           </li>
         );
       })}
+    </>
+  );
+}
+
+/** Items the kitchen had and that were cancelled one by one: what, why, when and by whom, as far as it is known. */
+function TakenOffLines({ lines, tz, said }: { lines: TakenOff[]; tz?: string; said: string }) {
+  const { lang, t } = useLang();
+  return (
+    <>
+      {lines.map((l, i) => (
+        <li key={i} className="flex items-center gap-3 py-2">
+          <ItemIcon name={l.name} className="h-7 w-7 rounded-lg" />
+          <div className="min-w-0 flex-1">
+            <p className="ink-soft text-sm [overflow-wrap:anywhere]">
+              {formatQty(Number(l.quantity), lang)}× {l.name}
+              {l.size ? ` · ${l.size}` : ""}
+            </p>
+            {l.modifiers.length > 0 && <p className="ink-faint text-xs [overflow-wrap:anywhere]">{l.modifiers.join(", ")}</p>}
+            <p className="ink-faint text-xs [overflow-wrap:anywhere]">
+              {said}
+              {l.at ? ` ${timeLabel(new Date(l.at), tz, lang)}` : ""}
+              {l.by ? ` ${t("oleh", "by")} ${l.by}` : ""}
+              {l.reason ? `: “${l.reason}”` : ""}
+            </p>
+          </div>
+          <span className="ink-faint shrink-0 text-right text-xs tabular-nums line-through">{formatRupiah(l.line_total, lang)}</span>
+        </li>
+      ))}
     </>
   );
 }
@@ -155,6 +185,7 @@ function TransactionRow({ order, tz, dayStart }: { order: OrderRow; tz?: string;
   const chip = statusChip(order, lang, later);
   // Struck through = not in this day's total: voided, or given back the same day.
   const outOfTotal = order.status === "voided" || (order.status === "refunded" && !!order.reversed_at && !later);
+  const off = takenOffSum(order.taken_off);
 
   return (
     <li>
@@ -184,6 +215,11 @@ function TransactionRow({ order, tz, dayStart }: { order: OrderRow; tz?: string;
             {order.staff_name ? ` · ${t("oleh", "by")} ${order.staff_name}` : ""}
             {order.customer_name ? ` · ${order.customer_name}` : ""}
           </p>
+          {off && (
+            <p className="ink-soft mt-0.5 text-xs leading-snug tabular-nums">
+              {formatQty(off.items, lang)} {t("item dibatalkan", off.items === 1 ? "item cancelled" : "items cancelled")} · {formatRupiah(off.total, lang)}
+            </p>
+          )}
         </div>
         <span
           className={`shrink-0 text-sm font-semibold tabular-nums ${
@@ -252,6 +288,14 @@ function TransactionRow({ order, tz, dayStart }: { order: OrderRow; tz?: string;
                     <span className="tabular-nums">{formatRupiah(r.total, lang)}</span>
                   </li>
                 )}
+                {off && (
+                  <>
+                    <li className="ink-soft mt-2.5 border-t pt-2.5 text-xs leading-snug" style={{ borderColor: "var(--hairline)" }}>
+                      {t("Dibatalkan sebelum dibayar, tidak masuk total", "Cancelled before payment, not in the total")}
+                    </li>
+                    <TakenOffLines lines={order.taken_off ?? []} tz={tz} said={t("Dibatalkan", "Cancelled")} />
+                  </>
+                )}
               </ul>
             );
           })()}
@@ -315,23 +359,7 @@ function CancelledRow({ bill, tz }: { bill: CancelledBill; tz?: string }) {
             <ul>
               <ReceiptLines receipt={receipt.data} />
               <ReceiptSums receipt={receipt.data} />
-              {bill.taken_off.map((l, i) => (
-                <li key={i} className="flex items-center gap-3 py-2">
-                  <ItemIcon name={l.name} className="h-7 w-7 rounded-lg" />
-                  <div className="min-w-0 flex-1">
-                    <p className="ink-soft text-sm [overflow-wrap:anywhere]">
-                      {formatQty(Number(l.quantity), lang)}× {l.name}
-                      {l.size ? ` · ${l.size}` : ""}
-                    </p>
-                    {l.modifiers.length > 0 && <p className="ink-faint text-xs [overflow-wrap:anywhere]">{l.modifiers.join(", ")}</p>}
-                    <p className="ink-faint text-xs [overflow-wrap:anywhere]">
-                      {t("Dibatalkan lebih dulu", "Cancelled earlier")}
-                      {l.reason ? `: “${l.reason}”` : ""}
-                    </p>
-                  </div>
-                  <span className="ink-faint shrink-0 text-right text-xs tabular-nums line-through">{formatRupiah(l.line_total, lang)}</span>
-                </li>
-              ))}
+              <TakenOffLines lines={bill.taken_off} tz={tz} said={t("Dibatalkan lebih dulu", "Cancelled earlier")} />
               <li className="ink-soft mt-1 flex items-center justify-between border-t pt-2 text-xs" style={{ borderColor: "var(--hairline)" }}>
                 <span>{t("Total tagihan", "Bill total")}</span>
                 <span className="tabular-nums line-through">{formatRupiah(bill.total, lang)}</span>
@@ -351,10 +379,7 @@ function CancelledRow({ bill, tz }: { bill: CancelledBill; tz?: string }) {
 }
 
 export function TransactionHistory({
-  orders,
-  cancelled = [],
-  days,
-  details,
+  page,
   loading,
   error,
   onRetry,
@@ -364,10 +389,7 @@ export function TransactionHistory({
   dayStart,
   taxed,
 }: {
-  orders: OrderRow[];
-  cancelled?: CancelledBill[];
-  days?: OrdersPage["days"];
-  details?: OrdersPage["day_details"];
+  page: OrdersPage | null | undefined;
   loading: boolean;
   error: string | null;
   onRetry: () => void;
@@ -379,20 +401,7 @@ export function TransactionHistory({
 }) {
   const { lang, t } = useLang();
   const [openDays, setOpenDays] = useState<Record<string, boolean>>({});
-  // Sales and bills nobody paid in one list, newest first, each on its own day.
-  const entries = [
-    ...orders.map((order) => ({ at: new Date(order.sold_at), order, bill: null })),
-    ...cancelled.map((bill) => ({ at: new Date(bill.cancelled_at), order: null, bill })),
-  ];
-  if (cancelled.length > 0) entries.sort((a, b) => b.at.getTime() - a.at.getTime());
-  const groups = groupByDay(entries, (e) => e.at, tz, dayStart, lang);
-  // A day with only a refund has no receipt of its own; the server names it with count 0.
-  for (const [key, whole] of Object.entries(days ?? {})) {
-    if (whole.count > 0 || groups.some((g) => g.key === key)) continue;
-    const date = new Date(Date.parse(`${key}T12:00:00Z`) + dayStart * 3_600_000);
-    groups.push({ key, date, label: dayLabel(date, tz, dayStart, new Date(), lang), rows: [] });
-  }
-  groups.sort((a, b) => b.key.localeCompare(a.key));
+  const groups = salesDays(page, tz, dayStart, lang);
   const isOpen = (key: string, label: string) => openDays[key] ?? isRecentDayLabel(label);
   const toggle = (key: string, label: string) =>
     setOpenDays((o) => ({ ...o, [key]: !(o[key] ?? isRecentDayLabel(label)) }));
@@ -436,15 +445,7 @@ export function TransactionHistory({
     // The page before stays while the next one loads: the list does not fold up and jump.
     <DayList className={loading ? "opacity-60 transition-opacity" : "transition-opacity"} busy={loading}>
       {groups.map((group) => {
-        const whole = days?.[group.key];
-        const detail = details?.[group.key];
-        const sold = group.rows.flatMap((e) => (e.order ? [e.order] : []));
-        const dayCount = (whole?.count ?? sold.length) - (detail?.voided ?? 0);
-        const givenBack = Number(detail?.refunded_earlier ?? 0);
-        const dayTotal =
-          whole !== undefined
-            ? Number(whole.total)
-            : sold.reduce((sum, o) => sum + (o.status === "voided" ? 0 : Number(o.total)), 0);
+        const { count: dayCount, total: dayTotal, givenBack } = group;
         return (
           <DayGroup
             key={group.key}

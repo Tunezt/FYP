@@ -257,6 +257,20 @@ export type OrderRow = {
   order_no?: string; // prt-1: daily service number, "" for orders before it existed
   service_date?: string | null;
   reversed_at?: string | null; // when it was voided or refunded
+  /** Cancelled off this bill after the kitchen had it, before it was paid. In no figure. Missing from an older server. */
+  taken_off?: TakenOff[];
+};
+
+/** An item that was sent and then cancelled by itself. */
+export type TakenOff = {
+  name: string;
+  size: string | null;
+  quantity: string;
+  line_total: string;
+  modifiers: string[];
+  reason: string | null;
+  at?: string | null;
+  by?: string | null;
 };
 
 export type OrdersPage = {
@@ -285,7 +299,7 @@ export type CancelledBill = {
   cancelled_by: string | null;
   reason: string | null;
   /** Items that were sent and cancelled one by one before that. */
-  taken_off: { name: string; size: string | null; quantity: string; line_total: string; modifiers: string[]; reason: string | null }[];
+  taken_off: TakenOff[];
 };
 
 export type ReceiptLine = {
@@ -297,6 +311,7 @@ export type ReceiptLine = {
   line_total: string;
   modifiers: { name: string; price_delta: string }[];
   notes: string | null;
+  not_sent?: boolean; // on a bill cancelled before payment: this never went out to be made
 };
 
 /** The same shape the till prints, from the same endpoint shaping function. */
