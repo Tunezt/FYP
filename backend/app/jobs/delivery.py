@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import DEMO_OWNER_PHONES, get_settings
 from app.models import Alert, Business
-from app.services.velocity import STOCK_ALERTS
+from app.services.velocity import STOCK_ALERTS, shown_type
 from app.whatsapp.client import send_template
 
 logger = logging.getLogger("jobs.delivery")
@@ -75,7 +75,7 @@ async def deliver_unsent(session: AsyncSession, business: Business) -> int:
     kinds = sorted({
         ("expense anomaly" if en else "anomali pengeluaran")
         if a.type == "anomaly" and a.metric == "daily_expenses"
-        else labels.get(a.type, a.type)
+        else labels.get(shown_type(a), a.type)
         for a in unsent
     })
     detail_lines: list[str] = []

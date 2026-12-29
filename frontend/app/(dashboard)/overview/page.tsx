@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useOwnerData } from "@/lib/hooks";
 import { cafeHour, useCafeClock } from "@/lib/cafe-clock";
 import { longDayLabel, shortDateLabel } from "@/lib/dates";
-import { formatAlertText, formatCompactRupiah, formatQty, formatRupiah } from "@/lib/format";
+import { formatAlertText, formatCompactRupiah, formatDaysLeft, formatQty, formatRupiah } from "@/lib/format";
 import { useLang, type Lang } from "@/lib/i18n";
 import { byStockUrgency, SERVED_SHORT, stockLevel, type AlertRow, type InventoryItem, type Overview, type PnlMonth, type StaffMember, type TrendPoint } from "@/lib/types";
 import { AlertIcon, EmptyState, ErrorState, Glass, ItemIcon, RowChevron, Segmented, Skeleton } from "@/components/ui";
@@ -290,8 +290,8 @@ export default function OverviewPage() {
             help={
               <HelpTip title={t("Stok menipis", "Low stock")}>
                 {t(
-                  "Barang di bawah batas minimum, yang habis dalam ±3 hari, atau yang habis sebelum kiriman berikutnya, kalau laju pemakaian 14 hari terakhir bertahan.",
-                  "Items below reorder threshold, running out within ~3 days, or projected to run out before the next supplier delivery based on 14-day usage."
+                  "Barang di bawah batas minimum, yang habis dalam ±3 hari, atau yang habis sebelum kiriman berikutnya (7 hari kalau belum ada dua kiriman), kalau laju pemakaian 14 hari terakhir bertahan.",
+                  "Items below reorder threshold, running out within ~3 days, or projected to run out before the next supplier delivery (7 days until there have been two), based on 14-day usage."
                 )}
               </HelpTip>
             }
@@ -443,8 +443,8 @@ export default function OverviewPage() {
                         ? t("habis", "out of stock")
                         : item.days_remaining !== null
                         ? t(
-                            `±${formatQty(item.days_remaining, lang)} hari lagi di laju sekarang`,
-                            `~${formatQty(item.days_remaining, lang)} days left at this pace`
+                            `${formatDaysLeft(item.days_remaining, lang)} lagi di laju sekarang`,
+                            `${formatDaysLeft(item.days_remaining, lang)} left at this pace`
                           )
                         : Number(item.sell_price) > 0
                           ? t("jarang terjual", "low turnover")

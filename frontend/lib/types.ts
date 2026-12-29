@@ -59,6 +59,7 @@ export type InventoryItem = {
   avg_daily_usage: number | null;
   days_remaining: number | null;
   delivery_days?: number | null; // p2-5: the next-delivery horizon the Peringatan rule uses
+  delivery_known?: boolean; // two deliveries or more were seen; else delivery_days is only how far ahead we look
   below_reorder_threshold: boolean;
   made_to_order?: boolean; // has a recipe: current_stock is not a figure; ingredients are
   servings_left?: number | null;

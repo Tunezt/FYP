@@ -34,6 +34,14 @@ export function formatUsage(perDay: number, lang: Lang = getActiveLang()): strin
   return new Intl.NumberFormat(lang === "en" ? "en-US" : "id-ID", { maximumFractionDigits: digits }).format(perDay);
 }
 
+/** "±0,5 hari". A little left is "<0,1 hari", not "±0 hari", as in the warnings
+ *  of the server (velocity.days_text). */
+export function formatDaysLeft(days: number, lang: Lang = getActiveLang()): string {
+  const n = formatQty(days, lang);
+  const text = n === "0" ? (lang === "en" ? "<0.1" : "<0,1") : `${lang === "en" ? "~" : "±"}${n}`;
+  return lang === "en" ? `${text} ${text === "~1" ? "day" : "days"}` : `${text} hari`;
+}
+
 /** Compact Rupiah for chart axes — "1,5jt" / "500rb" in Indonesian, "1.5M" / "500K" in English. */
 export function formatCompactRupiah(amount: number, lang: Lang = getActiveLang()): string {
   const abs = Math.abs(amount);

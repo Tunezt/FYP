@@ -14,7 +14,8 @@ Rules and their thresholds (deterministic; the model only narrates):
   stockout_risk    an item's days remaining (locked velocity formula) is
                    shorter than the next likely delivery — the typical gap
                    between that item's last goods receipts, or
-                   DEFAULT_DELIVERY_DAYS when it has none
+                   DEFAULT_DELIVERY_DAYS when it had fewer than two; the
+                   message then says nothing about deliveries
   void_rate        one cashier voided at least VOID_MIN voids and
                    VOID_RATE_MIN of their orders in the last 30 days, and at
                    least VOID_RATE_MULTIPLE times the rest of the team's rate
@@ -46,7 +47,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.periods import business_day, period_range
 from app.metrics import compute, local_day_windows, series
 from app.models import Alert, Business, GoodsReceipt, GoodsReceiptLine, Item, Order, Staff
-from app.services.velocity import REORDER, STOCK_ALERTS, stock_severity, stock_text
+from app.services.velocity import STOCK_ALERTS, stock_severity, stock_words
 
 MARGIN_DROP_POINTS = Decimal(10)      # percentage points
 MARGIN_MIN_REVENUE = Decimal(500000)  # per window, or the margin is noise
@@ -58,8 +59,8 @@ VOID_MIN_ORDERS = 10
 PRICE_MOVE_PCT = 10.0
 Z_THRESHOLD = 3.0
 BASELINE_DAYS = 30
-
 MIN_SELLING_DAYS = 7
+
 
 @dataclass
 class RuleAlert:
@@ -148,7 +149,13 @@ async def _typical_delivery_days(session: AsyncSession, item_id: uuid.UUID) -> i
 
 
 async def typical_delivery_days(session: AsyncSession, item_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
-    """Median gap between each item's last goods receipts, or the default."""
+    """Median gap between each item's last goods receipts, or the default: how far ahead
+    the night looks. What may be said about it is `delivery_habit`."""
+    return {i: days or DEFAULT_DELIVERY_DAYS for i, days in (await delivery_habit(session, item_ids)).items()}
+
+
+async def delivery_habit(session: AsyncSession, item_ids: list[uuid.UUID]) -> dict[uuid.UUID, int | None]:
+    """The days between each item's deliveries as seen, None with fewer than two of them."""
     last = (
         select(GoodsReceiptLine.item_id, GoodsReceipt.received_at,
                func.row_number().over(partition_by=GoodsReceiptLine.item_id, order_by=GoodsReceipt.received_at.desc()).label("n"))
@@ -161,9 +168,9 @@ async def typical_delivery_days(session: AsyncSession, item_ids: list[uuid.UUID]
     )).all():
         dates.setdefault(item_id, []).append(at)
 
-    def typical(d: list) -> int:
+    def typical(d: list) -> int | None:
         if len(d) < 2:
-            return DEFAULT_DELIVERY_DAYS
+            return None
         return max(1, int(round(statistics.median((d[i] - d[i + 1]).total_seconds() / 86400 for i in range(len(d) - 1)))))
 
     return {i: typical(dates.get(i, [])) for i in item_ids}
@@ -173,34 +180,21 @@ async def rule_stockout_risk(session: AsyncSession, business: Business, now: dat
     moment = now or datetime.now(timezone.utc)
     reading = await compute(session, business, "stock_days_remaining", now=moment)
     found: list[RuleAlert] = []
-    lang = _lang(business)
-    en = lang == "en"
-    horizons = await typical_delivery_days(session, [r["item_id"] for r in reading.rows if r["days_remaining"] is not None])
+    habits = await delivery_habit(session, [r["item_id"] for r in reading.rows if r["days_remaining"] is not None])
     for r in reading.rows:
         days = r["days_remaining"]
         if days is None:
             continue
-        horizon = horizons[r["item_id"]]
-        if days >= horizon:
+        delivery = habits[r["item_id"]]
+        if days >= (delivery or DEFAULT_DELIVERY_DAYS):
             continue
-        days_s = _num(days, lang)
-        stock_s = stock_text(r["stock"], lang)
-        usage_s = _num(r["daily_usage"], lang)
-        day_word = "day" if days_s == "1" else "days"
         severity = stock_severity(days)
-        act = REORDER[lang][severity]
-        msg = (
-            f"{r['name']}: runs out in ~{days_s} {day_word} ({stock_s} {r['unit']}, uses {usage_s}/day); deliveries usually take {horizon} days. {act}"
-            if en else
-            f"{r['name']}: sisa ±{days_s} hari ({stock_s} {r['unit']}, pakai {usage_s}/hari); kiriman biasa {horizon} hari. {act}"
-        )
-        if r["stock"] <= 0:
-            msg = f"{r['name']}: out of stock. {act}" if en else f"{r['name']}: habis. {act}"
+        msg = stock_words(r["name"], r["unit"], r["stock"], days, r["daily_usage"], severity, _lang(business), delivery=delivery)
         found.append(RuleAlert(
             type="stockout_risk", rule_key=f"stock:{r['item_id']}:{local_day(business, moment)}", metric="days_remaining",
             related_item_id=r["item_id"], severity=severity,
             message=msg,
-            details={"days_remaining": days, "delivery_days": horizon, "stock": r["stock"], "daily_usage": r["daily_usage"]},
+            details={"days_remaining": days, "delivery_days": delivery, "stock": r["stock"], "daily_usage": r["daily_usage"]},
         ))
     return found
 

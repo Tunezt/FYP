@@ -120,6 +120,7 @@ from app.schemas.dashboard import (
     PostingRuleUpdateIn,
 )
 from app.schemas.auth import BusinessOut
+from app.services.velocity import shown_type
 from app.whatsapp import storage
 
 router = APIRouter(prefix="/api", tags=["dashboard"], route_class=OnceRoute)
@@ -284,17 +285,17 @@ async def inventory(ctx: OwnerCtx):
     """Every item with the registry's stock velocity (`stock_days_remaining`, the
     same rows); prices come from the item row."""
     await _business(ctx)
-    from app.jobs.rules import typical_delivery_days
+    from app.jobs.rules import DEFAULT_DELIVERY_DAYS, delivery_habit
     from app.metrics.catalogue import stock_with_days
 
     items, rows = await stock_with_days(ctx.session)
     by_id = {r["item_id"]: r for r in rows}
-    horizons = await typical_delivery_days(ctx.session, [i for i, r in by_id.items() if r.get("days_remaining") is not None])
+    habits = await delivery_habit(ctx.session, [i for i, r in by_id.items() if r.get("days_remaining") is not None])
     out: list[InventoryItem] = []
     for item in items:
         r = by_id.get(item.id, {})
         # The same horizon the Peringatan rule uses, so Stok and alerts agree.
-        horizon = horizons.get(item.id)
+        horizon = habits[item.id] or DEFAULT_DELIVERY_DAYS if item.id in habits else None
         daily = r.get("daily_usage") or 0.0
         out.append(
             InventoryItem(
@@ -308,6 +309,7 @@ async def inventory(ctx: OwnerCtx):
                 avg_daily_usage=round(daily, 3) if daily > 0 else None,
                 days_remaining=r.get("days_remaining"),
                 delivery_days=horizon,
+                delivery_known=habits.get(item.id) is not None,
                 below_reorder_threshold=bool(r.get("below_reorder_threshold", item.current_stock <= item.reorder_threshold)),
                 made_to_order=bool(r.get("made_to_order", False)),
                 servings_left=r.get("servings_left"),
@@ -1442,7 +1444,7 @@ async def alerts(
     return [
         AlertRow(
             id=alert.id,
-            type=alert.type,
+            type=shown_type(alert),
             metric=alert.metric,
             severity=alert.severity,
             message=alert.message,
@@ -1467,7 +1469,7 @@ async def acknowledge_alert(alert_id: uuid.UUID, ctx: OwnerCtx):
         item_name = item.name if item else None
     return AlertRow(
         id=alert.id,
-        type=alert.type,
+        type=shown_type(alert),
         metric=alert.metric,
         severity=alert.severity,
         message=alert.message,
