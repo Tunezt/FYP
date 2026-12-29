@@ -367,34 +367,46 @@ async def deactivate_recipe_line(session: AsyncSession, line: RecipeLine) -> Rec
     return line
 
 
+def _recipes(column):
+    """`column` of every recipe that is in use."""
+    return (
+        select(column).select_from(ItemVariant).join(RecipeLine, RecipeLine.variant_id == ItemVariant.id)
+        .where(RecipeLine.is_active.is_(True), ItemVariant.is_active.is_(True))
+    )
+
+
+def kept_with_a_recipe():
+    """The items that have a recipe and that other recipes take from their own stock (Sambal,
+    bumbu, kaldu): kept on the shelf like any ingredient, whatever they are made of."""
+    return _recipes(ItemVariant.item_id).where(ItemVariant.item_id.in_(_recipes(RecipeLine.component_item_id)))
+
+
 async def made_to_order_item_ids(session: AsyncSession) -> set[uuid.UUID]:
-    """Items with at least one active variant that has an active recipe line."""
-    rows = (
-        await session.execute(
-            select(ItemVariant.item_id)
-            .join(RecipeLine, RecipeLine.variant_id == ItemVariant.id)
-            .where(RecipeLine.is_active.is_(True), ItemVariant.is_active.is_(True))
-            .distinct()
-        )
-    ).scalars().all()
-    return set(rows)
+    """Items with at least one active variant that has an active recipe line, and that no
+    other recipe uses: their own stock is no figure (`kept_with_a_recipe` has the others)."""
+    return set((await session.execute(
+        _recipes(ItemVariant.item_id).where(ItemVariant.item_id.not_in(_recipes(RecipeLine.component_item_id))).distinct()
+    )).scalars())
 
 
 async def servings_left_by_item(session: AsyncSession) -> dict[uuid.UUID, dict]:
     """For every made-to-order item: how many servings the ingredients still
     cover, and which ingredient runs out first (audit P0-4). The item's own
     `current_stock` is never consumed for these, so it is not a stock figure.
+    One that other recipes use has a stock of its own and is not among them.
     Measured on the default variant (else the first active one with a recipe)."""
     from app.services.at_hand import conversions, convert
 
     chosen: dict[uuid.UUID, tuple[uuid.UUID, list]] = {}      # by item: its size, and what that is made of
     mixed = False
+    used: set[uuid.UUID] = set()
     for v, line, comp in (await session.execute(
         select(ItemVariant, RecipeLine, Item).join(RecipeLine, RecipeLine.variant_id == ItemVariant.id)
         .join(Item, Item.id == RecipeLine.component_item_id)
         .where(RecipeLine.is_active.is_(True), ItemVariant.is_active.is_(True))
         .order_by(ItemVariant.is_default.desc(), ItemVariant.created_at, *in_entry_order(RecipeLine))
     )).all():
+        used.add(comp.id)
         size, made_of = chosen.setdefault(v.item_id, (v.id, []))
         if size == v.id:
             made_of.append((line, comp))
@@ -402,6 +414,8 @@ async def servings_left_by_item(session: AsyncSession) -> dict[uuid.UUID, dict]:
     factors = await conversions(session) if mixed else {}
     out: dict[uuid.UUID, dict] = {}
     for item_id, (_, made_of) in chosen.items():
+        if item_id in used:
+            continue
         best: Decimal | None = None
         limiting: str | None = None
         for line, comp in made_of:

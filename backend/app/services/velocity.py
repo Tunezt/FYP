@@ -54,14 +54,19 @@ def _array(stmt):
 def used_since(since: datetime | BindParameter, item_ids: list[uuid.UUID] | BindParameter | None = None):
     """(item_id, used): what sales used up of each item, sold itself or taken by a
     recipe. A cancelled or refunded sale does not count, whether the goods came back
-    or not. Counts, waste and corrections are not usage."""
+    or not. Counts, waste and corrections are not usage. A Sambal with a recipe that other
+    recipes take from the shelf: only what was taken there. Sold itself it is made anew."""
+    from app.services.catalog import kept_with_a_recipe
+
+    kept = kept_with_a_recipe()
+
     def these(column):
         return () if item_ids is None else (column.in_(item_ids),)
 
     orders = select(Order.id).where(Order.sold_at >= since)
     ingredients = select(RecipeLine.component_item_id).where(*these(RecipeLine.component_item_id))
     # Every line: a cancelled one stands there twice, once with a minus. For a few items by item, for all of them by order.
-    sold = select(OrderLine.item_id, OrderLine.quantity.label("used"))
+    sold = select(OrderLine.item_id, OrderLine.quantity.label("used")).where(OrderLine.item_id.not_in(kept))
     if item_ids is None:
         sold = sold.where(OrderLine.order_id == _array(orders))
     else:
@@ -71,28 +76,32 @@ def used_since(since: datetime | BindParameter, item_ids: list[uuid.UUID] | Bind
         StockMovement.item_id == _array(ingredients), StockMovement.created_at >= since,
         StockMovement.reason == "sale", StockMovement.source_type == "sale",
         StockMovement.source_id.not_in(select(OrderLine.id).where(OrderLine.order_id == _array(orders.where(Order.status.in_(("voided", "refunded")))))),
-        tuple_(StockMovement.source_id, StockMovement.item_id).not_in(select(OrderLine.id, OrderLine.item_id).where(OrderLine.item_id == _array(ingredients))),
+        or_(StockMovement.item_id.in_(kept),
+            tuple_(StockMovement.source_id, StockMovement.item_id).not_in(select(OrderLine.id, OrderLine.item_id).where(OrderLine.item_id == _array(ingredients)))),
     )
     both = union_all(sold, taken).subquery()
     return select(both.c.item_id, func.sum(both.c.used).label("used")).group_by(both.c.item_id).subquery()
 
 
-def first_sale(opened: datetime | BindParameter):
-    """The first sale of the whole cafe that the days are counted from, `opened` being CLOSED_DAYS before the window."""
-    return (
-        select(Order.sold_at).where(Order.sold_at >= opened, Order.status == "completed")
-        .order_by(Order.sold_at).limit(1).scalar_subquery()
-    )
+def cafe_sales(since: datetime | BindParameter, opened: datetime | BindParameter) -> tuple:
+    """For `window_days`: the first sale of the whole cafe in the window, and the last one
+    in the CLOSED_DAYS before it (`opened` is where those begin)."""
+    sale = select(Order.sold_at).where(Order.status == "completed").limit(1)
+    return (sale.where(Order.sold_at >= since).order_by(Order.sold_at).scalar_subquery(),
+            sale.where(Order.sold_at >= opened, Order.sold_at < since).order_by(Order.sold_at.desc()).scalar_subquery())
 
 
-def window_days(first: datetime | None, moment: datetime) -> Decimal:
+def window_days(first: datetime | None, before: datetime | None, moment: datetime) -> Decimal:
     """Over how many days usage is spread: 14, and for a cafe that has just opened the
     days since its first sale, at least one. The days of the cafe, not of the item:
     one plate of a rare dish is not its daily pace. Sales of long ago, before a pause,
-    do not make a cafe older; a weekly day off just before the window does not make
-    a running one younger."""
+    do not make a cafe older. A sale just before the window does, when the cafe was shut
+    for no more than CLOSED_DAYS after it: a day off does not make a running cafe
+    younger, and a plate sold to try the till does not open one."""
     if first is None:
         return Decimal(1)
+    if before is not None and first - before < timedelta(days=CLOSED_DAYS + 1):     # so many whole days without a sale at most
+        return Decimal(VELOCITY_WINDOW_DAYS)
     return min(max(Decimal((moment - first).total_seconds()) / 86400, Decimal(1)), Decimal(VELOCITY_WINDOW_DAYS))
 
 
@@ -100,8 +109,8 @@ async def usage_by_item(session: AsyncSession, moment: datetime, item_ids: list[
     """({item: used in the window}, over how many days), in one question."""
     since = moment - timedelta(days=VELOCITY_WINDOW_DAYS)
     used = used_since(since, item_ids)
-    rows = (await session.execute(select(used.c.item_id, used.c.used, first_sale(since - timedelta(days=CLOSED_DAYS))))).all()
-    return {i: Decimal(n) for i, n, _ in rows}, window_days(rows[0][2] if rows else None, moment)
+    rows = (await session.execute(select(used.c.item_id, used.c.used, *cafe_sales(since, since - timedelta(days=CLOSED_DAYS))))).all()
+    return {i: Decimal(n) for i, n, _, _ in rows}, window_days(*(rows[0][2:] if rows else (None, None)), moment)
 
 
 def reading_of(item: Item, usage: Usage) -> VelocityReading:
@@ -329,7 +338,7 @@ def _questions() -> tuple:
     used = used_since(bindparam("since", type_=Order.sold_at.type), bindparam("ids", expanding=True))
     said = _said().subquery()
     return (
-        select(Item.id, Item.current_stock, used.c.used, first_sale(bindparam("opened", type_=Order.sold_at.type)), said.c.warned, said.c.told, said.c.lately)
+        select(Item.id, Item.current_stock, used.c.used, *cafe_sales(*(bindparam(k, type_=Order.sold_at.type) for k in ("since", "opened"))), said.c.warned, said.c.told, said.c.lately)
         .outerjoin(used, used.c.item_id == Item.id).outerjoin(said, said.c.item_id == Item.id).where(Item.id.in_(bindparam("ids", expanding=True))),
         _said(),
     )
@@ -350,8 +359,8 @@ async def pace_before(session: AsyncSession, business_id: uuid.UUID, item_ids: l
     since = moment - timedelta(days=VELOCITY_WINDOW_DAYS)
     rows = (await session.execute(_questions()[0], {
         "since": since, "opened": since - timedelta(days=CLOSED_DAYS), **await _figures(session, business_id, moment, item_ids)})).all()
-    pace = {i: Pace(Decimal(n or 0), window_days(first, moment), Decimal(stock), bool(warned), told, not lately)
-            for i, stock, n, first, warned, told, lately in rows}
+    pace = {i: Pace(Decimal(n or 0), window_days(first, earlier, moment), Decimal(stock), bool(warned), told, not lately)
+            for i, stock, n, first, earlier, warned, told, lately in rows}
     await _deliveries(session, pace, [i for i, p in pace.items() if p.warned])
     return pace
 
