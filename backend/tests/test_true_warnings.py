@@ -156,6 +156,31 @@ async def test_the_night_writes_todays_figures_into_a_warning_that_is_still_open
         await s.rollback()
 
 
+@pytest.mark.parametrize("left, says", [("5.2", "sisa ±4 hari"), ("3.3", "sisa ±2,5 hari"), ("1.2", "sisa ±0,9 hari"), ("0", "habis"), ("300", None)])
+@pytest.mark.parametrize("ago", [timedelta(days=1), timedelta(0), timedelta(days=-1)])
+async def test_a_warning_the_version_before_wrote_as_info_does_not_stop_the_night(session_factory, resto, left, says, ago):
+    """It called two to three days left "low", a level nothing writes any more. One can be open on the day of the change."""
+    c = resto
+    now = datetime.now(timezone.utc)
+    async with session_factory() as s:
+        await _set_tenant(s, c["bid"])
+        biz = await s.get(Business, c["bid"])
+        fish = await s.get(Item, c["ikan"])
+        await _sell(s, c, quantity=10, days_ago=1)
+        fish.current_stock = D(left)
+        s.add(Alert(business_id=c["bid"], type="low_stock", rule_key=f"stock:{fish.id}:{(now - ago).date()}", related_item_id=fish.id, metric="days_remaining",
+                    severity="low", message="Ikan Haruan: sisa ±2,6 hari", details={"days_remaining": 2.6, "stock": 3.4, "daily_usage": 1.3}, created_at=now - ago))
+        await s.flush()
+        await nightly_pass(s, biz, now)
+        still = await _warnings(s, c["ikan"])
+        if says is None:
+            assert still == []
+        else:
+            assert says in still[-1].message and still[-1].message.endswith(("Pesan ulang sekarang.", "Siapkan pesanan ulang."))
+            assert still[-1].severity == ("high" if left in ("1.2", "0") else "medium")
+        await s.rollback()
+
+
 async def test_a_warning_the_owner_answered_stays_as_it_was(session_factory, resto):
     c = resto
     now = datetime.now(timezone.utc)

@@ -139,8 +139,12 @@ async def process_business(business: Business, now: datetime | None = None) -> i
     """Runs the full nightly pass for one business; returns alerts delivered."""
     now = now or datetime.now(timezone.utc)
     moment = moment_of(business, now)
+    try:
+        async with _night(business) as session:
+            await nightly_pass(session, business, moment)
+    except Exception:       # tonight's new warnings are missing then; the owner still hears about the day
+        logger.exception("The night's own work failed for business %s", business.id)
     async with _night(business) as session:
-        await nightly_pass(session, business, moment)
         owed = await _owed(session, business, moment)
     delivered = 0
     try:

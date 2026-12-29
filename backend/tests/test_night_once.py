@@ -48,6 +48,12 @@ async def test_at_half_past_eleven_the_day_is_not_called_complete(gateway, cafe,
     assert len(_summaries(gateway)) == 1
 
 
+async def test_a_fault_in_the_nights_own_work_does_not_cost_the_owner_the_message(gateway, cafe, one_alert, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(nightly, "sweep_stock", AsyncMock(side_effect=KeyError("low")))
+    await nightly.process_business(cafe, NIGHT)
+    assert _summaries(gateway) == ["Ringkasan hari ini, Sabtu 26 Des"]
+
+
 async def test_the_night_run_twice_says_it_once(gateway, cafe, session_factory, one_alert):  # noqa: F811
     await asyncio.gather(nightly.process_business(cafe, NIGHT), nightly.process_business(cafe, NIGHT))
     await nightly.process_business(cafe, NIGHT + timedelta(hours=9))

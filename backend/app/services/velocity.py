@@ -498,27 +498,29 @@ async def _figures_of_today(
 ) -> None:
     """A warning can stay open for days. The night writes into it how the item stands now,
     so that it says the same as the stock page: the same warning, as red as it was, not
-    sent again. One the owner answered stays as it was."""
+    sent again. One the owner answered stays as it was. The version before wrote "low" for
+    two to three days left; nothing does any more, and such a one becomes light red."""
     from app.jobs.rules import DEFAULT_DELIVERY_DAYS
 
     lang = await _lang(session, business_id)
     for id_, item_id, type_, severity, message, details in (await session.execute(
         select(Alert.id, Alert.related_item_id, Alert.type, Alert.severity, Alert.message, Alert.details)
         .where(Alert.related_item_id.in_(held), Alert.type.in_(STOCK_ALERTS), Alert.is_acknowledged.is_(False)).order_by(Alert.id))).all():
-        item = held[item_id]
+        item, level = held[item_id], "high" if severity == "high" else "medium"
         reading, days, by_till = await _state(session, item, moment, usage[item_id])
         delivery = habit.get(item_id)
         before = days is not None and days < (delivery or DEFAULT_DELIVERY_DAYS)
         if before and (type_ == "stockout_risk" or by_till is None):        # the night's own words
-            words = stock_words(item.name, item.unit, item.current_stock, days, reading.average_daily_usage, severity, lang, delivery=delivery)
+            words = stock_words(item.name, item.unit, item.current_stock, days, reading.average_daily_usage, level, lang, delivery=delivery)
             figures = {"delivery_days": delivery}
         elif by_till is not None:
-            words, figures = (await _warning(session, business_id, item, moment, reading, days, severity)).message, {}
+            words, figures = (await _warning(session, business_id, item, moment, reading, days, level)).message, {}
         else:
             continue
         figures |= {"days_remaining": None if days is None else float(days), "stock": float(item.current_stock), "daily_usage": float(reading.average_daily_usage)}
-        if (words, {**(details or {}), **figures}) != (message, details):
-            await session.execute(update(Alert).where(Alert.id == id_, Alert.is_acknowledged.is_(False)).values(message=words, details={**(details or {}), **figures}))
+        if (words, level, {**(details or {}), **figures}) != (message, severity, details):
+            await session.execute(update(Alert).where(Alert.id == id_, Alert.is_acknowledged.is_(False))
+                                  .values(message=words, severity=level, details={**(details or {}), **figures}))
 
 
 async def _today(session: AsyncSession, business_id: uuid.UUID, moment: datetime) -> str:
