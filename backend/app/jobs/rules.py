@@ -23,7 +23,8 @@ Rules and their thresholds (deterministic; the model only narrates):
                    price before it
   takings_anomaly  today's revenue is more than Z_THRESHOLD standard
                    deviations from the 30-day daily mean (the z-score rule,
-                   rebuilt on the registry's daily series)
+                   rebuilt on the registry's daily series), counted from the
+                   first sale in those days and with MIN_SELLING_DAYS at least
 
 Every threshold is a module constant so a test can manufacture the condition
 exactly; every message is Indonesian. Writing goes through `alert_policy`
@@ -58,6 +59,7 @@ PRICE_MOVE_PCT = 10.0
 Z_THRESHOLD = 3.0
 BASELINE_DAYS = 30
 
+MIN_SELLING_DAYS = 7
 
 @dataclass
 class RuleAlert:
@@ -284,7 +286,9 @@ _ANOMALY_SERIES = (
 
 async def rule_takings_anomaly(session: AsyncSession, business: Business, now: datetime | None = None) -> list[RuleAlert]:
     """The 30-day z-score on the registry's daily series — revenue and
-    recorded expenses (the two the legacy detector watched), one alert each."""
+    recorded expenses (the two the legacy detector watched), one alert each.
+    Days before the first sale in those 30 were no days of Rp 0: the cafe was not
+    open. With fewer than MIN_SELLING_DAYS there is nothing normal to compare with."""
     moment = now or datetime.now(timezone.utc)
     windows = local_day_windows(business, BASELINE_DAYS + 1, now=moment)
     from app.jobs.summary import _DAYS, _DAYS_EN, _date
@@ -294,12 +298,17 @@ async def rule_takings_anomaly(session: AsyncSession, business: Business, now: d
     day = business_day(moment, business.timezone, business.day_start_hour)
     day_name = f"{(_DAYS_EN if en else _DAYS)[day.weekday()]} {_date(day, lang=lang)}"
     found: list[RuleAlert] = []
-    for metric_name, registry_metric, label_id, label_en in _ANOMALY_SERIES:
+    opened = None
+    for metric_name, registry_metric, label_id, label_en in _ANOMALY_SERIES:       # sales first: they say when the cafe opened
         daily = await series(session, business, registry_metric, windows)
         history = [float(r.value or 0) for _k, r in daily[:-1]]
         today = float(daily[-1][1].value or 0)
-        if len(history) < 2:
-            continue
+        if opened is None:
+            sold = [i for i, value in enumerate(history) if value > 0]
+            if len(sold) < MIN_SELLING_DAYS:
+                return []
+            opened = sold[0]
+        history = history[opened:]
         mean, stddev = statistics.fmean(history), statistics.stdev(history)
         if stddev <= 0:
             continue
@@ -318,7 +327,7 @@ async def rule_takings_anomaly(session: AsyncSession, business: Business, now: d
                 action = "Review expense receipts in Finances." if z > 0 else "Confirm all purchase receipts were logged."
             if refunded:
                 action = f"That includes a refund of {_rp(refunded, 'en')} for earlier sales."
-            msg = f"{label_en} on {day_name} {_rp(today, 'en')} — well {direction} normal (30-day average {_rp(mean, 'en')}/day). {action}"
+            msg = f"{label_en} on {day_name} {_rp(today, 'en')} — well {direction} normal ({len(history)}-day average {_rp(mean, 'en')}/day). {action}"
         else:
             direction = "di atas" if z > 0 else "di bawah"
             if metric_name == "daily_revenue":
@@ -327,7 +336,7 @@ async def rule_takings_anomaly(session: AsyncSession, business: Business, now: d
                 action = "Cek nota belanja di halaman Keuangan." if z > 0 else "Pastikan semua nota belanja sudah tercatat."
             if refunded:
                 action = f"Itu sudah dikurangi refund {_rp(refunded)} dari penjualan hari sebelumnya."
-            msg = f"{label_id} {day_name} {_rp(today)} — jauh {direction} normal (rata-rata 30 hari {_rp(mean)}/hari). {action}"
+            msg = f"{label_id} {day_name} {_rp(today)} — jauh {direction} normal (rata-rata {len(history)} hari {_rp(mean)}/hari). {action}"
         found.append(RuleAlert(
             type="anomaly", rule_key=f"anomaly:{metric_name}:{local_day(business, moment)}", metric=metric_name,
             severity="high" if abs(z) > 4 else "medium",
