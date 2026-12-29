@@ -7,6 +7,7 @@ closing the drawer looked over by exactly that amount. An older day stays out
 
 Needs the local Postgres (roadmap §2). No skip marker: unreachable DB fails.
 """
+import asyncio
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
@@ -16,7 +17,7 @@ from sqlalchemy import select
 
 from app.models import Item, Payment, Shift
 from app.services.promos import create_promo
-from app.services.shifts import cash_summary, close_shift, open_shift
+from app.services.shifts import cash_summary, close_shift, open_shift, still_open
 
 from tests.test_backdated_sales import _auth, _body, _set_tenant, cafe, client, engine, session_factory  # noqa: F401  (fixtures)
 
@@ -170,3 +171,19 @@ async def test_a_gift_is_named_and_not_called_a_discount(session_factory, client
     assert (len(three["free"]), D(three["total"]), D(three["taken_off"])) == (1, 55000, 5000)
     one = await _quote(client, cafe, when, qty="1")
     assert (one["free"], D(one["taken_off"]), D(one["total"])) == ([], 0, 20000)
+
+
+async def test_a_drawer_is_not_counted_while_a_note_is_being_written_into_it(session_factory, cafe, drawer):  # noqa: F811
+    """Closing in the same second: it waits until the note is in, so the count holds it. Without that the note
+    says its money is in the drawer, and the closing that was just counted knows nothing of it."""
+    async with session_factory() as note:
+        await _set_tenant(note, cafe["bid"])
+        assert await still_open(note, drawer) == drawer
+        closing = asyncio.create_task(_count(session_factory, cafe, drawer, 100000))
+        done, _ = await asyncio.wait({closing}, timeout=1.5)
+        assert not done
+        await note.commit()
+    await asyncio.wait_for(closing, 20)
+    async with session_factory() as s:              # and a drawer that is counted takes nothing more
+        await _set_tenant(s, cafe["bid"])
+        assert await still_open(s, drawer) is None
