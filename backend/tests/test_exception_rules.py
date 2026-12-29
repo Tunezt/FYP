@@ -235,3 +235,50 @@ async def test_takings_anomaly_fires_exactly_once(session_factory, shop):
         assert "hari ini" not in first[0].message and any(d in first[0].message for d in ("Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"))
         assert await run_rules(s, biz) == [] and len(await _alerts(s, "anomaly")) == 1
         await s.commit()
+
+
+async def _a_cafe_that_opened(s, c, days, expenses=False):
+    """The steady shop again, but it sold for the first time `days` days ago: 110.000 or 150.000 a day, and today 1.400.000 more."""
+    from app.services.expenses import record_expense
+
+    start, _, _ = period_range("today", "Asia/Jakarta")
+    await s.execute(text("update orders set sold_at = sold_at - interval '200 days' where sold_at < :since"), {"since": start - timedelta(days=days)})
+    for day in range(days if expenses else -1, -1, -1):
+        await record_expense(s, c["bid"], amount=D(500000 + 20000 * (day % 2)) if day else D(3000000), description="belanja", occurred_at=on_day(day, 0.5))
+    await create_order(s, business_id=c["bid"], staff_id=c["sari"], lines=[OrderLineSpec(item_id=c["kopi"], quantity=D(65))],
+                       payments=[PaymentSpec(method="cash", amount=D(1300000))], sold_at=on_day(0, 0.5))
+
+
+@pytest.mark.parametrize("days", [1, 3, 6])
+async def test_days_before_the_first_sale_are_not_days_of_nothing(session_factory, shop, days):
+    """Second evening of a new cafe: "Rp 1.440.000, jauh di atas normal (rata-rata 30 hari Rp 48.000/hari)"
+    was 28 days before the opening and one of selling. With under a week of selling there is no normal yet."""
+    c = shop
+    async with session_factory() as s:
+        await _set_tenant(s, c["bid"])
+        await _a_cafe_that_opened(s, c, days, expenses=True)
+        assert await rule_takings_anomaly(s, await s.get(Business, c["bid"])) == []
+        await s.rollback()
+
+
+async def test_after_a_week_a_day_far_above_is_told_with_the_days_it_was_compared_with(session_factory, shop):
+    c = shop
+    async with session_factory() as s:
+        await _set_tenant(s, c["bid"])
+        await _a_cafe_that_opened(s, c, 8, expenses=True)
+        sales, expenses = await rule_takings_anomaly(s, await s.get(Business, c["bid"]))
+        assert "jauh di atas normal (rata-rata 8 hari Rp 130.000/hari)" in sales.message and sales.details["mean"] == 130000
+        assert "jauh di atas normal (rata-rata 8 hari Rp 510.000/hari)" in expenses.message
+        await s.rollback()
+
+
+async def test_trial_sales_long_before_the_opening_do_not_make_it_a_month(session_factory, shop):
+    """One sale 29 days ago, then nothing until three days ago: four selling days."""
+    c = shop
+    async with session_factory() as s:
+        await _set_tenant(s, c["bid"])
+        await _a_cafe_that_opened(s, c, 3)
+        await create_order(s, business_id=c["bid"], staff_id=c["sari"], lines=[OrderLineSpec(item_id=c["kopi"], quantity=D(1))],
+                           payments=[PaymentSpec(method="cash", amount=D(20000))], sold_at=on_day(29, 1))
+        assert await rule_takings_anomaly(s, await s.get(Business, c["bid"])) == []
+        await s.rollback()

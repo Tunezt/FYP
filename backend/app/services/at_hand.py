@@ -62,6 +62,11 @@ class AtHand:
     def made_to_order(self, item_id: uuid.UUID) -> bool:
         return any(v.is_active and self.recipes.get(v.id) for v in self.variants[item_id])
 
+    def from_the_shelf(self) -> list[uuid.UUID]:
+        """The items whose own stock this bill can take: all but the dishes that are only made to order."""
+        used = {l.component_item_id for i in self.asked for v in self.variants[i] for l in self.recipes.get(v.id, ())}
+        return [i for i in self.items if i in used or not self.made_to_order(i)]
+
     async def settings(self, session: AsyncSession, business_id: uuid.UUID, staff_id: uuid.UUID | None) -> None:
         if self.business is not None:
             return

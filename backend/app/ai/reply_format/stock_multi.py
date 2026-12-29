@@ -14,6 +14,7 @@ from app.ai.reply_format.core import (
     _mono,
     _t,
     collect_allowed_numbers,
+    fmt_days_left,
     fmt_num,
     fmt_qty,
     fmt_stock,
@@ -30,8 +31,8 @@ def _days_left(it: dict, lang: str) -> str:
     days = it.get("days_remaining")
     if days is None or not it.get("running_low") or not (_dec(it.get("current_stock")) or 0) > 0:
         return ""
-    n = fmt_num(days, lang)
-    return _t(lang, f"±{n} hari lagi", f"~{n} {'day' if n == '1' else 'days'} left", f"±{n} hari lagi")
+    n = fmt_days_left(days, lang)
+    return _t(lang, f"{n} hari lagi", f"{n} {'day' if n == '~1' else 'days'} left", f"{n} hari lagi")
 
 
 @register("get_stock")

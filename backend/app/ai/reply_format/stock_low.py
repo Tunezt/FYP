@@ -7,7 +7,7 @@ from app.ai.reply_format.core import (
     ReplySpec,
     _dec,
     _t,
-    fmt_num,
+    fmt_days_left,
     fmt_qty,
     fmt_stock,
     register,
@@ -51,9 +51,9 @@ def format_low_stock(facts: dict, _user_message: str, lang: str, _tz_name: str) 
         if days is not None:
             lead = _t(
                 lang,
-                f"{mark} *{r['name']}* tinggal *{qty_s}* (±{fmt_num(days, lang)} hr).",
-                f"{mark} *{r['name']}* — *{qty_s}* left (~{fmt_num(days, lang)}d).",
-                f"{mark} *{r['name']}* tinggal *{qty_s}* (±{fmt_num(days, lang)} hr).",
+                f"{mark} *{r['name']}* tinggal *{qty_s}* ({fmt_days_left(days, lang)} hr).",
+                f"{mark} *{r['name']}* — *{qty_s}* left ({fmt_days_left(days, lang)}d).",
+                f"{mark} *{r['name']}* tinggal *{qty_s}* ({fmt_days_left(days, lang)} hr).",
             )
             min_bit = f"min. {fmt_qty(th, unit, lang)} · " if th is not None and th > 0 else ""
             sub = _t(
@@ -99,7 +99,7 @@ def format_low_stock(facts: dict, _user_message: str, lang: str, _tz_name: str) 
         th = _dec(r.get("reorder_threshold"))
         days = r.get("days_remaining")
         if days is not None:
-            tag = f"~{fmt_num(days, lang)}d" if lang == "en" else f"±{fmt_num(days, lang)} hr"
+            tag = f"{fmt_days_left(days, lang)}{'d' if lang == 'en' else ' hr'}"
         elif th is not None and th > 0:
             tag = f"min. {fmt_qty(th, unit, lang)}"
         else:

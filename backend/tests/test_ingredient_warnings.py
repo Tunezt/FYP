@@ -133,6 +133,7 @@ async def test_an_old_sale_cancelled_today_takes_nothing_off(session_factory, re
     async with session_factory() as s:
         await _set_tenant(s, c["bid"])
         await _sell(s, c, "latte", days_ago=15)
+        await _sell(s, c, "latte", days_ago=12.5)                        # a running cafe, not a trial sale before the opening
         old = await _sell(s, c, quantity=4, days_ago=15)
         await _sell(s, c, quantity=10, days_ago=2)
         await void_order(s, business_id=c["bid"], order_id=old, staff_id=c["staff"], manager_pin="1234")

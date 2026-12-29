@@ -4,7 +4,7 @@ import { changesOnly, useSeen } from "@/lib/changes";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useMinWidth, useOpening, useOwnerData, useOwnerMutation } from "@/lib/hooks";
-import { formatQty, formatRupiah, formatUsage } from "@/lib/format";
+import { formatDaysLeft, formatQty, formatRupiah, formatUsage } from "@/lib/format";
 import { useLang, type Lang } from "@/lib/i18n";
 import { byStockUrgency, PREP_STATION_LABEL, prepStationLabel, runsOutBeforeDelivery, stockLevel, type InventoryItem, type PrepStation } from "@/lib/types";
 import { EmptyState, ErrorState, Glass, ItemIcon, ListSkeleton, PaneHead, RowChevron, Sheet, Skeleton } from "@/components/ui";
@@ -51,20 +51,15 @@ function riskPill(item: InventoryItem, lang: Lang): { text: string; cls: string 
   }
   const stock = Number(item.current_stock);
   if (stock <= 0) return { text: en ? "out of stock" : "habis", cls: "pill-bad" };
-  if (item.days_remaining !== null && item.days_remaining <= 1)
-    return {
-      text: en
-        ? `~${formatQty(item.days_remaining, lang)} ${item.days_remaining === 1 ? "day" : "days"}`
-        : `±${formatQty(item.days_remaining, lang)} hari`,
-      cls: "pill-bad",
-    };
   if (item.days_remaining !== null && item.days_remaining <= 3)
+    return { text: formatDaysLeft(item.days_remaining, lang), cls: item.days_remaining <= 1 ? "pill-bad" : "pill-warn" };
+  if (item.below_reorder_threshold) return { text: en ? "below minimum" : "di bawah minimum", cls: "pill-warn" };
+  if (item.days_remaining !== null && runsOutBeforeDelivery(item))
+    // Before there were two deliveries nobody knows when the next one comes: then only the days left.
     return {
-      text: en ? `~${formatQty(item.days_remaining, lang)} days` : `±${formatQty(item.days_remaining, lang)} hari`,
+      text: !item.delivery_known ? formatDaysLeft(item.days_remaining, lang) : en ? "out before delivery" : "habis sebelum kiriman",
       cls: "pill-warn",
     };
-  if (item.below_reorder_threshold) return { text: en ? "below minimum" : "di bawah minimum", cls: "pill-warn" };
-  if (runsOutBeforeDelivery(item)) return { text: en ? "out before delivery" : "habis sebelum kiriman", cls: "pill-warn" };
   return { text: en ? "in stock" : "aman", cls: "pill-good" };
 }
 

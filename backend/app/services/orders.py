@@ -386,7 +386,7 @@ async def create_order(
     if watch_stock:
         from app.services.velocity import check_low_stock_after, pace_before
 
-        pace = await pace_before(session, business_id, [i for i in hand.items if not hand.made_to_order(i)])
+        pace = await pace_before(session, business_id, hand.from_the_shelf())
     held = await HeldStock.of(session, hand.items)
     await hand.after_waiting(session, {l.variant_id for l in lines if l.sent is None})
     shelf = None
@@ -617,11 +617,13 @@ async def create_order(
             notes=spec.notes,
             prep_station=item.prep_station,   # snapshot (prt-2): where it was made, then
         )
-        took[item.id] = took.get(item.id, Decimal(0)) + line.quantity
+        cooked = hand.made_to_order(item.id)       # then its own stock lost only what `takes` says
+        if not cooked:
+            took[item.id] = took.get(item.id, Decimal(0)) + line.quantity
         # One ledger row per thing that left the books: the item, or every component of its recipe at its own cost.
         for taken_item, taken, unit_cost in takes:
             if taken > 0:
-                if taken_item.id != item.id:
+                if cooked or taken_item.id != item.id:
                     took[taken_item.id] = took.get(taken_item.id, Decimal(0)) + taken
                 hanging.append(movement(
                     business_id=business_id, item_id=taken_item.id, qty_delta=-taken,

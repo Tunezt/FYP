@@ -54,14 +54,19 @@ def _array(stmt):
 def used_since(since: datetime | BindParameter, item_ids: list[uuid.UUID] | BindParameter | None = None):
     """(item_id, used): what sales used up of each item, sold itself or taken by a
     recipe. A cancelled or refunded sale does not count, whether the goods came back
-    or not. Counts, waste and corrections are not usage."""
+    or not. Counts, waste and corrections are not usage. A Sambal with a recipe that other
+    recipes take from the shelf: only what was taken there. Sold itself it is made anew."""
+    from app.services.catalog import kept_with_a_recipe
+
+    kept = kept_with_a_recipe()
+
     def these(column):
         return () if item_ids is None else (column.in_(item_ids),)
 
     orders = select(Order.id).where(Order.sold_at >= since)
     ingredients = select(RecipeLine.component_item_id).where(*these(RecipeLine.component_item_id))
     # Every line: a cancelled one stands there twice, once with a minus. For a few items by item, for all of them by order.
-    sold = select(OrderLine.item_id, OrderLine.quantity.label("used"))
+    sold = select(OrderLine.item_id, OrderLine.quantity.label("used")).where(OrderLine.item_id.not_in(kept))
     if item_ids is None:
         sold = sold.where(OrderLine.order_id == _array(orders))
     else:
@@ -71,28 +76,32 @@ def used_since(since: datetime | BindParameter, item_ids: list[uuid.UUID] | Bind
         StockMovement.item_id == _array(ingredients), StockMovement.created_at >= since,
         StockMovement.reason == "sale", StockMovement.source_type == "sale",
         StockMovement.source_id.not_in(select(OrderLine.id).where(OrderLine.order_id == _array(orders.where(Order.status.in_(("voided", "refunded")))))),
-        tuple_(StockMovement.source_id, StockMovement.item_id).not_in(select(OrderLine.id, OrderLine.item_id).where(OrderLine.item_id == _array(ingredients))),
+        or_(StockMovement.item_id.in_(kept),
+            tuple_(StockMovement.source_id, StockMovement.item_id).not_in(select(OrderLine.id, OrderLine.item_id).where(OrderLine.item_id == _array(ingredients)))),
     )
     both = union_all(sold, taken).subquery()
     return select(both.c.item_id, func.sum(both.c.used).label("used")).group_by(both.c.item_id).subquery()
 
 
-def first_sale(opened: datetime | BindParameter):
-    """The first sale of the whole cafe that the days are counted from, `opened` being CLOSED_DAYS before the window."""
-    return (
-        select(Order.sold_at).where(Order.sold_at >= opened, Order.status == "completed")
-        .order_by(Order.sold_at).limit(1).scalar_subquery()
-    )
+def cafe_sales(since: datetime | BindParameter, opened: datetime | BindParameter) -> tuple:
+    """For `window_days`: the first sale of the whole cafe in the window, and the last one
+    in the CLOSED_DAYS before it (`opened` is where those begin)."""
+    sale = select(Order.sold_at).where(Order.status == "completed").limit(1)
+    return (sale.where(Order.sold_at >= since).order_by(Order.sold_at).scalar_subquery(),
+            sale.where(Order.sold_at >= opened, Order.sold_at < since).order_by(Order.sold_at.desc()).scalar_subquery())
 
 
-def window_days(first: datetime | None, moment: datetime) -> Decimal:
+def window_days(first: datetime | None, before: datetime | None, moment: datetime) -> Decimal:
     """Over how many days usage is spread: 14, and for a cafe that has just opened the
     days since its first sale, at least one. The days of the cafe, not of the item:
     one plate of a rare dish is not its daily pace. Sales of long ago, before a pause,
-    do not make a cafe older; a weekly day off just before the window does not make
-    a running one younger."""
+    do not make a cafe older. A sale just before the window does, when the cafe was shut
+    for no more than CLOSED_DAYS after it: a day off does not make a running cafe
+    younger, and a plate sold to try the till does not open one."""
     if first is None:
         return Decimal(1)
+    if before is not None and first - before < timedelta(days=CLOSED_DAYS + 1):     # so many whole days without a sale at most
+        return Decimal(VELOCITY_WINDOW_DAYS)
     return min(max(Decimal((moment - first).total_seconds()) / 86400, Decimal(1)), Decimal(VELOCITY_WINDOW_DAYS))
 
 
@@ -100,8 +109,8 @@ async def usage_by_item(session: AsyncSession, moment: datetime, item_ids: list[
     """({item: used in the window}, over how many days), in one question."""
     since = moment - timedelta(days=VELOCITY_WINDOW_DAYS)
     used = used_since(since, item_ids)
-    rows = (await session.execute(select(used.c.item_id, used.c.used, first_sale(since - timedelta(days=CLOSED_DAYS))))).all()
-    return {i: Decimal(n) for i, n, _ in rows}, window_days(rows[0][2] if rows else None, moment)
+    rows = (await session.execute(select(used.c.item_id, used.c.used, *cafe_sales(since, since - timedelta(days=CLOSED_DAYS))))).all()
+    return {i: Decimal(n) for i, n, _, _ in rows}, window_days(*(rows[0][2:] if rows else (None, None)), moment)
 
 
 def reading_of(item: Item, usage: Usage) -> VelocityReading:
@@ -124,16 +133,19 @@ async def compute_item_velocity(session: AsyncSession, item: Item, usage: Usage 
     return reading_of(item, usage)
 
 
+_ID_MARKS = str.maketrans(",.", ".,")
+
+
 def _fmt_num(value, lang: str = "id", decimals: int = 1) -> str:
     d = Decimal(str(value))
     if d and abs(d) < 1:
         # Below 1, keep two significant digits so 0.03 kg never reads as "0".
         decimals = min(6, max(decimals, 1 - d.adjusted()))
-    text = f"{d.quantize(Decimal(1).scaleb(-decimals), rounding=ROUND_HALF_UP):f}"
+    text = f"{d.quantize(Decimal(1).scaleb(-decimals), rounding=ROUND_HALF_UP):,f}"
     text = text.rstrip("0").rstrip(".") if "." in text else text
     if text in ("", "-0"):
         text = "0"
-    return text if lang == "en" else text.replace(".", ",")
+    return text if lang == "en" else text.translate(_ID_MARKS)
 
 
 def stock_text(quantity, lang: str = "id") -> str:
@@ -142,7 +154,45 @@ def stock_text(quantity, lang: str = "id") -> str:
     return _fmt_num(quantity, lang, 2)
 
 
+def days_text(days, lang: str = "id") -> str:
+    """"±0,5 hari". What is left for less than an hour or so is not "±0 hari"
+    (`formatDaysLeft` of the website does the same)."""
+    n = _fmt_num(days, lang)
+    n = ("<0.1" if lang == "en" else "<0,1") if n == "0" else f"{'~' if lang == 'en' else '±'}{n}"
+    return f"{n} {'day' if n == '~1' else 'days'}" if lang == "en" else f"{n} hari"
+
+
+def stock_words(
+    name: str, unit: str, stock, days, daily_usage, severity: str, lang: str = "id", *, minimum=None, delivery: int | None = None
+) -> str:
+    """A stock warning in words, the same whoever writes it. `minimum`: that is what it is
+    under. `delivery`: out before the next one, which comes every so many days; None when
+    there were not two of them yet, for then nobody knows how long they take."""
+    en = lang == "en"
+    act = REORDER[lang][severity]
+    left = f"{stock_text(stock, lang)} {unit}"
+    if stock <= 0:
+        return f"{name}: out of stock. {act}" if en else f"{name}: habis. {act}"
+    if minimum is not None:
+        least = f"{stock_text(minimum, lang)} {unit}"
+        return f"{name}: {left} left, its minimum is {least}. {act}" if en else f"{name}: tinggal {left}, minimumnya {least}. {act}"
+    left_for, pace = days_text(days, lang), _fmt_num(daily_usage, lang)
+    if delivery is None:
+        return f"{name}: {left_for} left ({left} on hand, {pace}/day). {act}" if en else f"{name}: sisa {left_for} ({left}, pakai {pace}/hari). {act}"
+    if en:
+        return f"{name}: runs out in {left_for} ({left}, uses {pace}/day); deliveries usually take {delivery} days. {act}"
+    return f"{name}: sisa {left_for} ({left}, pakai {pace}/hari); kiriman biasa {delivery} hari. {act}"
+
+
 STOCK_ALERTS = ("low_stock", "stockout_risk")
+
+
+def shown_type(alert: Alert) -> str:
+    """The kind of warning as the owner reads its name. "Stok habis sebelum kiriman" is
+    said only of an item that had deliveries; before that it is simply low."""
+    if alert.type == "stockout_risk" and (alert.details or {}).get("delivery_days", 0) is None:
+        return "low_stock"
+    return alert.type
 
 
 def stock_severity(days_remaining) -> str:
@@ -329,7 +379,7 @@ def _questions() -> tuple:
     used = used_since(bindparam("since", type_=Order.sold_at.type), bindparam("ids", expanding=True))
     said = _said().subquery()
     return (
-        select(Item.id, Item.current_stock, used.c.used, first_sale(bindparam("opened", type_=Order.sold_at.type)), said.c.warned, said.c.told, said.c.lately)
+        select(Item.id, Item.current_stock, used.c.used, *cafe_sales(*(bindparam(k, type_=Order.sold_at.type) for k in ("since", "opened"))), said.c.warned, said.c.told, said.c.lately)
         .outerjoin(used, used.c.item_id == Item.id).outerjoin(said, said.c.item_id == Item.id).where(Item.id.in_(bindparam("ids", expanding=True))),
         _said(),
     )
@@ -350,8 +400,8 @@ async def pace_before(session: AsyncSession, business_id: uuid.UUID, item_ids: l
     since = moment - timedelta(days=VELOCITY_WINDOW_DAYS)
     rows = (await session.execute(_questions()[0], {
         "since": since, "opened": since - timedelta(days=CLOSED_DAYS), **await _figures(session, business_id, moment, item_ids)})).all()
-    pace = {i: Pace(Decimal(n or 0), window_days(first, moment), Decimal(stock), bool(warned), told, not lately)
-            for i, stock, n, first, warned, told, lately in rows}
+    pace = {i: Pace(Decimal(n or 0), window_days(first, earlier, moment), Decimal(stock), bool(warned), told, not lately)
+            for i, stock, n, first, earlier, warned, told, lately in rows}
     await _deliveries(session, pace, [i for i, p in pace.items() if p.warned])
     return pace
 
@@ -416,7 +466,7 @@ async def sweep_stock(session: AsyncSession, business_id: uuid.UUID, now: dateti
     an item while it holds that item, and always takes several in the same order; so
     does the night, or the two would wait for each other for ever. All the reading
     comes first: only what is low or has a warning open is held, and not for long."""
-    from app.jobs.rules import typical_delivery_days
+    from app.jobs.rules import DEFAULT_DELIVERY_DAYS, delivery_habit
     from app.services.catalog import made_to_order_item_ids
 
     moment = now or datetime.now(timezone.utc)
@@ -425,13 +475,13 @@ async def sweep_stock(session: AsyncSession, business_id: uuid.UUID, now: dateti
     usage = {i: Usage(used.get(i, Decimal(0)), days) for i in (await session.execute(select(Item.id))).scalars() if i not in made}
     warned = set((await session.execute(
         select(Alert.related_item_id).where(Alert.type.in_(STOCK_ALERTS), Alert.is_acknowledged.is_(False)).distinct())).scalars())
-    horizon = await typical_delivery_days(session, [i for i, u in usage.items() if u.used > 0])
+    habit = await delivery_habit(session, [i for i, u in usage.items() if u.used > 0])
     few = get_settings().low_stock_days_threshold
 
     def matters(item: Item) -> bool:
         left = reading_of(item, usage[item.id]).days_remaining
         return (item.id in warned or item.current_stock <= max(item.reorder_threshold or 0, 0)
-                or left is not None and left <= max(few, horizon.get(item.id, 0)))
+                or left is not None and left <= max(few, habit.get(item.id) or DEFAULT_DELIVERY_DAYS))
 
     items = (await session.execute(select(Item).where(Item.id.in_(usage)).execution_options(populate_existing=True))).scalars()
     held = (await session.execute(
@@ -439,6 +489,36 @@ async def sweep_stock(session: AsyncSession, business_id: uuid.UUID, now: dateti
         .with_for_update(key_share=True).execution_options(populate_existing=True))).scalars().all()
     for item in held:
         await check_low_stock_for_item(session, business_id, item.id, now, usage=usage[item.id])
+    await _figures_of_today(session, business_id, {i.id: i for i in held}, usage, habit, moment)
+
+
+async def _figures_of_today(
+    session: AsyncSession, business_id: uuid.UUID, held: dict[uuid.UUID, Item], usage: dict[uuid.UUID, Usage],
+    habit: dict[uuid.UUID, int | None], moment: datetime,
+) -> None:
+    """A warning can stay open for days. The night writes into it how the item stands now,
+    so that it says the same as the stock page: the same warning, as red as it was, not
+    sent again. One the owner answered stays as it was."""
+    from app.jobs.rules import DEFAULT_DELIVERY_DAYS
+
+    lang = await _lang(session, business_id)
+    for id_, item_id, type_, severity, message, details in (await session.execute(
+        select(Alert.id, Alert.related_item_id, Alert.type, Alert.severity, Alert.message, Alert.details)
+        .where(Alert.related_item_id.in_(held), Alert.type.in_(STOCK_ALERTS), Alert.is_acknowledged.is_(False)).order_by(Alert.id))).all():
+        item = held[item_id]
+        reading, days, by_till = await _state(session, item, moment, usage[item_id])
+        delivery = habit.get(item_id)
+        before = days is not None and days < (delivery or DEFAULT_DELIVERY_DAYS)
+        if before and (type_ == "stockout_risk" or by_till is None):        # the night's own words
+            words = stock_words(item.name, item.unit, item.current_stock, days, reading.average_daily_usage, severity, lang, delivery=delivery)
+            figures = {"delivery_days": delivery}
+        elif by_till is not None:
+            words, figures = (await _warning(session, business_id, item, moment, reading, days, severity)).message, {}
+        else:
+            continue
+        figures |= {"days_remaining": None if days is None else float(days), "stock": float(item.current_stock), "daily_usage": float(reading.average_daily_usage)}
+        if (words, {**(details or {}), **figures}) != (message, details):
+            await session.execute(update(Alert).where(Alert.id == id_, Alert.is_acknowledged.is_(False)).values(message=words, details={**(details or {}), **figures}))
 
 
 async def _today(session: AsyncSession, business_id: uuid.UUID, moment: datetime) -> str:
@@ -451,35 +531,20 @@ async def _today(session: AsyncSession, business_id: uuid.UUID, moment: datetime
     return business_day(moment, tz, start_hour).isoformat()
 
 
+async def _lang(session: AsyncSession, business_id: uuid.UUID) -> str:
+    from app.models import Business
+
+    business = await session.get(Business, business_id)
+    return "en" if business is not None and getattr(business, "language_preference", "id") == "en" else "id"
+
+
 async def _warning(
     session: AsyncSession, business_id: uuid.UUID, item: Item, moment: datetime, reading: VelocityReading, days: Decimal | None, severity: str
 ) -> Alert:
     """The warning in words, not saved yet."""
-    from app.models import Business
-
-    business = await session.get(Business, business_id)
-    lang = "en" if business is not None and getattr(business, "language_preference", "id") == "en" else "id"
-    en = lang == "en"
-    stock_s = stock_text(item.current_stock, lang)
-    act = REORDER[lang][severity]
-    if item.current_stock <= 0:
-        msg = f"{item.name}: out of stock. {act}" if en else f"{item.name}: habis. {act}"
-    elif days is None or days > Decimal(str(get_settings().low_stock_days_threshold)):
-        minimum_s = stock_text(item.reorder_threshold, lang)
-        msg = (
-            f"{item.name}: {stock_s} {item.unit} left, its minimum is {minimum_s} {item.unit}. {act}"
-            if en else
-            f"{item.name}: tinggal {stock_s} {item.unit}, minimumnya {minimum_s} {item.unit}. {act}"
-        )
-    else:
-        days_s = _fmt_num(days, lang)
-        usage_s = _fmt_num(reading.average_daily_usage, lang)
-        day_word = "day" if days_s == "1" else "days"
-        msg = (
-            f"{item.name}: ~{days_s} {day_word} left ({stock_s} {item.unit} on hand, {usage_s}/day). {act}"
-            if en else
-            f"{item.name}: sisa ±{days_s} hari ({stock_s} {item.unit}, pakai {usage_s}/hari). {act}"
-        )
+    by_days = days is not None and days <= Decimal(str(get_settings().low_stock_days_threshold))
+    msg = stock_words(item.name, item.unit, item.current_stock, days, reading.average_daily_usage, severity, await _lang(session, business_id),
+                      minimum=None if by_days else item.reorder_threshold)
     return Alert(
         id=uuid.uuid4(),        # with its own id it goes to the database together with others
         business_id=business_id,

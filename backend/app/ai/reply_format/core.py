@@ -273,6 +273,14 @@ def fmt_stock(value: Any, unit: str = "", lang: str = "id") -> str:
     return fmt_qty(d.quantize(Decimal("0.001" if abs(d) < Decimal("0.1") else "0.01"), rounding=ROUND_HALF_UP), unit, lang)
 
 
+def fmt_days_left(days: Any, lang: str = "id") -> str:
+    """"±0,5"; a little left is "<0,1" and not "±0", as in the warnings (velocity.days_text)."""
+    n = fmt_num(days, lang)
+    if n == "0":
+        return "<0.1" if lang == "en" else "<0,1"
+    return f"~{n}" if lang == "en" else f"±{n}"
+
+
 def fmt_date(raw: Any, tz_name: str = "Asia/Jakarta", lang: str = "id", *, show_year: bool = False) -> str:
     if not raw:
         return ""
