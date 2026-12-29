@@ -18,6 +18,7 @@ import { DateRangePicker } from "@/components/DateRangePicker";
 import { already, api, ApiError, getOwnerToken } from "@/lib/api";
 import { hasSizeChoice, selectedModifiers, toggleModifier, unitPrice, type Product, type Selection } from "@/lib/choices";
 import { isDemo } from "@/lib/demo";
+import { blankSlip, cashierOf, slipBegun, type PayMethod as Method, type Slip } from "@/lib/paper-slip";
 import { useOwnerData, useOwnerMutation } from "@/lib/hooks";
 import { FormHint, missingText } from "@/components/FormHint";
 import { DecimalInput, DecimalNote } from "@/components/DecimalInput";
@@ -51,7 +52,6 @@ const METHODS_EN = [
   { value: "transfer", label: "Bank transfer" },
 ] as const;
 
-type Method = "cash" | "qris" | "transfer";
 /** What the server says of a slip before it is saved. An older one knows only the totals. */
 type Quote = {
   total?: string;
@@ -75,10 +75,10 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
   const [open, setOpen] = useState(false);
   const [when, setWhen] = useState(defaultWhen);
   const [timeText, setTimeText] = useState(() => defaultWhen().slice(11, 16));
-  const [staffId, setStaffId] = useState("");
-  // Never chosen beforehand: a tap on QRIS that did not count would be saved as cash.
-  const [method, setMethod] = useState<Method | null>(null);
-  const [note, setNote] = useState("");
+  // Who served and how it was paid are never chosen beforehand.
+  const [slip, setSlip] = useState(blankSlip);
+  const { method, note } = slip;
+  const fill = (part: Partial<Slip>) => setSlip((s) => ({ ...s, ...part }));
   const [lines, setLines] = useState<Draft[]>([EMPTY]);
   const [choices, setChoices] = useState<Record<string, Choices | "loading" | "failed">>({});
   const [submitted, setSubmitted] = useState(false);
@@ -94,6 +94,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
   }, [clock]);
 
   const active = (staff.data ?? []).filter((s) => s.is_active);
+  const staffId = cashierOf(slip.staffId, active);
   const catalogue = (items.data ?? []).filter((i) => Number(i.sell_price) > 0);
 
   const readChoices = useCallback((itemId: string) => {
@@ -203,9 +204,8 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
   function reset() {
     setWhen(defaultWhen());
     setTimeText(defaultWhen().slice(11, 16));
-    setNote("");
+    setSlip(blankSlip());
     setLines([EMPTY]);
-    setMethod(null);
     setChoices({});
     setSubmitted(false);
     setError(null);
@@ -273,7 +273,6 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
         onClick={() => {
           reset();
           setDone(null);
-          setStaffId(staffId || active[0]?.id || "");
           setOpen(true);
         }}
         className="btn-quiet mt-3.5 px-3.5 py-2 text-sm"
@@ -285,7 +284,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
 
       <Sheet
         open={open}
-        dirty={!busy && (note.trim() !== "" || method !== null || lines.some((l) => l.itemId !== "" || l.quantity !== "1"))}
+        dirty={!busy && (slipBegun(slip) || lines.some((l) => l.itemId !== "" || l.quantity !== "1"))}
         onClose={() => !busy && setOpen(false)}
         title={t("Penjualan dari nota kertas", "Sale from paper slip")}
         footer={
@@ -393,16 +392,20 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
             </div>
             <div>
               <label className="block">
-                <span className="ink-soft mb-1.5 block text-[13px] font-medium">
+                <span
+                  className={`mb-1.5 block text-[13px] font-medium ${submitted && staffId === "" ? "text-[color:var(--bad)]" : "ink-soft"}`}
+                >
                   {t("Kasir yang melayani", "Cashier on duty")}
                 </span>
                 <Select
                   variant="field"
-                  allowEmpty={false}
+                  allowEmpty={active.length > 1}
+                  placeholder={t("— pilih kasir —", "— select cashier —")}
+                  className={submitted && staffId === "" ? "!border-[color:var(--bad)]" : ""}
                   ariaLabel={t("Kasir yang melayani", "Cashier on duty")}
                   options={active.map((s) => ({ value: s.id, label: s.name }))}
                   value={staffId}
-                  onChange={setStaffId}
+                  onChange={(id) => fill({ staffId: id })}
                 />
               </label>
             </div>
@@ -488,7 +491,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
                   <button
                     key={m.value}
                     type="button"
-                    onClick={() => setMethod(m.value)}
+                    onClick={() => fill({ method: m.value })}
                     aria-pressed={method === m.value}
                     className="segmented-item whitespace-nowrap px-2 text-[13px]"
                   >
@@ -505,7 +508,7 @@ export function BackdatedSaleForm({ onRecorded }: { onRecorded?: () => void }) {
               <input
                 className="field"
                 value={note}
-                onChange={(e) => setNote(e.target.value.slice(0, 200))}
+                onChange={(e) => fill({ note: e.target.value.slice(0, 200) })}
                 placeholder={t("cth. tablet mati, nota no. 12", "e.g. tablet battery died, slip #12")}
               />
             </label>

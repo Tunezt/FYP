@@ -84,12 +84,13 @@ async def build_summary(
 
     revenue, count = await _revenue_and_count(session, business, period="today", now=now)
     refunded = (await compute(session, business, "refunds_of_earlier_sales", period="today", now=now)).value or Decimal(0)
-    from app.services.cancelled_bills import cancelled_bills
+    from app.services.cancelled_bills import cancelled_bills, pieces, taken_off_paid, worth
     from app.services.cash import paid_to_suppliers
 
     # Food that went out and was never paid: said also on a day that sold nothing else.
     cancelled = await cancelled_bills(session, since=_start, until=end)
-    if count or refunded or cancelled:
+    dishes = await taken_off_paid(session, since=_start, until=end)      # cancelled off bills that were paid
+    if count or refunded or cancelled or dishes:
         # Yesterday up to the same hour: the message goes out while the day is still running.
         yest_cmp = await compare_with_previous(session, business, "revenue", period="today", now=now)
         yest = (yest_cmp.previous.value if yest_cmp.previous else 0) or 0
@@ -116,11 +117,18 @@ async def build_summary(
                 f"> Already less a refund of {rp(refunded, 'en')} for sales from earlier days"
                 if en else f"> Sudah dikurangi refund {rp(refunded)} dari penjualan hari sebelumnya"
             )
-        if cancelled:
-            n, worth = len(cancelled), sum((b.total for b in cancelled), Decimal(0))
+        if cancelled or dishes:
+            n, k = len(cancelled), pieces(dishes)
+            lost = sum((b.total for b in cancelled), Decimal(0)) + worth(dishes)
+            what = []
+            if cancelled:
+                what.append(f"{n} {'bill' if n == 1 else 'bills'}" if en else f"{n} tagihan")
+            if dishes:
+                what.append((f"{k} {'item' if k == 1 else 'items'}" if en else f"{k} item")
+                            + ((" from other bills" if en else " dari tagihan lain") if cancelled else ""))
             lines.append(
-                f"> Cancelled before payment: {n} {'bill' if n == 1 else 'bills'}, {rp(worth, 'en')} (not in the sales)"
-                if en else f"> Dibatalkan sebelum dibayar: {n} tagihan, {rp(worth)} (tidak masuk penjualan)"
+                f"> Cancelled before payment: {' and '.join(what)}, {rp(lost, 'en')} (not in the sales)"
+                if en else f"> Dibatalkan sebelum dibayar: {' dan '.join(what)}, {rp(lost)} (tidak masuk penjualan)"
             )
         change = _change(revenue, yest, lang=lang)
         expense = await compute(session, business, "expense_total", period="today", now=now)

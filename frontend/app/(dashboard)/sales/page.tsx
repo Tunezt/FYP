@@ -230,10 +230,7 @@ export default function SalesPage() {
             />
           </PaneHead>
           <TransactionHistory
-            orders={sales.data?.rows ?? []}
-            cancelled={sales.data?.cancelled}
-            days={sales.data?.days}
-            details={sales.data?.day_details}
+            page={sales.data}
             loading={sales.loading}
             error={sales.error}
             onRetry={sales.reload}

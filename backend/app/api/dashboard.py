@@ -2169,8 +2169,8 @@ async def owner_orders(
     into a mistake found after the shift closed (M15-T11). The till's own list
     (`GET /pos/orders`) stops at today; this one does not, because that is the
     difference the two screens exist for."""
-    from app.schemas.pos import CancelledBillOut, OrderSummaryOut
-    from app.services.cancelled_bills import cancelled_bills, count_cancelled
+    from app.schemas.pos import CancelledBillOut, OwnerOrderOut, TakenOffOut
+    from app.services.cancelled_bills import cancelled_bills, count_cancelled, taken_off_of
     from app.services.orders import list_orders
 
     business = await _business(ctx)
@@ -2184,41 +2184,45 @@ async def owner_orders(
         ctx.session, q=q, limit=limit + newer, offset=offset - newer, staff_id=staff_id, since=start, until=end,
     )
     before, rows = rows[:newer], rows[newer:]
-    days, details = {}, {}
-    if rows or (since and not offset):   # chosen days can hold refunds and no bill at all
-        days, details = await _day_totals(
-            ctx.session, business, rows, q=q, staff_id=staff_id, before=before,
-            last=offset + len(rows) >= total, since=since, until=until,
-        )
-    # Never a sale, so in no row, count or figure above. Each stands on the page whose time it was cancelled in.
+    last = offset + len(rows) >= total
+    # Never a sale, so in no row, count or figure below. Each stands on the page whose time it was cancelled in.
     cancelled, how_many = [], 0
     if rows or not offset:
-        last = offset + len(rows) >= total
         cancelled = await cancelled_bills(
             ctx.session, since=start if last else rows[-1].sold_at, until=before[0].sold_at if before else end, q=q, staff_id=staff_id,
         )
         how_many = len(cancelled) if last and not offset else await count_cancelled(ctx.session, since=start, until=end, q=q, staff_id=staff_id)
+    days, details = {}, {}
+    if rows or (since and not offset):   # chosen days can hold refunds and no bill at all
+        days, details = await _day_totals(
+            ctx.session, business, rows, q=q, staff_id=staff_id, before=before, last=last, since=since, until=until,
+            cancelled=cancelled,
+        )
+    off = await taken_off_of(ctx.session, [r.id for r in rows])
     return OwnerOrdersPage(
-        total=total, rows=[OrderSummaryOut(**vars(r)) for r in rows], days=days, day_details=details,
+        total=total, days=days, day_details=details,
+        rows=[OwnerOrderOut(**vars(r), taken_off=[TakenOffOut.model_validate(l, from_attributes=True) for l in off.get(r.id, [])]) for r in rows],
         cancelled=[CancelledBillOut.model_validate(b, from_attributes=True) for b in cancelled], cancelled_total=how_many,
     )
 
 
 async def _day_totals(
-    session, business, rows, *, q: str, staff_id, before, last: bool, since: date | None, until: date | None,
+    session, business, rows, *, q: str, staff_id, before, last: bool, since: date | None, until: date | None, cancelled=(),
 ) -> tuple[dict[str, DayTotal], dict[str, DayDetail]]:
     """Whole-day count and takings for every business day that shows on this
     page, under the same cashier/search filter, so the header is the day's
     number and not the sum of the rows that happened to load (fin-p0-8).
     A refund comes off on the day the money went back, like the drawer. A day
     with nothing but a refund has no row to stand on: it is sent with count 0,
-    on one page only, so the days of all pages add up to the period."""
+    on one page only, so the days of all pages add up to the period.
+    A bill cancelled before payment can stand on this page without any sale of
+    its day: that day says its whole number here too."""
     from app.services.orders import bills_by_day
 
     def day_of(moment) -> date:
         return business_day(moment, business.timezone, business.day_start_hour)
 
-    keys = {day_of(r.sold_at) for r in rows}
+    keys = {day_of(r.sold_at) for r in rows} | {day_of(b.cancelled_at) for b in cancelled}
     first = since if last and since else min(keys)
     # The day of the newer page is that page's own, unless it goes on here.
     newest = day_of(before[0].sold_at) if before else until or max({day_of(datetime.now(timezone.utc)), *keys})
@@ -2262,7 +2266,7 @@ async def owner_receipt(order_id: uuid.UUID, ctx: OwnerCtx):
     if never_paid(order):
         receipt.lines = [
             ReceiptLineOut(name=l.name, variant=l.size, size=l.size, quantity=l.quantity, unit_price=l.unit_price, line_total=l.line_total,
-                           modifiers=[LineModifierOut(name=m, price_delta=Decimal(0)) for m in l.modifiers], notes=l.notes)
+                           modifiers=[LineModifierOut(name=m, price_delta=Decimal(0)) for m in l.modifiers], notes=l.notes, not_sent=not l.sent)
             for l in lines_of(order)
         ]
     return receipt

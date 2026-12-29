@@ -309,10 +309,11 @@ class ReceiptLineOut(BaseModel):
     line_total: Decimal
     modifiers: list[LineModifierOut]
     notes: str | None
+    not_sent: bool = False          # on a bill cancelled before payment: this never went out to be made
 
 
 class TakenOffOut(BaseModel):
-    """An item that was sent and then cancelled by itself, before its whole bill was."""
+    """An item that was sent and then cancelled by itself, before its bill was paid or cancelled."""
 
     name: str
     size: str | None = None
@@ -320,6 +321,8 @@ class TakenOffOut(BaseModel):
     line_total: Decimal
     modifiers: list[str] = []
     reason: str | None = None
+    at: datetime | None = None
+    by: str | None = None
 
 
 class ReceiptOut(BaseModel):
@@ -423,7 +426,8 @@ class DayDetail(BaseModel):
 
 class CancelledBillOut(BaseModel):
     """A bill the kitchen had, cancelled before it was paid. Not a sale: `total`
-    is what it came to and stands in no figure of the page."""
+    is everything that was ordered on it, `taken_off` included, and stands in no
+    figure of the page."""
 
     id: uuid.UUID
     number: str
@@ -440,12 +444,19 @@ class CancelledBillOut(BaseModel):
     taken_off: list[TakenOffOut] = []
 
 
+class OwnerOrderOut(OrderSummaryOut):
+    """`taken_off`: what the kitchen had and was cancelled off this bill before it was paid. In no figure."""
+
+    taken_off: list[TakenOffOut] = []
+
+
 class OwnerOrdersPage(OrdersPage):
     """The owner's list also carries each shown day's whole-day figures, so a
     day header never sums only the rows that fit on this page (fin-p0-8).
     Keys are business days, YYYY-MM-DD.
     `cancelled`: the bills cancelled before payment in the time this page covers,
     each on one page only; `cancelled_total` is how many the filters match."""
+    rows: list[OwnerOrderOut]
     days: dict[str, DayTotal] = {}
     day_details: dict[str, DayDetail] = {}
     cancelled: list[CancelledBillOut] = []
